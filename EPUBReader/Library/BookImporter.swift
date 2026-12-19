@@ -39,7 +39,7 @@ struct BookImporter {
         // 秒传：本地已存在相同哈希的书直接复用。
         let descriptor = FetchDescriptor<Book>(predicate: #Predicate { $0.fileHash == hash })
         if let existing = try context.fetch(descriptor).first {
-            cleanupInboxCopy(at: sourceURL)
+            cleanupTemporaryCopy(at: sourceURL)
             return .alreadyInLibrary(existing)
         }
 
@@ -48,8 +48,8 @@ struct BookImporter {
         if !FileManager.default.fileExists(atPath: destination.path) {
             try FileManager.default.copyItem(at: sourceURL, to: destination)
         }
-        // 安全拷贝完成后清理「用其他应用打开」留下的临时文件。
-        cleanupInboxCopy(at: sourceURL)
+        // 安全拷贝完成后清理临时副本。
+        cleanupTemporaryCopy(at: sourceURL)
 
         let publication = try await ReadiumService.shared.open(fileURL: destination)
         let metadata = publication.metadata
@@ -83,10 +83,12 @@ struct BookImporter {
         return .imported(book)
     }
 
-    /// 「用其他应用打开」会把文件放到 Documents/Inbox，导入成功后删除临时副本。
-    private func cleanupInboxCopy(at url: URL) {
+    /// 导入完成后清理 App 自己产生的临时副本：
+    /// 「用其他应用打开」的 Documents/Inbox 文件，以及文档选择器 asCopy 的 tmp 拷贝。
+    private func cleanupTemporaryCopy(at url: URL) {
         let path = url.standardizedFileURL.path
-        guard path.contains("/Documents/Inbox/") else { return }
+        let tmpPath = FileManager.default.temporaryDirectory.standardizedFileURL.path
+        guard path.contains("/Documents/Inbox/") || path.hasPrefix(tmpPath) else { return }
         try? FileManager.default.removeItem(at: url)
     }
 }

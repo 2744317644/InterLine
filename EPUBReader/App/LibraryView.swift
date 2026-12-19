@@ -1,6 +1,5 @@
 import SwiftData
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct LibraryView: View {
     @Binding var pendingImportURL: URL?
@@ -13,8 +12,6 @@ struct LibraryView: View {
     @State private var importError: String?
     @State private var selectedBook: Book?
     @State private var toast: String?
-
-    private let epubType = UTType.epub
 
     private let columns = [GridItem(.adaptive(minimum: 110), spacing: 16)]
 
@@ -83,14 +80,15 @@ struct LibraryView: View {
                 }
             }
         }
-        .fileImporter(
-            isPresented: $isImportPickerPresented,
-            allowedContentTypes: [epubType],
-            allowsMultipleSelection: false
-        ) { result in
-            if case .success(let urls) = result, let url = urls.first {
-                importBook(from: url)
-            }
+        .sheet(isPresented: $isImportPickerPresented) {
+            EpubDocumentPicker(
+                onPick: { url in
+                    isImportPickerPresented = false
+                    importBook(from: url)
+                },
+                onCancel: { isImportPickerPresented = false }
+            )
+            .ignoresSafeArea()
         }
         // “用其他应用打开”入口。
         .onChange(of: pendingImportURL, initial: true) { _, url in
