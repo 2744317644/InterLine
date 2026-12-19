@@ -18,14 +18,14 @@ struct ComicReaderScreen: View {
             if let viewModel {
                 ComicReaderContent(viewModel: viewModel)
                     .readingAwake()
-            } else if let errorMessage {
+            } else if let message = errorMessage {
                 VStack(spacing: 12) {
                     Image(systemName: "exclamationmark.triangle")
                         .font(.largeTitle)
                         .foregroundStyle(.secondary)
                     Text("打开失败")
                         .font(.headline)
-                    Text(errorMessage)
+                    Text(message)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
