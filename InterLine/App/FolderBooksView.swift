@@ -1,5 +1,6 @@
 import SwiftData
 import SwiftUI
+import UIKit
 
 /// 书夹详情页：展示书夹内书籍，支持长按 / 右上角按钮进入多选。
 struct FolderBooksView: View {
@@ -212,6 +213,7 @@ struct FolderBooksView: View {
     }
 
     private func longPressBook(_ book: Book) {
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         if !isSelecting {
             withAnimation(.snappy) { isSelecting = true }
         }

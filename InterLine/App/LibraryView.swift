@@ -1,5 +1,6 @@
 import SwiftData
 import SwiftUI
+import UIKit
 
 struct FolderRoute: Hashable {
     let id: UUID
@@ -269,6 +270,7 @@ struct LibraryView: View {
     }
 
     private func longPressBook(_ book: Book) {
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         if !isSelecting {
             withAnimation(.snappy) { isSelecting = true }
         }
@@ -284,6 +286,7 @@ struct LibraryView: View {
     }
 
     private func longPressFolder(_ folder: BookFolder) {
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         if !isSelecting {
             withAnimation(.snappy) { isSelecting = true }
         }
