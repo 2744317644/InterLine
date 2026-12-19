@@ -361,17 +361,7 @@ struct FolderCell: View {
                 .shadow(radius: 2, y: 1)
                 .accessibilityHidden(true)
 
-            VStack(alignment: .leading, spacing: 5) {
-                Text(folder.name)
-                    .font(style == "列表" ? .body : .caption)
-                    .fontWeight(.medium)
-                    .lineLimit(2)
-                Text("\(books.count) 本书")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            ShelfCardDetails(title: folder.name, subtitle: "\(books.count) 本书", isList: style == "列表")
         }
         .frame(maxWidth: style == "列表" ? .infinity : width)
     }
@@ -390,23 +380,8 @@ struct BookCell: View {
                 .clipShape(RoundedRectangle(cornerRadius: 8))
                 .shadow(radius: 2, y: 1)
 
-            VStack(alignment: .leading, spacing: 5) {
-                Text(book.title)
-                    .font(style == "列表" ? .body : .caption)
-                    .fontWeight(.medium)
-                    .lineLimit(2)
-                if !book.author.isEmpty {
-                    Text(book.author)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                if book.totalProgression > 0 {
-                    ProgressView(value: book.totalProgression)
-                        .progressViewStyle(.linear)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            ShelfCardDetails(title: book.title, subtitle: book.author,
+                             progression: book.totalProgression, isList: style == "列表")
         }
         .frame(maxWidth: style == "列表" ? .infinity : width)
     }

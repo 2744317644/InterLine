@@ -88,7 +88,7 @@ struct ComicLibraryView: View {
     }
 }
 
-private struct ComicCell: View {
+struct ComicCell: View {
     @AppStorage("shelf.style") private var style = "标准"
     private var width: CGFloat { AppAppearance.width(style) }
     let book: Book
@@ -110,23 +110,8 @@ private struct ComicCell: View {
                     .padding(5)
             }
 
-            VStack(alignment: .leading, spacing: 5) {
-                Text(book.title)
-                    .font(style == "列表" ? .body : .caption)
-                    .fontWeight(.medium)
-                    .lineLimit(2)
-                if book.pageCount > 0 {
-                    Text("\(book.pageCount) 页")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                if book.totalProgression > 0 {
-                    ProgressView(value: book.totalProgression)
-                        .progressViewStyle(.linear)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            ShelfCardDetails(title: book.title, subtitle: book.pageCount > 0 ? "\(book.pageCount) 页" : "",
+                             progression: book.totalProgression, isList: style == "列表")
         }
         .frame(maxWidth: style == "列表" ? .infinity : width)
     }

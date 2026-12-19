@@ -76,7 +76,7 @@ enum AppAppearance {
     }
 
     static func columns(_ style: String) -> [GridItem] {
-        style == "列表" ? [GridItem(.flexible())] : [GridItem(.adaptive(minimum: width(style)), spacing: 16)]
+        style == "列表" ? [GridItem(.flexible())] : [GridItem(.adaptive(minimum: width(style)), spacing: 16, alignment: .top)]
     }
 }
 
