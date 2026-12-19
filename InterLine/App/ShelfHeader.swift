@@ -60,42 +60,60 @@ struct ShelfHeader: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        VStack(spacing: 6) {
-            HStack(spacing: 0) {
-                ShelfSortMenu()
-                tab(.books)
-                tab(.comics)
-                Spacer(minLength: 0)
-                if let onSelect {
-                    Button(action: onSelect) {
-                        Image(systemName: "checkmark.circle").frame(width: 44, height: 44)
-                    }.accessibilityLabel("选择")
+        VStack(spacing: 10) {
+            GlassToolbar {
+                HStack(spacing: 8) {
+                    ShelfSortMenu()
+                        .toolbarGlass(in: Circle(), interactive: true)
+                    HStack(spacing: 0) {
+                        tab(.books)
+                        tab(.comics)
+                    }
+                    .padding(.horizontal, 4)
+                    .toolbarGlass(in: Capsule())
+                    Spacer(minLength: 0)
+                    actions.toolbarGlass(in: Capsule())
                 }
-                Button {
-                    searching.toggle()
-                    if !searching { query = "" }
-                } label: {
-                    Image(systemName: searching ? "xmark" : "magnifyingglass")
-                        .frame(width: 44, height: 44)
-                }.accessibilityLabel(searching ? "关闭搜索" : "搜索")
-                ShelfImportButton().frame(width: 44, height: 44)
             }
             .buttonStyle(.plain)
             .foregroundStyle(.primary)
-            .font(.title3)
-            .padding(.horizontal, 12)
+            .font(.title3.weight(.medium))
             if searching {
-                TextField("搜索书名或作者", text: $query)
-                    .textFieldStyle(.roundedBorder)
-                    .focused($focused)
-                    .submitLabel(.search)
-                    .padding(.horizontal, 20)
-                    .onAppear { focused = true }
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField("搜索书名或作者", text: $query)
+                        .textFieldStyle(.plain)
+                        .focused($focused)
+                        .submitLabel(.search)
+                        .onAppear { focused = true }
+                }
+                .padding(.horizontal, 16)
+                .frame(minHeight: 44)
+                .toolbarGlass(in: Capsule())
             }
         }
-        .padding(.vertical, 6)
-        .background(.background)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
         .onAppear { if !query.isEmpty { searching = true } }
+    }
+
+    private var actions: some View {
+        HStack(spacing: 0) {
+            if let onSelect {
+                Button(action: onSelect) {
+                    Image(systemName: "checkmark.circle")
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }.accessibilityLabel("选择")
+            }
+            Button {
+                searching.toggle()
+                if !searching { query = "" }
+            } label: {
+                Image(systemName: searching ? "xmark" : "magnifyingglass")
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+            }.accessibilityLabel(searching ? "关闭搜索" : "搜索")
+            ShelfImportButton()
+        }
     }
 
     private func tab(_ section: ShelfSection) -> some View {
@@ -107,11 +125,16 @@ struct ShelfHeader: View {
             }
         } label: {
             Text(section.rawValue)
-                .font(active ? .title3.weight(.semibold) : .headline.weight(.regular))
+                .font(.headline.weight(active ? .semibold : .regular))
                 .foregroundStyle(active ? Color.primary : Color.secondary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
-                .frame(minWidth: 56, minHeight: 44)
+                .frame(minWidth: 44, idealWidth: 56, maxWidth: 56, minHeight: 44)
+                .background {
+                    if active {
+                        Capsule().fill(.primary.opacity(0.09)).padding(.vertical, 4)
+                    }
+                }
                 .contentShape(Rectangle())
         }
         .accessibilityAddTraits(active ? .isSelected : [])

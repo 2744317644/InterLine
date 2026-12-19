@@ -1,26 +1,9 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-struct ReaderSettingsView: View {
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            ReaderSettingsForm(quick: true)
-                .navigationTitle("阅读设置")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("完成") { dismiss() }
-                    }
-                }
-        }
-        .presentationDetents([.medium, .large])
-    }
-}
-
 struct ReaderSettingsForm: View {
     @EnvironmentObject private var store: ReaderSettingsStore
+    @Environment(\.readingPanelRow) private var panelRow
     @State private var reset = false
     @State private var useDefaults = false
     @State private var pickingFont = false
@@ -39,6 +22,7 @@ struct ReaderSettingsForm: View {
                 } footer: {
                     Text(store.isIndependent ? "本书的排版单独保存。" : "当前修改会影响使用默认排版的书籍。")
                 }
+                .listRowBackground(panelRow)
             }
             Section {
                 Picker("主题", selection: $store.settings.theme) {
@@ -52,8 +36,10 @@ struct ReaderSettingsForm: View {
                 }.disabled(store.settings.usePublisherStyles)
                 Toggle("连续滚动", isOn: $store.settings.scroll)
             }
+            .listRowBackground(panelRow)
             if quick {
                 NavigationLink("更多排版设置") { ReaderSettingsForm().navigationTitle("排版") }
+                    .listRowBackground(panelRow)
             } else {
                 Section {
                     Toggle("原始排版", isOn: $store.settings.usePublisherStyles)
@@ -64,6 +50,7 @@ struct ReaderSettingsForm: View {
                 } footer: {
                     Text("原始排版使用书内样式，停用自定义字体、字号、行距和东亚排版。")
                 }
+                .listRowBackground(panelRow)
                 Section("字体与段落") {
                     if let custom = store.settings.importedFont {
                         LabeledContent("导入字体", value: custom.url == nil ? "请重新导入" : custom.name)
@@ -89,9 +76,13 @@ struct ReaderSettingsForm: View {
                     }
                     Toggle("东亚排版优化", isOn: $store.settings.cjkEnhancement)
                 }.disabled(store.settings.usePublisherStyles)
+                .listRowBackground(panelRow)
                 Button("恢复默认排版") { reset = true }
+                    .listRowBackground(panelRow)
             }
         }
+        .scrollContentBackground(panelRow == nil ? .automatic : .hidden)
+        .toolbarBackground(panelRow == nil ? .automatic : .hidden, for: .navigationBar)
         .fileImporter(isPresented: $pickingFont, allowedContentTypes: [.font]) { result in
             Task { @MainActor in
                 do {

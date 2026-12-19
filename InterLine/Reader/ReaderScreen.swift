@@ -111,7 +111,10 @@ private struct ReaderContent: View {
             TableOfContentsView(viewModel: viewModel)
         }
         .sheet(isPresented: $isSettingsPresented) {
-            ReaderSettingsView()
+            ReadingSettingsPanel(title: "阅读设置") {
+                ReaderSettingsForm(quick: true)
+            }
+            .preferredColorScheme(controlsScheme)
         }
         .sheet(item: $viewModel.footnote) { footnote in
             FootnotePopupView(footnote: footnote) {

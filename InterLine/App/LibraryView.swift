@@ -137,10 +137,12 @@ struct LibraryView: View {
     }
 
     private func libraryScroll(_ items: [Book]) -> some View {
-        ScrollView {
+        let grouped = Dictionary(grouping: bookItems.filter { $0.folderID != nil }, by: \.folderID)
+        let rotating = shelf.section == .books && !isSelecting && path.isEmpty && selectedBook == nil
+        return ScrollView {
             LazyVGrid(columns: columns, spacing: 20) {
                 ForEach(visibleFolders) { folder in
-                    FolderCell(folder: folder, bookCount: countBooks(in: folder))
+                    FolderCell(folder: folder, books: grouped[folder.id] ?? [], rotating: rotating)
                         .overlay(alignment: .topTrailing) {
                             if isSelecting {
                                 SelectionBadge(isSelected: selectedFolderIDs.contains(folder.id))
@@ -224,10 +226,6 @@ struct LibraryView: View {
         .padding(.horizontal, 16)
         .padding(.bottom, 10)
         .transition(.move(edge: .bottom).combined(with: .opacity))
-    }
-
-    private func countBooks(in folder: BookFolder) -> Int {
-        bookItems.filter { $0.folderID == folder.id }.count
     }
 
     // MARK: - 选择
@@ -368,35 +366,24 @@ struct FolderCell: View {
     @AppStorage("shelf.style") private var style = "标准"
     private var width: CGFloat { AppAppearance.width(style) }
     let folder: BookFolder
-    let bookCount: Int
+    let books: [Book]
+    let rotating: Bool
 
     var body: some View {
         let layout = style == "列表" ? AnyLayout(HStackLayout(spacing: 14)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
         return layout {
-            ZStack(alignment: .bottomTrailing) {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color.accentColor.opacity(0.12))
-                Image(systemName: "folder.fill")
-                    .font(.system(size: 44))
-                    .foregroundStyle(Color.accentColor)
-                Text("\(bookCount) 本")
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(.thinMaterial, in: Capsule())
-                    .padding(6)
-            }
-            .frame(width: width, height: width * 1.45)
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-            .shadow(radius: 2, y: 1)
+            FolderCover(books: books, rotating: rotating)
+                .frame(width: width, height: width * 1.45)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .shadow(radius: 2, y: 1)
+                .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 5) {
                 Text(folder.name)
                     .font(style == "列表" ? .body : .caption)
                     .fontWeight(.medium)
                     .lineLimit(2)
-                Text("\(bookCount) 本书")
+                Text("\(books.count) 本书")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)

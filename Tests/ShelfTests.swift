@@ -26,6 +26,26 @@ final class ShelfTests: XCTestCase {
         XCTAssertEqual(ShelfSort.recent.ordered(books).map(\.fileHash), ["b", "c", "a"])
     }
 
+    func testFolderCoversWrapAndSkipMissingImages() {
+        var cycle = FolderCoverCycle(hashes: ["a", "missing", "c"], after: "c")
+        XCTAssertEqual(cycle.next, "a")
+        cycle.advance(loaded: true)
+        XCTAssertEqual(cycle.next, "missing")
+        cycle.advance(loaded: false)
+        XCTAssertEqual(cycle.next, "c")
+        cycle.advance(loaded: true)
+        XCTAssertEqual(cycle.next, "a")
+        XCTAssertEqual(cycle.hashes, ["a", "c"])
+    }
+
+    func testFolderWithOneOrNoUsableCover() {
+        var cycle = FolderCoverCycle(hashes: ["only"], after: "removed")
+        XCTAssertEqual(cycle.next, "only")
+        cycle.advance(loaded: false)
+        XCTAssertNil(cycle.next)
+        XCTAssertNil(FolderCoverCycle(hashes: []).next)
+    }
+
     func testSearchByTitleOrAuthor() {
         let book = Book(fileHash: "1", title: "星空", author: "Alice", contentKind: "comic")
         XCTAssertTrue(book.matchesShelfSearch(""))

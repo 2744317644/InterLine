@@ -161,6 +161,7 @@ extension View {
 }
 
 struct ComicPreferencesForm: View {
+    @Environment(\.readingPanelRow) private var panelRow
     @ObservedObject var settingsStore: ComicSettingsStore
     @AppStorage("comic.autoDouble") private var autoDouble = false
     @AppStorage("comic.zoom") private var zoom = 2.0
@@ -183,10 +184,14 @@ struct ComicPreferencesForm: View {
                     Toggle("封面单独一页", isOn: $settingsStore.settings.coverAlone)
                 }
             }
+            .listRowBackground(panelRow)
             Section("翻页方向") {
                 Toggle("从右到左（日漫）", isOn: $settingsStore.settings.rightToLeft)
             }
+            .listRowBackground(panelRow)
         }
+        .scrollContentBackground(panelRow == nil ? .automatic : .hidden)
+        .toolbarBackground(panelRow == nil ? .automatic : .hidden, for: .navigationBar)
     }
 }
 

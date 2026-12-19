@@ -110,7 +110,9 @@ private struct ComicReaderContent: View {
             viewModel.flush()
         }
         .sheet(isPresented: $isSettingsPresented) {
-            ComicSettingsView(settingsStore: settingsStore)
+            ReadingSettingsPanel(title: "漫画设置") {
+                ComicPreferencesForm(settingsStore: settingsStore)
+            }
         }
     }
 
@@ -577,26 +579,5 @@ private struct ComicPageImageView: View {
                 failed = true
             }
         }
-    }
-}
-
-// MARK: - 漫画阅读设置
-
-private struct ComicSettingsView: View {
-    @ObservedObject var settingsStore: ComicSettingsStore
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            ComicPreferencesForm(settingsStore: settingsStore)
-            .navigationTitle("漫画设置")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
-                }
-            }
-        }
-        .presentationDetents([.medium, .large])
     }
 }

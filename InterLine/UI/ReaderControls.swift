@@ -19,27 +19,8 @@ struct ReaderControls<BottomBar: View>: View {
     var body: some View {
         VStack(spacing: 0) {
             if isVisible {
-                HStack(spacing: 10) {
-                    control("返回", icon: "chevron.backward", action: onBack)
-                    VStack(spacing: 2) {
-                        if let subtitle, verticalSizeClass != .compact, !typeSize.isAccessibilitySize {
-                            Text(subtitle)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
-                        Text(title)
-                            .font(.subheadline.weight(.semibold))
-                    }
-                    .lineLimit(1)
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 6)
-                    .frame(maxWidth: .infinity, minHeight: 46)
-                    .adaptiveGlass(in: Capsule())
-                    .accessibilityElement(children: .combine)
-                    control(trailingLabel, icon: trailingIcon, action: onTrailing)
-                        .disabled(!trailingEnabled)
-                }
-                .transition(transition(from: .top))
+                GlassToolbar { topBar }
+                    .transition(transition(from: .top))
             }
 
             Spacer(minLength: 0)
@@ -55,6 +36,29 @@ struct ReaderControls<BottomBar: View>: View {
         .animation(.easeInOut(duration: 0.2), value: isVisible)
     }
 
+    private var topBar: some View {
+        HStack(spacing: 10) {
+            control("返回", icon: "chevron.backward", action: onBack)
+            VStack(spacing: 2) {
+                if let subtitle, verticalSizeClass != .compact, !typeSize.isAccessibilitySize {
+                    Text(subtitle)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+            }
+            .lineLimit(1)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .toolbarGlass(in: Capsule())
+            .accessibilityElement(children: .combine)
+            control(trailingLabel, icon: trailingIcon, action: onTrailing)
+                .disabled(!trailingEnabled)
+        }
+    }
+
     private func transition(from edge: Edge) -> AnyTransition {
         reduceMotion ? .opacity : .move(edge: edge).combined(with: .opacity)
     }
@@ -67,7 +71,7 @@ struct ReaderControls<BottomBar: View>: View {
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .adaptiveGlass(in: Circle(), interactive: true)
+        .toolbarGlass(in: Circle(), interactive: true)
         .accessibilityLabel(Text(label))
     }
 }
