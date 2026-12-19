@@ -86,7 +86,7 @@ private struct ReaderContent: View {
         }
     }
 
-    private var lifecycle: some View {
+    private var settingsObservation: some View {
         canvas
         .onChange(of: settingsStore.settings) { old, new in
             // CJK 注入开关变化：重建 navigator，保证当前章节、已预加载章节
@@ -100,20 +100,30 @@ private struct ReaderContent: View {
         .onChange(of: colorScheme) { _, scheme in
             viewModel.updateSystemAppearance(isDark: scheme == .dark)
         }
-        .onChange(of: scenePhase, initial: true) { _, phase in
-            viewModel.scenePhaseChanged(isActive: phase == .active, background: phase == .background)
-        }
+    }
+
+    private var lifecycle: some View {
+        settingsObservation
+            .onChange(of: scenePhase, initial: true) { (_: ScenePhase, phase: ScenePhase) in
+                viewModel.scenePhaseChanged(isActive: phase == ScenePhase.active, background: phase == ScenePhase.background)
+            }
+            .onDisappear(perform: saveOnDisappear)
+    }
+
+    private func saveOnDisappear() {
+        _ = viewModel.flushProgress()
+    }
+
+    private var saveAlert: some View {
+        lifecycle
         .alert("未能保存阅读进度和时长", isPresented: $viewModel.saveFailed) {
             Button("重试") { viewModel.persist() }
             Button("继续阅读", role: .cancel) {}
         }
-        .onDisappear {
-            _ = viewModel.flushProgress()
-        }
     }
 
     var body: some View {
-        lifecycle
+        saveAlert
         .sheet(isPresented: $isTOCPresented) {
             TableOfContentsView(viewModel: viewModel)
         }
