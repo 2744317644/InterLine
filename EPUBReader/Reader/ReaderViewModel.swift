@@ -35,7 +35,7 @@ final class ReaderViewModel: ObservableObject {
 
     private let context: ModelContext
     private let settingsStore: ReaderSettingsStore
-    private let navigationAdapter = DirectionalNavigationAdapter()
+    private let navigationAdapter = DirectionalNavigationAdapter(animatedTransition: true)
     private var saveTask: Task<Void, Never>?
     private var tapToken: InputObservableToken?
     private var systemIsDark: Bool
