@@ -1,0 +1,99 @@
+/* 东亚（中日韩）排版增强样式。
+ * 在「原始排版」关闭时由 EastAsianCSS 注入，追加在 Readium CSS 之后。
+ * 注意：
+ *  - 中文/日文特有规则全部限定在 :lang(zh*)/:lang(ja) 下，不影响英文书；
+ *  - 行距由阅读设置（EPUBPreferences.lineHeight）控制，这里不硬编码覆盖；
+ *  - 图片防溢出与图文防跨页截断为通用规则。 */
+
+/* ---------- CJK 断行与标点 ---------- */
+:is(:lang(zh), :lang(zh-Hans), :lang(zh-Hant), :lang(ja)) {
+    /* 严格避头尾：句号逗号不落行首等 */
+    line-break: strict;
+    word-break: normal;
+    overflow-wrap: break-word;
+    /* 中日文不使用连字符 */
+    -webkit-hyphens: none;
+    hyphens: none;
+}
+
+:is(body:lang(zh), body:lang(zh-Hans), body:lang(zh-Hant), body:lang(ja)) {
+    text-align: justify;
+    text-justify: inter-ideograph;
+    /* 标点悬挂（WebKit 支持时生效） */
+    hanging-punctuation: allow-end;
+    font-variant-east-asian: proportional-width;
+}
+
+/* ---------- 首行缩进两字符（仅中日文正文段落） ---------- */
+:is(:lang(zh), :lang(zh-Hans), :lang(zh-Hant), :lang(ja)) p {
+    text-indent: 2em;
+    margin-block-start: 0.35em;
+    margin-block-end: 0.35em;
+}
+
+/* 排除：标题、图注、figure 内段落、居中/署名类段落 */
+:is(:lang(zh), :lang(zh-Hans), :lang(zh-Hant), :lang(ja))
+    :is(h1, h2, h3, h4, h5, h6, figcaption, figure p, li p),
+:is(:lang(zh), :lang(zh-Hans), :lang(zh-Hant), :lang(ja))
+    p:is([align="center"], [align="right"], .center, .right, .caption, .figure-caption, .signature, .dedication),
+:is(:lang(zh), :lang(zh-Hans), :lang(zh-Hant), :lang(ja))
+    p[style*="text-align: center"],
+:is(:lang(zh), :lang(zh-Hans), :lang(zh-Hant), :lang(ja))
+    p[style*="text-align:center"],
+:is(:lang(zh), :lang(zh-Hans), :lang(zh-Hant), :lang(ja))
+    p[style*="text-align: right"],
+:is(:lang(zh), :lang(zh-Hans), :lang(zh-Hant), :lang(ja))
+    p[style*="text-align:right"],
+:is(:lang(zh), :lang(zh-Hans), :lang(zh-Hant), :lang(ja))
+    p:is(:lang(en), :lang(fr), :lang(de), :lang(es), :lang(it), :lang(pt), :lang(ru), :lang(la)) {
+    text-indent: 0;
+}
+
+/* ---------- 中文强调用着重号而不是斜体（仅中/日文内容） ---------- */
+:is(:lang(zh), :lang(zh-Hans), :lang(zh-Hant), :lang(ja)) :is(em, cite, dfn) {
+    font-style: normal;
+    -webkit-text-emphasis: filled sesame;
+    text-emphasis: filled sesame;
+}
+
+/* 混排保护：显式标注为西文语种的强调仍用斜体，不加着重号 */
+:is(em, cite, dfn, i):is(:lang(en), :lang(fr), :lang(de), :lang(es), :lang(it), :lang(pt), :lang(ru), :lang(la)) {
+    font-style: italic;
+    -webkit-text-emphasis: none;
+    text-emphasis: none;
+}
+
+/* ---------- 注音 ---------- */
+ruby rt {
+    font-size: 0.5em;
+    line-height: 1.2;
+}
+
+/* ---------- 图片防溢出 / 图文防跨页截断（通用） ---------- */
+img, svg, video, canvas {
+    max-width: 100% !important;
+    box-sizing: border-box;
+}
+
+img {
+    height: auto;
+    /* 竖长图防裁断：限制在单页视口高度内，等比缩放完整显示 */
+    max-height: 92vh;
+    object-fit: contain;
+}
+
+figure, img, svg {
+    break-inside: avoid;
+    -webkit-column-break-inside: avoid;
+    page-break-inside: avoid;
+}
+
+figure {
+    margin-inline: 0;
+    text-align: center;
+}
+
+figcaption {
+    text-indent: 0;
+    font-size: 0.9em;
+}

@@ -1,0 +1,61 @@
+import Foundation
+import ReadiumShared
+import SwiftData
+
+/// 本地书架书籍模型。字段与后端规范第 3 节 books 表对齐，
+/// 但按需求去掉 syncStatus / serverSeq / isDeleted 等同步字段。
+@Model
+final class Book {
+    @Attribute(.unique) var id: UUID
+    /// EPUB 文件 SHA-256，用于本地去重与文件定位。
+    var fileHash: String
+    var title: String
+    var author: String
+    var language: String?
+    /// ltr / rtl / vertical-rl
+    var writingDirection: String
+    /// reflowable / fixed
+    var layoutType: String
+    var addedAt: Date
+    var lastOpenedAt: Date?
+    /// Readium Locator 的 JSON 序列化（防抖持久化）。
+    var locatorJSON: Data?
+    var totalProgression: Double
+    var hasCover: Bool
+
+    init(
+        id: UUID = UUID(),
+        fileHash: String,
+        title: String,
+        author: String = "",
+        language: String? = nil,
+        writingDirection: String = "ltr",
+        layoutType: String = "reflowable",
+        addedAt: Date = .now,
+        lastOpenedAt: Date? = nil,
+        locatorJSON: Data? = nil,
+        totalProgression: Double = 0,
+        hasCover: Bool = false
+    ) {
+        self.id = id
+        self.fileHash = fileHash
+        self.title = title
+        self.author = author
+        self.language = language
+        self.writingDirection = writingDirection
+        self.layoutType = layoutType
+        self.addedAt = addedAt
+        self.lastOpenedAt = lastOpenedAt
+        self.locatorJSON = locatorJSON
+        self.totalProgression = totalProgression
+        self.hasCover = hasCover
+    }
+}
+
+extension Book {
+    /// 反序列化上次阅读位置（Readium 3.x：Locator(jsonData:)）。
+    var locator: Locator? {
+        guard let data = locatorJSON else { return nil }
+        return try? Locator(jsonData: data)
+    }
+}

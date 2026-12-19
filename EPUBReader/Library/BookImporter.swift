@@ -1,0 +1,92 @@
+import Foundation
+import ReadiumShared
+import SwiftData
+import UIKit
+
+enum BookImportError: LocalizedError {
+    case notEPUBExtension
+
+    var errorDescription: String? {
+        switch self {
+        case .notEPUBExtension: return "只支持导入 .epub 文件。"
+        }
+    }
+}
+
+enum BookImportOutcome {
+    case imported(Book)
+    case alreadyInLibrary(Book)
+}
+
+/// 本地导入管线：
+/// 安全作用域访问 → SHA-256 去重 → 拷贝进沙盒 → Readium 解析 → 封面提取 → SwiftData 入库。
+@MainActor
+struct BookImporter {
+    let context: ModelContext
+
+    func importBook(from sourceURL: URL) async throws -> BookImportOutcome {
+        let scoped = sourceURL.startAccessingSecurityScopedResource()
+        defer {
+            if scoped { sourceURL.stopAccessingSecurityScopedResource() }
+        }
+
+        guard sourceURL.pathExtension.lowercased() == "epub" else {
+            throw BookImportError.notEPUBExtension
+        }
+
+        let hash = try BookStorage.sha256(of: sourceURL)
+
+        // 秒传：本地已存在相同哈希的书直接复用。
+        let descriptor = FetchDescriptor<Book>(predicate: #Predicate { $0.fileHash == hash })
+        if let existing = try context.fetch(descriptor).first {
+            cleanupInboxCopy(at: sourceURL)
+            return .alreadyInLibrary(existing)
+        }
+
+        try BookStorage.ensureDirectories()
+        let destination = BookStorage.fileURL(forHash: hash)
+        if !FileManager.default.fileExists(atPath: destination.path) {
+            try FileManager.default.copyItem(at: sourceURL, to: destination)
+        }
+        // 安全拷贝完成后清理「用其他应用打开」留下的临时文件。
+        cleanupInboxCopy(at: sourceURL)
+
+        let publication = try await ReadiumService.shared.open(fileURL: destination)
+        let metadata = publication.metadata
+
+        let title = metadata.title ?? sourceURL.deletingPathExtension().lastPathComponent
+        let author = metadata.authors.map(\.name).joined(separator: ", ")
+        let language = metadata.languages.first
+        let writingDirection: String = (metadata.readingProgression == .rtl) ? "rtl" : "ltr"
+        let layoutType = (metadata.layout == .fixed) ? "fixed" : "reflowable"
+
+        // 封面提取：缩到 600x900 内存放为 JPEG。
+        var hasCover = false
+        if let cover = try? await publication.coverFitting(maxSize: CGSize(width: 600, height: 900)).get(),
+           let data = cover?.jpegData(compressionQuality: 0.85)
+        {
+            try? data.write(to: BookStorage.coverURL(forHash: hash))
+            hasCover = true
+        }
+
+        let book = Book(
+            fileHash: hash,
+            title: title,
+            author: author,
+            language: language,
+            writingDirection: writingDirection,
+            layoutType: layoutType,
+            hasCover: hasCover
+        )
+        context.insert(book)
+        try context.save()
+        return .imported(book)
+    }
+
+    /// 「用其他应用打开」会把文件放到 Documents/Inbox，导入成功后删除临时副本。
+    private func cleanupInboxCopy(at url: URL) {
+        let path = url.standardizedFileURL.path
+        guard path.contains("/Documents/Inbox/") else { return }
+        try? FileManager.default.removeItem(at: url)
+    }
+}

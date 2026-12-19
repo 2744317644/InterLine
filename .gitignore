@@ -1,0 +1,8 @@
+.DS_Store
+build/
+DerivedData/
+*.xcodeproj
+.spm/
+xcuserdata/
+# 由 XcodeGen 从 project.yml 生成
+EPUBReader/Info.plist
