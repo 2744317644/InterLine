@@ -10,7 +10,7 @@ protocol ComicPageSource: AnyObject {
     /// 预取指定页（前后页预加载）。
     func prefetch(indices: [Int], targetSize: CGSize)
     /// 同步读取已缓存/已解码的页面，避免滚动时先闪黑屏。
-    func cachedImage(at index: Int) -> UIImage?
+    func cachedImage(at index: Int, targetSize: CGSize) -> UIImage?
 }
 
 extension ComicPageSource {
@@ -22,5 +22,5 @@ extension ComicPageSource {
         }
     }
 
-    func cachedImage(at index: Int) -> UIImage? { nil }
+    func cachedImage(at index: Int, targetSize: CGSize) -> UIImage? { nil }
 }

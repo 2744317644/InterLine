@@ -36,6 +36,10 @@ final class PDFComicPageSource: ComicPageSource {
         }
     }
 
+    func cachedImage(at index: Int, targetSize: CGSize) -> UIImage? {
+        cache.object(forKey: cacheKey(index: index, targetSize: targetSize))
+    }
+
     func prefetch(indices: [Int], targetSize: CGSize) {
         for index in indices where index >= 0 && index < pageCount {
             let key = cacheKey(index: index, targetSize: targetSize)

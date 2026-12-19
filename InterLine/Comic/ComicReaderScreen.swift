@@ -520,8 +520,8 @@ private struct ComicVerticalView: View {
     private func prefetchWindow(around index: Int) {
         let count = viewModel.pageCount
         guard count > 0 else { return }
-        let lower = max(index - 3, 0)
-        let upper = min(index + 5, count - 1)
+        let lower = max(index - 4, 0)
+        let upper = min(index + 6, count - 1)
         guard lower <= upper else { return }
         for i in lower ... upper {
             let aspect = pageAspect(i)
@@ -547,7 +547,7 @@ private struct ComicPageImageView: View {
         self.source = source
         self.index = index
         self.targetSize = targetSize
-        _image = State(initialValue: source.cachedImage(at: index))
+        _image = State(initialValue: source.cachedImage(at: index, targetSize: targetSize))
     }
 
     var body: some View {
@@ -568,7 +568,7 @@ private struct ComicPageImageView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task(id: "\(index)-\(Int(targetSize.width))x\(Int(targetSize.height))") {
-            if let cached = source.cachedImage(at: index) {
+            if let cached = source.cachedImage(at: index, targetSize: targetSize) {
                 image = cached
                 failed = false
                 return
