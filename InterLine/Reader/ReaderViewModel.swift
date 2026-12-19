@@ -2,6 +2,7 @@ import Foundation
 import ReadiumNavigator
 import ReadiumShared
 import SwiftData
+import UIKit
 import WebKit
 
 struct TOCEntry: Identifiable {
@@ -344,6 +345,21 @@ extension ReaderViewModel: EPUBNavigatorDelegate {
     func navigator(_ navigator: Navigator, presentExternalURL url: URL) {}
 
     func navigator(_ navigator: Navigator, presentError error: NavigatorError) {}
+
+    /// 给顶部章节标签和底部状态行留出空间；沉浸前后保持一致，避免切换工具栏时正文重排跳动。
+    func navigatorContentInset(_ navigator: VisualNavigator) -> UIEdgeInsets? {
+        guard (navigator as? EPUBNavigatorViewController) === self.navigator else { return nil }
+        var insets = navigator.view?.window?.safeAreaInsets ?? .zero
+        if publication.metadata.layout == .fixed {
+            if UIDevice.current.userInterfaceIdiom != .phone { insets = .zero }
+            return insets
+        }
+        let compact = navigator.view?.traitCollection.verticalSizeClass == .compact
+        let base: CGFloat = compact ? 34 : 62
+        insets.top = max(insets.top, base) + (compact ? 28 : 54)
+        insets.bottom = max(insets.bottom, base)
+        return insets
+    }
 
     /// 为每个 EPUB 资源 WebView 注入用户脚本（每次新 WebView 创建时调用，读取实时开关状态）。
     /// - 图片页居中：流式排版书籍始终注入；

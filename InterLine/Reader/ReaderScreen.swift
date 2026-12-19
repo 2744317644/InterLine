@@ -72,6 +72,11 @@ private struct ReaderContent: View {
             NavigatorContainer(navigator: viewModel.navigator)
                 .ignoresSafeArea()
 
+            ReaderHUD(viewModel: viewModel)
+                .environment(\.colorScheme, controlsScheme)
+                .opacity(viewModel.isChromeVisible ? 0 : 1)
+                .animation(.easeInOut(duration: 0.2), value: viewModel.isChromeVisible)
+
             chrome.environment(\.colorScheme, controlsScheme)
         }
         .statusBarHidden(!viewModel.isChromeVisible)
