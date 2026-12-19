@@ -96,9 +96,7 @@ private struct ComicReaderContent: View {
             }
             .ignoresSafeArea()
 
-            if isChromeVisible {
-                chrome
-            }
+            chrome
         }
         .preferredColorScheme(.dark)
         .statusBarHidden(!isChromeVisible)
@@ -136,61 +134,33 @@ private struct ComicReaderContent: View {
     }
 
     private func toggleChrome() {
-        withAnimation(.easeInOut(duration: 0.2)) {
-            isChromeVisible.toggle()
-        }
+        isChromeVisible.toggle()
     }
 
     private var chrome: some View {
-        VStack {
-            HStack(spacing: 16) {
-                Button {
-                    viewModel.flush()
-                    dismiss()
-                } label: {
-                    Image(systemName: "chevron.backward")
-                }
-                Text(viewModel.book.title)
-                    .font(.subheadline)
-                    .lineLimit(1)
-                Spacer()
-                Text("\(viewModel.currentPageIndex + 1) / \(max(viewModel.pageCount, 1))")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Button {
-                    isSettingsPresented = true
-                } label: {
-                    Image(systemName: "slider.horizontal.3")
-                }
-            }
-            .padding(.horizontal)
-            .padding(.vertical, 10)
-            .background(.regularMaterial)
-
-            Spacer()
-
-            VStack(spacing: 4) {
-                Slider(
-                    value: Binding(
-                        get: { Double(viewModel.currentPageIndex) },
-                        set: { newValue in
-                            viewModel.setPage(Int(newValue.rounded()))
-                        }
-                    ),
-                    in: 0 ... Double(max(viewModel.pageCount - 1, 1))
-                )
-                .environment(\.layoutDirection, settings.rightToLeft ? .rightToLeft : .leftToRight)
-                .disabled(viewModel.pageCount <= 1)
-
-                Text("\(viewModel.currentPageIndex + 1) / \(max(viewModel.pageCount, 1))")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.horizontal)
-            .padding(.vertical, 8)
-            .background(.regularMaterial)
+        let count = max(viewModel.pageCount, 1)
+        return ReaderControls(
+            isVisible: isChromeVisible,
+            title: viewModel.book.title,
+            progress: "\(viewModel.currentPageIndex + 1) / \(count)",
+            maximumProgress: "\(count) / \(count)",
+            settingsIcon: "slider.horizontal.3",
+            onBack: {
+                viewModel.flush()
+                dismiss()
+            },
+            onSettings: { isSettingsPresented = true }
+        ) {
+            Slider(
+                value: Binding(
+                    get: { Double(viewModel.currentPageIndex) },
+                    set: { viewModel.setPage(Int($0.rounded())) }
+                ),
+                in: 0 ... Double(max(viewModel.pageCount - 1, 1))
+            )
+            .environment(\.layoutDirection, settings.rightToLeft ? .rightToLeft : .leftToRight)
+            .disabled(viewModel.pageCount <= 1)
         }
-        .transition(.opacity)
     }
 }
 

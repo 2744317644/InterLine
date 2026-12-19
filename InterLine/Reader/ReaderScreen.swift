@@ -70,9 +70,7 @@ private struct ReaderContent: View {
             NavigatorContainer(navigator: viewModel.navigator)
                 .ignoresSafeArea()
 
-            if viewModel.isChromeVisible {
-                chrome
-            }
+            chrome.environment(\.colorScheme, controlsScheme)
         }
         .statusBarHidden(!viewModel.isChromeVisible)
         .onChange(of: settingsStore.settings) { old, new in
@@ -111,60 +109,47 @@ private struct ReaderContent: View {
         }
     }
 
-    private var chrome: some View {
-        VStack {
-            // 顶栏
-            HStack(spacing: 16) {
-                Button {
-                    viewModel.flushProgress()
-                    dismiss()
-                } label: {
-                    Image(systemName: "chevron.backward")
-                }
-                Text(viewModel.chapterTitle ?? viewModel.book.title)
-                    .font(.subheadline)
-                    .lineLimit(1)
-                Spacer()
-                Button {
-                    isTOCPresented = true
-                } label: {
-                    Image(systemName: "list.bullet")
-                }
-                Button {
-                    isSettingsPresented = true
-                } label: {
-                    Image(systemName: "textformat.size")
-                }
-            }
-            .padding(.horizontal)
-            .padding(.vertical, 10)
-            .background(.regularMaterial)
-
-            Spacer()
-
-            // 底栏：进度
-            VStack(spacing: 4) {
-                Slider(
-                    value: Binding(
-                        get: { seekValue ?? viewModel.totalProgression },
-                        set: { seekValue = $0 }
-                    ),
-                    in: 0 ... 1,
-                    onEditingChanged: { editing in
-                        if !editing, let value = seekValue {
-                            viewModel.seek(toProgression: value)
-                            seekValue = nil
-                        }
-                    }
-                )
-                Text(((seekValue ?? viewModel.totalProgression) * 100).formatted(.number.precision(.fractionLength(1))) + "%")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.horizontal)
-            .padding(.vertical, 8)
-            .background(.regularMaterial)
+    private var controlsScheme: ColorScheme {
+        switch settingsStore.settings.theme {
+        case .auto: return colorScheme
+        case .light, .sepia: return .light
+        case .dark: return .dark
         }
-        .transition(.opacity)
+    }
+
+    private var chrome: some View {
+        let book = viewModel.book.title
+        let chapter = viewModel.chapterTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let hasChapter = !chapter.isEmpty && chapter != book
+        let progress = seekValue ?? viewModel.totalProgression
+
+        return ReaderControls(
+            isVisible: viewModel.isChromeVisible,
+            title: hasChapter ? chapter : book,
+            subtitle: hasChapter ? book : nil,
+            progress: progress.formatted(.percent.precision(.fractionLength(1))),
+            maximumProgress: Double(1).formatted(.percent.precision(.fractionLength(1))),
+            settingsIcon: "textformat.size",
+            onBack: {
+                viewModel.flushProgress()
+                dismiss()
+            },
+            onSettings: { isSettingsPresented = true },
+            onContents: { isTOCPresented = true }
+        ) {
+            Slider(
+                value: Binding(
+                    get: { seekValue ?? viewModel.totalProgression },
+                    set: { seekValue = $0 }
+                ),
+                in: 0 ... 1,
+                onEditingChanged: { editing in
+                    if !editing, let value = seekValue {
+                        viewModel.seek(toProgression: value)
+                        seekValue = nil
+                    }
+                }
+            )
+        }
     }
 }
