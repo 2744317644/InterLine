@@ -34,8 +34,8 @@ jobs:
         run: |
           set -o pipefail
           xcodebuild \
-            -project EPUBReader.xcodeproj \
-            -scheme EPUBReader \
+            -project InterLine.xcodeproj \
+            -scheme InterLine \
             -configuration Debug \
             -destination 'generic/platform=iOS Simulator' \
             -clonedSourcePackagesDirPath .spm \

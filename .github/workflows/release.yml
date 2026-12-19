@@ -36,11 +36,11 @@ jobs:
         run: |
           set -o pipefail
           xcodebuild archive \
-            -project EPUBReader.xcodeproj \
-            -scheme EPUBReader \
+            -project InterLine.xcodeproj \
+            -scheme InterLine \
             -configuration Release \
             -destination 'generic/platform=iOS' \
-            -archivePath build/EPUBReader.xcarchive \
+            -archivePath build/InterLine.xcarchive \
             -clonedSourcePackagesDirPath .spm \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             build
@@ -50,14 +50,14 @@ jobs:
           VERSION="${GITHUB_REF_NAME#v}"
           if [ -z "$VERSION" ] || [ "$VERSION" = "$GITHUB_REF_NAME" ]; then VERSION="0.0.0-dev"; fi
           mkdir -p build/ipa/Payload
-          cp -R build/EPUBReader.xcarchive/Products/Applications/EPUBReader.app build/ipa/Payload/
-          (cd build/ipa && zip -qry "../EPUBReader-${VERSION}-unsigned.ipa" Payload)
+          cp -R build/InterLine.xcarchive/Products/Applications/InterLine.app build/ipa/Payload/
+          (cd build/ipa && zip -qry "../InterLine-${VERSION}-unsigned.ipa" Payload)
           ls -lh build/*.ipa
 
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: EPUBReader-unsigned-ipa
+          name: InterLine-unsigned-ipa
           path: build/*.ipa
 
       - name: Create GitHub Release
@@ -69,20 +69,22 @@ jobs:
           cat > build/release-notes.md <<'EOF'
           ## 下载与安装
 
-          - 附件 `EPUBReader-<版本>-unsigned.ipa` 为 **未签名 IPA**，无法直接安装到真机。
+          - 附件 `InterLine-<版本>-unsigned.ipa` 为 **未签名 IPA**，无法直接安装到真机。
           - 真机安装需自行重签名：使用 AltStore / SideStore / Sideloadly 等工具，以自己的 Apple ID 签名后安装。
           - 要求 iOS 17.0 及以上版本。
+          - 本版本包名变更为 `com.interline`，会被系统视为新 App，旧版本的书籍与进度不会继承。
 
           ## 功能
 
-          纯本地 iOS EPUB 阅读器：
+          行间 · 纯本地 iOS EPUB 阅读器：
 
           - 本地导入 `.epub`（文件选择器 / 用其他应用打开），SHA-256 去重与秒传
           - 封面提取、目录跳转、脚注弹窗
           - 阅读进度防抖持久化
           - 主题（跟随系统/浅色/米黄/深色）、字体、字号、行距、页边距、横滑分页/连续滚动、原始排版
           - 东亚排版优化（避头尾、两端对齐、首行缩进、着重号、图片防溢出与防跨页截断）
+          - 插画页水平垂直居中、点击边缘翻页动画、回前台自动重排
           EOF
-          gh release create "$GITHUB_REF_NAME" "build/EPUBReader-${VERSION}-unsigned.ipa" \
-            --title "书阅 v${VERSION}" \
+          gh release create "$GITHUB_REF_NAME" "build/InterLine-${VERSION}-unsigned.ipa" \
+            --title "行间 v${VERSION}" \
             --notes-file build/release-notes.md

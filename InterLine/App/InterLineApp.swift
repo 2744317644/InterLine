@@ -2,7 +2,7 @@ import SwiftData
 import SwiftUI
 
 @main
-struct EPUBReaderApp: App {
+struct InterLineApp: App {
     @StateObject private var settingsStore = ReaderSettingsStore()
     @State private var pendingImportURL: URL?
 

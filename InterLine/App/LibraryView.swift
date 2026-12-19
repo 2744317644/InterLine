@@ -117,7 +117,7 @@ struct LibraryView: View {
                 .foregroundStyle(.secondary)
             Text("书架是空的")
                 .font(.headline)
-            Text("点右上角 + 从「文件」导入 EPUB，\n或在其他 App 中选择「用书阅打开」。")
+            Text("点右上角 + 从「文件」导入 EPUB，\n或在其他 App 中选择「用行间打开」。")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
