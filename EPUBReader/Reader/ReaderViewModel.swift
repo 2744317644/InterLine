@@ -221,12 +221,16 @@ extension ReaderViewModel: EPUBNavigatorDelegate {
 
     func navigator(_ navigator: Navigator, presentError error: NavigatorError) {}
 
-    /// 为每个 EPUB 资源 WebView 注入东亚排版 CSS。
-    /// 每个新 WebView 创建时都会调用，读取的是实时开关状态。
+    /// 为每个 EPUB 资源 WebView 注入用户脚本（每次新 WebView 创建时调用，读取实时开关状态）。
+    /// - 图片页居中：流式排版书籍始终注入；
+    /// - 东亚排版 CSS：仅在开启 CJK 优化且关闭「原始排版」时注入。
     func navigator(
         _ navigator: EPUBNavigatorViewController,
         setupUserScripts userContentController: WKUserContentController
     ) {
+        if book.layoutType != "fixed" {
+            userContentController.addUserScript(ImageCentering.userScript())
+        }
         guard settingsStore.settings.isCJKStyleEnabled else { return }
         userContentController.addUserScript(EastAsianCSS.userScript())
     }
