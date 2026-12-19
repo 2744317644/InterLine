@@ -41,6 +41,12 @@ final class ReaderViewModel: ObservableObject {
     private var systemIsDark: Bool
     private var isSceneActive = true
 
+    /// 本次阅读会话起点与尚未落库的累计秒数。
+    private var sessionStart: Date?
+    private var pendingReadingSeconds: TimeInterval = 0
+    /// 短于该时长的会话不计入统计（避免误触进出一闪而过）。
+    private let minimumSession: TimeInterval = 5
+
     /// 进度持久化防抖间隔。
     private let saveDebounce: Duration = .milliseconds(800)
 
@@ -69,6 +75,7 @@ final class ReaderViewModel: ObservableObject {
 
         book.lastOpenedAt = .now
         try? context.save()
+        sessionStart = .now
     }
 
     /// 挂 delegate、翻页适配器与中央点击手势。
@@ -110,6 +117,11 @@ final class ReaderViewModel: ObservableObject {
     func scenePhaseChanged(isActive: Bool) {
         let wasActive = isSceneActive
         isSceneActive = isActive
+        if isActive && !wasActive {
+            sessionStart = .now
+        } else if !isActive && wasActive {
+            finishSession()
+        }
         guard isActive, !wasActive else { return }
         if let window = navigator.view.window {
             systemIsDark = window.traitCollection.userInterfaceStyle == .dark
@@ -194,6 +206,11 @@ final class ReaderViewModel: ObservableObject {
         book.locatorJSON = try? locator.jsonData()
         if let progression = locator.locations.totalProgression {
             book.totalProgression = progression
+            if progression >= 0.99 {
+                if book.finishedAt == nil { book.finishedAt = .now }
+            } else if progression < 0.95 {
+                book.finishedAt = nil
+            }
         }
         book.lastOpenedAt = .now
         try? context.save()
@@ -206,6 +223,48 @@ final class ReaderViewModel: ObservableObject {
         if let locator = currentLocator {
             persist(locator)
         }
+        finishSession()
+        persistReadingTime()
+    }
+
+    // MARK: - 阅读时长统计
+
+    private func finishSession() {
+        guard let start = sessionStart else { return }
+        pendingReadingSeconds += max(0, Date().timeIntervalSince(start))
+        sessionStart = nil
+    }
+
+    /// 把待落库的阅读时长累加到「当天 + 当前书籍」的 ReadingRecord。
+    private func persistReadingTime() {
+        guard pendingReadingSeconds >= minimumSession else {
+            pendingReadingSeconds = 0
+            return
+        }
+        let seconds = pendingReadingSeconds
+        pendingReadingSeconds = 0
+        let bookID = book.id
+        let day = Calendar.current.startOfDay(for: .now)
+        let descriptor = FetchDescriptor<ReadingRecord>(
+            predicate: #Predicate<ReadingRecord> { record in
+                record.bookID == bookID && record.day == day
+            }
+        )
+        if let existing = (try? context.fetch(descriptor))?.first {
+            existing.duration += seconds
+            existing.bookTitle = book.title
+            existing.bookAuthor = book.author
+            existing.updatedAt = .now
+        } else {
+            context.insert(ReadingRecord(
+                bookID: bookID,
+                bookTitle: book.title,
+                bookAuthor: book.author,
+                day: day,
+                duration: seconds
+            ))
+        }
+        try? context.save()
     }
 }
 

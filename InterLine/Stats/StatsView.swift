@@ -1,0 +1,299 @@
+import SwiftData
+import SwiftUI
+
+/// 统计页：6 张统计卡片 + 按天记录阅读书籍的月历。
+struct StatsView: View {
+    @Query(sort: \Book.addedAt, order: .reverse) private var books: [Book]
+    @Query(sort: \ReadingRecord.day, order: .reverse) private var records: [ReadingRecord]
+
+    @State private var displayedMonth: Date = StatsView.monthStart(for: .now)
+
+    private var calendar: Calendar {
+        var c = Calendar.current
+        c.firstWeekday = 2
+        return c
+    }
+
+    private let statColumns = [
+        GridItem(.flexible(), spacing: 12),
+        GridItem(.flexible(), spacing: 12),
+    ]
+    private let weekdaySymbols = ["一", "二", "三", "四", "五", "六", "日"]
+    private let dayColumns = Array(
+        repeating: GridItem(.flexible(), spacing: 4),
+        count: 7
+    )
+
+    private var totalDuration: Double {
+        records.reduce(0) { $0 + $1.duration }
+    }
+
+    private var readingDayCount: Int {
+        Set(records.filter { $0.duration > 0 }.map { calendar.startOfDay(for: $0.day) }).count
+    }
+
+    private var readingBookCount: Int {
+        books.filter { $0.finishedAt == nil && $0.totalProgression > 0.005 }.count
+    }
+
+    private var finishedBookCount: Int {
+        books.filter { $0.finishedAt != nil }.count
+    }
+
+    private var averageDuration: Double {
+        readingDayCount > 0 ? totalDuration / Double(readingDayCount) : 0
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 16) {
+                    statGrid
+                    calendarCard
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 96)
+            }
+            .background(statsBackground.ignoresSafeArea())
+            .navigationTitle("统计")
+        }
+    }
+
+    // MARK: - 统计卡片
+
+    private var statGrid: some View {
+        LazyVGrid(columns: statColumns, spacing: 12) {
+            StatCard(icon: "books.vertical.fill", title: "书籍数量", value: "\(books.count)", tint: .blue)
+            StatCard(icon: "book.fill", title: "在读书籍", value: "\(readingBookCount)", tint: .orange)
+            StatCard(icon: "checkmark.seal.fill", title: "已读书籍", value: "\(finishedBookCount)", tint: .green)
+            StatCard(icon: "note.text", title: "笔记数量", value: "0", tint: .purple)
+            StatCard(icon: "clock.fill", title: "累计时间", value: ReadingTimeFormat.string(from: totalDuration), tint: .pink)
+            StatCard(icon: "chart.line.uptrend.xyaxis", title: "平均时间", value: ReadingTimeFormat.string(from: averageDuration), tint: .teal)
+        }
+    }
+
+    // MARK: - 月历
+
+    private var calendarCard: some View {
+        VStack(spacing: 12) {
+            HStack(alignment: .center) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(monthTitle)
+                        .font(.headline)
+                    Text("本月阅读 \(ReadingTimeFormat.string(from: monthDuration)) · \(monthDayCount) 天")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                HStack(spacing: 8) {
+                    monthButton(systemName: "chevron.left", delta: -1, disabled: false)
+                    monthButton(systemName: "chevron.right", delta: 1, disabled: isDisplayingCurrentMonth)
+                }
+            }
+
+            HStack(spacing: 0) {
+                ForEach(weekdaySymbols, id: \.self) { symbol in
+                    Text(symbol)
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
+                }
+            }
+
+            LazyVGrid(columns: dayColumns, spacing: 6) {
+                ForEach(cells) { cell in
+                    if let date = cell.date {
+                        dayCell(date)
+                    } else {
+                        Color.clear.frame(height: 66)
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .adaptiveGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+    }
+
+    private func monthButton(systemName: String, delta: Int, disabled: Bool) -> some View {
+        Button {
+            shiftMonth(delta)
+        } label: {
+            Image(systemName: systemName)
+                .font(.caption.weight(.semibold))
+                .frame(width: 30, height: 30)
+                .adaptiveGlass(in: Circle(), interactive: true)
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .opacity(disabled ? 0.35 : 1)
+    }
+
+    private func dayCell(_ date: Date) -> some View {
+        let entries = recordsForDay(date)
+        let isToday = calendar.isDateInToday(date)
+        let isFuture = date > calendar.startOfDay(for: .now)
+        return VStack(alignment: .leading, spacing: 3) {
+            Text("\(calendar.component(.day, from: date))")
+                .font(.caption.weight(isToday ? .bold : .regular))
+                .foregroundStyle(dayNumberColor(isToday: isToday, isFuture: isFuture))
+                .frame(width: 22, height: 22)
+                .background {
+                    if isToday {
+                        Circle()
+                            .fill(Color.accentColor)
+                            .overlay(Circle().strokeBorder(Color.white.opacity(0.45), lineWidth: 1))
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .center)
+
+            ForEach(Array(entries.prefix(2))) { record in
+                bookChip(record)
+            }
+            if entries.count > 2 {
+                Text("+\(entries.count - 2)")
+                    .font(.system(size: 8, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.leading, 2)
+            }
+        }
+        .padding(.vertical, 4)
+        .frame(maxWidth: .infinity, minHeight: 66, alignment: .top)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(isToday ? Color.accentColor.opacity(0.08) : Color.clear)
+        )
+    }
+
+    private func bookChip(_ record: ReadingRecord) -> some View {
+        Text(record.bookTitle)
+            .font(.system(size: 8, weight: .semibold))
+            .foregroundStyle(.white)
+            .lineLimit(1)
+            .padding(.horizontal, 3)
+            .padding(.vertical, 1.5)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                    .fill(bookColor(for: record.bookID).opacity(0.9))
+            )
+    }
+
+    private func bookColor(for id: UUID) -> Color {
+        let palette: [Color] = [.blue, .orange, .purple, .pink, .teal, .indigo, .red, .green]
+        let hash = id.uuidString.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xFFFF }
+        return palette[hash % palette.count]
+    }
+
+    private func dayNumberColor(isToday: Bool, isFuture: Bool) -> Color {
+        if isToday { return .white }
+        if isFuture { return Color.secondary.opacity(0.5) }
+        return .primary
+    }
+
+    private var statsBackground: some View {
+        ZStack {
+            Color(.systemGroupedBackground)
+            LinearGradient(
+                colors: [Color.accentColor.opacity(0.14), .clear],
+                startPoint: .topLeading,
+                endPoint: .center
+            )
+        }
+    }
+
+    // MARK: - 日历计算
+
+    private var monthTitle: String {
+        let comps = calendar.dateComponents([.year, .month], from: displayedMonth)
+        return "\(comps.year ?? 0)年\(comps.month ?? 0)月"
+    }
+
+    private var isDisplayingCurrentMonth: Bool {
+        calendar.isDate(displayedMonth, equalTo: .now, toGranularity: .month)
+    }
+
+    private var monthDuration: Double {
+        records
+            .filter { calendar.isDate($0.day, equalTo: displayedMonth, toGranularity: .month) }
+            .reduce(0) { $0 + $1.duration }
+    }
+
+    private var monthDayCount: Int {
+        Set(
+            records
+                .filter { $0.duration > 0 && calendar.isDate($0.day, equalTo: displayedMonth, toGranularity: .month) }
+                .map { calendar.startOfDay(for: $0.day) }
+        ).count
+    }
+
+    private var cells: [CalendarCell] {
+        guard let range = calendar.range(of: .day, in: .month, for: displayedMonth) else {
+            return []
+        }
+        let firstWeekday = calendar.component(.weekday, from: displayedMonth)
+        let leading = (firstWeekday - calendar.firstWeekday + 7) % 7
+        var result: [CalendarCell] = (0 ..< leading).map {
+            CalendarCell(id: "lead-\($0)", date: nil)
+        }
+        for day in range {
+            let date = calendar.date(byAdding: .day, value: day - 1, to: displayedMonth) ?? displayedMonth
+            result.append(CalendarCell(id: "day-\(day)", date: date))
+        }
+        return result
+    }
+
+    private func recordsForDay(_ date: Date) -> [ReadingRecord] {
+        let day = calendar.startOfDay(for: date)
+        return records
+            .filter { $0.duration > 0 && calendar.isDate($0.day, inSameDayAs: day) }
+            .sorted { $0.duration > $1.duration }
+    }
+
+    private func shiftMonth(_ delta: Int) {
+        guard let next = calendar.date(byAdding: .month, value: delta, to: displayedMonth) else { return }
+        withAnimation(.snappy) {
+            displayedMonth = next
+        }
+    }
+
+    private static func monthStart(for date: Date) -> Date {
+        let cal = Calendar.current
+        return cal.date(from: cal.dateComponents([.year, .month], from: date)) ?? date
+    }
+}
+
+private struct CalendarCell: Identifiable {
+    let id: String
+    let date: Date?
+}
+
+private struct StatCard: View {
+    let icon: String
+    let title: String
+    let value: String
+    var tint: Color = .accentColor
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: icon)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(tint)
+                Text(title)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+            }
+            Text(value)
+                .font(.system(size: 26, weight: .bold, design: .rounded))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+                .contentTransition(.numericText())
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .adaptiveGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+    }
+}

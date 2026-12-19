@@ -22,6 +22,8 @@ final class Book {
     var locatorJSON: Data?
     var totalProgression: Double
     var hasCover: Bool
+    /// 读完时间（进度达到 99% 时记录，回退到 95% 以下清空）。
+    var finishedAt: Date?
 
     init(
         id: UUID = UUID(),
@@ -35,7 +37,8 @@ final class Book {
         lastOpenedAt: Date? = nil,
         locatorJSON: Data? = nil,
         totalProgression: Double = 0,
-        hasCover: Bool = false
+        hasCover: Bool = false,
+        finishedAt: Date? = nil
     ) {
         self.id = id
         self.fileHash = fileHash
@@ -49,6 +52,7 @@ final class Book {
         self.locatorJSON = locatorJSON
         self.totalProgression = totalProgression
         self.hasCover = hasCover
+        self.finishedAt = finishedAt
     }
 }
 

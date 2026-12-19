@@ -8,13 +8,13 @@ struct InterLineApp: App {
 
     var body: some Scene {
         WindowGroup {
-            LibraryView(pendingImportURL: $pendingImportURL)
+            RootTabView(pendingImportURL: $pendingImportURL)
                 .environmentObject(settingsStore)
                 // “用其他应用打开”：系统把 .epub 文件交给本 App 时回调。
                 .onOpenURL { url in
                     pendingImportURL = url
                 }
         }
-        .modelContainer(for: Book.self)
+        .modelContainer(for: [Book.self, ReadingRecord.self])
     }
 }

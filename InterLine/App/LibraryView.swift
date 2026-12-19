@@ -143,6 +143,15 @@ struct LibraryView: View {
 
     private func delete(_ book: Book) {
         BookStorage.deleteFiles(forHash: book.fileHash)
+        let bookID = book.id
+        let descriptor = FetchDescriptor<ReadingRecord>(
+            predicate: #Predicate<ReadingRecord> { $0.bookID == bookID }
+        )
+        if let records = try? context.fetch(descriptor) {
+            for record in records {
+                context.delete(record)
+            }
+        }
         context.delete(book)
         try? context.save()
     }

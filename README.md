@@ -25,21 +25,32 @@
 
 ```
 InterLine/
-├── App/          App 入口、书架（导入/删除/onOpenURL）、UIKit 文档选择器
-├── Library/      Book(SwiftData)、沙盒文件管理、SHA-256、Readium 解析栈、导入管线
+├── App/          App 入口、根 TabView（书架/统计/设置）、书架（导入/删除/onOpenURL）、UIKit 文档选择器
+├── Library/      Book/ReadingRecord(SwiftData)、沙盒文件管理、SHA-256、Readium 解析栈、导入管线
 ├── Reader/       阅读 ViewModel、SwiftUI 桥接、设置、目录、脚注弹窗、CJK 注入、图片页居中
+├── Stats/        统计页（统计卡片 + 阅读月历）
+├── Settings/     设置页与关于
+├── UI/           自适应 Liquid Glass 样式（iOS 26+ glassEffect，旧系统材质回退）
 └── Resources/    cjk.css、Assets
 ```
+
+## 统计与设置
+
+- 统计页：书籍数量、在读书籍、已读书籍、笔记数量、累计时间、平均时间；
+  月历按天展示当天阅读过的书籍，支持月份切换并高亮今天。
+- 阅读时长在阅读页内按「书籍 + 天」累计落库（ReadingRecord），进度达到 99% 记为已读完。
+- 设置页复用阅读设置表单并展示版本信息；iOS 26+ 使用 Liquid Glass 与悬浮胶囊标签栏，
+  旧系统回退为系统材质与标准标签栏。
 
 ## 在 GitHub 上编译
 
 工程用 [XcodeGen](https://github.com/yonaskolb/XcodeGen) 描述（`project.yml`），
-`.github/workflows/build.yml` 会在 push / PR / 手动触发时自动执行：
+`.github/workflows/build.yml` 会在 push / PR / 手动触发时自动执行（`xcode-27` runner，Xcode 27.3）：
 
 1. `xcodegen generate` 生成 `InterLine.xcodeproj`（Info.plist 一并生成）
 2. `xcodebuild` 以 iOS Simulator 目标、免签名方式编译（含 SPM 解析 Readium）
 
-推送 `v*` tag（如 `v1.0.6`）会触发 `.github/workflows/release.yml`，
+推送 `v*` tag（如 `v1.1.0`）会触发 `.github/workflows/release.yml`，
 构建未签名 IPA 并自动发布 GitHub Release。
 
 ## 本地编译（可选）
@@ -47,5 +58,5 @@ InterLine/
 ```sh
 brew install xcodegen
 xcodegen generate
-open InterLine.xcodeproj   # Xcode 16+，iOS 17+ 模拟器
+open InterLine.xcodeproj   # Xcode 27+，iOS 17+ 模拟器
 ```
