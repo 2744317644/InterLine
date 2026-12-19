@@ -102,6 +102,7 @@ enum ImageCentering {
             }
             // 只处理透明留白占多数、含暗色笔画的图片，避免改变普通封面和插画。
             function checkInk(image) {
+                image.classList.remove('interline-dark-ink');
                 const size = 64;
                 const canvas = document.createElement('canvas');
                 canvas.width = canvas.height = size;
@@ -149,8 +150,9 @@ enum ImageCentering {
             if (document.documentElement && document.body && hasImage() && !hasText()) {
                 document.documentElement.classList.add(pageClass);
                 document.body.querySelectorAll('img, svg image').forEach(image => {
-                    if (image.complete || image.ownerSVGElement) checkInk(image);
-                    if (!image.complete) image.addEventListener('load', () => checkInk(image), { once: true });
+                    // 空 src 也可能报告 complete，后续延迟加载或换图时仍需重新判断。
+                    image.addEventListener('load', () => checkInk(image));
+                    if (image.naturalWidth || image.ownerSVGElement) checkInk(image);
                 });
             }
         })();
