@@ -36,15 +36,17 @@ struct BookImporter {
 
         let hash = try BookStorage.sha256(of: sourceURL)
 
-        // 秒传：本地已存在相同哈希的书直接复用。
-        let descriptor = FetchDescriptor<Book>(predicate: #Predicate { $0.fileHash == hash })
+        // 秒传：书架内已存在相同哈希的书直接复用（漫画区独立，不互通）。
+        let descriptor = FetchDescriptor<Book>(
+            predicate: #Predicate { $0.fileHash == hash && $0.contentKind == "book" }
+        )
         if let existing = try context.fetch(descriptor).first {
             cleanupTemporaryCopy(at: sourceURL)
             return .alreadyInLibrary(existing)
         }
 
         try BookStorage.ensureDirectories()
-        let destination = BookStorage.fileURL(forHash: hash)
+        let destination = BookStorage.fileURL(forHash: hash, fileFormat: "epub")
         if !FileManager.default.fileExists(atPath: destination.path) {
             try FileManager.default.copyItem(at: sourceURL, to: destination)
         }
@@ -76,7 +78,9 @@ struct BookImporter {
             language: language,
             writingDirection: writingDirection,
             layoutType: layoutType,
-            hasCover: hasCover
+            hasCover: hasCover,
+            fileFormat: "epub",
+            contentKind: "book"
         )
         context.insert(book)
         try context.save()

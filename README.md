@@ -42,6 +42,19 @@ InterLine/
 - 设置页复用阅读设置表单并展示版本信息；iOS 26+ 使用 Liquid Glass 与悬浮胶囊标签栏，
   旧系统回退为系统材质与标准标签栏。
 
+## 漫画页签（ EPUB / PDF / MOBI ）
+
+- 独立的「漫画」页签，导入与书架互不相通；支持 `.epub`（图片包）、`.pdf`、`.mobi`。
+- `Comic/` 模块抽象 `ComicPageSource`：
+  - `PDFComicPageSource`：PDFKit 离屏按目标尺寸渲染 + NSCache 缓存 + 前后页预取；
+  - `MOBIImageExtractor` + `ImageDirectoryComicPageSource`：纯 Swift 解析 PDB/MOBI 头与 EXTH（书名/作者/封面），检测 encryption 字段拦截 DRM（“暂不支持 DRM 保护的 MOBI”），按图片魔数提取 JPEG/PNG/GIF/WebP 记录到 `Caches/ComicPages/<sha256>/`；
+  - `EPUBImageExtractor`：纯 Swift ZIP（系统 Compression 解压）提取 EPUB 图片到同一缓存目录。
+- `ComicReaderScreen`：单页横滑、双页对开（可设封面单独一页）、连续纵向滚动；RTL/LTR 切换
+  （横滑方向、点击热区、进度条同步适配）；单页支持 1×–4× 缩放与双击放大/还原；
+  防抖保存 `currentPageIndex` 与 `totalProgression`。
+- `Book` 新增 `fileFormat`、`contentKind`、`currentPageIndex`、`pageCount`；
+  `BookStorage` 按扩展名存储原文件，并清理封面与 `Caches/ComicPages/<sha256>/` 缓存。
+
 ## 书夹与多选
 
 - 书架支持书夹（文件夹）归类：长按书籍或点击右上角选择按钮进入多选，可批量「移入书夹」、

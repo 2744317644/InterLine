@@ -23,7 +23,7 @@ struct FolderBooksView: View {
 
     private let columns = [GridItem(.adaptive(minimum: 110), spacing: 16)]
 
-    private var books: [Book] { allBooks.filter { $0.folderID == folderID } }
+    private var books: [Book] { allBooks.filter { $0.folderID == folderID && $0.contentKind == "book" } }
     private var selectedBooks: [Book] { books.filter { selectedBookIDs.contains($0.id) } }
     private var currentFolder: BookFolder? { folders.first { $0.id == folderID } }
     private var displayName: String { currentFolder?.name ?? folderName }

@@ -26,6 +26,12 @@ final class Book {
     var finishedAt: Date?
     /// 所属书夹；nil 表示在书架根目录。
     var folderID: UUID?
+    /// epub / pdf / mobi
+    var fileFormat: String = "epub"
+    /// book（书架文字书）/ comic（漫画）
+    var contentKind: String = "book"
+    var currentPageIndex: Int = 0
+    var pageCount: Int = 0
 
     init(
         id: UUID = UUID(),
@@ -41,7 +47,11 @@ final class Book {
         totalProgression: Double = 0,
         hasCover: Bool = false,
         finishedAt: Date? = nil,
-        folderID: UUID? = nil
+        folderID: UUID? = nil,
+        fileFormat: String = "epub",
+        contentKind: String = "book",
+        currentPageIndex: Int = 0,
+        pageCount: Int = 0
     ) {
         self.id = id
         self.fileHash = fileHash
@@ -57,6 +67,10 @@ final class Book {
         self.hasCover = hasCover
         self.finishedAt = finishedAt
         self.folderID = folderID
+        self.fileFormat = fileFormat
+        self.contentKind = contentKind
+        self.currentPageIndex = currentPageIndex
+        self.pageCount = pageCount
     }
 }
 

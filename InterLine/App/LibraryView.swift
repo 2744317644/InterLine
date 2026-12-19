@@ -29,8 +29,9 @@ struct LibraryView: View {
 
     private let columns = [GridItem(.adaptive(minimum: 110), spacing: 16)]
 
-    private var rootBooks: [Book] { books.filter { $0.folderID == nil } }
-    private var selectedBooks: [Book] { books.filter { selectedBookIDs.contains($0.id) } }
+    private var bookItems: [Book] { books.filter { $0.contentKind == "book" } }
+    private var rootBooks: [Book] { bookItems.filter { $0.folderID == nil } }
+    private var selectedBooks: [Book] { bookItems.filter { selectedBookIDs.contains($0.id) } }
     private var selectionCount: Int { selectedBookIDs.count + selectedFolderIDs.count }
     private var hasSelection: Bool { selectionCount > 0 }
     private var allSelected: Bool {
@@ -122,7 +123,17 @@ struct LibraryView: View {
             Text(importError ?? "")
         }
         .fullScreenCover(item: $selectedBook) { book in
+            readerDestination(for: book)
+        }
+    }
+
+    /// 按格式分流：EPUB 进入文字阅读器，其它格式（PDF / MOBI 等漫画）进入漫画阅读器。
+    @ViewBuilder
+    private func readerDestination(for book: Book) -> some View {
+        if book.contentKind == "book" && book.fileFormat.lowercased() == "epub" {
             ReaderScreen(book: book)
+        } else {
+            ComicReaderScreen(book: book)
         }
     }
 
@@ -256,7 +267,7 @@ struct LibraryView: View {
     }
 
     private func countBooks(in folder: BookFolder) -> Int {
-        books.filter { $0.folderID == folder.id }.count
+        bookItems.filter { $0.folderID == folder.id }.count
     }
 
     // MARK: - 选择
@@ -373,7 +384,7 @@ struct LibraryView: View {
             removeBook(book)
         }
         for folder in folders where selectedFolderIDs.contains(folder.id) {
-            for book in books where book.folderID == folder.id {
+            for book in bookItems where book.folderID == folder.id {
                 book.folderID = nil
             }
             context.delete(folder)

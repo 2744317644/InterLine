@@ -38,7 +38,7 @@ struct ReaderScreen: View {
             guard viewModel == nil, errorMessage == nil else { return }
             do {
                 let publication = try await ReadiumService.shared.open(
-                    fileURL: BookStorage.fileURL(forHash: book.fileHash)
+                    fileURL: BookStorage.fileURL(forHash: book.fileHash, fileFormat: book.fileFormat)
                 )
                 viewModel = try ReaderViewModel(
                     book: book,

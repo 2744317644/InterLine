@@ -1,0 +1,195 @@
+import Foundation
+
+enum MOBIError: LocalizedError {
+    case invalidFile
+    case drmProtected
+    case noImages
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidFile: return "无法解析该 MOBI 文件。"
+        case .drmProtected: return "暂不支持 DRM 保护的 MOBI"
+        case .noImages: return "未在 MOBI 文件中找到漫画图片。"
+        }
+    }
+}
+
+struct MOBIExtractionResult {
+    let title: String?
+    let author: String?
+    let coverData: Data?
+    let imageURLs: [URL]
+}
+
+/// 纯 Swift 解析 PDB / MOBI 头部与 EXTH 元数据，并按图片魔数（JPEG/PNG/GIF/WebP）
+/// 提取记录到缓存目录。
+enum MOBIImageExtractor {
+    static func extract(from fileURL: URL, cacheDirectory: URL) throws -> MOBIExtractionResult {
+        let data = try Data(contentsOf: fileURL)
+        guard data.count >= 78 else { throw MOBIError.invalidFile }
+
+        let type = data.readASCII(at: 60, length: 4) ?? ""
+        let creator = data.readASCII(at: 64, length: 4) ?? ""
+        guard type == "BOOK" || creator == "MOBI" else { throw MOBIError.invalidFile }
+
+        let recordCount = Int(data.readUInt16BE(at: 76))
+        guard recordCount > 0, 78 + recordCount * 8 <= data.count else { throw MOBIError.invalidFile }
+
+        var offsets: [Int] = []
+        offsets.reserveCapacity(recordCount)
+        for i in 0 ..< recordCount {
+            offsets.append(Int(data.readUInt32BE(at: 78 + i * 8)))
+        }
+        var ranges: [(start: Int, end: Int)] = []
+        ranges.reserveCapacity(recordCount)
+        for i in 0 ..< recordCount {
+            let start = offsets[i]
+            guard start >= 0, start <= data.count else { throw MOBIError.invalidFile }
+            let end = (i + 1 < recordCount) ? offsets[i + 1] : data.count
+            ranges.append((start, min(max(end, start), data.count)))
+        }
+
+        let record0 = ranges[0]
+        guard record0.end - record0.start >= 16 else { throw MOBIError.invalidFile }
+        let r0 = record0.start
+
+        // PalmDOC 头偏移 12：encryption type（0 = 未加密）。
+        let encryptionType = data.readUInt16BE(at: r0 + 12)
+        if encryptionType != 0 { throw MOBIError.drmProtected }
+
+        var fullName: String?
+        var author: String?
+        var exthTitle: String?
+        var coverOffset: Int?
+        var firstImageIndex: Int?
+
+        let mobiStart = r0 + 16
+        if mobiStart + 8 <= record0.end, data.readASCII(at: mobiStart, length: 4) == "MOBI" {
+            let headerLength = Int(data.readUInt32BE(at: mobiStart + 4))
+
+            if mobiStart + 0x60 <= record0.end {
+                let nameOffset = Int(data.readUInt32BE(at: mobiStart + 0x44))
+                let nameLength = Int(data.readUInt32BE(at: mobiStart + 0x48))
+                if nameOffset > 0, nameLength > 0,
+                   let raw = data.slice(at: r0 + nameOffset, length: nameLength) {
+                    fullName = decodeString(raw)
+                }
+                let firstImage = data.readUInt32BE(at: mobiStart + 0x5C)
+                if firstImage != 0xFFFF_FFFF, firstImage < UInt32(recordCount) {
+                    firstImageIndex = Int(firstImage)
+                }
+            }
+
+            let exthStart = mobiStart + headerLength
+            if headerLength >= 8, exthStart + 12 <= record0.end,
+               data.readASCII(at: exthStart, length: 4) == "EXTH" {
+                let exthCount = Int(data.readUInt32BE(at: exthStart + 8))
+                var pos = exthStart + 12
+                for _ in 0 ..< exthCount {
+                    guard pos + 8 <= record0.end else { break }
+                    let recordType = Int(data.readUInt32BE(at: pos))
+                    let length = Int(data.readUInt32BE(at: pos + 4))
+                    guard length >= 8, pos + length <= record0.end else { break }
+                    if let payload = data.slice(at: pos + 8, length: length - 8) {
+                        switch recordType {
+                        case 100:
+                            if author == nil, let text = decodeString(payload), !text.isEmpty {
+                                author = text
+                            }
+                        case 503:
+                            if let text = decodeString(payload), !text.isEmpty {
+                                exthTitle = text
+                            }
+                        case 201:
+                            if payload.count >= 4 {
+                                coverOffset = Int(payload.readUInt32BE(at: 0))
+                            }
+                        default:
+                            break
+                        }
+                    }
+                    pos += length
+                }
+            }
+        }
+
+        // 按图片魔数扫描记录。
+        let searchStart = firstImageIndex ?? 1
+        var images: [(data: Data, ext: String)] = []
+        if searchStart >= 1 && searchStart < recordCount {
+            for i in searchStart ..< recordCount {
+                let range = ranges[i]
+                guard range.end > range.start,
+                      let slice = data.slice(at: range.start, length: range.end - range.start),
+                      let ext = imageType(of: slice) else { continue }
+                images.append((slice, ext))
+            }
+        }
+        guard !images.isEmpty else { throw MOBIError.noImages }
+
+        var coverData: Data?
+        if let coverOffset, let first = firstImageIndex, coverOffset >= 0,
+           first + coverOffset < recordCount {
+            let range = ranges[first + coverOffset]
+            if range.end > range.start,
+               let slice = data.slice(at: range.start, length: range.end - range.start),
+               imageType(of: slice) != nil {
+                coverData = slice
+            }
+        }
+        if coverData == nil {
+            coverData = images.first?.data
+        }
+
+        let fm = FileManager.default
+        if fm.fileExists(atPath: cacheDirectory.path) {
+            try? fm.removeItem(at: cacheDirectory)
+        }
+        try fm.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
+
+        var imageURLs: [URL] = []
+        imageURLs.reserveCapacity(images.count)
+        for (idx, image) in images.enumerated() {
+            let name = String(format: "%04d.%@", idx + 1, image.ext)
+            let url = cacheDirectory.appendingPathComponent(name)
+            try image.data.write(to: url, options: .atomic)
+            imageURLs.append(url)
+        }
+
+        let titleCandidate = (exthTitle ?? fullName)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return MOBIExtractionResult(
+            title: (titleCandidate?.isEmpty == false) ? titleCandidate : nil,
+            author: author,
+            coverData: coverData,
+            imageURLs: imageURLs
+        )
+    }
+
+    private static func decodeString(_ data: Data) -> String? {
+        let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1)
+        return text?.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func imageType(of data: Data) -> String? {
+        let bytes = [UInt8](data.prefix(12))
+        if bytes.count >= 3, bytes[0] == 0xFF, bytes[1] == 0xD8, bytes[2] == 0xFF {
+            return "jpg"
+        }
+        if bytes.count >= 8,
+           bytes[0] == 0x89, bytes[1] == 0x50, bytes[2] == 0x4E, bytes[3] == 0x47,
+           bytes[4] == 0x0D, bytes[5] == 0x0A, bytes[6] == 0x1A, bytes[7] == 0x0A {
+            return "png"
+        }
+        if bytes.count >= 6,
+           bytes[0] == 0x47, bytes[1] == 0x49, bytes[2] == 0x46, bytes[3] == 0x38,
+           (bytes[4] == 0x37 || bytes[4] == 0x39), bytes[5] == 0x61 {
+            return "gif"
+        }
+        if bytes.count >= 12,
+           bytes[0] == 0x52, bytes[1] == 0x49, bytes[2] == 0x46, bytes[3] == 0x46,
+           bytes[8] == 0x57, bytes[9] == 0x45, bytes[10] == 0x42, bytes[11] == 0x50 {
+            return "webp"
+        }
+        return nil
+    }
+}
