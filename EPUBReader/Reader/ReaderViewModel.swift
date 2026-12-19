@@ -39,6 +39,7 @@ final class ReaderViewModel: ObservableObject {
     private var saveTask: Task<Void, Never>?
     private var tapToken: InputObservableToken?
     private var systemIsDark: Bool
+    private var isSceneActive = true
 
     /// 进度持久化防抖间隔。
     private let saveDebounce: Duration = .milliseconds(800)
@@ -93,12 +94,27 @@ final class ReaderViewModel: ObservableObject {
     }
 
     /// 系统外观变化（主题「跟随系统」时重新提交）。
+    /// 后台期间不提交偏好，避免 WebView 在非激活状态重排；回前台时随重建一起生效。
     func updateSystemAppearance(isDark: Bool) {
         guard systemIsDark != isDark else { return }
         systemIsDark = isDark
+        guard isSceneActive else { return }
         if settingsStore.settings.theme == .auto {
             applyPreferences()
         }
+    }
+
+    /// 前后台切换。回到前台时重建 navigator：iOS 在后台生成快照 /
+    /// 切换外观时可能让 WKWebView 以错误尺寸重排或重载，导致页面错位、
+    /// 四周出现空白。重建会使用当前视口重新排版，并保留阅读位置。
+    func scenePhaseChanged(isActive: Bool) {
+        let wasActive = isSceneActive
+        isSceneActive = isActive
+        guard isActive, !wasActive else { return }
+        if let window = navigator.view.window {
+            systemIsDark = window.traitCollection.userInterfaceStyle == .dark
+        }
+        rebuildNavigator()
     }
 
     /// 重建 navigator，使 CJK 注入开关对当前章节、已预加载章节和后续新章节

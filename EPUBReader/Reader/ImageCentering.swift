@@ -69,6 +69,15 @@ enum ImageCentering {
             function hasImage() {
                 return !!document.querySelector('img, svg, image, picture');
             }
+            function hasVisibleText(text) {
+                if (!text) return false;
+                for (var i = 0; i < text.length; i++) {
+                    var code = text.charCodeAt(i);
+                    if (code === 0x200B || code === 0x200C || code === 0x200D || code === 0xFEFF) continue;
+                    if (text.charAt(i).trim() !== '') return true;
+                }
+                return false;
+            }
             function hasText() {
                 var body = document.body;
                 if (!body) return false;
@@ -83,7 +92,7 @@ enum ImageCentering {
                         parent = parent.parentNode;
                     }
                     if (skip) continue;
-                    if (node.nodeValue && node.nodeValue.trim() !== '') return true;
+                    if (hasVisibleText(node.nodeValue)) return true;
                 }
                 return false;
             }

@@ -88,7 +88,10 @@ private struct ReaderContent: View {
             viewModel.updateSystemAppearance(isDark: scheme == .dark)
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase != .active {
+            if phase == .active {
+                viewModel.scenePhaseChanged(isActive: true)
+            } else {
+                viewModel.scenePhaseChanged(isActive: false)
                 viewModel.flushProgress()
             }
         }
