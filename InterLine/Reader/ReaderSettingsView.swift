@@ -1,12 +1,12 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
-/// 阅读页内的设置弹窗。
 struct ReaderSettingsView: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
-            ReaderSettingsForm()
+            ReaderSettingsForm(quick: true)
                 .navigationTitle("阅读设置")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -19,102 +19,130 @@ struct ReaderSettingsView: View {
     }
 }
 
-/// 阅读设置表单，供阅读页弹窗与「设置」标签页复用。
 struct ReaderSettingsForm: View {
-    @EnvironmentObject private var settingsStore: ReaderSettingsStore
-    var showsAbout = false
+    @EnvironmentObject private var store: ReaderSettingsStore
+    @State private var reset = false
+    @State private var useDefaults = false
+    @State private var pickingFont = false
+    @State private var fontFailed = false
+    var quick = false
 
     var body: some View {
         Form {
-            Section("主题") {
-                Picker("主题", selection: $settingsStore.settings.theme) {
-                    ForEach(ReaderTheme.allCases) { theme in
-                        Text(theme.displayName).tag(theme)
-                    }
-                }
-                .pickerStyle(.segmented)
-                if settingsStore.settings.theme == .auto {
-                    Text("跟随系统浅色 / 深色外观。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+            if !quick { ReadingSample(settings: store.settings).listRowInsets(EdgeInsets()) }
+            if store.supportsOverride {
+                Section {
+                    Toggle("仅对本书生效", isOn: Binding(
+                        get: { store.isIndependent },
+                        set: { if $0 { store.setIndependent(true) } else { useDefaults = true } }
+                    ))
+                } footer: {
+                    Text(store.isIndependent ? "本书的排版单独保存。" : "当前修改会影响使用默认排版的书籍。")
                 }
             }
-
-            Section("排版") {
-                Toggle("原始排版", isOn: $settingsStore.settings.usePublisherStyles)
-                Text("开启后使用出版商的原始 CSS，字体、字号、行距与东亚排版优化将被忽略。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
-                Toggle("连续滚动", isOn: $settingsStore.settings.scroll)
-                Text("关闭时为横向滑动分页。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
-                VStack(alignment: .leading) {
-                    Text("页边距 \(settingsStore.settings.pageMargins.formatted(.number.precision(.fractionLength(1))))×")
-                    Slider(
-                        value: $settingsStore.settings.pageMargins,
-                        in: 0.5 ... 2.5,
-                        step: 0.1
-                    )
-                }
+            Section {
+                Picker("主题", selection: $store.settings.theme) {
+                    ForEach(ReaderTheme.allCases) { theme in Text(theme.displayName).tag(theme) }
+                }.pickerStyle(.segmented)
+                HStack {
+                    Text("字号")
+                    Slider(value: $store.settings.fontSize, in: 0.6...2.4, step: 0.1)
+                    Text(store.settings.fontSize.formatted(.percent.precision(.fractionLength(0))))
+                        .monospacedDigit().font(.subheadline)
+                }.disabled(store.settings.usePublisherStyles)
+                Toggle("连续滚动", isOn: $store.settings.scroll)
             }
-
-            Section("字体") {
-                VStack(alignment: .leading) {
-                    Text("字号 \(Int(settingsStore.settings.fontSize * 100))%")
-                    Slider(
-                        value: $settingsStore.settings.fontSize,
-                        in: 0.6 ... 2.4,
-                        step: 0.1
-                    )
-                }
-                .disabled(settingsStore.settings.usePublisherStyles)
-
-                Picker("字体", selection: $settingsStore.settings.font) {
-                    ForEach(ReaderFont.allCases) { font in
-                        Text(font.displayName).tag(font)
-                    }
-                }
-                .disabled(settingsStore.settings.usePublisherStyles)
-
-                Toggle("自定义行距", isOn: customLineHeightEnabled)
-                    .disabled(settingsStore.settings.usePublisherStyles)
-                if settingsStore.settings.lineHeight != nil {
+            if quick {
+                NavigationLink("更多排版设置") { ReaderSettingsForm().navigationTitle("排版") }
+            } else {
+                Section {
+                    Toggle("原始排版", isOn: $store.settings.usePublisherStyles)
                     VStack(alignment: .leading) {
-                        Text("行距 \(lineHeightValue.wrappedValue.formatted(.number.precision(.fractionLength(2))))×")
-                        Slider(value: lineHeightValue, in: 1.2 ... 2.2, step: 0.05)
+                        Text("页边距 \(store.settings.pageMargins.formatted()) 倍")
+                        Slider(value: $store.settings.pageMargins, in: 0.5...2.5, step: 0.1)
                     }
-                    .disabled(settingsStore.settings.usePublisherStyles)
+                } footer: {
+                    Text("原始排版使用书内样式，停用自定义字体、字号、行距和东亚排版。")
                 }
+                Section("字体与段落") {
+                    if let custom = store.settings.importedFont {
+                        LabeledContent("导入字体", value: custom.url == nil ? "请重新导入" : custom.name)
+                        Button("切换到内置字体") { store.settings.importedFont = nil }
+                    } else {
+                        Picker("字体", selection: $store.settings.font) {
+                            ForEach(ReaderFont.allCases) { font in Text(font.displayName).tag(font) }
+                        }
+                    }
+                    Button("从文件导入字体（TTF / OTF）") { pickingFont = true }
+                    Toggle("自定义行距", isOn: Binding(
+                        get: { store.settings.lineHeight != nil },
+                        set: { store.settings.lineHeight = $0 ? 1.6 : nil }
+                    ))
+                    if let height = store.settings.lineHeight {
+                        HStack {
+                            Slider(value: Binding(
+                                get: { store.settings.lineHeight ?? 1.6 },
+                                set: { store.settings.lineHeight = $0 }
+                            ), in: 1.2...2.2, step: 0.05)
+                            Text("\(height.formatted()) 倍").monospacedDigit()
+                        }
+                    }
+                    Toggle("东亚排版优化", isOn: $store.settings.cjkEnhancement)
+                }.disabled(store.settings.usePublisherStyles)
+                Button("恢复默认排版") { reset = true }
             }
+        }
+        .fileImporter(isPresented: $pickingFont, allowedContentTypes: [.font]) { result in
+            Task { @MainActor in
+                do {
+                    let font = try await ImportedFont.install(result.get())
+                    font.registerPreview()
+                    store.settings.importedFont = font
+                } catch { fontFailed = true }
+            }
+        }
+        .alert("无法读取字体，请选择有效的 TTF 或 OTF 文件。", isPresented: $fontFailed) { Button("好", role: .cancel) {} }
+        .confirmationDialog("恢复初始排版？", isPresented: $reset, titleVisibility: .visible) {
+            Button("恢复默认排版", role: .destructive) { store.settings = ReaderSettings() }
+        }
+        .confirmationDialog("清除本书的独立排版并使用全局设置？", isPresented: $useDefaults, titleVisibility: .visible) {
+            Button("使用全局设置", role: .destructive) { store.setIndependent(false) }
+        }
+    }
+}
 
-            Section("东亚排版") {
-                Toggle("排版优化", isOn: $settingsStore.settings.cjkEnhancement)
-                    .disabled(settingsStore.settings.usePublisherStyles)
-                Text("为中文 / 日文内容注入 CJK 样式：避头尾断行、两端对齐、首行缩进两字符、着重号代替斜体、图片防溢出。英文书不受影响。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
+private struct ReadingSample: View {
+    let settings: ReaderSettings
+    @Environment(\.colorScheme) private var scheme
 
-            if showsAbout {
-                AboutSection()
-            }
+    private var font: Font {
+        let size: CGFloat = settings.usePublisherStyles ? 17 : 17 * CGFloat(settings.fontSize)
+        if !settings.usePublisherStyles, let custom = settings.importedFont, custom.url != nil {
+            return .custom(custom.name, size: size)
+        }
+        switch settings.usePublisherStyles ? ReaderFont.serif : settings.font {
+        case .serif: return .system(size: size, design: .serif)
+        case .sansSerif: return .system(size: size)
+        case .pingFang: return .custom("PingFangSC-Regular", size: size)
+        case .songti: return .custom("Songti SC", size: size)
         }
     }
 
-    private var customLineHeightEnabled: Binding<Bool> {
-        Binding(
-            get: { settingsStore.settings.lineHeight != nil },
-            set: { settingsStore.settings.lineHeight = $0 ? 1.6 : nil }
-        )
-    }
-
-    private var lineHeightValue: Binding<Double> {
-        Binding(
-            get: { settingsStore.settings.lineHeight ?? 1.6 },
-            set: { settingsStore.settings.lineHeight = $0 }
-        )
+    var body: some View {
+        let dark = settings.theme == .dark || (settings.theme == .auto && scheme == .dark)
+        let paper = settings.theme == .sepia ? Color(red: 0.98, green: 0.95, blue: 0.88) : (dark ? Color.black : Color.white)
+        let height = settings.usePublisherStyles ? 1.5 : settings.lineHeight ?? 1.5
+        VStack(alignment: .leading, spacing: 10) {
+            Text("排版预览").font(.caption).opacity(0.6)
+            Text((settings.isCJKStyleEnabled ? "　　" : "") + "风从半开的窗子吹进来，书页轻轻翻过一页。远处传来一声清脆的车铃。")
+                .font(font).lineSpacing(CGFloat(height - 1.2) * 17)
+                .lineLimit(4)
+        }
+        .padding(.vertical, 18)
+        .padding(.horizontal, 20 * CGFloat(settings.pageMargins))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .foregroundStyle(dark ? Color.white : Color.black)
+        .background(paper)
+        .onAppear { settings.importedFont?.registerPreview() }
     }
 }

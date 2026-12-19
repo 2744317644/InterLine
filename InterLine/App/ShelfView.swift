@@ -16,7 +16,15 @@ enum ShelfSection: String, Identifiable {
 final class ShelfModel: ObservableObject {
     @Published var section: ShelfSection = .books
     @Published var picker: ShelfSection?
-    @Published private(set) var progress: String?
+    struct ImportProgress {
+        let completed: Int
+        let total: Int
+        let filename: String
+        var stage: String
+    }
+
+    @Published private(set) var progress: ImportProgress?
+    @Published var maintenance = false
     @Published var toast: String?
     @Published var failureReport: String?
 
@@ -29,23 +37,27 @@ final class ShelfModel: ObservableObject {
         guard start else { return }
 
         toast = nil
-        progress = "准备导入…"
+        progress = ImportProgress(completed: 0, total: queue.count, filename: urls[0].lastPathComponent, stage: "准备导入")
         Task {
+            while maintenance { try? await Task.sleep(for: .milliseconds(100)) }
             var imported = 0
             var duplicates = 0
             var failures: [String] = []
             var index = 0
             while index < queue.count {
                 let item = queue[index]
-                progress = "正在导入 \(index + 1) / \(queue.count)"
-                await Task.yield()
+                progress = ImportProgress(completed: index, total: queue.count,
+                                          filename: item.url.lastPathComponent, stage: "读取文件")
                 do {
+                    let local = try await BookStorage.stageImport(item.url)
+                    defer { try? FileManager.default.removeItem(at: local.deletingLastPathComponent()) }
+                    progress?.stage = "解析并入库"
                     let outcome: BookImportOutcome
                     switch item.section {
                     case .books:
-                        outcome = try await BookImporter(context: context).importBook(from: item.url)
+                        outcome = try await BookImporter(context: context).importBook(from: local)
                     case .comics:
-                        outcome = try await ComicImporter(context: context).importComic(from: item.url)
+                        outcome = try await ComicImporter(context: context).importComic(from: local)
                     }
                     switch outcome {
                     case .imported: imported += 1
@@ -94,14 +106,6 @@ struct ShelfView: View {
                 onCancel: { shelf.picker = nil }
             )
             .ignoresSafeArea()
-        }
-        .overlay {
-            if let progress = shelf.progress {
-                ProgressView(progress)
-                    .monospacedDigit()
-                    .padding(24)
-                    .adaptiveGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-            }
         }
         .overlay(alignment: .bottom) {
             if let toast = shelf.toast {
@@ -161,7 +165,7 @@ struct ShelfImportButton: View {
         } label: {
             Image(systemName: "plus")
         }
-        .disabled(shelf.progress != nil)
+        .disabled(shelf.progress != nil || shelf.maintenance)
         .accessibilityLabel("导入到\(shelf.section.rawValue)")
     }
 }

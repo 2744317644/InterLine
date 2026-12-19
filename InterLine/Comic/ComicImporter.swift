@@ -22,11 +22,6 @@ struct ComicImporter {
     let context: ModelContext
 
     func importComic(from sourceURL: URL) async throws -> BookImportOutcome {
-        let scoped = sourceURL.startAccessingSecurityScopedResource()
-        defer {
-            if scoped { sourceURL.stopAccessingSecurityScopedResource() }
-        }
-
         let ext = sourceURL.pathExtension.lowercased()
         guard ["epub", "pdf", "mobi"].contains(ext) else {
             throw ComicImportError.unsupportedFormat
@@ -39,13 +34,11 @@ struct ComicImporter {
             predicate: #Predicate { $0.fileHash == hash && $0.contentKind == "comic" }
         )
         if let existing = try context.fetch(descriptor).first {
-            cleanupTemporaryCopy(at: sourceURL)
             return .alreadyInLibrary(existing)
         }
 
         let destination = BookStorage.fileURL(forHash: hash, fileFormat: ext)
-        let didCopy = try await BookStorage.copyIfNeeded(from: sourceURL, to: destination)
-        cleanupTemporaryCopy(at: sourceURL)
+        let didCopy = try await BookStorage.moveStagedFileIfNeeded(from: sourceURL, to: destination)
 
         let fallbackTitle = sourceURL.deletingPathExtension().lastPathComponent
         let cacheDir = try BookStorage.ensureComicPagesDirectory(forHash: hash)
@@ -137,10 +130,4 @@ struct ComicImporter {
         return resized.jpegData(compressionQuality: 0.85)
     }
 
-    private func cleanupTemporaryCopy(at url: URL) {
-        let path = url.standardizedFileURL.path
-        let tmpPath = FileManager.default.temporaryDirectory.standardizedFileURL.path
-        guard path.contains("/Documents/Inbox/") || path.hasPrefix(tmpPath) else { return }
-        try? FileManager.default.removeItem(at: url)
-    }
 }

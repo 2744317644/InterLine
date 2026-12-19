@@ -14,13 +14,14 @@ enum RootTab: Hashable {
 /// iOS 26+ 原生 TabView 自动呈现液态玻璃悬浮胶囊底栏；旧版本使用系统传统底栏。
 struct RootTabView: View {
     @Environment(\.modelContext) private var context
+    @AppStorage("app.theme") private var theme = "auto"
+    @AppStorage("app.tint") private var tint = "默认"
     @State private var selectedTab: RootTab = .library
     @StateObject private var shelf = ShelfModel()
 
     var body: some View {
         TabView(selection: $selectedTab) {
             ShelfView()
-                .environmentObject(shelf)
                 .tabItem { Label("书架", systemImage: "books.vertical.fill") }
                 .tag(RootTab.library)
 
@@ -31,6 +32,31 @@ struct RootTabView: View {
             SettingsView()
                 .tabItem { Label("设置", systemImage: "gearshape.fill") }
                 .tag(RootTab.settings)
+        }
+        .preferredColorScheme(theme == "auto" ? nil : (theme == "dark" ? .dark : .light))
+        .tint(AppAppearance.color(tint))
+        .environmentObject(shelf)
+        .overlay {
+            if let progress = shelf.progress {
+                VStack(spacing: 12) {
+                    HStack {
+                        ProgressView().controlSize(.small)
+                        Text(progress.stage).font(.headline)
+                        Spacer()
+                        Text("\(progress.completed + 1) / \(progress.total)")
+                            .monospacedDigit().foregroundStyle(.secondary)
+                    }
+                    ProgressView(value: Double(progress.completed), total: Double(progress.total))
+                        .progressViewStyle(.linear)
+                    Text(progress.filename).lineLimit(1).truncationMode(.middle)
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+                .padding(22)
+                .frame(maxWidth: 320)
+                .adaptiveGlass(in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+                .padding()
+                .accessibilityElement(children: .combine)
+            }
         }
         .onOpenURL { url in
             selectedTab = .library

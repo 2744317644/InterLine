@@ -63,6 +63,7 @@ struct ReaderSettings: Codable, Equatable {
     /// 「原始排版」开关：true 时尊重出版商 CSS，忽略字体/字号等用户样式。
     var usePublisherStyles: Bool = false
     var font: ReaderFont = .serif
+    var importedFont: ImportedFont?
     /// 东亚排版 CSS 注入开关（仅在关闭「原始排版」时生效）。
     var cjkEnhancement: Bool = true
 
@@ -78,10 +79,37 @@ final class ReaderSettingsStore: ObservableObject {
         didSet { persist() }
     }
 
+    private let book: Book?
+    private let shared: ReaderSettingsStore?
+    @Published private(set) var isIndependent: Bool
+    var supportsOverride: Bool { book != nil }
+
+    init(book: Book, shared: ReaderSettingsStore) {
+        self.book = book
+        self.shared = shared
+        let custom = book.readingPreferences.flatMap { try? JSONDecoder().decode(ReaderSettings.self, from: $0) }
+        self.isIndependent = custom != nil
+        self.settings = custom ?? shared.settings
+    }
+
+    func setIndependent(_ enabled: Bool) {
+        guard let book, let shared else { return }
+        isIndependent = enabled
+        if enabled {
+            persist()
+        } else {
+            book.readingPreferences = nil
+            settings = shared.settings
+        }
+    }
+
     // v2：新增 lineHeight / pageMargins / theme.auto。
     private let defaultsKey = "reader.settings.v2"
 
     init() {
+        book = nil
+        shared = nil
+        isIndependent = false
         if let data = UserDefaults.standard.data(forKey: defaultsKey),
            let stored = try? JSONDecoder().decode(ReaderSettings.self, from: data)
         {
@@ -92,6 +120,11 @@ final class ReaderSettingsStore: ObservableObject {
     }
 
     private func persist() {
+        if let shared {
+            if isIndependent { book?.readingPreferences = try? JSONEncoder().encode(settings) }
+            else { shared.settings = settings }
+            return
+        }
         if let data = try? JSONEncoder().encode(settings) {
             UserDefaults.standard.set(data, forKey: defaultsKey)
         }
@@ -101,7 +134,7 @@ final class ReaderSettingsStore: ObservableObject {
     func preferences(for publication: Publication, systemIsDark: Bool) -> EPUBPreferences {
         EPUBPreferences(
             columnCount: .one,
-            fontFamily: settings.font.fontFamily,
+            fontFamily: settings.importedFont?.url == nil ? settings.font.fontFamily : "InterLineLocal",
             fontSize: settings.fontSize,
             language: publication.metadata.language,
             lineHeight: settings.lineHeight,

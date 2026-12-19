@@ -9,7 +9,8 @@ struct ComicLibraryView: View {
     @State private var selectedBook: Book?
     @State private var pendingDeleteBook: Book?
 
-    private let columns = [GridItem(.adaptive(minimum: 110), spacing: 16)]
+    @AppStorage("shelf.style") private var shelfStyle = "标准"
+    private var columns: [GridItem] { AppAppearance.columns(shelfStyle) }
 
     private var comics: [Book] { allBooks.filter { $0.contentKind == "comic" } }
 
@@ -99,13 +100,16 @@ struct ComicLibraryView: View {
 }
 
 private struct ComicCell: View {
+    @AppStorage("shelf.style") private var style = "标准"
+    private var width: CGFloat { AppAppearance.width(style) }
     let book: Book
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let layout = style == "列表" ? AnyLayout(HStackLayout(spacing: 14)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+        return layout {
             ZStack(alignment: .topLeading) {
                 cover
-                    .frame(width: 110, height: 160)
+                    .frame(width: width, height: width * 1.45)
                     .clipShape(RoundedRectangle(cornerRadius: 8))
                     .shadow(radius: 2, y: 1)
                 Text(book.fileFormat.uppercased())
@@ -117,22 +121,25 @@ private struct ComicCell: View {
                     .padding(5)
             }
 
-            Text(book.title)
-                .font(.caption)
-                .fontWeight(.medium)
-                .lineLimit(2)
-            if book.pageCount > 0 {
-                Text("\(book.pageCount) 页")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(book.title)
+                    .font(style == "列表" ? .body : .caption)
+                    .fontWeight(.medium)
+                    .lineLimit(2)
+                if book.pageCount > 0 {
+                    Text("\(book.pageCount) 页")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                if book.totalProgression > 0 {
+                    ProgressView(value: book.totalProgression)
+                        .progressViewStyle(.linear)
+                }
             }
-            if book.totalProgression > 0 {
-                ProgressView(value: book.totalProgression)
-                    .progressViewStyle(.linear)
-            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(width: 110)
+        .frame(maxWidth: style == "列表" ? .infinity : width)
     }
 
     @ViewBuilder private var cover: some View {

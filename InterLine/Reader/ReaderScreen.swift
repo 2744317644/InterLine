@@ -18,6 +18,8 @@ struct ReaderScreen: View {
         Group {
             if let viewModel {
                 ReaderContent(viewModel: viewModel)
+                    .environmentObject(viewModel.settingsStore)
+                    .readingAwake()
             } else if let errorMessage {
                 VStack(spacing: 12) {
                     Image(systemName: "exclamationmark.triangle")
@@ -45,7 +47,7 @@ struct ReaderScreen: View {
                     book: book,
                     publication: publication,
                     context: context,
-                    settingsStore: settingsStore,
+                    settingsStore: ReaderSettingsStore(book: book, shared: settingsStore),
                     systemIsDark: colorScheme == .dark
                 )
             } catch {
@@ -85,7 +87,7 @@ private struct ReaderContent: View {
         .onChange(of: settingsStore.settings) { old, new in
             // CJK 注入开关变化：重建 navigator，保证当前章节、已预加载章节
             // 与后续新章节全部一致生效；其余设置热提交即可。
-            if old.isCJKStyleEnabled != new.isCJKStyleEnabled {
+            if old.isCJKStyleEnabled != new.isCJKStyleEnabled || old.importedFont != new.importedFont {
                 viewModel.rebuildNavigator()
             } else {
                 viewModel.applyPreferences()

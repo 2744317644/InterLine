@@ -38,8 +38,11 @@ final class ReaderViewModel: ObservableObject {
     private var canSaveBookmarks = true
 
     private let context: ModelContext
-    private let settingsStore: ReaderSettingsStore
-    private let navigationAdapter = DirectionalNavigationAdapter(animatedTransition: true)
+    let settingsStore: ReaderSettingsStore
+    private let navigationAdapter = DirectionalNavigationAdapter(
+        pointerPolicy: .init(minimumHorizontalEdgeSize: 0, horizontalEdgeThresholdPercent: UserDefaults.standard.object(forKey: "reading.edge") as? Double ?? 0.3),
+        animatedTransition: true
+    )
     private var saveTask: Task<Void, Never>?
     private var tapToken: InputObservableToken?
     private var systemIsDark: Bool
@@ -73,7 +76,8 @@ final class ReaderViewModel: ObservableObject {
         navigator = try EPUBNavigatorViewController(
             publication: publication,
             initialLocation: book.locator,
-            config: .init(preferences: settingsStore.preferences(for: publication, systemIsDark: systemIsDark))
+            config: .init(preferences: settingsStore.preferences(for: publication, systemIsDark: systemIsDark),
+                          fontFamilyDeclarations: settingsStore.settings.fontDeclarations)
         )
         bind(navigator)
         if let data = book.bookmarkData {
@@ -153,7 +157,7 @@ final class ReaderViewModel: ObservableObject {
         guard let rebuilt = try? EPUBNavigatorViewController(
             publication: publication,
             initialLocation: location,
-            config: .init(preferences: currentPreferences())
+            config: .init(preferences: currentPreferences(), fontFamilyDeclarations: settingsStore.settings.fontDeclarations)
         ) else { return }
         bind(rebuilt)
         navigator = rebuilt

@@ -25,11 +25,6 @@ struct BookImporter {
     let context: ModelContext
 
     func importBook(from sourceURL: URL) async throws -> BookImportOutcome {
-        let scoped = sourceURL.startAccessingSecurityScopedResource()
-        defer {
-            if scoped { sourceURL.stopAccessingSecurityScopedResource() }
-        }
-
         guard sourceURL.pathExtension.lowercased() == "epub" else {
             throw BookImportError.notEPUBExtension
         }
@@ -41,14 +36,11 @@ struct BookImporter {
             predicate: #Predicate { $0.fileHash == hash && $0.contentKind == "book" }
         )
         if let existing = try context.fetch(descriptor).first {
-            cleanupTemporaryCopy(at: sourceURL)
             return .alreadyInLibrary(existing)
         }
 
         let destination = BookStorage.fileURL(forHash: hash, fileFormat: "epub")
-        let didCopy = try await BookStorage.copyIfNeeded(from: sourceURL, to: destination)
-        // 安全拷贝完成后清理临时副本。
-        cleanupTemporaryCopy(at: sourceURL)
+        let didCopy = try await BookStorage.moveStagedFileIfNeeded(from: sourceURL, to: destination)
 
         let publication: Publication
         do {
@@ -90,12 +82,4 @@ struct BookImporter {
         return .imported(book)
     }
 
-    /// 导入完成后清理 App 自己产生的临时副本：
-    /// 「用其他应用打开」的 Documents/Inbox 文件，以及文档选择器 asCopy 的 tmp 拷贝。
-    private func cleanupTemporaryCopy(at url: URL) {
-        let path = url.standardizedFileURL.path
-        let tmpPath = FileManager.default.temporaryDirectory.standardizedFileURL.path
-        guard path.contains("/Documents/Inbox/") || path.hasPrefix(tmpPath) else { return }
-        try? FileManager.default.removeItem(at: url)
-    }
 }

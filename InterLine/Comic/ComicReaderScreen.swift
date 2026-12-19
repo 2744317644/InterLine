@@ -16,6 +16,7 @@ struct ComicReaderScreen: View {
         Group {
             if let viewModel {
                 ComicReaderContent(viewModel: viewModel)
+                    .readingAwake()
             } else if let errorMessage {
                 VStack(spacing: 12) {
                     Image(systemName: "exclamationmark.triangle")
@@ -58,7 +59,7 @@ struct ComicReaderScreen: View {
             let dir = try BookStorage.ensureComicPagesDirectory(forHash: book.fileHash)
             let existing = ImageDirectoryComicPageSource(directory: dir)
             if existing.pageCount > 0 { return existing }
-            _ = try MOBIImageExtractor.extract(from: fileURL, cacheDirectory: dir)
+            _ = try await Task.detached { try MOBIImageExtractor.extract(from: fileURL, cacheDirectory: dir) }.value
             let source = ImageDirectoryComicPageSource(directory: dir)
             guard source.pageCount > 0 else { throw MOBIError.noImages }
             return source
@@ -66,7 +67,7 @@ struct ComicReaderScreen: View {
             let dir = try BookStorage.ensureComicPagesDirectory(forHash: book.fileHash)
             let existing = ImageDirectoryComicPageSource(directory: dir)
             if existing.pageCount > 0 { return existing }
-            _ = try EPUBImageExtractor.extractImages(from: fileURL, cacheDirectory: dir)
+            _ = try await Task.detached { try EPUBImageExtractor.extractImages(from: fileURL, cacheDirectory: dir) }.value
             let source = ImageDirectoryComicPageSource(directory: dir)
             guard source.pageCount > 0 else { throw EPUBComicError.noImages }
             return source
@@ -81,7 +82,7 @@ private struct ComicReaderContent: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
 
-    @StateObject private var settingsStore = ComicSettingsStore()
+    @EnvironmentObject private var settingsStore: ComicSettingsStore
     @State private var isSettingsPresented = false
     @State private var isChromeVisible = true
 
@@ -184,7 +185,10 @@ private struct ComicPagedView: View {
     @State private var dragAxisLocked: Bool?
 
     private var pageCount: Int { viewModel.pageCount }
-    private var isDouble: Bool { settings.layout == .doublePage }
+    @AppStorage("comic.autoDouble") private var autoDouble = false
+    @AppStorage("comic.zoom") private var doubleZoom = 2.0
+    @AppStorage("comic.fit") private var fit = "完整显示"
+    private var isDouble: Bool { settings.layout == .doublePage || (autoDouble && size.width > size.height) }
     private var rtl: Bool { settings.rightToLeft }
     private var canZoom: Bool { !isDouble }
     private var pages: [Int] { spreadPages(for: viewModel.currentPageIndex) }
@@ -209,7 +213,7 @@ private struct ComicPagedView: View {
             resetZoom()
             prefetchNeighbors()
         }
-        .onChange(of: settings.layout) { _, _ in
+        .onChange(of: isDouble) { _, _ in
             resetZoom()
             prefetchNeighbors()
         }
@@ -237,11 +241,19 @@ private struct ComicPagedView: View {
             .offset(x: dragTranslation.width)
         } else {
             let index = viewModel.currentPageIndex
+            let raw = viewModel.source.pageSize(at: index)
+            let aspect = raw.width > 0 && raw.height > 0 ? raw.width / raw.height : size.width / size.height
+            let drawing: CGSize = fit == "适宽" ? CGSize(width: size.width, height: size.width / aspect) :
+                (fit == "适高" ? CGSize(width: size.height * aspect, height: size.height) : size)
+            ScrollView(fit == "适宽" ? .vertical : .horizontal, showsIndicators: false) {
             ComicPageImageView(
                 source: viewModel.source,
                 index: index,
-                targetSize: CGSize(width: size.width * displayScale, height: size.height * displayScale)
+                targetSize: CGSize(width: drawing.width * displayScale, height: drawing.height * displayScale)
             )
+            .frame(width: drawing.width, height: drawing.height)
+            }
+            .scrollDisabled(fit == "完整显示" || zoomScale > 1)
             .frame(width: size.width, height: size.height)
             .scaleEffect(zoomScale)
             .offset(
@@ -324,8 +336,8 @@ private struct ComicPagedView: View {
                         baseZoom = 1
                         panOffset = .zero
                     } else {
-                        zoomScale = 2
-                        baseZoom = 2
+                        zoomScale = CGFloat(doubleZoom)
+                        baseZoom = zoomScale
                         panOffset = .zero
                     }
                 }
@@ -568,32 +580,7 @@ private struct ComicSettingsView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section("阅读模式") {
-                    Picker("阅读模式", selection: $settingsStore.settings.layout) {
-                        ForEach(ComicLayoutMode.allCases) { mode in
-                            Text(mode.displayName).tag(mode)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-
-                    if settingsStore.settings.layout == .doublePage {
-                        Toggle("封面单独一页", isOn: $settingsStore.settings.coverAlone)
-                    }
-                    if settingsStore.settings.layout == .single {
-                        Text("单页模式支持双指 1×–4× 缩放，双击放大 / 还原。")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-
-                Section("翻页方向") {
-                    Toggle("从右到左（RTL / 日漫）", isOn: $settingsStore.settings.rightToLeft)
-                    Text("开启后横滑方向、点击热区与进度条方向均按从右到左适配。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
+            ComicPreferencesForm(settingsStore: settingsStore)
             .navigationTitle("漫画设置")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

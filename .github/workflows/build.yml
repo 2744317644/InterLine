@@ -41,3 +41,14 @@ jobs:
             -clonedSourcePackagesDirPath .spm \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
             build
+
+      - name: Run settings and backup tests
+        run: |
+          set -o pipefail
+          DEVICE_ID=$(xcrun simctl list devices available --json | ruby -rjson -e 'j=JSON.parse(STDIN.read); puts j["devices"].values.flatten.find { |d| d["name"].start_with?("iPhone") }["udid"]')
+          xcodebuild test \
+            -project InterLine.xcodeproj -scheme InterLineTests \
+            -destination "platform=iOS Simulator,id=$DEVICE_ID" \
+            -clonedSourcePackagesDirPath .spm \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            -parallel-testing-enabled NO

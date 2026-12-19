@@ -21,7 +21,8 @@ struct FolderBooksView: View {
     @State private var isRenamePresented = false
     @State private var renameText = ""
 
-    private let columns = [GridItem(.adaptive(minimum: 110), spacing: 16)]
+    @AppStorage("shelf.style") private var shelfStyle = "标准"
+    private var columns: [GridItem] { AppAppearance.columns(shelfStyle) }
 
     private var books: [Book] { allBooks.filter { $0.folderID == folderID && $0.contentKind == "book" } }
     private var selectedBooks: [Book] { books.filter { selectedBookIDs.contains($0.id) } }

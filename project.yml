@@ -27,7 +27,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.interline
         SWIFT_VERSION: "5.0"
-        MARKETING_VERSION: "1.2.6"
+        MARKETING_VERSION: "1.2.7"
         CURRENT_PROJECT_VERSION: "1"
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -67,7 +67,26 @@ targets:
             LSItemContentTypes:
               - com.interline.mobi
 
+  InterLineTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - Tests
+    dependencies:
+      - target: InterLine
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "5.0"
+
 schemes:
+  InterLineTests:
+    build:
+      targets:
+        InterLineTests: all
+    test:
+      targets:
+        - InterLineTests
   InterLine:
     build:
       targets:

@@ -69,6 +69,29 @@ enum BookStorage {
         try? fm.removeItem(at: comicPagesDirectory(forHash: hash))
     }
 
+    /// 协调读取文件提供器（包括 iCloud），只在本应用新建的临时目录中操作。
+    static func stageImport(_ source: URL) async throws -> URL {
+        try await Task.detached(priority: .userInitiated) {
+            let scoped = source.startAccessingSecurityScopedResource()
+            defer { if scoped { source.stopAccessingSecurityScopedResource() } }
+            let fm = FileManager.default
+            let folder = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            let local = folder.appendingPathComponent(source.lastPathComponent)
+            var coordinationError: NSError?
+            var copyError: Error?
+            NSFileCoordinator().coordinate(readingItemAt: source, options: [], error: &coordinationError) { url in
+                do { try fm.copyItem(at: url, to: local) }
+                catch { copyError = error }
+            }
+            if let error = copyError ?? coordinationError {
+                try? fm.removeItem(at: folder)
+                throw error
+            }
+            return local
+        }.value
+    }
+
     /// 批量导入时在主线程之外逐个读取文件，SwiftData 操作仍由导入器在主线程处理。
     static func sha256(of url: URL) async throws -> String {
         let handle = try FileHandle(forReadingFrom: url)
@@ -82,10 +105,10 @@ enum BookStorage {
     }
 
     /// 书库和漫画可共用同一份原文件，返回本次是否创建了新副本。
-    static func copyIfNeeded(from source: URL, to destination: URL) async throws -> Bool {
+    static func moveStagedFileIfNeeded(from source: URL, to destination: URL) async throws -> Bool {
         try ensureDirectories()
         guard !FileManager.default.fileExists(atPath: destination.path) else { return false }
-        try FileManager.default.copyItem(at: source, to: destination)
+        try FileManager.default.moveItem(at: source, to: destination)
         return true
     }
 }
