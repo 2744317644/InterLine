@@ -14,7 +14,7 @@ struct LibraryView: View {
     @State private var selectedBook: Book?
     @State private var toast: String?
 
-    private let epubType = UTType(importedAs: "org.idpf.epub-container")
+    private let epubType = UTType.epub
 
     private let columns = [GridItem(.adaptive(minimum: 110), spacing: 16)]
 

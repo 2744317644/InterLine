@@ -73,7 +73,7 @@ jobs:
           - 真机安装需自行重签名：使用 AltStore / SideStore / Sideloadly 等工具，以自己的 Apple ID 签名后安装。
           - 要求 iOS 17.0 及以上版本。
 
-          ## 首个发布版本
+          ## 功能
 
           纯本地 iOS EPUB 阅读器：
 

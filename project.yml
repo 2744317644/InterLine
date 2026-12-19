@@ -27,7 +27,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.qoder.epubreader
         SWIFT_VERSION: "5.0"
-        MARKETING_VERSION: "1.0.0"
+        MARKETING_VERSION: "1.0.1"
         CURRENT_PROJECT_VERSION: "1"
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -50,17 +50,6 @@ targets:
             LSHandlerRank: Alternate
             LSItemContentTypes:
               - org.idpf.epub-container
-        UTImportedTypeDeclarations:
-          - UTTypeIdentifier: org.idpf.epub-container
-            UTTypeDescription: EPUB Book
-            UTTypeConformsTo:
-              - public.zip-archive
-              - public.data
-            UTTypeTagSpecification:
-              public.filename-extension:
-                - epub
-              public.mime-type:
-                - application/epub+zip
 
 schemes:
   EPUBReader:
