@@ -97,7 +97,7 @@ private struct ComicReaderContent: View {
             Button("继续阅读", role: .cancel) {}
         }
         .onDisappear {
-            viewModel.flush()
+            _ = viewModel.flush()
         }
         .sheet(isPresented: $isSettingsPresented) {
             ReadingSettingsPanel(title: "漫画设置") {

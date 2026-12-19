@@ -67,7 +67,7 @@ private struct ReaderContent: View {
     @State private var isTOCPresented = false
     @State private var isSettingsPresented = false
 
-    var body: some View {
+    private var canvas: some View {
         ZStack {
             NavigatorContainer(navigator: viewModel.navigator)
                 .ignoresSafeArea()
@@ -84,6 +84,10 @@ private struct ReaderContent: View {
         } message: {
             Text(viewModel.bookmarkError ?? "")
         }
+    }
+
+    private var lifecycle: some View {
+        canvas
         .onChange(of: settingsStore.settings) { old, new in
             // CJK 注入开关变化：重建 navigator，保证当前章节、已预加载章节
             // 与后续新章节全部一致生效；其余设置热提交即可。
@@ -104,8 +108,12 @@ private struct ReaderContent: View {
             Button("继续阅读", role: .cancel) {}
         }
         .onDisappear {
-            viewModel.flushProgress()
+            _ = viewModel.flushProgress()
         }
+    }
+
+    var body: some View {
+        lifecycle
         .sheet(isPresented: $isTOCPresented) {
             TableOfContentsView(viewModel: viewModel)
         }
