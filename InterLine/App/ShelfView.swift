@@ -7,6 +7,8 @@ enum ShelfSection: String, Identifiable {
     case comics = "漫画"
 
     var id: Self { self }
+    var contentKind: String { self == .books ? "book" : "comic" }
+    var folderLabel: String { self == .books ? "书夹" : "漫画夹" }
     var contentTypes: [UTType] { self == .books ? [.epub, .data] : [.epub, .pdf, .mobiComic, .data] }
 }
 

@@ -6,6 +6,8 @@ import UIKit
 struct FolderBooksView: View {
     let folderID: UUID
     let folderName: String
+    var section: ShelfSection = .books
+    private var folderLabel: String { section.folderLabel }
 
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
@@ -26,11 +28,10 @@ struct FolderBooksView: View {
     private var columns: [GridItem] { AppAppearance.columns(shelfStyle) }
 
     @AppStorage("shelf.sort") private var sort: ShelfSort = .title
-    private var books: [Book] { allBooks.filter { $0.folderID == folderID && $0.contentKind == "book" } }
-    private var selectedBooks: [Book] { books.filter { selectedBookIDs.contains($0.id) } }
+    private var books: [Book] { allBooks.filter { $0.folderID == folderID && $0.contentKind == section.contentKind } }
     private var currentFolder: BookFolder? { folders.first { $0.id == folderID } }
     private var displayName: String { currentFolder?.name ?? folderName }
-    private var otherFolders: [BookFolder] { folders.filter { $0.id != folderID } }
+    private var otherFolders: [BookFolder] { folders.filter { $0.id != folderID && $0.contentKind == section.contentKind } }
     private var allSelected: Bool { !books.isEmpty && selectedBookIDs.count == books.count }
 
     var body: some View {
@@ -41,7 +42,7 @@ struct FolderBooksView: View {
                 ScrollView {
                     LazyVGrid(columns: columns, spacing: 20) {
                         ForEach(sort.ordered(books)) { book in
-                            BookCell(book: book)
+                            ShelfBookCell(book: book)
                                 .overlay(alignment: .topTrailing) {
                                     if isSelecting {
                                         SelectionBadge(isSelected: selectedBookIDs.contains(book.id))
@@ -72,14 +73,14 @@ struct FolderBooksView: View {
         } message: {
             Text("将删除所选 \(selectedBookIDs.count) 本书及其阅读记录，此操作不可撤销。")
         }
-        .alert("删除书夹？", isPresented: $isDeleteFolderConfirmPresented) {
-            Button("删除书夹", role: .destructive) { deleteFolder() }
+        .alert("删除\(folderLabel)？", isPresented: $isDeleteFolderConfirmPresented) {
+            Button("删除\(folderLabel)", role: .destructive) { deleteFolder() }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("书夹「\(displayName)」中的书籍会保留并移回书架。")
+            Text("\(folderLabel)「\(displayName)」中的书籍会保留并移回书架。")
         }
-        .alert("重命名书夹", isPresented: $isRenamePresented) {
-            TextField("书夹名称", text: $renameText)
+        .alert("重命名\(folderLabel)", isPresented: $isRenamePresented) {
+            TextField("\(folderLabel)名称", text: $renameText)
             Button("保存") { renameFolder() }
             Button("取消", role: .cancel) {}
         }
@@ -87,29 +88,30 @@ struct FolderBooksView: View {
             MoveToFolderSheet(
                 folders: otherFolders,
                 showsRemoveOption: false,
+                folderLabel: folderLabel,
                 onMove: { folder in
                     guard let folder else { return }
-                    for book in selectedBooks {
-                        book.folderID = folder.id
-                    }
-                    try? context.save()
-                    exitSelection()
+                    do {
+                        try FolderChanges.move(selectedBookIDs, into: folder.id, in: context.container)
+                        exitSelection()
+                    } catch { deletionError = error.localizedDescription }
                 },
                 onCreate: { name in
-                    let folder = BookFolder(name: name)
-                    context.insert(folder)
-                    for book in selectedBooks {
-                        book.folderID = folder.id
-                    }
-                    try? context.save()
-                    exitSelection()
+                    do {
+                        try FolderChanges.create(name, kind: section.contentKind,
+                                                 moving: selectedBookIDs, in: context.container)
+                        exitSelection()
+                    } catch { deletionError = error.localizedDescription }
                 }
             )
         }
-        .alert("未能删除", isPresented: Binding(
+        .alert("操作未完成", isPresented: Binding(
             get: { deletionError != nil }, set: { if !$0 { deletionError = nil } }
         )) { Button("好", role: .cancel) {} } message: { Text(deletionError ?? "") }
-        .fullScreenCover(item: $selectedBook) { ReaderScreen(book: $0) }
+        .fullScreenCover(item: $selectedBook) { book in
+            if section == .comics { ComicReaderScreen(book: book) }
+            else { ReaderScreen(book: book) }
+        }
     }
 
     private var emptyState: some View {
@@ -117,9 +119,9 @@ struct FolderBooksView: View {
             Image(systemName: "folder")
                 .font(.system(size: 48))
                 .foregroundStyle(.secondary)
-            Text("书夹是空的")
+            Text("\(folderLabel)是空的")
                 .font(.headline)
-            Text("在书架中长按书籍，选择「移入书夹」即可加入。")
+            Text("在书架中长按书籍，选择「移入\(folderLabel)」即可加入。")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -152,12 +154,12 @@ struct FolderBooksView: View {
                         renameText = displayName
                         isRenamePresented = true
                     } label: {
-                        Label("重命名书夹", systemImage: "pencil")
+                        Label("重命名\(folderLabel)", systemImage: "pencil")
                     }
                     Button(role: .destructive) {
                         isDeleteFolderConfirmPresented = true
                     } label: {
-                        Label("删除书夹", systemImage: "trash")
+                        Label("删除\(folderLabel)", systemImage: "trash")
                     }
                 } label: {
                     Image(systemName: "ellipsis.circle")
@@ -171,7 +173,7 @@ struct FolderBooksView: View {
             Button {
                 removeFromFolder()
             } label: {
-                Label("移出书夹", systemImage: "tray.and.arrow.up")
+                Label("移出\(folderLabel)", systemImage: "tray.and.arrow.up")
                     .font(.footnote.weight(.medium))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 12)
@@ -183,7 +185,7 @@ struct FolderBooksView: View {
             Button {
                 isMoveSheetPresented = true
             } label: {
-                Label("移入书夹", systemImage: "folder")
+                Label("移入\(folderLabel)", systemImage: "folder")
                     .font(.footnote.weight(.medium))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 12)
@@ -254,11 +256,10 @@ struct FolderBooksView: View {
     // MARK: - 数据操作
 
     private func removeFromFolder() {
-        for book in selectedBooks {
-            book.folderID = nil
-        }
-        try? context.save()
-        exitSelection()
+        do {
+            try FolderChanges.move(selectedBookIDs, into: nil, in: context.container)
+            exitSelection()
+        } catch { deletionError = error.localizedDescription }
     }
 
     private func deleteSelectedBooks() {
@@ -278,7 +279,7 @@ struct FolderBooksView: View {
     private func renameFolder() {
         let name = renameText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, let folder = currentFolder else { return }
-        folder.name = name
-        try? context.save()
+        do { try FolderChanges.rename(folder.id, to: name, in: context.container) }
+        catch { deletionError = error.localizedDescription }
     }
 }

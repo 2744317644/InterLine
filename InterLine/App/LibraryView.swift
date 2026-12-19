@@ -5,12 +5,13 @@ import UIKit
 struct FolderRoute: Hashable {
     let id: UUID
     let name: String
+    let section: ShelfSection
 }
 
 struct LibraryView: View {
     @Environment(\.modelContext) private var context
-    @Query(filter: #Predicate<Book> { $0.contentKind == "book" }) private var bookItems: [Book]
-    @Query(sort: \BookFolder.createdAt) private var folders: [BookFolder]
+    @Query private var allBooks: [Book]
+    @Query(sort: \BookFolder.createdAt) private var allFolders: [BookFolder]
 
     @EnvironmentObject private var shelf: ShelfModel
     @State private var path: [FolderRoute] = []
@@ -29,12 +30,13 @@ struct LibraryView: View {
     @AppStorage("shelf.sort") private var sort: ShelfSort = .title
     @State private var search = ""
     private var query: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var bookItems: [Book] { allBooks.filter { $0.contentKind == shelf.section.contentKind } }
+    private var folders: [BookFolder] { allFolders.filter { $0.contentKind == shelf.section.contentKind } }
     private var visibleFolders: [BookFolder] { query.isEmpty ? folders : [] }
     private var rootBooks: [Book] {
         let term = query
         return bookItems.filter { term.isEmpty ? $0.folderID == nil : $0.matchesShelfSearch(term) }
     }
-    private var selectedBooks: [Book] { bookItems.filter { selectedBookIDs.contains($0.id) } }
     private var selectionCount: Int { selectedBookIDs.count + selectedFolderIDs.count }
     private var hasSelection: Bool { selectionCount > 0 }
     private var allSelected: Bool {
@@ -44,7 +46,7 @@ struct LibraryView: View {
     }
     private var deleteMessage: String {
         if !selectedFolderIDs.isEmpty {
-            return "将删除选中的书籍与书夹。书夹内的书籍会保留并移回书架。此操作不可撤销。"
+            return "将删除选中的书籍与\(shelf.section.folderLabel)。夹内的书籍会保留并移回\(shelf.section.rawValue)。此操作不可撤销。"
         }
         return "将删除所选 \(selectedBookIDs.count) 本书及其阅读记录，此操作不可撤销。"
     }
@@ -56,9 +58,11 @@ struct LibraryView: View {
                     ShelfHeader(query: $search, onSelect: canSelect ? enterSelection : nil)
                 }
                 TabView(selection: $shelf.section) {
-                    bookPage.tag(ShelfSection.books)
-                    if !isSelecting {
-                        ComicLibraryView(query: query).tag(ShelfSection.comics)
+                    if !isSelecting || shelf.section == .books {
+                        shelfPage(.books).tag(ShelfSection.books)
+                    }
+                    if !isSelecting || shelf.section == .comics {
+                        shelfPage(.comics).tag(ShelfSection.comics)
                     }
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))
@@ -79,19 +83,18 @@ struct LibraryView: View {
                 Text(deleteMessage)
             }
             .navigationDestination(for: FolderRoute.self) { route in
-                FolderBooksView(folderID: route.id, folderName: route.name)
+                FolderBooksView(folderID: route.id, folderName: route.name, section: route.section)
             }
         }
-        .onChange(of: shelf.section) { _, section in
-            if section == .comics {
-                path.removeAll()
-                if isSelecting { exitSelection() }
-            }
+        .onChange(of: shelf.section) { _, _ in
+            path.removeAll()
+            if isSelecting { exitSelection() }
         }
         .sheet(isPresented: $isMoveSheetPresented) {
             MoveToFolderSheet(
                 folders: folders,
                 showsRemoveOption: false,
+                folderLabel: shelf.section.folderLabel,
                 onMove: { folder in
                     guard let folder else {
                         exitSelection()
@@ -104,7 +107,7 @@ struct LibraryView: View {
                 }
             )
         }
-        .alert("未能删除", isPresented: Binding(
+        .alert("操作未完成", isPresented: Binding(
             get: { deletionError != nil }, set: { if !$0 { deletionError = nil } }
         )) { Button("好", role: .cancel) {} } message: { Text(deletionError ?? "") }
         .fullScreenCover(item: $selectedBook) { book in
@@ -123,7 +126,7 @@ struct LibraryView: View {
     }
 
     private var canSelect: Bool {
-        shelf.section == .books && (!bookItems.isEmpty || !folders.isEmpty) && (query.isEmpty || !rootBooks.isEmpty)
+        (!rootBooks.isEmpty || !visibleFolders.isEmpty)
     }
 
     private func enterSelection() {
@@ -131,21 +134,23 @@ struct LibraryView: View {
     }
 
     @ViewBuilder
-    private var bookPage: some View {
-        let items = rootBooks
-        if items.isEmpty && visibleFolders.isEmpty {
-            if query.isEmpty { emptyState } else { ContentUnavailableView.search(text: query) }
+    private func shelfPage(_ section: ShelfSection) -> some View {
+        let sectionBooks = allBooks.filter { $0.contentKind == section.contentKind }
+        let sectionFolders = query.isEmpty ? allFolders.filter { $0.contentKind == section.contentKind } : []
+        let items = sectionBooks.filter { query.isEmpty ? $0.folderID == nil : $0.matchesShelfSearch(query) }
+        if items.isEmpty && sectionFolders.isEmpty {
+            if query.isEmpty { emptyState(section) } else { ContentUnavailableView.search(text: query) }
         } else {
-            libraryScroll(items)
+            libraryScroll(items, folders: sectionFolders, all: sectionBooks, section: section)
         }
     }
 
-    private func libraryScroll(_ items: [Book]) -> some View {
-        let grouped = Dictionary(grouping: bookItems.filter { $0.folderID != nil }, by: \.folderID)
-        let rotating = shelf.section == .books && !isSelecting && path.isEmpty && selectedBook == nil
+    private func libraryScroll(_ items: [Book], folders: [BookFolder], all: [Book], section: ShelfSection) -> some View {
+        let grouped = Dictionary(grouping: all.filter { $0.folderID != nil }, by: \.folderID)
+        let rotating = shelf.section == section && !isSelecting && path.isEmpty && selectedBook == nil
         return ScrollView {
             LazyVGrid(columns: columns, spacing: 20) {
-                ForEach(visibleFolders) { folder in
+                ForEach(folders) { folder in
                     FolderCell(folder: folder, books: grouped[folder.id] ?? [], rotating: rotating)
                         .overlay(alignment: .topTrailing) {
                             if isSelecting {
@@ -158,7 +163,7 @@ struct LibraryView: View {
                         .onLongPressGesture(minimumDuration: 0.35) { longPressFolder(folder) }
                 }
                 ForEach(sort.ordered(items)) { book in
-                    BookCell(book: book)
+                    ShelfBookCell(book: book)
                         .overlay(alignment: .topTrailing) {
                             if isSelecting {
                                 SelectionBadge(isSelected: selectedBookIDs.contains(book.id))
@@ -174,14 +179,14 @@ struct LibraryView: View {
         }
     }
 
-    private var emptyState: some View {
+    private func emptyState(_ section: ShelfSection) -> some View {
         VStack(spacing: 12) {
-            Image(systemName: "books.vertical")
+            Image(systemName: section == .books ? "books.vertical" : "photo.stack")
                 .font(.system(size: 48))
                 .foregroundStyle(.secondary)
-            Text("书库是空的")
+            Text("\(section.rawValue)是空的")
                 .font(.headline)
-            Text("点右上角 + 可一次导入多本 EPUB，\n或在其他 App 中选择「用行间打开」。")
+            Text(section == .books ? "点右上角 + 可一次导入多本 EPUB，\n或在其他 App 中选择「用行间打开」。" : "点右上角 + 批量导入 EPUB、PDF 或 MOBI，\n长按漫画可多选并移入漫画夹。")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -206,7 +211,7 @@ struct LibraryView: View {
                 Button {
                     isMoveSheetPresented = true
                 } label: {
-                    Label("移入书夹", systemImage: "folder.badge.plus")
+                    Label("移入\(shelf.section.folderLabel)", systemImage: "folder.badge.plus")
                         .font(.subheadline.weight(.medium))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 12)
@@ -254,7 +259,7 @@ struct LibraryView: View {
         if isSelecting {
             toggleFolderSelection(folder.id)
         } else {
-            path.append(FolderRoute(id: folder.id, name: folder.name))
+            path.append(FolderRoute(id: folder.id, name: folder.name, section: shelf.section))
         }
     }
 
@@ -303,25 +308,18 @@ struct LibraryView: View {
     // MARK: - 数据操作
 
     private func moveSelectedBooks(to folder: BookFolder) {
-        for book in selectedBooks {
-            book.folderID = folder.id
-        }
-        try? context.save()
-        exitSelection()
+        do {
+            try FolderChanges.move(selectedBookIDs, into: folder.id, in: context.container)
+            exitSelection()
+        } catch { deletionError = error.localizedDescription }
     }
 
     private func createFolder(named name: String, moveSelectedBooks shouldMove: Bool) {
-        let folder = BookFolder(name: name)
-        context.insert(folder)
-        if shouldMove {
-            for book in selectedBooks {
-                book.folderID = folder.id
-            }
-        }
-        try? context.save()
-        if shouldMove {
-            exitSelection()
-        }
+        do {
+            try FolderChanges.create(name, kind: shelf.section.contentKind,
+                                     moving: shouldMove ? selectedBookIDs : [], in: context.container)
+            if shouldMove { exitSelection() }
+        } catch { deletionError = error.localizedDescription }
     }
 
     private func deleteSelection() {

@@ -4,6 +4,7 @@ import SwiftUI
 struct MoveToFolderSheet: View {
     let folders: [BookFolder]
     let showsRemoveOption: Bool
+    var folderLabel: String = "书夹"
     let onMove: (BookFolder?) -> Void
     let onCreate: (String) -> Void
 
@@ -22,13 +23,13 @@ struct MoveToFolderSheet: View {
                         onMove(nil)
                         dismiss()
                     } label: {
-                        Label("移出书夹（放回书架）", systemImage: "tray.and.arrow.up")
+                        Label("移出\(folderLabel)（放回书架）", systemImage: "tray.and.arrow.up")
                     }
                 }
 
-                Section("选择书夹") {
+                Section("选择\(folderLabel)") {
                     if folders.isEmpty {
-                        Text("还没有书夹，在下方新建一个吧。")
+                        Text("还没有\(folderLabel)，在下方新建一个吧。")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
@@ -42,9 +43,9 @@ struct MoveToFolderSheet: View {
                     }
                 }
 
-                Section("新建书夹") {
+                Section("新建\(folderLabel)") {
                     HStack {
-                        TextField("书夹名称", text: $newFolderName)
+                        TextField("\(folderLabel)名称", text: $newFolderName)
                         Button("创建") {
                             guard !trimmedName.isEmpty else { return }
                             onCreate(trimmedName)
@@ -54,7 +55,7 @@ struct MoveToFolderSheet: View {
                     }
                 }
             }
-            .navigationTitle("移入书夹")
+            .navigationTitle("移入\(folderLabel)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

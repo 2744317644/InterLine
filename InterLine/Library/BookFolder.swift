@@ -7,10 +7,13 @@ final class BookFolder {
     var id: UUID
     var name: String
     var createdAt: Date
+    /// 旧书夹默认归入书库，漫画夹独立展示和管理。
+    var contentKind: String = "book"
 
-    init(id: UUID = UUID(), name: String, createdAt: Date = .now) {
+    init(id: UUID = UUID(), name: String, createdAt: Date = .now, contentKind: String = "book") {
         self.id = id
         self.name = name
         self.createdAt = createdAt
+        self.contentKind = contentKind
     }
 }

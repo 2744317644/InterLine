@@ -215,6 +215,10 @@ final class ReaderViewModel: ObservableObject {
         saveBookmarks(remaining)
     }
 
+    func deleteBookmark(_ mark: Locator) {
+        saveBookmarks(bookmarks.filter { $0 != mark })
+    }
+
     private func saveBookmarks(_ updated: [Locator]) {
         guard canSaveBookmarks else {
             bookmarkError = "原有书签无法完整读取，暂时无法修改。"

@@ -126,6 +126,7 @@ private struct ReaderContent: View {
         saveAlert
         .sheet(isPresented: $isTOCPresented) {
             TableOfContentsView(viewModel: viewModel)
+                .preferredColorScheme(controlsScheme)
         }
         .sheet(isPresented: $isSettingsPresented) {
             ReadingSettingsPanel(title: "阅读设置") {
