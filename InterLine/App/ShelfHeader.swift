@@ -56,23 +56,21 @@ struct ShelfHeader: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Binding var query: String
     var onSelect: (() -> Void)? = nil
+    var isSelecting: Bool = false
+    var selectionCount: Int = 0
+    var allSelected: Bool = false
+    var onToggleSelectAll: (() -> Void)? = nil
+    var onDoneSelecting: (() -> Void)? = nil
     @State private var searching = false
     @FocusState private var focused: Bool
 
     var body: some View {
         VStack(spacing: 10) {
             GlassToolbar {
-                HStack(spacing: 8) {
-                    ShelfSortMenu()
-                        .toolbarGlass(in: Circle(), interactive: true)
-                    HStack(spacing: 0) {
-                        tab(.books)
-                        tab(.comics)
-                    }
-                    .padding(.horizontal, 4)
-                    .toolbarGlass(in: Capsule())
-                    Spacer(minLength: 0)
-                    actions.toolbarGlass(in: Capsule())
+                if isSelecting {
+                    selectionActions
+                } else {
+                    toolbarActions
                 }
             }
             .buttonStyle(.plain)
@@ -95,6 +93,48 @@ struct ShelfHeader: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .onAppear { if !query.isEmpty { searching = true } }
+    }
+
+    private var toolbarActions: some View {
+        HStack(spacing: 8) {
+            ShelfSortMenu()
+                .toolbarGlass(in: Circle(), interactive: true)
+            HStack(spacing: 0) {
+                tab(.books)
+                tab(.comics)
+            }
+            .padding(.horizontal, 4)
+            .toolbarGlass(in: Capsule())
+            Spacer(minLength: 0)
+            actions.toolbarGlass(in: Capsule())
+        }
+    }
+
+    private var selectionActions: some View {
+        HStack(spacing: 8) {
+            if let onToggleSelectAll {
+                Button(allSelected ? "取消全选" : "全选", action: onToggleSelectAll)
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                    .toolbarGlass(in: Capsule(), interactive: true)
+            }
+            Spacer(minLength: 0)
+            Text("已选择 \(selectionCount) 项")
+                .font(.headline)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .frame(minHeight: 44)
+                .accessibilityLabel("已选择 \(selectionCount) 项")
+            Spacer(minLength: 0)
+            if let onDoneSelecting {
+                Button("完成", action: onDoneSelecting)
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                    .toolbarGlass(in: Capsule(), interactive: true)
+            }
+        }
     }
 
     private var actions: some View {

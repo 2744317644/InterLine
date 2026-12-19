@@ -54,9 +54,15 @@ struct LibraryView: View {
     var body: some View {
         NavigationStack(path: $path) {
             VStack(spacing: 0) {
-                if !isSelecting {
-                    ShelfHeader(query: $search, onSelect: canSelect ? enterSelection : nil)
-                }
+                ShelfHeader(
+                    query: $search,
+                    onSelect: canSelect ? enterSelection : nil,
+                    isSelecting: isSelecting,
+                    selectionCount: selectionCount,
+                    allSelected: allSelected,
+                    onToggleSelectAll: toggleSelectAll,
+                    onDoneSelecting: exitSelection
+                )
                 TabView(selection: $shelf.section) {
                     if !isSelecting || shelf.section == .books {
                         shelfPage(.books).tag(ShelfSection.books)
@@ -67,10 +73,9 @@ struct LibraryView: View {
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))
             }
-            .navigationTitle(isSelecting ? "已选择 \(selectionCount) 项" : shelf.section.rawValue)
+            .navigationTitle(shelf.section.rawValue)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar(isSelecting ? .visible : .hidden, for: .navigationBar)
-            .toolbar { toolbarContent }
+            .toolbar(.hidden, for: .navigationBar)
             .safeAreaInset(edge: .bottom) {
                 if isSelecting {
                     selectionBar
@@ -190,18 +195,6 @@ struct LibraryView: View {
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-        }
-    }
-
-    @ToolbarContentBuilder
-    private var toolbarContent: some ToolbarContent {
-        if isSelecting {
-            ToolbarItem(placement: .topBarLeading) {
-                Button(allSelected ? "取消全选" : "全选") { toggleSelectAll() }
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("完成") { exitSelection() }
-            }
         }
     }
 
