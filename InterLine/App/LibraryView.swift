@@ -130,7 +130,7 @@ struct LibraryView: View {
     }
 
     private func enterSelection() {
-        withAnimation(.snappy) { isSelecting = true }
+        isSelecting = true
     }
 
     @ViewBuilder
@@ -234,7 +234,6 @@ struct LibraryView: View {
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 10)
-        .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 
     // MARK: - 选择
@@ -249,9 +248,7 @@ struct LibraryView: View {
 
     private func longPressBook(_ book: Book) {
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        if !isSelecting {
-            withAnimation(.snappy) { isSelecting = true }
-        }
+        isSelecting = true
         selectedBookIDs.insert(book.id)
     }
 
@@ -265,9 +262,7 @@ struct LibraryView: View {
 
     private func longPressFolder(_ folder: BookFolder) {
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        if !isSelecting {
-            withAnimation(.snappy) { isSelecting = true }
-        }
+        isSelecting = true
         selectedFolderIDs.insert(folder.id)
     }
 
@@ -298,11 +293,9 @@ struct LibraryView: View {
     }
 
     private func exitSelection() {
-        withAnimation(.snappy) {
-            isSelecting = false
-            selectedBookIDs.removeAll()
-            selectedFolderIDs.removeAll()
-        }
+        isSelecting = false
+        selectedBookIDs.removeAll()
+        selectedFolderIDs.removeAll()
     }
 
     // MARK: - 数据操作
