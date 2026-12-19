@@ -219,6 +219,8 @@ extension ReaderViewModel: EPUBNavigatorDelegate {
     /// 纯离线：不在阅读器内打开外部链接。
     func navigator(_ navigator: Navigator, presentExternalURL url: URL) {}
 
+    func navigator(_ navigator: Navigator, presentError error: NavigatorError) {}
+
     /// 为每个 EPUB 资源 WebView 注入东亚排版 CSS。
     /// 每个新 WebView 创建时都会调用，读取的是实时开关状态。
     func navigator(

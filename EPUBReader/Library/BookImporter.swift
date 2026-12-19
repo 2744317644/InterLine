@@ -63,7 +63,7 @@ struct BookImporter {
         // 封面提取：缩到 600x900 内存放为 JPEG。
         var hasCover = false
         if let cover = try? await publication.coverFitting(maxSize: CGSize(width: 600, height: 900)).get(),
-           let data = cover?.jpegData(compressionQuality: 0.85)
+           let data = cover.jpegData(compressionQuality: 0.85)
         {
             try? data.write(to: BookStorage.coverURL(forHash: hash))
             hasCover = true
