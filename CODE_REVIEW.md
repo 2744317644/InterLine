@@ -201,6 +201,6 @@
 
 ### 用户报告的文件选择器问题
 
-移除内嵌在 SwiftUI sheet 中的文档选择器和 onDismiss 队列依赖，改为 UIKit 从当前窗口展示并立即交付选中文件。允许文件提供器仅标为 data 的文件进入选择，随后由导入器按格式校验。应用声明支持原位打开，同时在长按加号菜单提供复制模式。文件提供器的灰色打开按钮属于系统界面行为，本机无法模拟用户的真机提供器，需确认这一改动是否解决原场景。
+移除内嵌在 SwiftUI sheet 中的文档选择器和 onDismiss 队列依赖，改为 UIKit 从当前窗口展示并立即交付选中文件。允许文件提供器仅标为 data 的文件进入选择，随后由导入器按格式校验。应用声明支持原位打开，默认使用复制模式，长按加号菜单提供原位导入。文件提供器的灰色打开按钮属于系统界面行为，本机无法模拟用户的真机提供器，需确认这一改动是否解决原场景。
 
 [Apple 文件选择器打开与复制模式说明](https://developer.apple.com/documentation/uikit/uidocumentpickerviewcontroller/init(foropeningcontenttypes:ascopy:))

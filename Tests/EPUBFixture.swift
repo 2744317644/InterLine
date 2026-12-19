@@ -2,7 +2,8 @@ import Foundation
 import Compression
 
 enum EPUBFixture {
-    static let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aRZwAAAAASUVORK5CYII=")!
+    static let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGOQC7gjF3CHAUIBACEuBSle9OYpAAAAAElFTkSuQmCC")!
+    static let pngA = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGO4oyF3R0OOAUIBACK+BIm/waKZAAAAAElFTkSuQmCC")!
 
     static func write(at url: URL, deflate: Bool) throws {
         var items: [(String, Data)] = [
@@ -12,7 +13,7 @@ enum EPUBFixture {
             ("OPS/page.xhtml", Data(#"<html xmlns="http://www.w3.org/1999/xhtml" xmlns:xlink="http://www.w3.org/1999/xlink"><head><title>Page</title></head><body><img src="B.png"/><svg xmlns="http://www.w3.org/2000/svg"><image xlink:href="A.png"/></svg><img src="B.png"/></body></html>"#.utf8)),
             ("OPS/nav.xhtml", Data(#"<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Contents</title></head><body><nav epub:type="toc"><ol><li><a href="page.xhtml">Page</a></li></ol></nav></body></html>"#.utf8))
         ]
-        items += ["A.png", "B.png", "unused.png"].map { ("OPS/" + $0, png) }
+        items += ["A.png", "B.png", "unused.png"].map { ("OPS/" + $0, $0 == "A.png" ? pngA : png) }
         var archive = Data()
         var directory = Data()
         for (name, raw) in items {

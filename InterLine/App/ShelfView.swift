@@ -130,13 +130,13 @@ struct ShelfImportButton: View {
 
     var body: some View {
         Button {
-            shelf.picker = .init(section: shelf.section, asCopy: false)
+            shelf.picker = .init(section: shelf.section, asCopy: true)
         } label: {
             Image(systemName: "plus").frame(width: 44, height: 44).contentShape(Rectangle())
         }
         .contextMenu {
-            Button("兼容导入（复制文件）", systemImage: "doc.on.doc") {
-                shelf.picker = .init(section: shelf.section, asCopy: true)
+            Button("原位导入（适合本机大文件）", systemImage: "doc.on.doc") {
+                shelf.picker = .init(section: shelf.section, asCopy: false)
             }
         }
         .disabled(shelf.progress != nil || shelf.maintenance)

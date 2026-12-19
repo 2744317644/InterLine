@@ -36,6 +36,8 @@ final class ReviewRegressionTests: XCTestCase {
                 let result = try EPUBImageExtractor.extractImages(from: file, cacheDirectory: cache)
                 XCTAssertEqual(result.pages.count, 3)
                 XCTAssertEqual(try Data(contentsOf: result.pages[0]), EPUBFixture.png)
+                XCTAssertEqual(try Data(contentsOf: result.pages[1]), EPUBFixture.pngA)
+                XCTAssertEqual(try Data(contentsOf: result.pages[2]), EPUBFixture.png)
                 XCTAssertEqual(result.cover, EPUBFixture.png)
                 let hash = try await BookStorage.sha256(of: file)
                 let source = try await ComicCache.open(file: file, hash: hash, count: 3)
@@ -110,6 +112,7 @@ final class ReviewRegressionTests: XCTestCase {
         try await isolated { root in
             let file = root.appendingPathComponent("first.epub")
             try EPUBFixture.write(at: file, deflate: false)
+            let hash = try await BookStorage.sha256(of: file)
             let storage = try container()
             let context = ModelContext(storage)
             do {
@@ -117,7 +120,6 @@ final class ReviewRegressionTests: XCTestCase {
                 XCTFail("Expected failure")
             } catch {}
             XCTAssertEqual(try ModelContext(storage).fetch(FetchDescriptor<Book>()).count, 0)
-            let hash = try await BookStorage.sha256(of: file)
             XCTAssertFalse(FileManager.default.fileExists(atPath: BookStorage.fileURL(forHash: hash).path))
             XCTAssertFalse(FileManager.default.fileExists(atPath: BookStorage.comicPagesDirectory(forHash: hash).path))
             try EPUBFixture.write(at: file, deflate: false)
