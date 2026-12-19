@@ -142,24 +142,28 @@ private struct ComicReaderContent: View {
         return ReaderControls(
             isVisible: isChromeVisible,
             title: viewModel.book.title,
-            progress: "\(viewModel.currentPageIndex + 1) / \(count)",
-            maximumProgress: "\(count) / \(count)",
-            settingsIcon: "slider.horizontal.3",
             onBack: {
                 viewModel.flush()
                 dismiss()
             },
-            onSettings: { isSettingsPresented = true }
+            trailingLabel: "阅读设置",
+            trailingIcon: "slider.horizontal.3",
+            onTrailing: { isSettingsPresented = true }
         ) {
-            Slider(
-                value: Binding(
-                    get: { Double(viewModel.currentPageIndex) },
-                    set: { viewModel.setPage(Int($0.rounded())) }
-                ),
-                in: 0 ... Double(max(viewModel.pageCount - 1, 1))
-            )
-            .environment(\.layoutDirection, settings.rightToLeft ? .rightToLeft : .leftToRight)
-            .disabled(viewModel.pageCount <= 1)
+            ComicProgressBar(
+                progress: "\(viewModel.currentPageIndex + 1) / \(count)",
+                maximumProgress: "\(count) / \(count)"
+            ) {
+                Slider(
+                    value: Binding(
+                        get: { Double(viewModel.currentPageIndex) },
+                        set: { viewModel.setPage(Int($0.rounded())) }
+                    ),
+                    in: 0 ... Double(max(viewModel.pageCount - 1, 1))
+                )
+                .environment(\.layoutDirection, settings.rightToLeft ? .rightToLeft : .leftToRight)
+                .disabled(viewModel.pageCount <= 1)
+            }
         }
     }
 }

@@ -27,9 +27,9 @@ enum ImageCentering {
         margin-left: auto !important;
         margin-right: auto !important;
     }
+    /* SVG 内的 image 使用 viewBox 坐标，不能用网页的像素宽高约束。 */
     html.\(pageClass) body img,
-    html.\(pageClass) body picture,
-    html.\(pageClass) body image {
+    html.\(pageClass) body picture {
         display: block !important;
         max-width: 100% !important;
         max-height: 100vh !important;
@@ -43,6 +43,23 @@ enum ImageCentering {
         max-width: 100% !important;
         max-height: 100vh !important;
         margin: 0 auto !important;
+    }
+    /* 单图页不受正文行宽、段落缩进和嵌套容器的固有尺寸限制。 */
+    html.\(pageClass).interline-single-art body {
+        max-width: none !important;
+        padding: 0 !important;
+    }
+    html.\(pageClass) body .interline-art-wrapper {
+        display: contents !important;
+    }
+    html.\(pageClass) body .interline-art {
+        width: 100% !important;
+        height: 100vh !important;
+        max-width: 100% !important;
+        max-height: 100vh !important;
+        object-fit: contain !important;
+        box-sizing: border-box !important;
+        padding: 0 !important;
     }
     /* 跟随 Readium 实际使用的主题，包括不重新加载章节的主题切换。 */
     html.\(pageClass)[style*="readium-night-on"] body .interline-dark-ink {
@@ -149,6 +166,15 @@ enum ImageCentering {
             installStyle();
             if (document.documentElement && document.body && hasImage() && !hasText()) {
                 document.documentElement.classList.add(pageClass);
+                const artwork = document.body.querySelectorAll('img, svg');
+                if (artwork.length === 1 && artwork[0].matches('img, svg[viewBox]')) {
+                    document.documentElement.classList.add('interline-single-art');
+                    const art = artwork[0];
+                    art.classList.add('interline-art');
+                    for (let parent = art.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
+                        parent.classList.add('interline-art-wrapper');
+                    }
+                }
                 document.body.querySelectorAll('img, svg image').forEach(image => {
                     // 空 src 也可能报告 complete，后续延迟加载或换图时仍需重新判断。
                     image.addEventListener('load', () => checkInk(image));

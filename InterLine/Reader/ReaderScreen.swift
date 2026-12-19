@@ -1,3 +1,4 @@
+import ReadiumShared
 import SwiftData
 import SwiftUI
 
@@ -63,7 +64,6 @@ private struct ReaderContent: View {
 
     @State private var isTOCPresented = false
     @State private var isSettingsPresented = false
-    @State private var seekValue: Double?
 
     var body: some View {
         ZStack {
@@ -73,6 +73,15 @@ private struct ReaderContent: View {
             chrome.environment(\.colorScheme, controlsScheme)
         }
         .statusBarHidden(!viewModel.isChromeVisible)
+        .task { await viewModel.loadPositionCount() }
+        .alert("书签", isPresented: Binding(
+            get: { viewModel.bookmarkError != nil && !isTOCPresented },
+            set: { if !$0 { viewModel.bookmarkError = nil } }
+        )) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text(viewModel.bookmarkError ?? "")
+        }
         .onChange(of: settingsStore.settings) { old, new in
             // CJK 注入开关变化：重建 navigator，保证当前章节、已预加载章节
             // 与后续新章节全部一致生效；其余设置热提交即可。
@@ -121,35 +130,137 @@ private struct ReaderContent: View {
         let book = viewModel.book.title
         let chapter = viewModel.chapterTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let hasChapter = !chapter.isEmpty && chapter != book
-        let progress = seekValue ?? viewModel.totalProgression
+        let marked = viewModel.visibleBookmark != nil
 
         return ReaderControls(
             isVisible: viewModel.isChromeVisible,
             title: hasChapter ? chapter : book,
             subtitle: hasChapter ? book : nil,
-            progress: progress.formatted(.percent.precision(.fractionLength(1))),
-            maximumProgress: Double(1).formatted(.percent.precision(.fractionLength(1))),
-            settingsIcon: "ellipsis",
             onBack: {
                 viewModel.flushProgress()
                 dismiss()
             },
-            onSettings: { isSettingsPresented = true },
-            onContents: { isTOCPresented = true }
+            trailingLabel: marked ? "移除书签" : "添加书签",
+            trailingIcon: marked ? "bookmark.fill" : "bookmark",
+            trailingEnabled: viewModel.currentLocator != nil,
+            onTrailing: viewModel.toggleBookmark
         ) {
-            Slider(
-                value: Binding(
-                    get: { seekValue ?? viewModel.totalProgression },
-                    set: { seekValue = $0 }
-                ),
-                in: 0 ... 1,
-                onEditingChanged: { editing in
-                    if !editing, let value = seekValue {
-                        viewModel.seek(toProgression: value)
-                        seekValue = nil
-                    }
-                }
+            ReadingBar(
+                viewModel: viewModel,
+                onContents: { isTOCPresented = true },
+                onSettings: { isSettingsPresented = true }
             )
+        }
+    }
+}
+
+private struct ReadingBar: View {
+    @ObservedObject var viewModel: ReaderViewModel
+    let onContents: () -> Void
+    let onSettings: () -> Void
+
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @GestureState private var preview: Double?
+
+    private var diameter: CGFloat { verticalSizeClass == .compact ? 46 : 56 }
+    private var progress: Double { min(1, max(0, preview ?? viewModel.totalProgression)) }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            circle("目录与书签", icon: "list.bullet", action: onContents)
+            sectionButton(-1)
+                .padding(.leading, verticalSizeClass == .compact ? 8 : 12)
+            scrubber
+            sectionButton(1)
+                .padding(.trailing, verticalSizeClass == .compact ? 8 : 12)
+            circle("阅读设置", icon: "ellipsis", action: onSettings)
+        }
+        .padding(.horizontal, 4)
+        .background {
+            // 底部渐变遮住正文笔画，保持中间的进度条和数字清晰。
+            Rectangle()
+                .fill(.regularMaterial)
+                .mask(LinearGradient(colors: [.clear, .black, .black], startPoint: .top, endPoint: .bottom))
+                .padding(.horizontal, -16)
+                .padding(.top, -42)
+                .padding(.bottom, -54)
+                .allowsHitTesting(false)
+        }
+    }
+
+    private func circle(_ label: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 21, weight: .medium))
+                .frame(width: diameter, height: diameter)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .adaptiveGlass(in: Circle(), interactive: true)
+        .accessibilityLabel(Text(label))
+    }
+
+    private func sectionButton(_ offset: Int) -> some View {
+        let link = viewModel.adjacentSection(offset)
+        return Button {
+            if let link { viewModel.go(to: link) }
+        } label: {
+            Image(systemName: offset < 0 ? "backward.end.fill" : "forward.end.fill")
+                .font(.system(size: 16, weight: .semibold))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.primary.opacity(0.72))
+        .disabled(link == nil)
+        .accessibilityLabel(offset < 0 ? "上一章" : "下一章")
+    }
+
+    private var scrubber: some View {
+        let label = viewModel.progressLabel(preview: preview)
+        return GeometryReader { proxy in
+            let width = max(1, proxy.size.width)
+            ZStack {
+                Capsule()
+                    .fill(.primary.opacity(0.13))
+                    .overlay(alignment: .leading) {
+                        Rectangle()
+                            .fill(.primary.opacity(0.55))
+                            .frame(width: width * CGFloat(progress))
+                    }
+                    .clipShape(Capsule())
+                    .frame(height: preview == nil ? 8 : 12)
+                Text(label)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.primary.opacity(0.7))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.65)
+                    .offset(y: 18)
+            }
+            .frame(width: width, height: proxy.size.height)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .updating($preview) { gesture, value, _ in
+                        value = Double(min(1, max(0, gesture.location.x / width)))
+                    }
+                    .onEnded { gesture in
+                        viewModel.seek(toProgression: Double(min(1, max(0, gesture.location.x / width))))
+                    }
+            )
+        }
+        .frame(height: 52)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("阅读进度")
+        .accessibilityValue(label)
+        .accessibilityAdjustableAction { direction in
+            let step = viewModel.positionCount > 0 ? 1.0 / Double(viewModel.positionCount) : 0.01
+            switch direction {
+            case .increment: viewModel.seek(toProgression: min(1, progress + step))
+            case .decrement: viewModel.seek(toProgression: max(0, progress - step))
+            @unknown default: break
+            }
         }
     }
 }

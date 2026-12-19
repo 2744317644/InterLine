@@ -32,6 +32,10 @@ final class ReaderViewModel: ObservableObject {
     @Published var chapterTitle: String?
     @Published var isChromeVisible = true
     @Published var footnote: Footnote?
+    @Published private(set) var positionCount = 0
+    @Published private(set) var bookmarks: [Locator] = []
+    @Published var bookmarkError: String?
+    private var canSaveBookmarks = true
 
     private let context: ModelContext
     private let settingsStore: ReaderSettingsStore
@@ -72,6 +76,18 @@ final class ReaderViewModel: ObservableObject {
             config: .init(preferences: settingsStore.preferences(for: publication, systemIsDark: systemIsDark))
         )
         bind(navigator)
+        if let data = book.bookmarkData {
+            do {
+                let records = try JSONDecoder().decode([Data].self, from: data)
+                let saved: [Locator] = try records.compactMap { try Locator(jsonData: $0) }
+                bookmarks = saved
+                canSaveBookmarks = saved.count == records.count
+                if !canSaveBookmarks { bookmarkError = "部分书签无法读取，已暂停写入以保护原有书签。" }
+            } catch {
+                canSaveBookmarks = false
+                bookmarkError = "无法读取这本书的书签。"
+            }
+        }
 
         book.lastOpenedAt = .now
         try? context.save()
@@ -141,6 +157,77 @@ final class ReaderViewModel: ObservableObject {
         ) else { return }
         bind(rebuilt)
         navigator = rebuilt
+    }
+
+    // MARK: - 阅读位置与书签
+
+    func loadPositionCount() async {
+        guard positionCount == 0, let positions = try? await publication.positions().get() else { return }
+        positionCount = positions.count
+    }
+
+    func progressLabel(preview: Double? = nil) -> String {
+        let value = min(1, max(0, preview ?? totalProgression))
+        guard positionCount > 0 else {
+            return value.formatted(.percent.precision(.fractionLength(1)))
+        }
+        let estimated = min(positionCount, Int(value * Double(positionCount)) + 1)
+        let current = preview == nil ? currentLocator?.locations.position ?? estimated : estimated
+        return "\(current)/\(positionCount)"
+    }
+
+    /// 按 EPUB 阅读顺序定位相邻章节，也能到达目录未列出的插图和番外。
+    func adjacentSection(_ offset: Int) -> Link? {
+        let order = publication.readingOrder
+        guard let currentLocator, let index = order.firstIndexWithHREF(currentLocator.href),
+              order.indices.contains(index + offset) else { return nil }
+        return order[index + offset]
+    }
+
+    var visibleBookmark: Locator? {
+        guard let currentLocator else { return nil }
+        return bookmarks.first { mark in
+            guard mark.href == currentLocator.href else { return false }
+            let point = mark.locations.progression ?? 0
+            let start = currentLocator.locations.progression ?? 0
+            if abs(point - start) < 0.000001 { return true }
+            // 字号变化后，同一个书签可能已经不在屏幕的第一行。
+            guard let range = navigator.viewport?.resources.first(where: { $0.href == mark.href })?.progression else { return false }
+            return point >= range.lowerBound && point < range.upperBound
+        }
+    }
+
+    func toggleBookmark() {
+        guard let currentLocator else { return }
+        var updated = bookmarks
+        if let mark = visibleBookmark {
+            updated.removeAll { $0 == mark }
+        } else {
+            updated.append(currentLocator)
+            updated.sort { ($0.locations.totalProgression ?? 0) < ($1.locations.totalProgression ?? 0) }
+        }
+        saveBookmarks(updated)
+    }
+
+    func deleteBookmarks(at offsets: IndexSet) {
+        let remaining = bookmarks.enumerated().compactMap { offsets.contains($0.offset) ? nil : $0.element }
+        saveBookmarks(remaining)
+    }
+
+    private func saveBookmarks(_ updated: [Locator]) {
+        guard canSaveBookmarks else {
+            bookmarkError = "原有书签无法完整读取，暂时无法修改。"
+            return
+        }
+        let previous = book.bookmarkData
+        do {
+            book.bookmarkData = try JSONEncoder().encode(updated.map { try $0.jsonData() })
+            try context.save()
+            bookmarks = updated
+        } catch {
+            book.bookmarkData = previous
+            bookmarkError = "无法保存书签，请稍后重试。"
+        }
     }
 
     // MARK: - 目录

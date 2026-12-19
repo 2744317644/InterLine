@@ -20,6 +20,8 @@ final class Book {
     var lastOpenedAt: Date?
     /// Readium Locator 的 JSON 序列化（防抖持久化）。
     var locatorJSON: Data?
+    /// 各书签的 Readium Locator，与退出时保存的阅读进度分开存储。
+    var bookmarkData: Data?
     var totalProgression: Double
     var hasCover: Bool
     /// 读完时间（进度达到 99% 时记录，回退到 95% 以下清空）。

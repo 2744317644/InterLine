@@ -1,17 +1,16 @@
 import SwiftUI
 
 /// 仅覆盖工具栏区域，保留正文中央的点击、翻页和缩放手势。
-struct ReaderControls<Track: View>: View {
+struct ReaderControls<BottomBar: View>: View {
     let isVisible: Bool
     let title: String
     var subtitle: String? = nil
-    let progress: String
-    let maximumProgress: String
-    let settingsIcon: String
     let onBack: () -> Void
-    let onSettings: () -> Void
-    var onContents: (() -> Void)? = nil
-    @ViewBuilder let track: () -> Track
+    let trailingLabel: String
+    let trailingIcon: String
+    var trailingEnabled = true
+    let onTrailing: () -> Void
+    @ViewBuilder let bottomBar: () -> BottomBar
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -37,7 +36,8 @@ struct ReaderControls<Track: View>: View {
                     .frame(maxWidth: .infinity, minHeight: 46)
                     .adaptiveGlass(in: Capsule())
                     .accessibilityElement(children: .combine)
-                    control("阅读设置", icon: settingsIcon, action: onSettings)
+                    control(trailingLabel, icon: trailingIcon, action: onTrailing)
+                        .disabled(!trailingEnabled)
                 }
                 .transition(transition(from: .top))
             }
@@ -45,32 +45,8 @@ struct ReaderControls<Track: View>: View {
             Spacer(minLength: 0)
 
             if isVisible {
-                HStack(spacing: 10) {
-                    if let onContents {
-                        control("目录", icon: "list.bullet", action: onContents)
-                    }
-                    HStack(spacing: 12) {
-                        track()
-                            .tint(.primary)
-                            .frame(minHeight: 44)
-                            .accessibilityLabel("阅读进度")
-                            .accessibilityValue(progress)
-                        // 固定数字区域宽度，跨过 9% 或 99 页时滑轨不会跳动。
-                        Text(maximumProgress)
-                            .hidden()
-                            .overlay(alignment: .trailing) { Text(progress) }
-                            .font(.footnote.weight(.medium))
-                            .monospacedDigit()
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
-                            .layoutPriority(1)
-                            .accessibilityHidden(true)
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 2)
-                    .adaptiveGlass(in: Capsule())
-                }
-                .transition(transition(from: .bottom))
+                bottomBar()
+                    .transition(transition(from: .bottom))
             }
         }
         .frame(maxWidth: 620)
@@ -93,5 +69,35 @@ struct ReaderControls<Track: View>: View {
         .buttonStyle(.plain)
         .adaptiveGlass(in: Circle(), interactive: true)
         .accessibilityLabel(Text(label))
+    }
+}
+
+/// 漫画保留逐页滑块，支持从右向左阅读。
+struct ComicProgressBar<Track: View>: View {
+    let progress: String
+    let maximumProgress: String
+    @ViewBuilder let track: () -> Track
+
+    var body: some View {
+        HStack(spacing: 12) {
+            track()
+                .tint(.primary)
+                .frame(minHeight: 44)
+                .accessibilityLabel("阅读进度")
+                .accessibilityValue(progress)
+            // 固定数字区域宽度，跨过 9% 或 99 页时滑轨不会跳动。
+            Text(maximumProgress)
+                .hidden()
+                .overlay(alignment: .trailing) { Text(progress) }
+                .font(.footnote.weight(.medium))
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .layoutPriority(1)
+                .accessibilityHidden(true)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 2)
+        .adaptiveGlass(in: Capsule())
     }
 }
