@@ -17,8 +17,13 @@ final class ImageDirectoryComicPageSource: ComicPageSource {
             .filter { imageExtensions.contains($0.pathExtension.lowercased()) }
             .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
         pageCount = fileURLs.count
-        cache.countLimit = 8
+        cache.countLimit = 12
         sizeCache.countLimit = 512
+    }
+
+    func cachedImage(at index: Int) -> UIImage? {
+        guard index >= 0, index < fileURLs.count else { return nil }
+        return cache.object(forKey: NSNumber(value: index))
     }
 
     func pageSize(at index: Int) -> CGSize {
@@ -37,7 +42,8 @@ final class ImageDirectoryComicPageSource: ComicPageSource {
         let url = fileURLs[index]
         let image: UIImage? = await withCheckedContinuation { (continuation: CheckedContinuation<UIImage?, Never>) in
             loadQueue.async {
-                let loaded = UIImage(contentsOfFile: url.path)
+                let raw = UIImage(contentsOfFile: url.path)
+                let loaded = raw?.preparingForDisplay() ?? raw
                 continuation.resume(returning: loaded)
             }
         }
@@ -55,8 +61,10 @@ final class ImageDirectoryComicPageSource: ComicPageSource {
             loadQueue.async { [weak self] in
                 guard let self else { return }
                 if self.cache.object(forKey: key) != nil { return }
-                if let image = UIImage(contentsOfFile: url.path) {
-                    self.cache.setObject(image, forKey: key)
+                let raw = UIImage(contentsOfFile: url.path)
+                let loaded = raw?.preparingForDisplay() ?? raw
+                if let loaded {
+                    self.cache.setObject(loaded, forKey: key)
                 }
             }
         }

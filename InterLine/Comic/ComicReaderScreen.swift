@@ -483,7 +483,6 @@ private struct ComicVerticalView: View {
             .scrollTargetLayout()
         }
         .scrollPosition(id: $scrolledID, anchor: .top)
-        .scrollTargetBehavior(.viewAligned)
         .simultaneousGesture(
             TapGesture().onEnded {
                 onToggleChrome()
@@ -491,6 +490,7 @@ private struct ComicVerticalView: View {
         )
         .onAppear {
             let target = viewModel.currentPageIndex
+            prefetchWindow(around: target)
             DispatchQueue.main.async {
                 scrolledID = target
             }
@@ -498,6 +498,7 @@ private struct ComicVerticalView: View {
         .onChange(of: scrolledID) { _, newValue in
             if let newValue {
                 viewModel.setPage(newValue)
+                prefetchWindow(around: newValue)
             }
         }
         .onChange(of: viewModel.currentPageIndex) { _, newValue in
@@ -514,6 +515,22 @@ private struct ComicVerticalView: View {
         guard pageSize.width > 0, pageSize.height > 0 else { return 1.4 }
         return pageSize.height / pageSize.width
     }
+
+    /// 纵向滚动时提前解码当前页附近若干页，避免快速滑动出现黑屏。
+    private func prefetchWindow(around index: Int) {
+        let count = viewModel.pageCount
+        guard count > 0 else { return }
+        let lower = max(index - 3, 0)
+        let upper = min(index + 5, count - 1)
+        guard lower <= upper else { return }
+        for i in lower ... upper {
+            let aspect = pageAspect(i)
+            viewModel.source.prefetch(
+                indices: [i],
+                targetSize: CGSize(width: size.width * displayScale, height: size.width * aspect * displayScale)
+            )
+        }
+    }
 }
 
 // MARK: - 单页图片视图
@@ -525,6 +542,13 @@ private struct ComicPageImageView: View {
 
     @State private var image: UIImage?
     @State private var failed = false
+
+    init(source: ComicPageSource, index: Int, targetSize: CGSize) {
+        self.source = source
+        self.index = index
+        self.targetSize = targetSize
+        _image = State(initialValue: source.cachedImage(at: index))
+    }
 
     var body: some View {
         Group {
@@ -544,6 +568,11 @@ private struct ComicPageImageView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task(id: "\(index)-\(Int(targetSize.width))x\(Int(targetSize.height))") {
+            if let cached = source.cachedImage(at: index) {
+                image = cached
+                failed = false
+                return
+            }
             let width = targetSize.width
             let height = targetSize.height
             let loaded = await source.image(at: index, targetSize: CGSize(width: width, height: height))
