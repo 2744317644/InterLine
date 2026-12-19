@@ -7,12 +7,13 @@ import UIKit
 /// Application Support/Covers/<sha256>.jpg
 /// Caches/ComicPages/<sha256>/（漫画图片缓存目录）
 enum BookStorage {
+    @TaskLocal static var testRoot: URL? = nil
     private static var applicationSupport: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        testRoot ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
     }
 
     private static var cachesDirectory: URL {
-        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        testRoot ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
     }
 
     static var booksDirectory: URL {
@@ -37,36 +38,16 @@ enum BookStorage {
         comicPagesRoot.appendingPathComponent(hash, isDirectory: true)
     }
 
-    static func ensureComicPagesDirectory(forHash hash: String) throws -> URL {
-        let dir = comicPagesDirectory(forHash: hash)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir
-    }
 
     static func coverURL(forHash hash: String) -> URL {
         coversDirectory.appendingPathComponent("\(hash).jpg")
     }
 
-    static func coverImage(forHash hash: String) -> UIImage? {
-        UIImage(contentsOfFile: coverURL(forHash: hash).path)
-    }
 
     static func ensureDirectories() throws {
         let fm = FileManager.default
         try fm.createDirectory(at: booksDirectory, withIntermediateDirectories: true)
         try fm.createDirectory(at: coversDirectory, withIntermediateDirectories: true)
-    }
-
-    /// 删除某书籍关联的全部本地文件：所有扩展名的原文件、封面与漫画页缓存目录。
-    static func deleteFiles(forHash hash: String) {
-        let fm = FileManager.default
-        if let files = try? fm.contentsOfDirectory(at: booksDirectory, includingPropertiesForKeys: nil) {
-            for file in files where file.deletingPathExtension().lastPathComponent == hash {
-                try? fm.removeItem(at: file)
-            }
-        }
-        try? fm.removeItem(at: coverURL(forHash: hash))
-        try? fm.removeItem(at: comicPagesDirectory(forHash: hash))
     }
 
     /// 协调读取文件提供器（包括 iCloud），只在本应用新建的临时目录中操作。
@@ -102,13 +83,5 @@ enum BookStorage {
             hasher.update(data: chunk)
         }
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
-    }
-
-    /// 书库和漫画可共用同一份原文件，返回本次是否创建了新副本。
-    static func moveStagedFileIfNeeded(from source: URL, to destination: URL) async throws -> Bool {
-        try ensureDirectories()
-        guard !FileManager.default.fileExists(atPath: destination.path) else { return false }
-        try FileManager.default.moveItem(at: source, to: destination)
-        return true
     }
 }

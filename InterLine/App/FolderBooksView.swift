@@ -14,6 +14,7 @@ struct FolderBooksView: View {
 
     @State private var isSelecting = false
     @State private var selectedBookIDs: Set<UUID> = []
+    @State private var deletionError: String?
     @State private var selectedBook: Book?
     @State private var isMoveSheetPresented = false
     @State private var isDeleteConfirmPresented = false
@@ -105,6 +106,9 @@ struct FolderBooksView: View {
                 }
             )
         }
+        .alert("未能删除", isPresented: Binding(
+            get: { deletionError != nil }, set: { if !$0 { deletionError = nil } }
+        )) { Button("好", role: .cancel) {} } message: { Text(deletionError ?? "") }
         .fullScreenCover(item: $selectedBook) { ReaderScreen(book: $0) }
     }
 
@@ -258,32 +262,17 @@ struct FolderBooksView: View {
     }
 
     private func deleteSelectedBooks() {
-        for book in selectedBooks {
-            BookStorage.deleteFiles(forHash: book.fileHash)
-            let bookID = book.id
-            let descriptor = FetchDescriptor<ReadingRecord>(
-                predicate: #Predicate<ReadingRecord> { $0.bookID == bookID }
-            )
-            if let records = try? context.fetch(descriptor) {
-                for record in records {
-                    context.delete(record)
-                }
-            }
-            context.delete(book)
-        }
-        try? context.save()
-        exitSelection()
+        do {
+            try LibraryChanges.delete(books: selectedBookIDs, in: context.container)
+            exitSelection()
+        } catch { deletionError = error.localizedDescription }
     }
 
     private func deleteFolder() {
-        for book in books {
-            book.folderID = nil
-        }
-        if let folder = currentFolder {
-            context.delete(folder)
-        }
-        try? context.save()
-        dismiss()
+        do {
+            try LibraryChanges.delete(books: [], folders: [folderID], in: context.container)
+            dismiss()
+        } catch { deletionError = error.localizedDescription }
     }
 
     private func renameFolder() {

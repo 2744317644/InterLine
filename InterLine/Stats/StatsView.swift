@@ -24,14 +24,6 @@ struct StatsView: View {
         count: 7
     )
 
-    private var totalDuration: Double {
-        records.reduce(0) { $0 + $1.duration }
-    }
-
-    private var readingDayCount: Int {
-        Set(records.filter { $0.duration > 0 }.map { calendar.startOfDay(for: $0.day) }).count
-    }
-
     private var readingBookCount: Int {
         books.filter { $0.finishedAt == nil && $0.totalProgression > 0.005 }.count
     }
@@ -40,16 +32,13 @@ struct StatsView: View {
         books.filter { $0.finishedAt != nil }.count
     }
 
-    private var averageDuration: Double {
-        readingDayCount > 0 ? totalDuration / Double(readingDayCount) : 0
-    }
-
     var body: some View {
+        let summary = ReadingSummary(records: records, month: displayedMonth, calendar: calendar)
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
-                    statGrid
-                    calendarCard
+                    statGrid(summary)
+                    calendarCard(summary)
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
@@ -62,26 +51,26 @@ struct StatsView: View {
 
     // MARK: - 统计卡片
 
-    private var statGrid: some View {
+    private func statGrid(_ summary: ReadingSummary) -> some View {
         LazyVGrid(columns: statColumns, spacing: 12) {
             StatCard(icon: "books.vertical.fill", title: "书籍数量", value: "\(books.count)", tint: .blue)
             StatCard(icon: "book.fill", title: "在读书籍", value: "\(readingBookCount)", tint: .orange)
             StatCard(icon: "checkmark.seal.fill", title: "已读书籍", value: "\(finishedBookCount)", tint: .green)
             StatCard(icon: "note.text", title: "笔记数量", value: "0", tint: .purple)
-            StatCard(icon: "clock.fill", title: "累计时间", value: ReadingTimeFormat.string(from: totalDuration), tint: .pink)
-            StatCard(icon: "chart.line.uptrend.xyaxis", title: "平均时间", value: ReadingTimeFormat.string(from: averageDuration), tint: .teal)
+            StatCard(icon: "clock.fill", title: "累计时间", value: ReadingTimeFormat.string(from: summary.total), tint: .pink)
+            StatCard(icon: "chart.line.uptrend.xyaxis", title: "平均时间", value: ReadingTimeFormat.string(from: summary.average), tint: .teal)
         }
     }
 
     // MARK: - 月历
 
-    private var calendarCard: some View {
+    private func calendarCard(_ summary: ReadingSummary) -> some View {
         VStack(spacing: 12) {
             HStack(alignment: .center) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(monthTitle)
                         .font(.headline)
-                    Text("本月阅读 \(ReadingTimeFormat.string(from: monthDuration)) · \(monthDayCount) 天")
+                    Text("本月阅读 \(ReadingTimeFormat.string(from: summary.monthTotal)) · \(summary.days.count) 天")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -104,7 +93,7 @@ struct StatsView: View {
             LazyVGrid(columns: dayColumns, spacing: 6) {
                 ForEach(cells) { cell in
                     if let date = cell.date {
-                        dayCell(date)
+                        dayCell(date, entries: summary.days[date] ?? [])
                     } else {
                         Color.clear.frame(height: 66)
                     }
@@ -129,8 +118,7 @@ struct StatsView: View {
         .opacity(disabled ? 0.35 : 1)
     }
 
-    private func dayCell(_ date: Date) -> some View {
-        let entries = recordsForDay(date)
+    private func dayCell(_ date: Date, entries: [ReadingRecord]) -> some View {
         let isToday = calendar.isDateInToday(date)
         let isFuture = date > calendar.startOfDay(for: .now)
         return VStack(alignment: .leading, spacing: 3) {
@@ -213,20 +201,6 @@ struct StatsView: View {
         calendar.isDate(displayedMonth, equalTo: .now, toGranularity: .month)
     }
 
-    private var monthDuration: Double {
-        records
-            .filter { calendar.isDate($0.day, equalTo: displayedMonth, toGranularity: .month) }
-            .reduce(0) { $0 + $1.duration }
-    }
-
-    private var monthDayCount: Int {
-        Set(
-            records
-                .filter { $0.duration > 0 && calendar.isDate($0.day, equalTo: displayedMonth, toGranularity: .month) }
-                .map { calendar.startOfDay(for: $0.day) }
-        ).count
-    }
-
     private var cells: [CalendarCell] {
         guard let range = calendar.range(of: .day, in: .month, for: displayedMonth) else {
             return []
@@ -243,13 +217,6 @@ struct StatsView: View {
         return result
     }
 
-    private func recordsForDay(_ date: Date) -> [ReadingRecord] {
-        let day = calendar.startOfDay(for: date)
-        return records
-            .filter { $0.duration > 0 && calendar.isDate($0.day, inSameDayAs: day) }
-            .sorted { $0.duration > $1.duration }
-    }
-
     private func shiftMonth(_ delta: Int) {
         guard let next = calendar.date(byAdding: .month, value: delta, to: displayedMonth) else { return }
         withAnimation(.snappy) {
@@ -260,6 +227,29 @@ struct StatsView: View {
     private static func monthStart(for date: Date) -> Date {
         let cal = Calendar.current
         return cal.date(from: cal.dateComponents([.year, .month], from: date)) ?? date
+    }
+}
+
+struct ReadingSummary {
+    private(set) var total = 0.0
+    private(set) var average = 0.0
+    private(set) var monthTotal = 0.0
+    private(set) var days: [Date: [ReadingRecord]] = [:]
+
+    init(records: [ReadingRecord], month: Date, calendar: Calendar) {
+        let interval = calendar.dateInterval(of: .month, for: month)
+        var active = Set<Date>()
+        for record in records where record.duration > 0 {
+            let day = calendar.startOfDay(for: record.day)
+            active.insert(day)
+            total += record.duration
+            if let interval, day >= interval.start && day < interval.end {
+                monthTotal += record.duration
+                days[day, default: []].append(record)
+            }
+        }
+        average = active.isEmpty ? 0 : total / Double(active.count)
+        for day in days.keys { days[day]?.sort { $0.duration > $1.duration } }
     }
 }
 

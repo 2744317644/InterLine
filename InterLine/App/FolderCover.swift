@@ -90,7 +90,7 @@ struct FolderCover: View {
                 do { try await Task.sleep(for: .seconds(6)) } catch { return }
             }
             while let hash = cycle.next, hash != cover?.hash {
-                let image = await Self.load(hash)
+                let image = await CoverImages.load(hash, pixels: 600)
                 guard !Task.isCancelled else { return }
                 cycle.advance(loaded: image != nil)
                 if let image {
@@ -102,9 +102,5 @@ struct FolderCover: View {
             }
             if cover == nil || cycle.hashes.count <= 1 { return }
         }
-    }
-
-    private nonisolated static func load(_ hash: String) async -> UIImage? {
-        BookStorage.coverImage(forHash: hash)
     }
 }

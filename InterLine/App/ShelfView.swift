@@ -7,14 +7,14 @@ enum ShelfSection: String, Identifiable {
     case comics = "漫画"
 
     var id: Self { self }
-    var contentTypes: [UTType] { self == .books ? [.epub] : [.epub, .pdf, .mobiComic] }
+    var contentTypes: [UTType] { self == .books ? [.epub, .data] : [.epub, .pdf, .mobiComic, .data] }
 }
 
 /// 文档选择器和外部打开共用一个队列。每个文件入队时固定目标，切换视图不会改投。
 @MainActor
 final class ShelfModel: ObservableObject {
     @Published var section: ShelfSection = .books
-    @Published var picker: ShelfSection?
+    @Published var picker: EpubDocumentPicker.Request?
     struct ImportProgress {
         let completed: Int
         let total: Int
@@ -40,6 +40,7 @@ final class ShelfModel: ObservableObject {
         Task {
             while maintenance { try? await Task.sleep(for: .milliseconds(100)) }
             var imported = 0
+            var repaired = 0
             var duplicates = 0
             var failures: [String] = []
             var index = 0
@@ -51,15 +52,18 @@ final class ShelfModel: ObservableObject {
                     let local = try await BookStorage.stageImport(item.url)
                     defer { try? FileManager.default.removeItem(at: local.deletingLastPathComponent()) }
                     progress?.stage = "解析并入库"
+                    let writer = ModelContext(context.container)
+                    writer.autosaveEnabled = false
                     let outcome: BookImportOutcome
                     switch item.section {
                     case .books:
-                        outcome = try await BookImporter(context: context).importBook(from: local)
+                        outcome = try await BookImporter(context: writer).importBook(from: local)
                     case .comics:
-                        outcome = try await ComicImporter(context: context).importComic(from: local)
+                        outcome = try await ComicImporter(context: writer).importComic(from: local)
                     }
                     switch outcome {
                     case .imported: imported += 1
+                    case .repaired: repaired += 1
                     case .alreadyInLibrary: duplicates += 1
                     }
                 } catch {
@@ -71,6 +75,7 @@ final class ShelfModel: ObservableObject {
             progress = nil
 
             var summary = "已导入 \(imported) 本"
+            if repaired > 0 { summary += "，修复 \(repaired) 本" }
             if duplicates > 0 { summary += "，跳过 \(duplicates) 本重复书籍" }
             if failures.isEmpty {
                 toast = summary
@@ -86,20 +91,14 @@ final class ShelfModel: ObservableObject {
 struct ShelfView: View {
     @EnvironmentObject private var shelf: ShelfModel
     @Environment(\.modelContext) private var context
-    @State private var picked: (urls: [URL], section: ShelfSection)?
 
     var body: some View {
         LibraryView()
-            .sheet(item: $shelf.picker, onDismiss: importSelection) { section in
-                EpubDocumentPicker(
-                    contentTypes: section.contentTypes,
-                    onPick: { urls in
-                        picked = (urls, section)
-                        shelf.picker = nil
-                    },
-                    onCancel: { shelf.picker = nil }
-                )
-                .ignoresSafeArea()
+            .background {
+                EpubDocumentPicker(request: $shelf.picker) { urls, section in
+                    shelf.enqueue(urls, in: section, context: context)
+                }
+                .frame(width: 0, height: 0)
             }
             .overlay(alignment: .bottom) {
                 if let toast = shelf.toast {
@@ -124,12 +123,6 @@ struct ShelfView: View {
                 Text(shelf.failureReport ?? "")
             }
     }
-
-    private func importSelection() {
-        guard let picked else { return }
-        self.picked = nil
-        shelf.enqueue(picked.urls, in: picked.section, context: context)
-    }
 }
 
 struct ShelfImportButton: View {
@@ -137,9 +130,14 @@ struct ShelfImportButton: View {
 
     var body: some View {
         Button {
-            shelf.picker = shelf.section
+            shelf.picker = .init(section: shelf.section, asCopy: false)
         } label: {
             Image(systemName: "plus").frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .contextMenu {
+            Button("兼容导入（复制文件）", systemImage: "doc.on.doc") {
+                shelf.picker = .init(section: shelf.section, asCopy: true)
+            }
         }
         .disabled(shelf.progress != nil || shelf.maintenance)
         .accessibilityLabel("导入到\(shelf.section.rawValue)")

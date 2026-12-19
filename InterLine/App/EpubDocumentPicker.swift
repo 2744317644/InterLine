@@ -2,46 +2,55 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// UIKit 文档选择器封装：替代 SwiftUI `.fileImporter`（真机 iPhone 上存在无法选中文件的问题）。
-/// 先取得选中的 URL，再由导入队列逐个协调读取，避免系统在回调前先复制整批。
+/// 由当前窗口直接展示系统选择器，避免在 SwiftUI sheet 关闭时丢失回调。
 struct EpubDocumentPicker: UIViewControllerRepresentable {
-    var contentTypes: [UTType] = [.epub]
-    let onPick: ([URL]) -> Void
-    let onCancel: () -> Void
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(self)
+    struct Request {
+        let section: ShelfSection
+        let asCopy: Bool
     }
 
-    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
-        let picker = UIDocumentPickerViewController(
-            forOpeningContentTypes: contentTypes,
-            asCopy: false
-        )
-        picker.delegate = context.coordinator
-        picker.allowsMultipleSelection = true
-        return picker
-    }
+    @Binding var request: Request?
+    let onPick: ([URL], ShelfSection) -> Void
 
-    func updateUIViewController(_ uiViewController: UIDocumentPickerViewController, context: Context) {}
+    func makeUIViewController(context: Context) -> Presenter { Presenter() }
 
-    final class Coordinator: NSObject, UIDocumentPickerDelegate {
-        private let parent: EpubDocumentPicker
-
-        init(_ parent: EpubDocumentPicker) {
-            self.parent = parent
+    func updateUIViewController(_ presenter: Presenter, context: Context) {
+        guard let request else { return }
+        presenter.show(request) { urls in
+            self.request = nil
+            if !urls.isEmpty { onPick(urls, request.section) }
         }
+    }
 
-        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-            if urls.isEmpty {
-                parent.onCancel()
-            } else {
-                parent.onPick(urls)
+    final class Presenter: UIViewController, UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate {
+        private var completion: (([URL]) -> Void)?
+
+        func show(_ request: Request, completion: @escaping ([URL]) -> Void) {
+            guard self.completion == nil else { return }
+            self.completion = completion
+            let picker = UIDocumentPickerViewController(forOpeningContentTypes: request.section.contentTypes,
+                                                        asCopy: request.asCopy)
+            picker.allowsMultipleSelection = true
+            picker.delegate = self
+            picker.modalPresentationStyle = .fullScreen
+            DispatchQueue.main.async {
+                guard self.view.window != nil else { self.finish([]); return }
+                self.present(picker, animated: true)
+                picker.presentationController?.delegate = self
             }
         }
 
-        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-            parent.onCancel()
+        private func finish(_ urls: [URL]) {
+            let callback = completion
+            completion = nil
+            callback?(urls)
         }
+
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            finish(urls)
+        }
+
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { finish([]) }
+        func presentationControllerDidDismiss(_ presentationController: UIPresentationController) { finish([]) }
     }
 }

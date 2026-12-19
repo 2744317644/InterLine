@@ -2,80 +2,105 @@ import Foundation
 import SwiftData
 import SwiftUI
 
+struct ComicSpread: Equatable {
+    let count: Int
+    let double: Bool
+    let coverAlone: Bool
+
+    func pages(at index: Int) -> [Int] {
+        guard count > 0 else { return [] }
+        let page = min(max(index, 0), count - 1)
+        guard double, !(coverAlone && page == 0) else { return [page] }
+        let start = coverAlone ? 1 : 0
+        let first = start + (page - start) / 2 * 2
+        return first + 1 < count ? [first, first + 1] : [first]
+    }
+
+    func target(from index: Int, forward: Bool) -> Int {
+        let current = pages(at: index)
+        guard let first = current.first, let last = current.last else { return index }
+        if forward { return last + 1 < count ? last + 1 : first }
+        return pages(at: max(0, first - 1)).first ?? first
+    }
+}
+
 @MainActor
 final class ComicReaderViewModel: ObservableObject {
     let book: Book
     let source: ComicPageSource
-    @Published var currentPageIndex: Int
-
+    @Published private(set) var currentPageIndex: Int
+    @Published private(set) var spread: ComicSpread
+    @Published private(set) var atBottom = false
+    @Published var saveFailed = false
+    private let session = ReadingSession()
     private let context: ModelContext
     private var saveTask: Task<Void, Never>?
-    private let saveDebounce: Duration = .milliseconds(800)
-
+    private var active = false
     var pageCount: Int { source.pageCount }
+    var lastVisible: Int { atBottom ? pageCount - 1 : spread.pages(at: currentPageIndex).last ?? currentPageIndex }
+    var rangeLabel: String {
+        let start = currentPageIndex + 1
+        return lastVisible == currentPageIndex ? "\(start)" : "\(start)–\(lastVisible + 1)"
+    }
 
     init(book: Book, source: ComicPageSource, context: ModelContext) {
         self.book = book
         self.source = source
         self.context = context
-        let count = source.pageCount
-        if count > 0 {
-            currentPageIndex = min(max(book.currentPageIndex, 0), count - 1)
-        } else {
-            currentPageIndex = 0
-        }
-        book.pageCount = count
-        book.lastOpenedAt = .now
-        try? context.save()
+        spread = ComicSpread(count: source.pageCount, double: false, coverAlone: false)
+        currentPageIndex = max(0, min(book.currentPageIndex, source.pageCount - 1))
+    }
+
+    func configure(_ layout: ComicSpread) {
+        guard layout != spread || atBottom else { return }
+        spread = layout
+        atBottom = false
+        currentPageIndex = layout.pages(at: currentPageIndex).first ?? 0
+        scheduleSave()
+    }
+
+    func setBottom(_ reached: Bool) {
+        guard reached != atBottom else { return }
+        atBottom = reached
+        scheduleSave()
     }
 
     func setPage(_ index: Int, animated: Bool = false) {
-        guard pageCount > 0 else { return }
-        let clamped = min(max(index, 0), pageCount - 1)
-        guard clamped != currentPageIndex else { return }
-        if animated {
-            withAnimation(.easeInOut(duration: 0.22)) {
-                currentPageIndex = clamped
-            }
-        } else {
-            currentPageIndex = clamped
-        }
-        scheduleSave(clamped)
+        guard let page = spread.pages(at: index).first, page != currentPageIndex else { return }
+        withAnimation(animated ? .easeInOut(duration: 0.22) : nil) { currentPageIndex = page }
+        scheduleSave()
     }
 
-    /// 退出阅读页 / 进后台时立即落盘。
-    func flush() {
-        saveTask?.cancel()
-        saveTask = nil
-        persist(currentPageIndex)
+    func sceneChanged(active: Bool) {
+        self.active = active
+        if active {
+            session.resume()
+            if saveFailed { persist() }
+        } else { flush() }
     }
 
-    private func scheduleSave(_ index: Int) {
+    @discardableResult
+    func flush() -> Bool {
         saveTask?.cancel()
-        let delay = saveDebounce
+        session.pause()
+        persist()
+        if saveFailed && active { session.resume() }
+        return !saveFailed
+    }
+
+    private func scheduleSave() {
+        saveTask?.cancel()
         saveTask = Task { [weak self] in
-            try? await Task.sleep(for: delay)
-            guard !Task.isCancelled else { return }
-            self?.persist(index)
+            do { try await Task.sleep(for: .milliseconds(800)) } catch { return }
+            self?.persist()
         }
     }
 
-    private func persist(_ index: Int) {
-        book.currentPageIndex = index
-        book.pageCount = pageCount
-        let progression: Double
-        if pageCount > 1 {
-            progression = Double(index) / Double(pageCount - 1)
-        } else {
-            progression = pageCount > 0 ? 1 : 0
-        }
-        book.totalProgression = min(max(progression, 0), 1)
-        if book.totalProgression >= 0.99 {
-            if book.finishedAt == nil { book.finishedAt = .now }
-        } else if book.totalProgression < 0.95 {
-            book.finishedAt = nil
-        }
-        book.lastOpenedAt = .now
-        try? context.save()
+    func persist() {
+        let progress = pageCount > 1 ? Double(lastVisible) / Double(pageCount - 1) : 1
+        do {
+            try session.save(book: book, context: context, progress: progress, page: currentPageIndex, count: pageCount)
+            saveFailed = false
+        } catch { saveFailed = true }
     }
 }

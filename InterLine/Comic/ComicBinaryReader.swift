@@ -1,7 +1,10 @@
 import Foundation
 
-/// 大端字节读取工具，供 MOBI / ZIP 等纯 Swift 二进制解析复用。
+/// ZIP 使用小端，MOBI 使用大端。
 extension Data {
+    func readUInt16LE(at offset: Int) -> UInt16 { readUInt16BE(at: offset).byteSwapped }
+    func readUInt32LE(at offset: Int) -> UInt32 { readUInt32BE(at: offset).byteSwapped }
+
     func readUInt16BE(at offset: Int) -> UInt16 {
         guard offset >= 0, offset + 2 <= count else { return 0 }
         let b0 = UInt16(self[startIndex + offset])

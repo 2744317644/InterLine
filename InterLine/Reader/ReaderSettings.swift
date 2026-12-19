@@ -136,7 +136,6 @@ final class ReaderSettingsStore: ObservableObject {
             columnCount: .one,
             fontFamily: settings.importedFont?.url == nil ? settings.font.fontFamily : "InterLineLocal",
             fontSize: settings.fontSize,
-            language: publication.metadata.language,
             lineHeight: settings.lineHeight,
             pageMargins: settings.pageMargins,
             publisherStyles: settings.usePublisherStyles,

@@ -11,6 +11,7 @@ struct ComicReaderScreen: View {
 
     @State private var viewModel: ComicReaderViewModel?
     @State private var errorMessage: String?
+    @State private var attempt = 0
 
     var body: some View {
         Group {
@@ -29,6 +30,7 @@ struct ComicReaderScreen: View {
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 24)
+                    Button("重试") { errorMessage = nil; attempt += 1 }
                     Button("返回") { dismiss() }
                         .buttonStyle(.borderedProminent)
                 }
@@ -36,7 +38,7 @@ struct ComicReaderScreen: View {
                 ProgressView("打开中…")
             }
         }
-        .task {
+        .task(id: attempt) {
             guard viewModel == nil, errorMessage == nil else { return }
             do {
                 let source = try await Self.makePageSource(for: book)
@@ -55,22 +57,8 @@ struct ComicReaderScreen: View {
                 throw ComicImportError.invalidPDF
             }
             return source
-        case "mobi":
-            let dir = try BookStorage.ensureComicPagesDirectory(forHash: book.fileHash)
-            let existing = ImageDirectoryComicPageSource(directory: dir)
-            if existing.pageCount > 0 { return existing }
-            _ = try await Task.detached { try MOBIImageExtractor.extract(from: fileURL, cacheDirectory: dir) }.value
-            let source = ImageDirectoryComicPageSource(directory: dir)
-            guard source.pageCount > 0 else { throw MOBIError.noImages }
-            return source
-        case "epub":
-            let dir = try BookStorage.ensureComicPagesDirectory(forHash: book.fileHash)
-            let existing = ImageDirectoryComicPageSource(directory: dir)
-            if existing.pageCount > 0 { return existing }
-            _ = try await Task.detached { try EPUBImageExtractor.extractImages(from: fileURL, cacheDirectory: dir) }.value
-            let source = ImageDirectoryComicPageSource(directory: dir)
-            guard source.pageCount > 0 else { throw EPUBComicError.noImages }
-            return source
+        case "mobi", "epub":
+            return try await ComicCache.open(file: fileURL, hash: book.fileHash, count: book.pageCount)
         default:
             throw ComicImportError.unsupportedFormat
         }
@@ -101,10 +89,12 @@ private struct ComicReaderContent: View {
         }
         .preferredColorScheme(.dark)
         .statusBarHidden(!isChromeVisible)
-        .onChange(of: scenePhase) { _, phase in
-            if phase != .active {
-                viewModel.flush()
-            }
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            viewModel.sceneChanged(active: phase == .active)
+        }
+        .alert("未能保存阅读进度和时长", isPresented: $viewModel.saveFailed) {
+            Button("重试") { viewModel.persist() }
+            Button("继续阅读", role: .cancel) {}
         }
         .onDisappear {
             viewModel.flush()
@@ -146,16 +136,15 @@ private struct ComicReaderContent: View {
             isVisible: isChromeVisible,
             title: viewModel.book.title,
             onBack: {
-                viewModel.flush()
-                dismiss()
+                if viewModel.flush() { dismiss() }
             },
             trailingLabel: "阅读设置",
             trailingIcon: "slider.horizontal.3",
             onTrailing: { isSettingsPresented = true }
         ) {
             ComicProgressBar(
-                progress: "\(viewModel.currentPageIndex + 1) / \(count)",
-                maximumProgress: "\(count) / \(count)"
+                progress: "\(viewModel.rangeLabel) / \(count)",
+                maximumProgress: "\(count)–\(count) / \(count)"
             ) {
                 Slider(
                     value: Binding(
@@ -198,7 +187,10 @@ private struct ComicPagedView: View {
         let raw = viewModel.source.pageSize(at: viewModel.currentPageIndex)
         return raw.height > 0 && raw.width * size.height > raw.height * size.width
     }
-    private var pages: [Int] { spreadPages(for: viewModel.currentPageIndex) }
+    private var layout: ComicSpread {
+        ComicSpread(count: pageCount, double: isDouble, coverAlone: settings.coverAlone)
+    }
+    private var pages: [Int] { layout.pages(at: viewModel.currentPageIndex) }
 
     var body: some View {
         Group {
@@ -215,7 +207,10 @@ private struct ComicPagedView: View {
         .simultaneousGesture(dragGesture)
         .simultaneousGesture(magnifyGesture)
         .simultaneousGesture(tapGesture)
-        .onAppear { prefetchNeighbors() }
+        .onChange(of: layout, initial: true) { _, layout in
+            viewModel.configure(layout)
+            prefetchNeighbors()
+        }
         .onChange(of: viewModel.currentPageIndex) { _, _ in
             resetZoom()
             prefetchNeighbors()
@@ -240,6 +235,13 @@ private struct ComicPagedView: View {
                         targetSize: CGSize(width: size.width / 2 * displayScale, height: size.height * displayScale)
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background {
+                        if index == viewModel.pageCount - 1 {
+                            GeometryReader { proxy in
+                                Color.clear.preference(key: ComicBottom.self, value: proxy.frame(in: .named("comicViewport")).maxY)
+                            }
+                        }
+                    }
                     .id(index)
                 }
             }
@@ -375,49 +377,15 @@ private struct ComicPagedView: View {
     // MARK: 翻页与预取
 
     private func goNext() {
-        let target = nextIndex(from: viewModel.currentPageIndex)
+        let target = layout.target(from: viewModel.currentPageIndex, forward: true)
         guard target != viewModel.currentPageIndex else { return }
         viewModel.setPage(target, animated: true)
     }
 
     private func goPrev() {
-        let target = prevIndex(from: viewModel.currentPageIndex)
+        let target = layout.target(from: viewModel.currentPageIndex, forward: false)
         guard target != viewModel.currentPageIndex else { return }
         viewModel.setPage(target, animated: true)
-    }
-
-    private func spreadPages(for index: Int) -> [Int] {
-        guard pageCount > 0 else { return [] }
-        guard isDouble else { return [index] }
-        let first: Int
-        if settings.coverAlone && index == 0 {
-            return [0]
-        }
-        if settings.coverAlone {
-            first = 1 + ((max(index, 1) - 1) / 2) * 2
-        } else {
-            first = (index / 2) * 2
-        }
-        var result = [first]
-        if first + 1 < pageCount {
-            result.append(first + 1)
-        }
-        return result
-    }
-
-    private func nextIndex(from index: Int) -> Int {
-        guard isDouble else { return min(index + 1, pageCount - 1) }
-        let current = spreadPages(for: index)
-        guard let last = current.last else { return index }
-        return min(last + 1, pageCount - 1)
-    }
-
-    private func prevIndex(from index: Int) -> Int {
-        guard isDouble else { return max(index - 1, 0) }
-        let current = spreadPages(for: index)
-        guard let first = current.first else { return index }
-        if settings.coverAlone && first <= 1 { return 0 }
-        return max(first - 2, 0)
     }
 
     private func prefetchNeighbors() {
@@ -452,6 +420,11 @@ private struct ComicPagedView: View {
 
 // MARK: - 连续纵向滚动（条漫）
 
+private struct ComicBottom: PreferenceKey {
+    static let defaultValue: CGFloat = .infinity
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = min(value, nextValue()) }
+}
+
 private struct ComicVerticalView: View {
     @ObservedObject var viewModel: ComicReaderViewModel
     let settings: ComicReaderSettings
@@ -478,6 +451,10 @@ private struct ComicVerticalView: View {
             }
             .scrollTargetLayout()
         }
+        .coordinateSpace(name: "comicViewport")
+        .onPreferenceChange(ComicBottom.self) { bottom in
+            viewModel.setBottom(bottom <= size.height + 1)
+        }
         .scrollPosition(id: $scrolledID, anchor: .top)
         .simultaneousGesture(
             TapGesture().onEnded {
@@ -485,6 +462,7 @@ private struct ComicVerticalView: View {
             }
         )
         .onAppear {
+            viewModel.configure(ComicSpread(count: viewModel.pageCount, double: false, coverAlone: false))
             let target = viewModel.currentPageIndex
             prefetchWindow(around: target)
             DispatchQueue.main.async {

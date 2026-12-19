@@ -116,24 +116,12 @@ struct LibraryBackup: Codable, Sendable {
         return bundle
     }
 
-    private func installFiles(from directory: URL, items: [Entry]) async throws {
-        let fm = FileManager.default
-        try BookStorage.ensureDirectories()
-        for item in items {
-            let book = BookStorage.fileURL(forHash: item.hash, fileFormat: item.format)
-            let cover = BookStorage.coverURL(forHash: item.hash)
-            for target in [book, cover] where !fm.fileExists(atPath: target.path) {
-                let source = directory.appendingPathComponent(target.lastPathComponent)
-                if source.pathExtension == "jpg" && !fm.fileExists(atPath: source.path) { continue }
-                guard try source.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true else {
-                    throw CocoaError(.fileReadCorruptFile)
-                }
-                try fm.copyItem(at: source, to: target)
-            }
-        }
-    }
-
-    @MainActor static func restore(from directory: URL, container: ModelContainer) async throws -> String {
+    @MainActor static func restore(from directory: URL, container: ModelContainer,
+                                  commit: (ModelContext) throws -> Void = { try $0.save() }) async throws -> String {
+        try LibraryChanges.begin()
+        defer { LibraryChanges.end() }
+        let files = LibraryFiles()
+        defer { files.rollback() }
         let scoped = directory.startAccessingSecurityScopedResource()
         defer { if scoped { directory.stopAccessingSecurityScopedResource() } }
         let backup = try await read(directory)
@@ -143,7 +131,24 @@ struct LibraryBackup: Codable, Sendable {
         let keys = Set(existing.map { "\($0.contentKind):\($0.fileHash)" })
         let ids = Set(existing.map(\.id))
         let newItems = backup.entries.filter { !keys.contains($0.key) && !ids.contains($0.id) }
-        try await backup.installFiles(from: directory, items: newItems)
+        let newIDs = Set(newItems.map(\.id))
+        var repaired = 0
+        for item in backup.entries where newIDs.contains(item.id) || keys.contains(item.key) {
+            let changed = try await files.installBook(directory.appendingPathComponent(item.filename),
+                                                      hash: item.hash, format: item.format, copy: true)
+            if changed && !newIDs.contains(item.id) { repaired += 1 }
+            let cover = directory.appendingPathComponent(item.hash + ".jpg")
+            if FileManager.default.fileExists(atPath: cover.path) {
+                let info = try cover.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+                guard info.isRegularFile == true, info.isSymbolicLink != true else { throw CocoaError(.fileReadCorruptFile) }
+                if !FileManager.default.fileExists(atPath: BookStorage.coverURL(forHash: item.hash).path) {
+                    guard files.addCover(try Data(contentsOf: cover), hash: item.hash) else { throw CocoaError(.fileWriteUnknown) }
+                }
+            }
+        }
+        for book in existing {
+            book.hasCover = FileManager.default.fileExists(atPath: BookStorage.coverURL(forHash: book.fileHash).path)
+        }
         var folders = Set(try context.fetch(FetchDescriptor<BookFolder>()).map(\.id))
         for folder in backup.folders where folders.insert(folder.id).inserted {
             context.insert(BookFolder(id: folder.id, name: folder.name, createdAt: folder.created))
@@ -168,7 +173,8 @@ struct LibraryBackup: Codable, Sendable {
             context.insert(ReadingRecord(id: row.id, bookID: book.id, bookTitle: book.title,
                                          bookAuthor: book.author, day: row.day, duration: row.seconds, updatedAt: row.updated))
         }
-        try context.save()
-        return "恢复 \(newItems.count) 本，跳过 \(backup.entries.count - newItems.count) 本已存在的书。"
+        do { try commit(context) } catch { context.rollback(); throw error }
+        files.commit()
+        return "恢复 \(newItems.count) 本，修复 \(repaired) 本，跳过 \(backup.entries.count - newItems.count - repaired) 本。"
     }
 }

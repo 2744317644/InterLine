@@ -6,6 +6,7 @@ struct ComicLibraryView: View {
     @Environment(\.modelContext) private var context
     @Query(filter: #Predicate<Book> { $0.contentKind == "comic" }) private var allBooks: [Book]
 
+    @State private var deletionError: String?
     @State private var selectedBook: Book?
     @State private var pendingDeleteBook: Book?
 
@@ -40,6 +41,9 @@ struct ComicLibraryView: View {
         } message: {
             Text(pendingDeleteBook.map { "将删除《\($0.title)》及其阅读记录，此操作不可撤销。" } ?? "")
         }
+        .alert("未能删除", isPresented: Binding(
+            get: { deletionError != nil }, set: { if !$0 { deletionError = nil } }
+        )) { Button("好", role: .cancel) {} } message: { Text(deletionError ?? "") }
         .fullScreenCover(item: $selectedBook) { book in
             ComicReaderScreen(book: book)
         }
@@ -79,18 +83,8 @@ struct ComicLibraryView: View {
     }
 
     private func delete(_ book: Book) {
-        BookStorage.deleteFiles(forHash: book.fileHash)
-        let bookID = book.id
-        let descriptor = FetchDescriptor<ReadingRecord>(
-            predicate: #Predicate<ReadingRecord> { $0.bookID == bookID }
-        )
-        if let records = try? context.fetch(descriptor) {
-            for record in records {
-                context.delete(record)
-            }
-        }
-        context.delete(book)
-        try? context.save()
+        do { try LibraryChanges.delete(books: [book.id], in: context.container) }
+        catch { deletionError = error.localizedDescription }
     }
 }
 
@@ -137,25 +131,7 @@ private struct ComicCell: View {
         .frame(maxWidth: style == "列表" ? .infinity : width)
     }
 
-    @ViewBuilder private var cover: some View {
-        if book.hasCover, let image = BookStorage.coverImage(forHash: book.fileHash) {
-            Image(uiImage: image)
-                .resizable()
-                .aspectRatio(contentMode: .fill)
-        } else {
-            ZStack {
-                Rectangle().fill(Color(.secondarySystemBackground))
-                VStack(spacing: 8) {
-                    Image(systemName: "photo")
-                        .font(.title)
-                        .foregroundStyle(.secondary)
-                    Text(book.title)
-                        .font(.caption2)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 6)
-                        .lineLimit(4)
-                }
-            }
-        }
+    private var cover: some View {
+        ShelfCover(book: book, width: width, icon: "photo")
     }
 }

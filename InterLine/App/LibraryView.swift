@@ -14,6 +14,7 @@ struct LibraryView: View {
 
     @EnvironmentObject private var shelf: ShelfModel
     @State private var path: [FolderRoute] = []
+    @State private var deletionError: String?
     @State private var selectedBook: Book?
 
     @State private var isSelecting = false
@@ -103,6 +104,9 @@ struct LibraryView: View {
                 }
             )
         }
+        .alert("未能删除", isPresented: Binding(
+            get: { deletionError != nil }, set: { if !$0 { deletionError = nil } }
+        )) { Button("好", role: .cancel) {} } message: { Text(deletionError ?? "") }
         .fullScreenCover(item: $selectedBook) { book in
             readerDestination(for: book)
         }
@@ -321,31 +325,10 @@ struct LibraryView: View {
     }
 
     private func deleteSelection() {
-        for book in selectedBooks {
-            removeBook(book)
-        }
-        for folder in folders where selectedFolderIDs.contains(folder.id) {
-            for book in bookItems where book.folderID == folder.id {
-                book.folderID = nil
-            }
-            context.delete(folder)
-        }
-        try? context.save()
-        exitSelection()
-    }
-
-    private func removeBook(_ book: Book) {
-        BookStorage.deleteFiles(forHash: book.fileHash)
-        let bookID = book.id
-        let descriptor = FetchDescriptor<ReadingRecord>(
-            predicate: #Predicate<ReadingRecord> { $0.bookID == bookID }
-        )
-        if let records = try? context.fetch(descriptor) {
-            for record in records {
-                context.delete(record)
-            }
-        }
-        context.delete(book)
+        do {
+            try LibraryChanges.delete(books: selectedBookIDs, folders: selectedFolderIDs, in: context.container)
+            exitSelection()
+        } catch { deletionError = error.localizedDescription }
     }
 }
 
@@ -428,25 +411,7 @@ struct BookCell: View {
         .frame(maxWidth: style == "列表" ? .infinity : width)
     }
 
-    @ViewBuilder private var cover: some View {
-        if book.hasCover, let image = BookStorage.coverImage(forHash: book.fileHash) {
-            Image(uiImage: image)
-                .resizable()
-                .aspectRatio(contentMode: .fill)
-        } else {
-            ZStack {
-                Rectangle().fill(Color(.secondarySystemBackground))
-                VStack(spacing: 8) {
-                    Image(systemName: "book.closed")
-                        .font(.title)
-                        .foregroundStyle(.secondary)
-                    Text(book.title)
-                        .font(.caption2)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 6)
-                        .lineLimit(4)
-                }
-            }
-        }
+    private var cover: some View {
+        ShelfCover(book: book, width: width, icon: "book.closed")
     }
 }

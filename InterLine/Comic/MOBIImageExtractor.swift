@@ -25,7 +25,7 @@ struct MOBIExtractionResult {
 /// 提取记录到缓存目录。
 enum MOBIImageExtractor {
     static func extract(from fileURL: URL, cacheDirectory: URL) throws -> MOBIExtractionResult {
-        let data = try Data(contentsOf: fileURL)
+        let data = try Data(contentsOf: fileURL, options: .mappedIfSafe)
         guard data.count >= 78 else { throw MOBIError.invalidFile }
 
         let type = data.readASCII(at: 60, length: 4) ?? ""

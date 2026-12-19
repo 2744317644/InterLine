@@ -58,6 +58,7 @@ struct RootTabView: View {
                 .accessibilityElement(children: .combine)
             }
         }
+        .onAppear { LibraryChanges.collect(in: context.container) }
         .onOpenURL { url in
             selectedTab = .library
             let section: ShelfSection = ["pdf", "mobi"].contains(url.pathExtension.lowercased()) ? .comics : .books

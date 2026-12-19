@@ -48,11 +48,10 @@ final class ReaderViewModel: ObservableObject {
     private var systemIsDark: Bool
     private var isSceneActive = true
 
-    /// 本次阅读会话起点与尚未落库的累计秒数。
-    private var sessionStart: Date?
-    private var pendingReadingSeconds: TimeInterval = 0
-    /// 短于该时长的会话不计入统计（避免误触进出一闪而过）。
-    private let minimumSession: TimeInterval = 5
+    private let session = ReadingSession()
+    private var needsRebuild = false
+    private var navigationTask: Task<Void, Never>?
+    @Published var saveFailed = false
 
     /// 进度持久化防抖间隔。
     private let saveDebounce: Duration = .milliseconds(800)
@@ -93,9 +92,8 @@ final class ReaderViewModel: ObservableObject {
             }
         }
 
-        book.lastOpenedAt = .now
-        try? context.save()
-        sessionStart = .now
+        session.resume()
+        persist()
     }
 
     /// 挂 delegate、翻页适配器与中央点击手势。
@@ -104,8 +102,9 @@ final class ReaderViewModel: ObservableObject {
         // 边缘点击 / 键盘方向键翻页，优先于自定义 tap 处理。
         navigationAdapter.bind(to: navigator)
         // 点击正文中央切换工具栏。
-        tapToken = navigator.addObserver(.tap { [weak self] _ in
-            self?.isChromeVisible.toggle()
+        tapToken = navigator.addObserver(.tap { [weak self, weak navigator] _ in
+            guard let self, self.navigator === navigator else { return false }
+            self.isChromeVisible.toggle()
             return true
         })
     }
@@ -131,22 +130,16 @@ final class ReaderViewModel: ObservableObject {
         }
     }
 
-    /// 前后台切换。回到前台时重建 navigator：iOS 在后台生成快照 /
-    /// 切换外观时可能让 WKWebView 以错误尺寸重排或重载，导致页面错位、
-    /// 四周出现空白。重建会使用当前视口重新排版，并保留阅读位置。
-    func scenePhaseChanged(isActive: Bool) {
-        let wasActive = isSceneActive
+    func scenePhaseChanged(isActive: Bool, background: Bool = false) {
         isSceneActive = isActive
-        if isActive && !wasActive {
-            sessionStart = .now
-        } else if !isActive && wasActive {
-            finishSession()
+        if background { needsRebuild = true }
+        guard isActive else { flushProgress(); return }
+        session.resume()
+        if saveFailed { persist() }
+        if needsRebuild {
+            needsRebuild = false
+            rebuildNavigator()
         }
-        guard isActive, !wasActive else { return }
-        if let window = navigator.view.window {
-            systemIsDark = window.traitCollection.userInterfaceStyle == .dark
-        }
-        rebuildNavigator()
     }
 
     /// 重建 navigator，使 CJK 注入开关对当前章节、已预加载章节和后续新章节
@@ -154,13 +147,17 @@ final class ReaderViewModel: ObservableObject {
     /// 通过 currentLocation 保留阅读位置。
     func rebuildNavigator() {
         let location = navigator.currentLocation ?? currentLocator
+        saveTask?.cancel()
         guard let rebuilt = try? EPUBNavigatorViewController(
             publication: publication,
             initialLocation: location,
             config: .init(preferences: currentPreferences(), fontFamilyDeclarations: settingsStore.settings.fontDeclarations)
         ) else { return }
-        bind(rebuilt)
+        navigationTask?.cancel()
+        navigator.delegate = nil
+        tapToken = nil
         navigator = rebuilt
+        bind(rebuilt)
     }
 
     // MARK: - 阅读位置与书签
@@ -265,16 +262,19 @@ final class ReaderViewModel: ObservableObject {
     }
 
     func go(to link: Link) {
-        Task { await navigator.go(to: link) }
+        navigationTask?.cancel()
+        navigationTask = Task { [navigator] in _ = await navigator.go(to: link) }
     }
 
     func go(to locator: Locator) {
-        Task { await navigator.go(to: locator) }
+        navigationTask?.cancel()
+        navigationTask = Task { [navigator] in _ = await navigator.go(to: locator) }
     }
 
     func seek(toProgression progression: Double) {
-        Task {
-            if let locator = await publication.locate(progression: progression) {
+        navigationTask?.cancel()
+        navigationTask = Task { [navigator, publication] in
+            if let locator = await publication.locate(progression: progression), !Task.isCancelled {
                 await navigator.go(to: locator)
             }
         }
@@ -282,80 +282,32 @@ final class ReaderViewModel: ObservableObject {
 
     // MARK: - 防抖进度持久化
 
-    private func scheduleSave(of locator: Locator) {
+    private func scheduleSave() {
         saveTask?.cancel()
         let delay = saveDebounce
         saveTask = Task { [weak self] in
             try? await Task.sleep(for: delay)
             guard !Task.isCancelled else { return }
-            self?.persist(locator)
+            self?.persist()
         }
     }
 
-    private func persist(_ locator: Locator) {
-        // Readium 3.x 官方序列化：键排序、确定性输出，适合落库。
-        book.locatorJSON = try? locator.jsonData()
-        if let progression = locator.locations.totalProgression {
-            book.totalProgression = progression
-            if progression >= 0.99 {
-                if book.finishedAt == nil { book.finishedAt = .now }
-            } else if progression < 0.95 {
-                book.finishedAt = nil
-            }
-        }
-        book.lastOpenedAt = .now
-        try? context.save()
+    func persist() {
+        do {
+            let data = try currentLocator?.jsonData()
+            try session.save(book: book, context: context, locator: data,
+                             progress: currentLocator?.locations.totalProgression)
+            saveFailed = false
+        } catch { saveFailed = true }
     }
 
-    /// 退出阅读页 / 进后台时立即落盘，避免丢最后一段进度。
-    func flushProgress() {
+    @discardableResult
+    func flushProgress() -> Bool {
         saveTask?.cancel()
-        saveTask = nil
-        if let locator = currentLocator {
-            persist(locator)
-        }
-        finishSession()
-        persistReadingTime()
-    }
-
-    // MARK: - 阅读时长统计
-
-    private func finishSession() {
-        guard let start = sessionStart else { return }
-        pendingReadingSeconds += max(0, Date().timeIntervalSince(start))
-        sessionStart = nil
-    }
-
-    /// 把待落库的阅读时长累加到「当天 + 当前书籍」的 ReadingRecord。
-    private func persistReadingTime() {
-        guard pendingReadingSeconds >= minimumSession else {
-            pendingReadingSeconds = 0
-            return
-        }
-        let seconds = pendingReadingSeconds
-        pendingReadingSeconds = 0
-        let bookID = book.id
-        let day = Calendar.current.startOfDay(for: .now)
-        let descriptor = FetchDescriptor<ReadingRecord>(
-            predicate: #Predicate<ReadingRecord> { record in
-                record.bookID == bookID && record.day == day
-            }
-        )
-        if let existing = (try? context.fetch(descriptor))?.first {
-            existing.duration += seconds
-            existing.bookTitle = book.title
-            existing.bookAuthor = book.author
-            existing.updatedAt = .now
-        } else {
-            context.insert(ReadingRecord(
-                bookID: bookID,
-                bookTitle: book.title,
-                bookAuthor: book.author,
-                day: day,
-                duration: seconds
-            ))
-        }
-        try? context.save()
+        session.pause()
+        persist()
+        if saveFailed && isSceneActive { session.resume() }
+        return !saveFailed
     }
 }
 
@@ -363,12 +315,13 @@ final class ReaderViewModel: ObservableObject {
 
 extension ReaderViewModel: EPUBNavigatorDelegate {
     func navigator(_ navigator: Navigator, locationDidChange locator: Locator) {
+        guard (navigator as? EPUBNavigatorViewController) === self.navigator else { return }
         currentLocator = locator
         chapterTitle = locator.title
         if let progression = locator.locations.totalProgression {
             totalProgression = progression
         }
-        scheduleSave(of: locator)
+        scheduleSave()
     }
 
     /// 弹窗式脚注骨架：拦截 noteref 点击，用弹窗展示注释内容而不是跳转。
@@ -378,6 +331,7 @@ extension ReaderViewModel: EPUBNavigatorDelegate {
         content: String,
         referrer: String?
     ) -> Bool {
+        guard (navigator as? EPUBNavigatorViewController) === self.navigator else { return false }
         footnote = Footnote(link: link, html: content, referrer: referrer)
         return false
     }

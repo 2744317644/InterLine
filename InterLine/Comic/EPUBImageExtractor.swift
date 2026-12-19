@@ -13,7 +13,7 @@ enum EPUBComicError: LocalizedError {
     }
 }
 
-/// 纯 Swift ZIP 解析（仅系统 Compression 框架），把 EPUB 内的图片按路径顺序解压到缓存目录。
+/// 纯 Swift ZIP 解析（仅系统 Compression 框架），把 EPUB 内的图片按书内顺序解压到缓存目录。
 enum EPUBImageExtractor {
     private struct ZipEntry {
         let name: String
@@ -23,35 +23,33 @@ enum EPUBImageExtractor {
         let localHeaderOffset: Int
     }
 
-    static func extractImages(from fileURL: URL, cacheDirectory: URL) throws -> [URL] {
-        let data = try Data(contentsOf: fileURL)
+    static func extractImages(from fileURL: URL, cacheDirectory: URL) throws -> (pages: [URL], cover: Data?) {
+        let data = try Data(contentsOf: fileURL, options: .mappedIfSafe)
         let entries = try readCentralDirectory(data)
-
-        var images: [(path: String, bytes: Data)] = []
-        for entry in entries where isImageEntry(entry.name) {
-            if let bytes = extract(entry: entry, from: data), !bytes.isEmpty, isImageBytes(bytes) {
-                images.append((entry.name, bytes))
+        let lookup = Dictionary(entries.map { ($0.name, $0) }, uniquingKeysWith: { a, _ in a })
+        let order = EPUBPageOrder { name in
+            guard let entry = lookup[name], entry.uncompressedSize <= 8 * 1024 * 1024 else { return nil }
+            return extract(entry: entry, from: data)
+        }
+        var images = order.pages.filter(isImageEntry)
+        if images.isEmpty {
+            images = lookup.keys.filter(isImageEntry).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        }
+        guard !images.isEmpty else { throw EPUBComicError.noImages }
+        try FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
+        var urls: [URL] = []
+        for (idx, name) in images.enumerated() {
+            try autoreleasepool {
+                guard let entry = lookup[name], let bytes = extract(entry: entry, from: data),
+                      isImageBytes(bytes) else { throw EPUBComicError.invalidArchive }
+                let ext = (name as NSString).pathExtension.lowercased()
+                let url = cacheDirectory.appendingPathComponent(String(format: "%06d.%@", idx + 1, ext))
+                try bytes.write(to: url)
+                urls.append(url)
             }
         }
-        images.sort { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
-        guard !images.isEmpty else { throw EPUBComicError.noImages }
-
-        let fm = FileManager.default
-        if fm.fileExists(atPath: cacheDirectory.path) {
-            try? fm.removeItem(at: cacheDirectory)
-        }
-        try fm.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
-
-        var urls: [URL] = []
-        urls.reserveCapacity(images.count)
-        for (idx, image) in images.enumerated() {
-            let rawExt = (image.path as NSString).pathExtension.lowercased()
-            let ext = rawExt.isEmpty ? "jpg" : rawExt
-            let url = cacheDirectory.appendingPathComponent(String(format: "%04d.%@", idx + 1, ext))
-            try image.bytes.write(to: url, options: .atomic)
-            urls.append(url)
-        }
-        return urls
+        let cover = order.cover.flatMap { lookup[$0] }.flatMap { extract(entry: $0, from: data) }
+        return (urls, cover)
     }
 
     private static func isImageEntry(_ name: String) -> Bool {
@@ -83,7 +81,7 @@ enum EPUBImageExtractor {
         var eocd = -1
         var pos = data.count - 22
         while pos >= minPos {
-            if data.readUInt32BE(at: pos) == 0x0605_4B50 {
+            if data.readUInt32LE(at: pos) == 0x0605_4B50 {
                 eocd = pos
                 break
             }
@@ -91,21 +89,21 @@ enum EPUBImageExtractor {
         }
         guard eocd >= 0 else { throw EPUBComicError.invalidArchive }
 
-        let totalEntries = Int(data.readUInt16BE(at: eocd + 10))
-        let centralOffset = Int(data.readUInt32BE(at: eocd + 16))
+        let totalEntries = Int(data.readUInt16LE(at: eocd + 10))
+        let centralOffset = Int(data.readUInt32LE(at: eocd + 16))
         guard centralOffset >= 0, centralOffset < data.count else { throw EPUBComicError.invalidArchive }
 
         var entries: [ZipEntry] = []
         var p = centralOffset
         for _ in 0 ..< totalEntries {
-            guard p + 46 <= data.count, data.readUInt32BE(at: p) == 0x0201_4B50 else { break }
-            let method = data.readUInt16BE(at: p + 10)
-            let compressed = Int(data.readUInt32BE(at: p + 20))
-            let uncompressed = Int(data.readUInt32BE(at: p + 24))
-            let nameLen = Int(data.readUInt16BE(at: p + 28))
-            let extraLen = Int(data.readUInt16BE(at: p + 30))
-            let commentLen = Int(data.readUInt16BE(at: p + 32))
-            let localOffset = Int(data.readUInt32BE(at: p + 42))
+            guard p + 46 <= data.count, data.readUInt32LE(at: p) == 0x0201_4B50 else { break }
+            let method = data.readUInt16LE(at: p + 10)
+            let compressed = Int(data.readUInt32LE(at: p + 20))
+            let uncompressed = Int(data.readUInt32LE(at: p + 24))
+            let nameLen = Int(data.readUInt16LE(at: p + 28))
+            let extraLen = Int(data.readUInt16LE(at: p + 30))
+            let commentLen = Int(data.readUInt16LE(at: p + 32))
+            let localOffset = Int(data.readUInt32LE(at: p + 42))
             guard p + 46 + nameLen <= data.count else { break }
             guard let nameData = data.slice(at: p + 46, length: nameLen) else { break }
             let name = String(data: nameData, encoding: .utf8)
@@ -120,21 +118,23 @@ enum EPUBImageExtractor {
             ))
             p += 46 + nameLen + extraLen + commentLen
         }
+        guard entries.count == totalEntries else { throw EPUBComicError.invalidArchive }
         return entries
     }
 
     private static func extract(entry: ZipEntry, from data: Data) -> Data? {
+        guard entry.uncompressedSize <= 128 * 1024 * 1024 else { return nil }
         let off = entry.localHeaderOffset
-        guard off >= 0, off + 30 <= data.count, data.readUInt32BE(at: off) == 0x0403_4B50 else { return nil }
-        let nameLen = Int(data.readUInt16BE(at: off + 26))
-        let extraLen = Int(data.readUInt16BE(at: off + 28))
+        guard off >= 0, off + 30 <= data.count, data.readUInt32LE(at: off) == 0x0403_4B50 else { return nil }
+        let nameLen = Int(data.readUInt16LE(at: off + 26))
+        let extraLen = Int(data.readUInt16LE(at: off + 28))
         let start = off + 30 + nameLen + extraLen
         let size = entry.compressedSize
         guard size >= 0, start >= 0, start + size <= data.count else { return nil }
         guard let payload = data.slice(at: start, length: size) else { return nil }
 
         if entry.method == 0 {
-            return payload
+            return payload.count == entry.uncompressedSize ? payload : nil
         }
         if entry.method == 8 {
             let expected = max(entry.uncompressedSize, 1)
@@ -146,7 +146,7 @@ enum EPUBImageExtractor {
                     return compression_decode_buffer(dstPtr, expected, srcPtr, payload.count, nil, COMPRESSION_ZLIB)
                 }
             }
-            if decoded <= 0 { return nil }
+            if decoded != entry.uncompressedSize { return nil }
             return Data(out.prefix(decoded))
         }
         return nil

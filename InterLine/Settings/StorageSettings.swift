@@ -67,6 +67,8 @@ struct StorageSettings: View {
         .confirmationDialog("清理后将在下次阅读时重新生成，不删除书籍或进度。", isPresented: $clearCache, titleVisibility: .visible) {
             Button("清理缓存", role: .destructive) {
                 perform("正在清理…") {
+                    try LibraryChanges.begin()
+                    defer { LibraryChanges.end() }
                     try await Task.detached {
                         let root = BookStorage.comicPagesRoot
                         if FileManager.default.fileExists(atPath: root.path) {

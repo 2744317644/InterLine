@@ -15,6 +15,7 @@ enum BookImportError: LocalizedError {
 
 enum BookImportOutcome {
     case imported(Book)
+    case repaired(Book)
     case alreadyInLibrary(Book)
 }
 
@@ -22,33 +23,39 @@ enum BookImportOutcome {
 /// 安全作用域访问 → SHA-256 去重 → 拷贝进沙盒 → Readium 解析 → 封面提取 → SwiftData 入库。
 @MainActor
 struct BookImporter {
-    let context: ModelContext
+    private let context: ModelContext
+    private let commit: (ModelContext) throws -> Void
+
+    init(context: ModelContext, commit: @escaping (ModelContext) throws -> Void = { try $0.save() }) {
+        self.context = ModelContext(context.container)
+        self.context.autosaveEnabled = false
+        self.commit = commit
+    }
 
     func importBook(from sourceURL: URL) async throws -> BookImportOutcome {
         guard sourceURL.pathExtension.lowercased() == "epub" else {
             throw BookImportError.notEPUBExtension
         }
 
+        try LibraryChanges.begin()
+        defer { LibraryChanges.end() }
+        let files = LibraryFiles()
+        defer { files.rollback() }
         let hash = try await BookStorage.sha256(of: sourceURL)
 
         // 秒传：书架内已存在相同哈希的书直接复用（漫画区独立，不互通）。
         let descriptor = FetchDescriptor<Book>(
             predicate: #Predicate { $0.fileHash == hash && $0.contentKind == "book" }
         )
-        if let existing = try context.fetch(descriptor).first {
-            return .alreadyInLibrary(existing)
+        let existing = try context.fetch(descriptor).first
+        let format = existing?.fileFormat ?? "epub"
+        let changed = try await files.installBook(sourceURL, hash: hash, format: format)
+        if let existing {
+            files.commit()
+            return changed ? .repaired(existing) : .alreadyInLibrary(existing)
         }
-
-        let destination = BookStorage.fileURL(forHash: hash, fileFormat: "epub")
-        let didCopy = try await BookStorage.moveStagedFileIfNeeded(from: sourceURL, to: destination)
-
-        let publication: Publication
-        do {
-            publication = try await ReadiumService.shared.open(fileURL: destination)
-        } catch {
-            if didCopy { try? FileManager.default.removeItem(at: destination) }
-            throw error
-        }
+        let destination = BookStorage.fileURL(forHash: hash, fileFormat: format)
+        let publication = try await ReadiumService.shared.open(fileURL: destination)
         let metadata = publication.metadata
 
         let title = metadata.title ?? sourceURL.deletingPathExtension().lastPathComponent
@@ -62,8 +69,7 @@ struct BookImporter {
         if let cover = try? await publication.coverFitting(maxSize: CGSize(width: 600, height: 900)).get(),
            let data = cover.jpegData(compressionQuality: 0.85)
         {
-            try? data.write(to: BookStorage.coverURL(forHash: hash))
-            hasCover = true
+            hasCover = files.addCover(data, hash: hash)
         }
 
         let book = Book(
@@ -78,7 +84,8 @@ struct BookImporter {
             contentKind: "book"
         )
         context.insert(book)
-        try context.save()
+        do { try commit(context) } catch { context.rollback(); throw error }
+        files.commit()
         return .imported(book)
     }
 

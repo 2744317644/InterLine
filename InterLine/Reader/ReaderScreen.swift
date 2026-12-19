@@ -96,13 +96,12 @@ private struct ReaderContent: View {
         .onChange(of: colorScheme) { _, scheme in
             viewModel.updateSystemAppearance(isDark: scheme == .dark)
         }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active {
-                viewModel.scenePhaseChanged(isActive: true)
-            } else {
-                viewModel.scenePhaseChanged(isActive: false)
-                viewModel.flushProgress()
-            }
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            viewModel.scenePhaseChanged(isActive: phase == .active, background: phase == .background)
+        }
+        .alert("未能保存阅读进度和时长", isPresented: $viewModel.saveFailed) {
+            Button("重试") { viewModel.persist() }
+            Button("继续阅读", role: .cancel) {}
         }
         .onDisappear {
             viewModel.flushProgress()
@@ -142,8 +141,7 @@ private struct ReaderContent: View {
             title: hasChapter ? chapter : book,
             subtitle: hasChapter ? book : nil,
             onBack: {
-                viewModel.flushProgress()
-                dismiss()
+                if viewModel.flushProgress() { dismiss() }
             },
             trailingLabel: marked ? "移除书签" : "添加书签",
             trailingIcon: marked ? "bookmark.fill" : "bookmark",
