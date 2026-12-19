@@ -15,6 +15,6 @@ struct InterLineApp: App {
                     pendingImportURL = url
                 }
         }
-        .modelContainer(for: [Book.self, ReadingRecord.self])
+        .modelContainer(for: [Book.self, ReadingRecord.self, BookFolder.self])
     }
 }

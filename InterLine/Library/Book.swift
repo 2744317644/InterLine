@@ -24,6 +24,8 @@ final class Book {
     var hasCover: Bool
     /// 读完时间（进度达到 99% 时记录，回退到 95% 以下清空）。
     var finishedAt: Date?
+    /// 所属书夹；nil 表示在书架根目录。
+    var folderID: UUID?
 
     init(
         id: UUID = UUID(),
@@ -38,7 +40,8 @@ final class Book {
         locatorJSON: Data? = nil,
         totalProgression: Double = 0,
         hasCover: Bool = false,
-        finishedAt: Date? = nil
+        finishedAt: Date? = nil,
+        folderID: UUID? = nil
     ) {
         self.id = id
         self.fileHash = fileHash
@@ -53,6 +56,7 @@ final class Book {
         self.totalProgression = totalProgression
         self.hasCover = hasCover
         self.finishedAt = finishedAt
+        self.folderID = folderID
     }
 }
 
