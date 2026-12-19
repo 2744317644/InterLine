@@ -18,7 +18,7 @@ enum ComicLayoutMode: String, Codable, CaseIterable, Identifiable {
 }
 
 struct ComicReaderSettings: Codable, Equatable {
-    var layout: ComicLayoutMode = .single
+    var layout: ComicLayoutMode = .vertical
     /// true = RTL（日漫从右到左）。
     var rightToLeft: Bool = false
     /// 双页模式下封面单独一页。
