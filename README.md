@@ -14,7 +14,7 @@
 - 目录跳转（`tableOfContents`，无目录时回退 spine）
 - 横滑分页 / 连续滚动（`scroll` preference + `DirectionalNavigationAdapter`，边缘点击翻页带动画）
 - 主题（跟随系统/浅/米黄/深）、字号、字体、行距、页边距、「原始排版」开关（`publisherStyles`）
-- 插画页（纯图片章节）水平垂直居中；回到前台重建 navigator 防止版面错位
+- 流式 EPUB 的纯图片章节水平垂直居中。深色模式下自动提亮大面积透明图片中的深色笔画。
 - 东亚排版 CSS 注入（`Resources/cjk.css`）：规则限定 `:lang(zh*)/:lang(ja)`，
   避头尾/两端对齐/首行缩进（排除标题、图注、居中段落）/着重号代替斜体（保护混排西文斜体）/图片防溢出与图文防跨页截断；
   开关切换时重建 navigator（保留阅读位置），当前、预加载与后续章节一致生效
@@ -42,9 +42,11 @@ InterLine/
 - 设置页复用阅读设置表单并展示版本信息；iOS 26+ 使用 Liquid Glass 与悬浮胶囊标签栏，
   旧系统回退为系统材质与标准标签栏。
 
-## 漫画页签（ EPUB / PDF / MOBI ）
+## 书架与批量导入
 
-- 独立的「漫画」页签，导入与书架互不相通；支持 `.epub`（图片包）、`.pdf`、`.mobi`。
+- 点「书架」左上角按钮切换书库和漫画，点右上角 + 可多选文件。书库支持 EPUB，漫画支持 EPUB 图片包、PDF 和 MOBI。
+- 文件依次导入，在各自分区内去重。导入失败时继续处理其余文件，结束后汇总结果。
+- 从其他应用打开时，EPUB 进入书库，PDF 和 MOBI 进入漫画。
 - `Comic/` 模块抽象 `ComicPageSource`：
   - `PDFComicPageSource`：PDFKit 离屏按目标尺寸渲染 + NSCache 缓存 + 前后页预取；
   - `MOBIImageExtractor` + `ImageDirectoryComicPageSource`：纯 Swift 解析 PDB/MOBI 头与 EXTH（书名/作者/封面），检测 encryption 字段拦截 DRM（“暂不支持 DRM 保护的 MOBI”），按图片魔数提取 JPEG/PNG/GIF/WebP 记录到 `Caches/ComicPages/<sha256>/`；

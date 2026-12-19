@@ -1,21 +1,13 @@
 import SwiftData
 import SwiftUI
 import UIKit
-import UniformTypeIdentifiers
 
-/// 漫画页签：独立导入（.epub/.pdf/.mobi）与浏览，与书架数据互不相通。
 struct ComicLibraryView: View {
-    @Binding var pendingImportURL: URL?
-
     @Environment(\.modelContext) private var context
     @Query(sort: \Book.addedAt, order: .reverse) private var allBooks: [Book]
 
-    @State private var isImportPickerPresented = false
-    @State private var isImporting = false
-    @State private var importError: String?
     @State private var selectedBook: Book?
     @State private var pendingDeleteBook: Book?
-    @State private var toast: String?
 
     private let columns = [GridItem(.adaptive(minimum: 110), spacing: 16)]
 
@@ -32,39 +24,8 @@ struct ComicLibraryView: View {
             }
             .navigationTitle("漫画")
             .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        isImportPickerPresented = true
-                    } label: {
-                        Image(systemName: "plus")
-                    }
-                    .disabled(isImporting)
-                }
-            }
-            .overlay {
-                if isImporting {
-                    ProgressView("导入中…")
-                        .padding(24)
-                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-                }
-            }
-            .overlay(alignment: .bottom) {
-                if let toast {
-                    Text(toast)
-                        .font(.subheadline)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                        .background(.regularMaterial, in: Capsule())
-                        .padding(.bottom, 40)
-                        .transition(.opacity)
-                }
-            }
-            .task(id: toast) {
-                guard toast != nil else { return }
-                try? await Task.sleep(for: .seconds(2))
-                if !Task.isCancelled {
-                    withAnimation { toast = nil }
-                }
+                ToolbarItem(placement: .topBarLeading) { ShelfSwitchButton() }
+                ToolbarItem(placement: .topBarTrailing) { ShelfImportButton() }
             }
             .alert("删除漫画？", isPresented: Binding(
                 get: { pendingDeleteBook != nil },
@@ -82,32 +43,6 @@ struct ComicLibraryView: View {
             } message: {
                 Text(pendingDeleteBook.map { "将删除《\($0.title)》及其阅读记录，此操作不可撤销。" } ?? "")
             }
-        }
-        .sheet(isPresented: $isImportPickerPresented) {
-            EpubDocumentPicker(
-                contentTypes: [.epub, .pdf, .mobiComic],
-                onPick: { url in
-                    isImportPickerPresented = false
-                    importComic(from: url)
-                },
-                onCancel: { isImportPickerPresented = false }
-            )
-            .ignoresSafeArea()
-        }
-        // “用其他应用打开”入口（仅处理分发到漫画页签的 URL）。
-        .onChange(of: pendingImportURL, initial: true) { _, url in
-            if let url {
-                importComic(from: url)
-                pendingImportURL = nil
-            }
-        }
-        .alert("导入失败", isPresented: Binding(
-            get: { importError != nil },
-            set: { if !$0 { importError = nil } }
-        )) {
-            Button("好", role: .cancel) {}
-        } message: {
-            Text(importError ?? "")
         }
         .fullScreenCover(item: $selectedBook) { book in
             ComicReaderScreen(book: book)
@@ -140,27 +75,10 @@ struct ComicLibraryView: View {
                 .foregroundStyle(.secondary)
             Text("漫画是空的")
                 .font(.headline)
-            Text("点右上角 + 导入 EPUB、PDF 或 MOBI 漫画，\n或用其他应用打开 PDF / MOBI。")
+            Text("点右上角 + 批量导入 EPUB、PDF 或 MOBI 漫画，\n或用其他应用打开 PDF / MOBI。")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-        }
-    }
-
-    @MainActor
-    private func importComic(from url: URL) {
-        guard !isImporting else { return }
-        isImporting = true
-        Task {
-            defer { isImporting = false }
-            do {
-                let outcome = try await ComicImporter(context: context).importComic(from: url)
-                if case .alreadyInLibrary = outcome {
-                    withAnimation { toast = "本漫画已导入" }
-                }
-            } catch {
-                importError = error.localizedDescription
-            }
         }
     }
 

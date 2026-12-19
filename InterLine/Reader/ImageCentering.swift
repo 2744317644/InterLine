@@ -44,6 +44,10 @@ enum ImageCentering {
         max-height: 100vh !important;
         margin: 0 auto !important;
     }
+    /* 跟随 Readium 实际使用的主题，包括不重新加载章节的主题切换。 */
+    html.\(pageClass)[style*="readium-night-on"] body .interline-dark-ink {
+        filter: url(#interline-lift-ink) !important;
+    }
     """
 
     static var installScript: String {
@@ -88,7 +92,7 @@ enum ImageCentering {
                     var skip = false;
                     while (parent && parent !== body) {
                         var tag = parent.tagName ? parent.tagName.toLowerCase() : '';
-                        if (tag === 'script' || tag === 'style') { skip = true; break; }
+                        if (['script', 'style', 'title', 'desc'].includes(tag)) { skip = true; break; }
                         parent = parent.parentNode;
                     }
                     if (skip) continue;
@@ -96,9 +100,58 @@ enum ImageCentering {
                 }
                 return false;
             }
+            // 只处理透明留白占多数、含暗色笔画的图片，避免改变普通封面和插画。
+            function checkInk(image) {
+                const size = 64;
+                const canvas = document.createElement('canvas');
+                canvas.width = canvas.height = size;
+                const ctx = canvas.getContext('2d');
+                if (!ctx) return;
+                let pixels;
+                try {
+                    ctx.drawImage(image, 0, 0, size, size);
+                    pixels = ctx.getImageData(0, 0, size, size).data;
+                } catch {
+                    // 无法解码或 WebKit 禁止读取像素时保留原图。
+                    return;
+                }
+                let clear = 0, dark = 0;
+                for (let i = 0; i < pixels.length; i += 4) {
+                    if (pixels[i + 3] < 16) clear++;
+                    if (pixels[i + 3] > 64 && Math.max(pixels[i], pixels[i+1], pixels[i+2]) < 90) dark++;
+                }
+                if (clear < size * size / 2 || dark < 4) return;
+
+                // 用 RGB 之和生成浅灰色蒙版，只提亮接近黑色的部分。
+                // atop 保留原图透明度和抗锯齿边缘，不反转彩色字和白字。
+                if (!document.getElementById('interline-lift-ink')) {
+                    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+                    svg.setAttribute('width', '0');
+                    svg.setAttribute('height', '0');
+                    svg.innerHTML = `
+                        <filter id="interline-lift-ink" color-interpolation-filters="sRGB">
+                            <feColorMatrix type="matrix" values="
+                                0 0 0 0 0.88
+                                0 0 0 0 0.90
+                                0 0 0 0 0.93
+                                -1.5 -1.5 -1.5 0 1.5"/>
+                            <feComposite in2="SourceGraphic" operator="atop"/>
+                        </filter>`;
+                    // WebKit 需要可渲染的 SVG 定义才能对内嵌 <image> 应用滤镜。
+                    svg.style.position = 'absolute';
+                    svg.style.pointerEvents = 'none';
+                    svg.setAttribute('aria-hidden', 'true');
+                    document.body.appendChild(svg);
+                }
+                image.classList.add('interline-dark-ink');
+            }
             installStyle();
             if (document.documentElement && document.body && hasImage() && !hasText()) {
                 document.documentElement.classList.add(pageClass);
+                document.body.querySelectorAll('img, svg image').forEach(image => {
+                    if (image.complete || image.ownerSVGElement) checkInk(image);
+                    if (!image.complete) image.addEventListener('load', () => checkInk(image), { once: true });
+                });
             }
         })();
         """

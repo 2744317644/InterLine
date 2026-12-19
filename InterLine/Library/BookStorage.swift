@@ -69,8 +69,8 @@ enum BookStorage {
         try? fm.removeItem(at: comicPagesDirectory(forHash: hash))
     }
 
-    /// 流式计算 SHA-256，避免大文件一次性读入内存。
-    static func sha256(of url: URL) throws -> String {
+    /// 批量导入时在主线程之外逐个读取文件，SwiftData 操作仍由导入器在主线程处理。
+    static func sha256(of url: URL) async throws -> String {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
 
@@ -79,5 +79,13 @@ enum BookStorage {
             hasher.update(data: chunk)
         }
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// 书库和漫画可共用同一份原文件，返回本次是否创建了新副本。
+    static func copyIfNeeded(from source: URL, to destination: URL) async throws -> Bool {
+        try ensureDirectories()
+        guard !FileManager.default.fileExists(atPath: destination.path) else { return false }
+        try FileManager.default.copyItem(at: source, to: destination)
+        return true
     }
 }

@@ -34,7 +34,7 @@ struct BookImporter {
             throw BookImportError.notEPUBExtension
         }
 
-        let hash = try BookStorage.sha256(of: sourceURL)
+        let hash = try await BookStorage.sha256(of: sourceURL)
 
         // 秒传：书架内已存在相同哈希的书直接复用（漫画区独立，不互通）。
         let descriptor = FetchDescriptor<Book>(
@@ -45,15 +45,18 @@ struct BookImporter {
             return .alreadyInLibrary(existing)
         }
 
-        try BookStorage.ensureDirectories()
         let destination = BookStorage.fileURL(forHash: hash, fileFormat: "epub")
-        if !FileManager.default.fileExists(atPath: destination.path) {
-            try FileManager.default.copyItem(at: sourceURL, to: destination)
-        }
+        let didCopy = try await BookStorage.copyIfNeeded(from: sourceURL, to: destination)
         // 安全拷贝完成后清理临时副本。
         cleanupTemporaryCopy(at: sourceURL)
 
-        let publication = try await ReadiumService.shared.open(fileURL: destination)
+        let publication: Publication
+        do {
+            publication = try await ReadiumService.shared.open(fileURL: destination)
+        } catch {
+            if didCopy { try? FileManager.default.removeItem(at: destination) }
+            throw error
+        }
         let metadata = publication.metadata
 
         let title = metadata.title ?? sourceURL.deletingPathExtension().lastPathComponent

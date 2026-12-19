@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 /// 使用 `asCopy: true`，系统会把选中的 EPUB 复制到 App 沙盒临时目录，无需安全作用域访问。
 struct EpubDocumentPicker: UIViewControllerRepresentable {
     var contentTypes: [UTType] = [.epub]
-    let onPick: (URL) -> Void
+    let onPick: ([URL]) -> Void
     let onCancel: () -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -19,7 +19,7 @@ struct EpubDocumentPicker: UIViewControllerRepresentable {
             asCopy: true
         )
         picker.delegate = context.coordinator
-        picker.allowsMultipleSelection = false
+        picker.allowsMultipleSelection = true
         return picker
     }
 
@@ -33,10 +33,10 @@ struct EpubDocumentPicker: UIViewControllerRepresentable {
         }
 
         func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-            if let url = urls.first {
-                parent.onPick(url)
-            } else {
+            if urls.isEmpty {
                 parent.onCancel()
+            } else {
+                parent.onPick(urls)
             }
         }
 

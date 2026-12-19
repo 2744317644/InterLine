@@ -129,7 +129,7 @@ private struct ReaderContent: View {
             subtitle: hasChapter ? book : nil,
             progress: progress.formatted(.percent.precision(.fractionLength(1))),
             maximumProgress: Double(1).formatted(.percent.precision(.fractionLength(1))),
-            settingsIcon: "textformat.size",
+            settingsIcon: "ellipsis",
             onBack: {
                 viewModel.flushProgress()
                 dismiss()

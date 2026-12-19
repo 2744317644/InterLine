@@ -32,24 +32,19 @@ struct ComicImporter {
             throw ComicImportError.unsupportedFormat
         }
 
-        let hash = try BookStorage.sha256(of: sourceURL)
+        let hash = try await BookStorage.sha256(of: sourceURL)
 
         // 秒传：漫画区已存在相同哈希直接复用（不影响书架）。
         let descriptor = FetchDescriptor<Book>(
             predicate: #Predicate { $0.fileHash == hash && $0.contentKind == "comic" }
         )
-        if let existing = try? context.fetch(descriptor).first {
+        if let existing = try context.fetch(descriptor).first {
             cleanupTemporaryCopy(at: sourceURL)
             return .alreadyInLibrary(existing)
         }
 
-        try BookStorage.ensureDirectories()
         let destination = BookStorage.fileURL(forHash: hash, fileFormat: ext)
-        var didCopy = false
-        if !FileManager.default.fileExists(atPath: destination.path) {
-            try FileManager.default.copyItem(at: sourceURL, to: destination)
-            didCopy = true
-        }
+        let didCopy = try await BookStorage.copyIfNeeded(from: sourceURL, to: destination)
         cleanupTemporaryCopy(at: sourceURL)
 
         let fallbackTitle = sourceURL.deletingPathExtension().lastPathComponent
@@ -72,7 +67,9 @@ struct ComicImporter {
                     coverData = image.jpegData(compressionQuality: 0.85)
                 }
             case "mobi":
-                let result = try MOBIImageExtractor.extract(from: destination, cacheDirectory: cacheDir)
+                let result = try await Task.detached(priority: .userInitiated) {
+                    try MOBIImageExtractor.extract(from: destination, cacheDirectory: cacheDir)
+                }.value
                 if let extractedTitle = result.title, !extractedTitle.isEmpty {
                     title = extractedTitle
                 }
@@ -80,7 +77,9 @@ struct ComicImporter {
                 coverData = Self.coverJPEG(from: result.coverData)
                 pageCount = result.imageURLs.count
             case "epub":
-                let urls = try EPUBImageExtractor.extractImages(from: destination, cacheDirectory: cacheDir)
+                let urls = try await Task.detached(priority: .userInitiated) {
+                    try EPUBImageExtractor.extractImages(from: destination, cacheDirectory: cacheDir)
+                }.value
                 pageCount = urls.count
                 if let first = urls.first, let data = try? Data(contentsOf: first) {
                     coverData = Self.coverJPEG(from: data)

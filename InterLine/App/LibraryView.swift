@@ -8,18 +8,12 @@ struct FolderRoute: Hashable {
 }
 
 struct LibraryView: View {
-    @Binding var pendingImportURL: URL?
-
     @Environment(\.modelContext) private var context
     @Query(sort: \Book.addedAt, order: .reverse) private var books: [Book]
     @Query(sort: \BookFolder.createdAt) private var folders: [BookFolder]
 
     @State private var path: [FolderRoute] = []
-    @State private var isImportPickerPresented = false
-    @State private var isImporting = false
-    @State private var importError: String?
     @State private var selectedBook: Book?
-    @State private var toast: String?
 
     @State private var isSelecting = false
     @State private var selectedBookIDs: Set<UUID> = []
@@ -55,17 +49,8 @@ struct LibraryView: View {
                     libraryScroll
                 }
             }
-            .navigationTitle(isSelecting ? "已选择 \(selectionCount) 项" : "书架")
+            .navigationTitle(isSelecting ? "已选择 \(selectionCount) 项" : "书库")
             .toolbar { toolbarContent }
-            .overlay { importingOverlay }
-            .overlay(alignment: .bottom) { toastOverlay }
-            .task(id: toast) {
-                guard toast != nil else { return }
-                try? await Task.sleep(for: .seconds(2))
-                if !Task.isCancelled {
-                    withAnimation { toast = nil }
-                }
-            }
             .safeAreaInset(edge: .bottom) {
                 if isSelecting {
                     selectionBar
@@ -80,16 +65,6 @@ struct LibraryView: View {
             .navigationDestination(for: FolderRoute.self) { route in
                 FolderBooksView(folderID: route.id, folderName: route.name)
             }
-        }
-        .sheet(isPresented: $isImportPickerPresented) {
-            EpubDocumentPicker(
-                onPick: { url in
-                    isImportPickerPresented = false
-                    importBook(from: url)
-                },
-                onCancel: { isImportPickerPresented = false }
-            )
-            .ignoresSafeArea()
         }
         .sheet(isPresented: $isMoveSheetPresented) {
             MoveToFolderSheet(
@@ -106,21 +81,6 @@ struct LibraryView: View {
                     createFolder(named: name, moveSelectedBooks: true)
                 }
             )
-        }
-        // “用其他应用打开”入口。
-        .onChange(of: pendingImportURL, initial: true) { _, url in
-            if let url {
-                importBook(from: url)
-                pendingImportURL = nil
-            }
-        }
-        .alert("导入失败", isPresented: Binding(
-            get: { importError != nil },
-            set: { if !$0 { importError = nil } }
-        )) {
-            Button("好", role: .cancel) {}
-        } message: {
-            Text(importError ?? "")
         }
         .fullScreenCover(item: $selectedBook) { book in
             readerDestination(for: book)
@@ -174,9 +134,9 @@ struct LibraryView: View {
             Image(systemName: "books.vertical")
                 .font(.system(size: 48))
                 .foregroundStyle(.secondary)
-            Text("书架是空的")
+            Text("书库是空的")
                 .font(.headline)
-            Text("点右上角 + 从「文件」导入 EPUB，\n或在其他 App 中选择「用行间打开」。")
+            Text("点右上角 + 可一次导入多本 EPUB，\n或在其他 App 中选择「用行间打开」。")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -193,6 +153,7 @@ struct LibraryView: View {
                 Button("完成") { exitSelection() }
             }
         } else {
+            ToolbarItem(placement: .topBarLeading) { ShelfSwitchButton() }
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if !(rootBooks.isEmpty && folders.isEmpty) {
                     Button {
@@ -202,35 +163,8 @@ struct LibraryView: View {
                     }
                     .accessibilityLabel("选择")
                 }
-                Button {
-                    isImportPickerPresented = true
-                } label: {
-                    Image(systemName: "plus")
-                }
-                .disabled(isImporting)
+                ShelfImportButton()
             }
-        }
-    }
-
-    @ViewBuilder
-    private var importingOverlay: some View {
-        if isImporting {
-            ProgressView("导入中…")
-                .padding(24)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-        }
-    }
-
-    @ViewBuilder
-    private var toastOverlay: some View {
-        if let toast {
-            Text(toast)
-                .font(.subheadline)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .background(.regularMaterial, in: Capsule())
-                .padding(.bottom, 40)
-                .transition(.opacity)
         }
     }
 
@@ -339,23 +273,6 @@ struct LibraryView: View {
     }
 
     // MARK: - 数据操作
-
-    @MainActor
-    private func importBook(from url: URL) {
-        guard !isImporting else { return }
-        isImporting = true
-        Task {
-            defer { isImporting = false }
-            do {
-                let outcome = try await BookImporter(context: context).importBook(from: url)
-                if case .alreadyInLibrary = outcome {
-                    withAnimation { toast = "本书已在书架中" }
-                }
-            } catch {
-                importError = error.localizedDescription
-            }
-        }
-    }
 
     private func moveSelectedBooks(to folder: BookFolder) {
         for book in selectedBooks {
