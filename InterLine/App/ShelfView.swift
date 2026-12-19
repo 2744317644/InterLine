@@ -7,7 +7,6 @@ enum ShelfSection: String, Identifiable {
     case comics = "漫画"
 
     var id: Self { self }
-    var other: Self { self == .books ? .comics : .books }
     var contentTypes: [UTType] { self == .books ? [.epub] : [.epub, .pdf, .mobiComic] }
 }
 
@@ -90,69 +89,46 @@ struct ShelfView: View {
     @State private var picked: (urls: [URL], section: ShelfSection)?
 
     var body: some View {
-        ZStack {
-            switch shelf.section {
-            case .books: LibraryView()
-            case .comics: ComicLibraryView()
+        LibraryView()
+            .sheet(item: $shelf.picker, onDismiss: importSelection) { section in
+                EpubDocumentPicker(
+                    contentTypes: section.contentTypes,
+                    onPick: { urls in
+                        picked = (urls, section)
+                        shelf.picker = nil
+                    },
+                    onCancel: { shelf.picker = nil }
+                )
+                .ignoresSafeArea()
             }
-        }
-        .sheet(item: $shelf.picker, onDismiss: importSelection) { section in
-            EpubDocumentPicker(
-                contentTypes: section.contentTypes,
-                onPick: { urls in
-                    picked = (urls, section)
-                    shelf.picker = nil
-                },
-                onCancel: { shelf.picker = nil }
-            )
-            .ignoresSafeArea()
-        }
-        .overlay(alignment: .bottom) {
-            if let toast = shelf.toast {
-                Text(toast)
-                    .font(.subheadline)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .adaptiveGlass(in: Capsule())
-                    .padding(.bottom, 32)
-                    .task(id: toast) {
-                        try? await Task.sleep(for: .seconds(2))
-                        if !Task.isCancelled { withAnimation { shelf.toast = nil } }
-                    }
+            .overlay(alignment: .bottom) {
+                if let toast = shelf.toast {
+                    Text(toast)
+                        .font(.subheadline)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .adaptiveGlass(in: Capsule())
+                        .padding(.bottom, 32)
+                        .task(id: toast) {
+                            try? await Task.sleep(for: .seconds(2))
+                            if !Task.isCancelled { withAnimation { shelf.toast = nil } }
+                        }
+                }
             }
-        }
-        .alert("部分文件未能导入", isPresented: Binding(
-            get: { shelf.failureReport != nil },
-            set: { if !$0 { shelf.failureReport = nil } }
-        )) {
-            Button("好", role: .cancel) {}
-        } message: {
-            Text(shelf.failureReport ?? "")
-        }
+            .alert("部分文件未能导入", isPresented: Binding(
+                get: { shelf.failureReport != nil },
+                set: { if !$0 { shelf.failureReport = nil } }
+            )) {
+                Button("好", role: .cancel) {}
+            } message: {
+                Text(shelf.failureReport ?? "")
+            }
     }
 
     private func importSelection() {
         guard let picked else { return }
         self.picked = nil
         shelf.enqueue(picked.urls, in: picked.section, context: context)
-    }
-}
-
-struct ShelfSwitchButton: View {
-    @EnvironmentObject private var shelf: ShelfModel
-
-    var body: some View {
-        let target = shelf.section.other
-        Button {
-            shelf.section = target
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "arrow.left.arrow.right")
-                Text(target.rawValue)
-            }
-            .font(.subheadline.weight(.medium))
-        }
-        .accessibilityLabel("切换到\(target.rawValue)")
     }
 }
 
@@ -163,7 +139,7 @@ struct ShelfImportButton: View {
         Button {
             shelf.picker = shelf.section
         } label: {
-            Image(systemName: "plus")
+            Image(systemName: "plus").frame(width: 44, height: 44).contentShape(Rectangle())
         }
         .disabled(shelf.progress != nil || shelf.maintenance)
         .accessibilityLabel("导入到\(shelf.section.rawValue)")

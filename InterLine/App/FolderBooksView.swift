@@ -24,6 +24,7 @@ struct FolderBooksView: View {
     @AppStorage("shelf.style") private var shelfStyle = "标准"
     private var columns: [GridItem] { AppAppearance.columns(shelfStyle) }
 
+    @AppStorage("shelf.sort") private var sort: ShelfSort = .title
     private var books: [Book] { allBooks.filter { $0.folderID == folderID && $0.contentKind == "book" } }
     private var selectedBooks: [Book] { books.filter { selectedBookIDs.contains($0.id) } }
     private var currentFolder: BookFolder? { folders.first { $0.id == folderID } }
@@ -38,7 +39,7 @@ struct FolderBooksView: View {
             } else {
                 ScrollView {
                     LazyVGrid(columns: columns, spacing: 20) {
-                        ForEach(books) { book in
+                        ForEach(sort.ordered(books)) { book in
                             BookCell(book: book)
                                 .overlay(alignment: .topTrailing) {
                                     if isSelecting {
@@ -57,6 +58,7 @@ struct FolderBooksView: View {
         }
         .navigationTitle(isSelecting ? "已选择 \(selectedBookIDs.count) 项" : displayName)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
         .toolbar { toolbarContent }
         .safeAreaInset(edge: .bottom) {
             if isSelecting {
@@ -132,6 +134,7 @@ struct FolderBooksView: View {
             }
         } else {
             ToolbarItemGroup(placement: .topBarTrailing) {
+                ShelfSortMenu()
                 if !books.isEmpty {
                     Button {
                         withAnimation(.snappy) { isSelecting = true }

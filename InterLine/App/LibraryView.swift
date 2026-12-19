@@ -9,9 +9,10 @@ struct FolderRoute: Hashable {
 
 struct LibraryView: View {
     @Environment(\.modelContext) private var context
-    @Query(sort: \Book.addedAt, order: .reverse) private var books: [Book]
+    @Query(filter: #Predicate<Book> { $0.contentKind == "book" }) private var bookItems: [Book]
     @Query(sort: \BookFolder.createdAt) private var folders: [BookFolder]
 
+    @EnvironmentObject private var shelf: ShelfModel
     @State private var path: [FolderRoute] = []
     @State private var selectedBook: Book?
 
@@ -24,15 +25,21 @@ struct LibraryView: View {
     @AppStorage("shelf.style") private var shelfStyle = "标准"
     private var columns: [GridItem] { AppAppearance.columns(shelfStyle) }
 
-    private var bookItems: [Book] { books.filter { $0.contentKind == "book" } }
-    private var rootBooks: [Book] { bookItems.filter { $0.folderID == nil } }
+    @AppStorage("shelf.sort") private var sort: ShelfSort = .title
+    @State private var search = ""
+    private var query: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var visibleFolders: [BookFolder] { query.isEmpty ? folders : [] }
+    private var rootBooks: [Book] {
+        let term = query
+        return bookItems.filter { term.isEmpty ? $0.folderID == nil : $0.matchesShelfSearch(term) }
+    }
     private var selectedBooks: [Book] { bookItems.filter { selectedBookIDs.contains($0.id) } }
     private var selectionCount: Int { selectedBookIDs.count + selectedFolderIDs.count }
     private var hasSelection: Bool { selectionCount > 0 }
     private var allSelected: Bool {
-        !(rootBooks.isEmpty && folders.isEmpty)
+        !(rootBooks.isEmpty && visibleFolders.isEmpty)
             && selectedBookIDs.count == rootBooks.count
-            && selectedFolderIDs.count == folders.count
+            && selectedFolderIDs.count == visibleFolders.count
     }
     private var deleteMessage: String {
         if !selectedFolderIDs.isEmpty {
@@ -43,14 +50,21 @@ struct LibraryView: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            Group {
-                if rootBooks.isEmpty && folders.isEmpty {
-                    emptyState
-                } else {
-                    libraryScroll
+            VStack(spacing: 0) {
+                if !isSelecting {
+                    ShelfHeader(query: $search, onSelect: canSelect ? enterSelection : nil)
                 }
+                TabView(selection: $shelf.section) {
+                    bookPage.tag(ShelfSection.books)
+                    if !isSelecting {
+                        ComicLibraryView(query: query).tag(ShelfSection.comics)
+                    }
+                }
+                .tabViewStyle(.page(indexDisplayMode: .never))
             }
-            .navigationTitle(isSelecting ? "已选择 \(selectionCount) 项" : "书库")
+            .navigationTitle(isSelecting ? "已选择 \(selectionCount) 项" : shelf.section.rawValue)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar(isSelecting ? .visible : .hidden, for: .navigationBar)
             .toolbar { toolbarContent }
             .safeAreaInset(edge: .bottom) {
                 if isSelecting {
@@ -65,6 +79,12 @@ struct LibraryView: View {
             }
             .navigationDestination(for: FolderRoute.self) { route in
                 FolderBooksView(folderID: route.id, folderName: route.name)
+            }
+        }
+        .onChange(of: shelf.section) { _, section in
+            if section == .comics {
+                path.removeAll()
+                if isSelecting { exitSelection() }
             }
         }
         .sheet(isPresented: $isMoveSheetPresented) {
@@ -98,10 +118,28 @@ struct LibraryView: View {
         }
     }
 
-    private var libraryScroll: some View {
+    private var canSelect: Bool {
+        shelf.section == .books && (!bookItems.isEmpty || !folders.isEmpty) && (query.isEmpty || !rootBooks.isEmpty)
+    }
+
+    private func enterSelection() {
+        withAnimation(.snappy) { isSelecting = true }
+    }
+
+    @ViewBuilder
+    private var bookPage: some View {
+        let items = rootBooks
+        if items.isEmpty && visibleFolders.isEmpty {
+            if query.isEmpty { emptyState } else { ContentUnavailableView.search(text: query) }
+        } else {
+            libraryScroll(items)
+        }
+    }
+
+    private func libraryScroll(_ items: [Book]) -> some View {
         ScrollView {
             LazyVGrid(columns: columns, spacing: 20) {
-                ForEach(folders) { folder in
+                ForEach(visibleFolders) { folder in
                     FolderCell(folder: folder, bookCount: countBooks(in: folder))
                         .overlay(alignment: .topTrailing) {
                             if isSelecting {
@@ -113,7 +151,7 @@ struct LibraryView: View {
                         .onTapGesture { tapFolder(folder) }
                         .onLongPressGesture(minimumDuration: 0.35) { longPressFolder(folder) }
                 }
-                ForEach(rootBooks) { book in
+                ForEach(sort.ordered(items)) { book in
                     BookCell(book: book)
                         .overlay(alignment: .topTrailing) {
                             if isSelecting {
@@ -152,19 +190,6 @@ struct LibraryView: View {
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Button("完成") { exitSelection() }
-            }
-        } else {
-            ToolbarItem(placement: .topBarLeading) { ShelfSwitchButton() }
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                if !(rootBooks.isEmpty && folders.isEmpty) {
-                    Button {
-                        withAnimation(.snappy) { isSelecting = true }
-                    } label: {
-                        Image(systemName: "checkmark.circle")
-                    }
-                    .accessibilityLabel("选择")
-                }
-                ShelfImportButton()
             }
         }
     }
@@ -261,7 +286,7 @@ struct LibraryView: View {
             selectedFolderIDs.removeAll()
         } else {
             selectedBookIDs = Set(rootBooks.map(\.id))
-            selectedFolderIDs = Set(folders.map(\.id))
+            selectedFolderIDs = Set(visibleFolders.map(\.id))
         }
     }
 

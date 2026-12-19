@@ -4,7 +4,7 @@ import UIKit
 
 struct ComicLibraryView: View {
     @Environment(\.modelContext) private var context
-    @Query(sort: \Book.addedAt, order: .reverse) private var allBooks: [Book]
+    @Query(filter: #Predicate<Book> { $0.contentKind == "comic" }) private var allBooks: [Book]
 
     @State private var selectedBook: Book?
     @State private var pendingDeleteBook: Book?
@@ -12,38 +12,33 @@ struct ComicLibraryView: View {
     @AppStorage("shelf.style") private var shelfStyle = "标准"
     private var columns: [GridItem] { AppAppearance.columns(shelfStyle) }
 
-    private var comics: [Book] { allBooks.filter { $0.contentKind == "comic" } }
+    @AppStorage("shelf.sort") private var sort: ShelfSort = .title
+    let query: String
+    private var comics: [Book] { query.isEmpty ? allBooks : allBooks.filter { $0.matchesShelfSearch(query) } }
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if comics.isEmpty {
-                    emptyState
-                } else {
-                    grid
-                }
+        Group {
+            if comics.isEmpty {
+                if query.isEmpty { emptyState } else { ContentUnavailableView.search(text: query) }
+            } else {
+                grid
             }
-            .navigationTitle("漫画")
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) { ShelfSwitchButton() }
-                ToolbarItem(placement: .topBarTrailing) { ShelfImportButton() }
-            }
-            .alert("删除漫画？", isPresented: Binding(
-                get: { pendingDeleteBook != nil },
-                set: { if !$0 { pendingDeleteBook = nil } }
-            )) {
-                Button("删除", role: .destructive) {
-                    if let book = pendingDeleteBook {
-                        delete(book)
-                    }
-                    pendingDeleteBook = nil
+        }
+        .alert("删除漫画？", isPresented: Binding(
+            get: { pendingDeleteBook != nil },
+            set: { if !$0 { pendingDeleteBook = nil } }
+        )) {
+            Button("删除", role: .destructive) {
+                if let book = pendingDeleteBook {
+                    delete(book)
                 }
-                Button("取消", role: .cancel) {
-                    pendingDeleteBook = nil
-                }
-            } message: {
-                Text(pendingDeleteBook.map { "将删除《\($0.title)》及其阅读记录，此操作不可撤销。" } ?? "")
+                pendingDeleteBook = nil
             }
+            Button("取消", role: .cancel) {
+                pendingDeleteBook = nil
+            }
+        } message: {
+            Text(pendingDeleteBook.map { "将删除《\($0.title)》及其阅读记录，此操作不可撤销。" } ?? "")
         }
         .fullScreenCover(item: $selectedBook) { book in
             ComicReaderScreen(book: book)
@@ -53,7 +48,7 @@ struct ComicLibraryView: View {
     private var grid: some View {
         ScrollView {
             LazyVGrid(columns: columns, spacing: 20) {
-                ForEach(comics) { book in
+                ForEach(sort.ordered(comics)) { book in
                     ComicCell(book: book)
                         .contentShape(Rectangle())
                         .onTapGesture {
