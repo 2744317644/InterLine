@@ -191,6 +191,11 @@ private struct ComicPagedView: View {
     private var isDouble: Bool { settings.layout == .doublePage || (autoDouble && size.width > size.height) }
     private var rtl: Bool { settings.rightToLeft }
     private var canZoom: Bool { !isDouble }
+    private var pansHorizontally: Bool {
+        guard !isDouble, fit == "适高", zoomScale <= 1, pageCount > 0 else { return false }
+        let raw = viewModel.source.pageSize(at: viewModel.currentPageIndex)
+        return raw.height > 0 && raw.width * size.height > raw.height * size.width
+    }
     private var pages: [Int] { spreadPages(for: viewModel.currentPageIndex) }
 
     var body: some View {
@@ -205,7 +210,7 @@ private struct ComicPagedView: View {
         .frame(width: size.width, height: size.height)
         .contentShape(Rectangle())
         .clipped()
-        .gesture(dragGesture)
+        .simultaneousGesture(dragGesture)
         .simultaneousGesture(magnifyGesture)
         .simultaneousGesture(tapGesture)
         .onAppear { prefetchNeighbors() }
@@ -246,12 +251,13 @@ private struct ComicPagedView: View {
             let drawing: CGSize = fit == "适宽" ? CGSize(width: size.width, height: size.width / aspect) :
                 (fit == "适高" ? CGSize(width: size.height * aspect, height: size.height) : size)
             ScrollView(fit == "适宽" ? .vertical : .horizontal, showsIndicators: false) {
-            ComicPageImageView(
-                source: viewModel.source,
-                index: index,
-                targetSize: CGSize(width: drawing.width * displayScale, height: drawing.height * displayScale)
-            )
-            .frame(width: drawing.width, height: drawing.height)
+                ComicPageImageView(
+                    source: viewModel.source,
+                    index: index,
+                    targetSize: CGSize(width: drawing.width * displayScale, height: drawing.height * displayScale)
+                )
+                .frame(width: drawing.width, height: drawing.height)
+                .frame(minWidth: size.width, minHeight: size.height)
             }
             .scrollDisabled(fit == "完整显示" || zoomScale > 1)
             .frame(width: size.width, height: size.height)
@@ -269,6 +275,7 @@ private struct ComicPagedView: View {
     private var dragGesture: some Gesture {
         DragGesture(minimumDistance: 8)
             .onChanged { value in
+                if pansHorizontally { return }
                 if canZoom && zoomScale > 1 {
                     dragTranslation = value.translation
                     return
@@ -281,6 +288,7 @@ private struct ComicPagedView: View {
                 }
             }
             .onEnded { value in
+                if pansHorizontally { return }
                 let translation = value.translation
                 dragAxisLocked = nil
                 if canZoom && zoomScale > 1 {

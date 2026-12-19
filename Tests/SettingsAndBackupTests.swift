@@ -47,6 +47,28 @@ final class SettingsAndBackupTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: staged), data)
     }
 
+    func testBatchProgressAppearsBeforeProcessingAndContinuesAfterFailure() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let files = ["broken1.epub", "broken2.epub"].map { directory.appendingPathComponent($0) }
+        for file in files { try Data("Invalid EPUB".utf8).write(to: file) }
+        let model = ShelfModel()
+        let container = try container()
+        let context = ModelContext(container)
+        model.enqueue(files, in: .books, context: context)
+        XCTAssertNotNil(model.progress)
+        XCTAssertEqual(model.progress?.total, 2)
+        for _ in 0..<200 {
+            if model.progress == nil { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertNil(model.progress)
+        XCTAssertTrue(model.failureReport?.contains("2 本失败") == true)
+        XCTAssertTrue(files.allSatisfy { FileManager.default.fileExists(atPath: $0.path) })
+        XCTAssertEqual(try context.fetch(FetchDescriptor<Book>()).count, 0)
+    }
+
     func testBackupRoundTripPreservesDataAndSkipsExisting() async throws {
         let source = try container()
         let context = ModelContext(source)
