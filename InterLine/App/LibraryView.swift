@@ -188,17 +188,65 @@ struct LibraryView: View {
     private func libraryScroll(_ items: [Book], folders: [BookFolder], all: [Book], section: ShelfSection) -> some View {
         let grouped = Dictionary(grouping: all.filter { $0.folderID != nil }, by: \.folderID)
         let rotating = shelf.section == section && !isSelecting && path.isEmpty && selectedBook == nil
+        let lastRead = all.filter { $0.lastOpenedAt != nil }
+            .max { ($0.lastOpenedAt ?? .distantPast) < ($1.lastOpenedAt ?? .distantPast) }
         return ScrollView {
-            LazyVGrid(columns: columns, spacing: 20) {
-                ForEach(folders) { folder in
-                    folderCell(folder, books: grouped[folder.id] ?? [], rotating: rotating)
+            VStack(spacing: 0) {
+                if let lastRead, !isSelecting, query.isEmpty {
+                    lastReadCard(lastRead)
+                        .padding(.horizontal, 16)
+                        .padding(.top, 16)
+                        .padding(.bottom, 4)
                 }
-                ForEach(sort.ordered(items)) { book in
-                    bookCell(book)
+                LazyVGrid(columns: columns, spacing: 20) {
+                    ForEach(folders) { folder in
+                        folderCell(folder, books: grouped[folder.id] ?? [], rotating: rotating)
+                    }
+                    ForEach(sort.ordered(items)) { book in
+                        bookCell(book)
+                    }
                 }
+                .padding()
             }
-            .padding()
         }
+    }
+
+    private func lastReadCard(_ book: Book) -> some View {
+        let progress = min(1, max(0, book.totalProgression))
+        let author = book.author.trimmingCharacters(in: .whitespacesAndNewlines)
+        let status = progress >= 0.995 ? "已读完" : "已读 \(Int((progress * 100).rounded()))%"
+        let subtitle = author.isEmpty ? status : "\(author) · \(status)"
+
+        return Button {
+            selectedBook = book
+        } label: {
+            HStack(spacing: 12) {
+                ShelfCover(book: book, width: 46, icon: book.contentKind == "comic" ? "photo" : "book.closed")
+                    .frame(width: 46, height: 66)
+                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .shadow(color: .black.opacity(0.12), radius: 2, y: 1)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(book.title)
+                        .font(.headline)
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                    Text(subtitle)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("继续阅读《\(book.title)》")
+        .accessibilityValue(subtitle)
     }
 
     @ViewBuilder

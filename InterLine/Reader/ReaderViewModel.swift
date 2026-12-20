@@ -400,9 +400,10 @@ extension ReaderViewModel: EPUBNavigatorDelegate {
             return insets
         }
         let compact = navigator.view?.traitCollection.verticalSizeClass == .compact
-        let base: CGFloat = compact ? 34 : 62
-        insets.top = max(insets.top, base) + (compact ? 28 : 54)
-        insets.bottom = max(insets.bottom, base)
+        // HUD 顶部章节名与底部状态行各占约 32pt，再留出正文间距。
+        let gap: CGFloat = compact ? 20 : 24
+        insets.top = max(insets.top, 0) + 32 + gap
+        insets.bottom = max(insets.bottom, 0) + 32 + gap
         return insets
     }
 
