@@ -47,10 +47,12 @@ struct RootTabView: View {
                         Text("\(progress.completed + 1) / \(progress.total)")
                             .monospacedDigit().foregroundStyle(.secondary)
                     }
-                    ProgressView(value: Double(progress.completed), total: Double(progress.total))
+                    ProgressView(value: Double(progress.completed + 1), total: Double(progress.total))
                         .progressViewStyle(.linear)
                     Text(progress.filename).lineLimit(1).truncationMode(.middle)
                         .font(.subheadline).foregroundStyle(.secondary)
+                    Button("取消导入") { shelf.cancelImport() }
+                        .font(.subheadline)
                 }
                 .padding(22)
                 .frame(maxWidth: 320)

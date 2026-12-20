@@ -230,6 +230,7 @@ private struct ReaderContent: View {
                 onSettings: { isSettingsPresented = true }
             )
         }
+        .sensoryFeedback(.impact(weight: .light), trigger: marked)
     }
 }
 
@@ -260,7 +261,7 @@ private struct ReadingBar: View {
             Rectangle()
                 .fill(.regularMaterial)
                 .mask(LinearGradient(colors: [.clear, .black, .black], startPoint: .top, endPoint: .bottom))
-                .padding(.horizontal, -16)
+                .padding(.horizontal, -600)
                 .padding(.top, -42)
                 .padding(.bottom, -54)
                 .allowsHitTesting(false)

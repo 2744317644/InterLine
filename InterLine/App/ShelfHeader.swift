@@ -88,6 +88,7 @@ struct ShelfHeader: View {
                 .padding(.horizontal, 16)
                 .frame(minHeight: 44)
                 .toolbarGlass(in: Capsule())
+                .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
         .padding(.horizontal, 12)
@@ -147,7 +148,9 @@ struct ShelfHeader: View {
                 }.accessibilityLabel("选择")
             }
             Button {
-                searching.toggle()
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                    searching.toggle()
+                }
                 if !searching { query = "" }
             } label: {
                 Image(systemName: searching ? "xmark" : "magnifyingglass")

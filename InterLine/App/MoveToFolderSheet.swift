@@ -27,9 +27,21 @@ struct MoveToFolderSheet: View {
                     }
                 }
 
-                Section("选择\(folderLabel)") {
+                Section("新建\(folderLabel)") {
+                    HStack {
+                        TextField("\(folderLabel)名称", text: $newFolderName)
+                        Button("创建") {
+                            guard !trimmedName.isEmpty else { return }
+                            onCreate(trimmedName)
+                            dismiss()
+                        }
+                        .disabled(trimmedName.isEmpty)
+                    }
+                }
+
+                Section("移入已有\(folderLabel)") {
                     if folders.isEmpty {
-                        Text("还没有\(folderLabel)，在下方新建一个吧。")
+                        Text("还没有\(folderLabel)，在上方新建一个吧。")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
@@ -40,18 +52,6 @@ struct MoveToFolderSheet: View {
                         } label: {
                             Label(folder.name, systemImage: "rectangle.stack.fill")
                         }
-                    }
-                }
-
-                Section("新建\(folderLabel)") {
-                    HStack {
-                        TextField("\(folderLabel)名称", text: $newFolderName)
-                        Button("创建") {
-                            guard !trimmedName.isEmpty else { return }
-                            onCreate(trimmedName)
-                            dismiss()
-                        }
-                        .disabled(trimmedName.isEmpty)
                     }
                 }
             }

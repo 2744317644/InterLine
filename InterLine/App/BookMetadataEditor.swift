@@ -203,10 +203,18 @@ struct BookMetadataEditor: View {
                 .font(.body)
                 .scrollContentBackground(.hidden)
                 .frame(minHeight: 120)
-                .padding(.horizontal, -4)
-                .padding(.vertical, -4)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
+                .overlay(alignment: .topLeading) {
+                    if draft.summary.isEmpty {
+                        Text("暂无简介")
+                            .font(.body)
+                            .foregroundStyle(.tertiary)
+                            .padding(.leading, 5)
+                            .padding(.top, 8)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
         }
         .cardBackground()
     }

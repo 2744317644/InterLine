@@ -38,7 +38,13 @@ struct StatsView: View {
             ScrollView {
                 VStack(spacing: 16) {
                     statGrid(summary)
-                    calendarCard(summary)
+                    if summary.activeDayCount == 0 {
+                        ContentUnavailableView("还没有阅读记录", systemImage: "book.closed",
+                                               description: Text("开始阅读后，这里会记录每天读过的书籍与时长。"))
+                            .padding(.top, 24)
+                    } else {
+                        calendarCard(summary)
+                    }
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
@@ -58,7 +64,7 @@ struct StatsView: View {
             StatCard(icon: "checkmark.seal.fill", title: "已读书籍", value: "\(finishedBookCount)", tint: .green)
             StatCard(icon: "calendar", title: "阅读天数", value: "\(summary.activeDayCount)", tint: .purple)
             StatCard(icon: "clock.fill", title: "累计时间", value: ReadingTimeFormat.string(from: summary.total), tint: .pink)
-            StatCard(icon: "chart.line.uptrend.xyaxis", title: "平均时间", value: ReadingTimeFormat.string(from: summary.average), tint: .teal)
+            StatCard(icon: "chart.line.uptrend.xyaxis", title: "日均时间", value: ReadingTimeFormat.string(from: summary.average), tint: .teal)
         }
     }
 
@@ -109,8 +115,8 @@ struct StatsView: View {
             shiftMonth(delta)
         } label: {
             Image(systemName: systemName)
-                .font(.caption.weight(.semibold))
-                .frame(width: 30, height: 30)
+                .font(.subheadline.weight(.semibold))
+                .frame(width: 44, height: 44)
                 .adaptiveGlass(in: Circle(), interactive: true)
         }
         .buttonStyle(.plain)
@@ -140,7 +146,7 @@ struct StatsView: View {
             }
             if entries.count > 2 {
                 Text("+\(entries.count - 2)")
-                    .font(.system(size: 8, weight: .semibold))
+                    .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(.secondary)
                     .padding(.leading, 2)
             }
@@ -155,7 +161,7 @@ struct StatsView: View {
 
     private func bookChip(_ record: ReadingRecord) -> some View {
         Text(record.bookTitle)
-            .font(.system(size: 8, weight: .semibold))
+            .font(.system(size: 10, weight: .semibold))
             .foregroundStyle(.white)
             .lineLimit(1)
             .padding(.horizontal, 3)

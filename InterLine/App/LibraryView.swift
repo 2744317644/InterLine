@@ -29,6 +29,7 @@ struct LibraryView: View {
     @State private var selectedFolderIDs: Set<UUID> = []
     @State private var isMoveSheetPresented = false
     @State private var isDeleteConfirmPresented = false
+    @State private var deleteFeedback = 0
 
     @AppStorage("shelf.style") private var shelfStyle = "标准"
     @AppStorage("shelf.lastReadCard") private var showLastRead = true
@@ -80,8 +81,6 @@ struct LibraryView: View {
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))
             }
-            .navigationTitle(shelf.section.rawValue)
-            .navigationBarTitleDisplayMode(.inline)
             .toolbar(.hidden, for: .navigationBar)
             .safeAreaInset(edge: .bottom) {
                 if isSelecting {
@@ -128,6 +127,8 @@ struct LibraryView: View {
             path.removeAll()
             if isSelecting { exitSelection() }
         }
+        .sensoryFeedback(.selection, trigger: selectionCount)
+        .sensoryFeedback(.impact(weight: .medium), trigger: deleteFeedback)
         .sheet(isPresented: $isMoveSheetPresented, onDismiss: { movingBookIDs.removeAll() }) {
             MoveToFolderSheet(
                 folders: folders,
@@ -210,6 +211,7 @@ struct LibraryView: View {
                 .padding()
             }
         }
+        .scrollDismissesKeyboard(.interactively)
         .shelfDynamicType()
     }
 
@@ -225,8 +227,7 @@ struct LibraryView: View {
             HStack(spacing: 12) {
                 ShelfCover(book: book, width: 46, icon: book.contentKind == "comic" ? "photo" : "book.closed")
                     .frame(width: 46, height: 66)
-                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                    .shadow(color: .black.opacity(0.12), radius: 2, y: 1)
+                    .shelfCoverStyle()
                 VStack(alignment: .leading, spacing: 4) {
                     Text(book.title)
                         .font(.headline)
@@ -243,10 +244,10 @@ struct LibraryView: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .adaptiveGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ShelfPressStyle())
         .accessibilityLabel("继续阅读《\(book.title)》")
         .accessibilityValue(subtitle)
     }
@@ -329,16 +330,17 @@ struct LibraryView: View {
     }
 
     private func emptyState(_ section: ShelfSection) -> some View {
-        VStack(spacing: 12) {
-            Image(systemName: section == .books ? "books.vertical" : "photo.stack")
-                .font(.system(size: 48))
-                .foregroundStyle(.secondary)
-            Text("\(section.rawValue)是空的")
-                .font(.headline)
-            Text(section == .books ? "点右上角 + 可一次导入多本 EPUB，\n或在其他 App 中选择「用行间打开」。" : "点右上角 + 批量导入 EPUB、PDF 或 MOBI，\n点右上角多选按钮可批量移入\(section.folderLabel)。")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
+        ContentUnavailableView {
+            Label("\(section.rawValue)是空的", systemImage: section == .books ? "books.vertical" : "photo.stack")
+        } description: {
+            Text(section == .books
+                 ? "点右上角加号可一次导入多本 EPUB，或在其他 App 中选择「用行间打开」。"
+                 : "点右上角加号批量导入 EPUB、PDF 或 MOBI，点多选按钮可批量移入\(section.folderLabel)。")
+        } actions: {
+            Button("导入\(section.rawValue)") {
+                shelf.picker = .init(section: section, asCopy: true)
+            }
+            .buttonStyle(.borderedProminent)
         }
         .shelfDynamicType()
     }
@@ -481,6 +483,7 @@ struct LibraryView: View {
     private func deleteSelection() {
         do {
             try LibraryChanges.delete(books: selectedBookIDs, folders: selectedFolderIDs, in: context.container)
+            deleteFeedback += 1
             exitSelection()
         } catch { deletionError = error.localizedDescription }
     }
@@ -490,6 +493,7 @@ struct LibraryView: View {
         pendingDeleteBook = nil
         do {
             try LibraryChanges.delete(books: [book.id], in: context.container)
+            deleteFeedback += 1
         } catch { deletionError = error.localizedDescription }
     }
 
@@ -498,6 +502,7 @@ struct LibraryView: View {
         pendingDeleteFolder = nil
         do {
             try LibraryChanges.delete(books: [], folders: [folder.id], in: context.container)
+            deleteFeedback += 1
         } catch { deletionError = error.localizedDescription }
     }
 
@@ -536,37 +541,11 @@ struct FolderCell: View {
         return layout {
             FolderCover(books: books, rotating: rotating)
                 .frame(width: width, height: width * 1.45)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .shadow(radius: 2, y: 1)
+                .shelfCoverStyle()
                 .accessibilityHidden(true)
 
             ShelfCardDetails(title: folder.name, subtitle: "\(books.count) 本", isList: style == "列表")
         }
         .frame(maxWidth: style == "列表" ? .infinity : width)
-    }
-}
-
-struct BookCell: View {
-    @AppStorage("shelf.style") private var style = "标准"
-    private var width: CGFloat { AppAppearance.width(style) }
-    let book: Book
-
-    var body: some View {
-        let layout = style == "列表" ? AnyLayout(HStackLayout(spacing: 14)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
-        return layout {
-            cover
-                .frame(width: width, height: width * 1.45)
-                .overlay { ShelfCoverBadges(book: book) }
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-                .shadow(radius: 2, y: 1)
-
-            ShelfCardDetails(title: book.title, subtitle: book.author,
-                             progression: book.totalProgression, isList: style == "列表")
-        }
-        .frame(maxWidth: style == "列表" ? .infinity : width)
-    }
-
-    private var cover: some View {
-        ShelfCover(book: book, width: width, icon: "book.closed")
     }
 }

@@ -30,6 +30,7 @@ final class ShelfModel: ObservableObject {
     @Published var failureReport: String?
 
     private var queue: [(url: URL, section: ShelfSection)] = []
+    private var importTask: Task<Void, Never>?
 
     func enqueue(_ urls: [URL], in section: ShelfSection, context: ModelContext) {
         guard !urls.isEmpty else { return }
@@ -39,14 +40,15 @@ final class ShelfModel: ObservableObject {
 
         toast = nil
         progress = ImportProgress(completed: 0, total: queue.count, filename: urls[0].lastPathComponent, stage: "准备导入")
-        Task {
-            while maintenance { try? await Task.sleep(for: .milliseconds(100)) }
+        importTask = Task {
+            while maintenance && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
             var imported = 0
             var repaired = 0
             var duplicates = 0
             var failures: [String] = []
             var index = 0
             while index < queue.count {
+                if Task.isCancelled { break }
                 let item = queue[index]
                 progress = ImportProgress(completed: index, total: queue.count,
                                           filename: item.url.lastPathComponent, stage: "读取文件")
@@ -69,12 +71,19 @@ final class ShelfModel: ObservableObject {
                     case .alreadyInLibrary: duplicates += 1
                     }
                 } catch {
+                    if Task.isCancelled { break }
                     failures.append("\(item.url.lastPathComponent)\n\(error.localizedDescription)")
                 }
                 index += 1
             }
             queue.removeAll()
+            importTask = nil
             progress = nil
+
+            guard !Task.isCancelled else {
+                toast = "已取消导入，剩余文件未处理"
+                return
+            }
 
             var summary = "已导入 \(imported) 本"
             if repaired > 0 { summary += "，修复 \(repaired) 本" }
@@ -87,6 +96,11 @@ final class ShelfModel: ObservableObject {
                 failureReport = "\(summary)，\(failures.count) 本失败\n\n\(details)\(more)"
             }
         }
+    }
+
+    /// 停止处理队列中剩余的文件；已经入库的书籍保留。
+    func cancelImport() {
+        importTask?.cancel()
     }
 }
 

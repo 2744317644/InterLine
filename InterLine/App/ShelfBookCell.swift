@@ -1,13 +1,29 @@
 import SwiftUI
 
+/// 书架网格中的书籍与漫画卡片：版式、封面裁切与投影统一，差异只在占位图标与副标题。
 struct ShelfBookCell: View {
     let book: Book
+    @AppStorage("shelf.style") private var style = "标准"
+
+    private var width: CGFloat { AppAppearance.width(style) }
+    private var isComic: Bool { book.contentKind == "comic" }
 
     var body: some View {
-        if book.contentKind == "comic" {
-            ComicCell(book: book)
-        } else {
-            BookCell(book: book)
+        let layout = style == "列表" ? AnyLayout(HStackLayout(spacing: 14)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+        return layout {
+            ShelfCover(book: book, width: width, icon: isComic ? "photo" : "book.closed")
+                .frame(width: width, height: width * 1.45)
+                .overlay { ShelfCoverBadges(book: book) }
+                .shelfCoverStyle()
+
+            ShelfCardDetails(title: book.title, subtitle: subtitle,
+                             progression: book.totalProgression, isList: style == "列表")
         }
+        .frame(maxWidth: style == "列表" ? .infinity : width)
+    }
+
+    private var subtitle: String {
+        guard isComic else { return book.author }
+        return book.pageCount > 0 ? "\(book.pageCount) 页" : ""
     }
 }

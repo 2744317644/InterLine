@@ -100,21 +100,24 @@ private struct AppearanceSettings: View {
                     Text("浅色").tag("light")
                     Text("深色").tag("dark")
                 }.pickerStyle(.segmented)
-                HStack {
-                    ForEach(AppAppearance.tints, id: \.self) { name in
-                        Button {
-                            tint = name
-                        } label: {
-                            Circle().fill(AppAppearance.color(name).gradient)
-                                .frame(width: 30, height: 30)
-                                .overlay {
-                                    if name == tint { Image(systemName: "checkmark").bold().foregroundStyle(.white) }
-                                }
-                                .frame(maxWidth: .infinity, minHeight: 44)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("主题色")
+                    HStack {
+                        ForEach(AppAppearance.tints, id: \.self) { name in
+                            Button {
+                                tint = name
+                            } label: {
+                                Circle().fill(AppAppearance.color(name).gradient)
+                                    .frame(width: 30, height: 30)
+                                    .overlay {
+                                        if name == tint { Image(systemName: "checkmark").bold().foregroundStyle(.white) }
+                                    }
+                                    .frame(maxWidth: .infinity, minHeight: 44)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(name)
+                            .accessibilityAddTraits(name == tint ? .isSelected : [])
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(name)
-                        .accessibilityAddTraits(name == tint ? .isSelected : [])
                     }
                 }
             }

@@ -31,6 +31,7 @@ struct FolderBooksView: View {
     @State private var backdropImage: UIImage?
     @State private var backdropHash: String?
     @State private var coverRevision = 0
+    @State private var deleteFeedback = 0
 
     @AppStorage("shelf.sort") private var sort: ShelfSort = .title
     private var books: [Book] { allBooks.filter { $0.folderID == folderID && $0.contentKind == section.contentKind } }
@@ -91,6 +92,8 @@ struct FolderBooksView: View {
             backdropHash = nil
             coverRevision += 1
         }
+        .sensoryFeedback(.selection, trigger: selectedBookIDs.count)
+        .sensoryFeedback(.impact(weight: .medium), trigger: deleteFeedback)
         .alert("删除所选书籍？", isPresented: $isDeleteConfirmPresented) {
             Button("删除", role: .destructive) { deleteSelectedBooks() }
             Button("取消", role: .cancel) {}
@@ -260,18 +263,11 @@ struct FolderBooksView: View {
     }
 
     private var emptyState: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "rectangle.stack")
-                .font(.system(size: 48))
-                .foregroundStyle(.secondary)
-            Text("\(folderLabel)是空的")
-                .font(.headline)
-            Text("在书架中长按书籍选择「移入\(folderLabel)…」，或多选后移入即可加入。")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 32)
-        }
+        ContentUnavailableView(
+            "\(folderLabel)是空的",
+            systemImage: "rectangle.stack",
+            description: Text("在书架中长按书籍选择「移入\(folderLabel)…」，或多选后移入即可加入。")
+        )
         .padding(.top, 90)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .shelfDynamicType()
@@ -564,6 +560,7 @@ struct FolderBooksView: View {
     private func deleteSelectedBooks() {
         do {
             try LibraryChanges.delete(books: selectedBookIDs, in: context.container)
+            deleteFeedback += 1
             exitSelection()
         } catch { deletionError = error.localizedDescription }
     }
@@ -573,12 +570,14 @@ struct FolderBooksView: View {
         pendingDeleteBook = nil
         do {
             try LibraryChanges.delete(books: [book.id], in: context.container)
+            deleteFeedback += 1
         } catch { deletionError = error.localizedDescription }
     }
 
     private func deleteFolder() {
         do {
             try LibraryChanges.delete(books: [], folders: [folderID], in: context.container)
+            deleteFeedback += 1
             dismiss()
         } catch { deletionError = error.localizedDescription }
     }

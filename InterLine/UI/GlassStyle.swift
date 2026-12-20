@@ -73,4 +73,10 @@ extension View {
     func shelfDynamicType() -> some View {
         dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
+
+    /// 书架网格内封面统一的圆角与投影，保证系列与书籍卡片并排时观感一致。
+    func shelfCoverStyle() -> some View {
+        clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .shadow(color: .black.opacity(0.14), radius: 3, y: 1)
+    }
 }

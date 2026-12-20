@@ -33,7 +33,7 @@ struct ShelfCoverBadges: View {
 
     private func badge(_ text: String, emphasized: Bool) -> some View {
         Text(text)
-            .font(.system(size: 8, weight: .bold))
+            .font(.system(size: 10, weight: .bold))
             .foregroundStyle(.white)
             .padding(.horizontal, 4)
             .padding(.vertical, 2)
