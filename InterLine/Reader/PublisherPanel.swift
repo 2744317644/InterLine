@@ -7,7 +7,7 @@ enum PublisherPanel {
         const root = document.documentElement, body = document.body;
         if (!body || root.classList.contains('epub-reader-image-only')) return;
         const heading = 'h1,h2,h3,h4,h5,h6,[role="heading"],p.chapter,p.subtitle,p.pius1,p.pius2,p.cut,p.ph4,p.biaoti1,p.biaoti2';
-        const note = 'note aside p, .duokan-footnote-item p, aside[role="doc-footnote"] p';
+        const note = 'note aside p, .duokan-footnote-item p, aside[role="doc-footnote"] p, p.postil-od';
         const blocks = Array.from(body.children).filter(e => !e.matches('script,style,link,[hidden]'));
         const panel = blocks.length === 1 && blocks[0].matches('div,section,article,aside,main') &&
             !Array.from(body.childNodes).some(n => n.nodeType === 3 && n.data.trim()) ? blocks[0] : null;
@@ -20,8 +20,12 @@ enum PublisherPanel {
         const contents = /^(book-)?(toc|contents)[0-9-]*$/i.test(file) ||
             /^(目录|目錄|contents|table of contents)$/i.test(document.title.trim()) ||
             body.querySelector('.toc a,p.contents,nav[role="doc-toc"]');
-        const front = (semantic || contents ||
-            /^(book-)?(title(page)?|summary|message|intro(duction)?|author|credits|flyleaf|toc|contents|illus(tration)?|theatre)[0-9-]*$/i.test(file) ||
+        // 独立章首页与小剧场也会使用普通章节的文件名，只在短小的单容器页面匹配其结构。
+        const insert = panel && panel.textContent.length <= 1200 && (
+            (panel.matches('.cont1,.cont2,.set1') && panel.querySelector(':scope > p.zin.lh')) ||
+            (panel.matches('.illus2') && panel.querySelector('img.jp') && panel.querySelector('[class*="jbox"]')));
+        const front = (semantic || contents || insert ||
+            /^(book-)?(title(page)?|summary|message|intro(duction)?|author|credits|flyleaf|toc|contents|illus(tration)?|theatre|quotation)[0-9-]*$/i.test(file) ||
             /^(扉页|标题|书名页|制作信息|製作信息|版权页|目录|目錄|简介|簡介|彩页|插图)[0-9]*$/.test(document.title.trim()) ||
             body.querySelector('.meg + .message,.title-main,.summary > h3')) &&
             body.getElementsByTagName('*').length <= 450 && body.textContent.length <= 4500;

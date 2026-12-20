@@ -151,6 +151,29 @@ final class PublisherPanelTests: XCTestCase, WKNavigationDelegate {
         XCTAssertEqual(result as? [String], ["20px", "0px", "4px", "rgb(35, 84, 136)", "rgb(255, 255, 255)"])
     }
 
+    func testStandaloneChapterAndIllustratedDialogueUseNestedStyles() async throws {
+        let chapter = try await render("""
+        <style>
+        .cont2 {font-size:0.875em}
+        .cont2 .lh {font-size:2em}
+        .cont2 .credit {font-size:0.75em}
+        :root[style*="readium-advanced-on"] div {font-size:1rem !important}
+        </style>
+        <div class="cont2"><p class="zin lh">章名</p><div class="credit"><p>署名</p></div></div>
+        """)
+        let sizes = try await chapter.evaluateJavaScript("""
+        Array.from(document.querySelectorAll('p'), p => getComputedStyle(p).fontSize)
+        """)
+        XCTAssertEqual(sizes as? [String], ["28px", "10.5px"])
+
+        let dialogue = try await render("""
+        <style>.jbox03 {background:#235488; color:white}</style>
+        <div class="illus2"><div><img class="jp" alt="头像"/></div><div class="fl jbox03">对话</div></div>
+        """)
+        let background = try await dialogue.evaluateJavaScript("getComputedStyle(document.querySelector('.jbox03')).backgroundColor")
+        XCTAssertEqual(background as? String, "rgb(35, 84, 136)")
+    }
+
     func testNoteAndRubyRetainRelativeSizesAndHangingIndent() async throws {
         let web = try await render("""
         <style>
