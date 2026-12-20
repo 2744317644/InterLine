@@ -398,66 +398,65 @@ struct FolderBooksView: View {
     }
 
     private var selectionBar: some View {
-        HStack(spacing: 8) {
-            if let book = singleSelectedBook {
+        let enabled = !selectedBookIDs.isEmpty
+        return GlassToolbar {
+            HStack(spacing: 8) {
+                if let book = singleSelectedBook {
+                    Button {
+                        beginEditing(book)
+                    } label: {
+                        selectionLabel("编辑", systemImage: "pencil", color: .primary)
+                    }
+                    .buttonStyle(.plain)
+                    .toolbarGlass(in: Capsule(), interactive: true)
+                }
                 Button {
-                    beginEditing(book)
+                    guard enabled else { return }
+                    removeFromFolder()
                 } label: {
-                    Label("编辑", systemImage: "pencil")
-                        .font(.footnote.weight(.medium))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
+                    selectionLabel("移出\(folderLabel)", systemImage: "tray.and.arrow.up", color: enabled ? .primary : .secondary)
                 }
                 .buttonStyle(.plain)
-                .adaptiveGlass(in: Capsule(), interactive: true)
-            }
-            Button {
-                removeFromFolder()
-            } label: {
-                Label("移出\(folderLabel)", systemImage: "tray.and.arrow.up")
-                    .font(.footnote.weight(.medium))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
-            }
-            .buttonStyle(.plain)
-            .disabled(selectedBookIDs.isEmpty)
-            .adaptiveGlass(in: Capsule(), interactive: true)
+                .allowsHitTesting(enabled)
+                .toolbarGlass(in: Capsule(), interactive: true)
 
-            Button {
-                beginMove(selectedBookIDs)
-            } label: {
-                Label("移入\(folderLabel)", systemImage: "rectangle.stack.badge.plus")
-                    .font(.footnote.weight(.medium))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
-            }
-            .buttonStyle(.plain)
-            .disabled(selectedBookIDs.isEmpty)
-            .adaptiveGlass(in: Capsule(), interactive: true)
+                Button {
+                    guard enabled else { return }
+                    beginMove(selectedBookIDs)
+                } label: {
+                    selectionLabel("移入\(folderLabel)", systemImage: "rectangle.stack.badge.plus", color: enabled ? .primary : .secondary)
+                }
+                .buttonStyle(.plain)
+                .allowsHitTesting(enabled)
+                .toolbarGlass(in: Capsule(), interactive: true)
 
-            Button(role: .destructive) {
-                isDeleteConfirmPresented = true
-            } label: {
-                Label("删除", systemImage: "trash")
-                    .font(.footnote.weight(.medium))
-                    .foregroundStyle(selectedBookIDs.isEmpty ? Color.secondary : Color.red)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
+                Button {
+                    guard enabled else { return }
+                    isDeleteConfirmPresented = true
+                } label: {
+                    selectionLabel("删除", systemImage: "trash", color: enabled ? .red : .secondary)
+                }
+                .buttonStyle(.plain)
+                .allowsHitTesting(enabled)
+                .toolbarGlass(in: Capsule(), interactive: true)
             }
-            .buttonStyle(.plain)
-            .disabled(selectedBookIDs.isEmpty)
-            .adaptiveGlass(in: Capsule(), interactive: true)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 10)
         }
-        .padding(.horizontal, 16)
-        .padding(.bottom, 10)
+    }
+
+    private func selectionLabel(_ title: String, systemImage: String, color: Color) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: systemImage)
+            Text(title)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+        }
+        .font(.footnote.weight(.medium))
+        .foregroundStyle(color)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 12)
+        .contentShape(Capsule())
     }
 
     @MainActor

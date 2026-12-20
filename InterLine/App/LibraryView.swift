@@ -287,48 +287,54 @@ struct LibraryView: View {
     }
 
     private var selectionBar: some View {
-        HStack(spacing: 12) {
-            if let book = singleSelectedBook {
+        let enabled = hasSelection
+        return GlassToolbar {
+            HStack(spacing: 12) {
+                if let book = singleSelectedBook {
+                    Button {
+                        beginEditing(book)
+                    } label: {
+                        selectionLabel("编辑", systemImage: "pencil", color: .primary)
+                    }
+                    .buttonStyle(.plain)
+                    .toolbarGlass(in: Capsule(), interactive: true)
+                }
+                if !selectedBookIDs.isEmpty {
+                    Button {
+                        beginMove(selectedBookIDs)
+                    } label: {
+                        selectionLabel("移入\(shelf.section.folderLabel)", systemImage: "rectangle.stack.badge.plus", color: .primary)
+                    }
+                    .buttonStyle(.plain)
+                    .toolbarGlass(in: Capsule(), interactive: true)
+                }
                 Button {
-                    beginEditing(book)
+                    guard enabled else { return }
+                    isDeleteConfirmPresented = true
                 } label: {
-                    Label("编辑", systemImage: "pencil")
-                        .font(.subheadline.weight(.medium))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
+                    selectionLabel("删除", systemImage: "trash", color: enabled ? .red : .secondary)
                 }
                 .buttonStyle(.plain)
-                .adaptiveGlass(in: Capsule(), interactive: true)
+                .allowsHitTesting(enabled)
+                .toolbarGlass(in: Capsule(), interactive: true)
             }
-            if !selectedBookIDs.isEmpty {
-                Button {
-                    beginMove(selectedBookIDs)
-                } label: {
-                    Label("移入\(shelf.section.folderLabel)", systemImage: "rectangle.stack.badge.plus")
-                        .font(.subheadline.weight(.medium))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
-                }
-                .buttonStyle(.plain)
-                .adaptiveGlass(in: Capsule(), interactive: true)
-            }
-            Button(role: .destructive) {
-                isDeleteConfirmPresented = true
-            } label: {
-                Label("删除", systemImage: "trash")
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(hasSelection ? Color.red : Color.secondary)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
-            }
-            .buttonStyle(.plain)
-            .disabled(!hasSelection)
-            .adaptiveGlass(in: Capsule(), interactive: true)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 10)
         }
-        .padding(.horizontal, 16)
-        .padding(.bottom, 10)
+    }
+
+    private func selectionLabel(_ title: String, systemImage: String, color: Color) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: systemImage)
+            Text(title)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+        }
+        .font(.subheadline.weight(.medium))
+        .foregroundStyle(color)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 12)
+        .contentShape(Capsule())
     }
 
     // MARK: - 选择
