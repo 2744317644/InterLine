@@ -1,7 +1,9 @@
+import Combine
 import SwiftUI
 import ImageIO
 
 enum CoverImages {
+    static let didInvalidate = Notification.Name("CoverImages.didInvalidate")
     private static let cache: NSCache<NSString, UIImage> = {
         let cache = NSCache<NSString, UIImage>()
         cache.totalCostLimit = 40 * 1024 * 1024
@@ -17,7 +19,14 @@ enum CoverImages {
         return image
     }
 
-    static func invalidate() { cache.removeAllObjects() }
+    static func invalidate() {
+        cache.removeAllObjects()
+        if Thread.isMainThread {
+            NotificationCenter.default.post(name: didInvalidate, object: nil)
+        } else {
+            DispatchQueue.main.async { NotificationCenter.default.post(name: didInvalidate, object: nil) }
+        }
+    }
 
     static func thumbnail(data: Data) -> UIImage? {
         CGImageSourceCreateWithData(data as CFData, nil).flatMap { thumbnail(source: $0, pixels: 900) }
@@ -43,11 +52,12 @@ struct ShelfCover: View {
     let icon: String
     @Environment(\.displayScale) private var scale
     @State private var loaded: (key: String, image: UIImage)?
+    @State private var revision = 0
 
     var body: some View {
         let hash = book.fileHash
         let pixels = Int((width * 1.45 * scale).rounded(.up))
-        let key = "\(hash)-\(pixels)-\(book.hasCover)"
+        let key = "\(hash)-\(pixels)-\(book.hasCover)-\(revision)"
         ZStack {
             if let loaded, loaded.key == key {
                 Image(uiImage: loaded.image).resizable().scaledToFill()
@@ -62,6 +72,9 @@ struct ShelfCover: View {
         .task(id: key) {
             guard book.hasCover, let image = await CoverImages.load(hash, pixels: pixels), !Task.isCancelled else { return }
             loaded = (key, image)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: CoverImages.didInvalidate)) { _ in
+            revision += 1
         }
     }
 }

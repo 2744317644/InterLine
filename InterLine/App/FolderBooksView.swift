@@ -2,7 +2,7 @@ import SwiftData
 import SwiftUI
 import UIKit
 
-/// 书夹详情页：展示书夹内书籍，支持长按 / 右上角按钮进入多选。
+/// 书夹详情页：展示书夹内书籍，支持长按弹出菜单或右上角按钮进入多选。
 struct FolderBooksView: View {
     let folderID: UUID
     let folderName: String
@@ -18,6 +18,9 @@ struct FolderBooksView: View {
     @State private var selectedBookIDs: Set<UUID> = []
     @State private var deletionError: String?
     @State private var selectedBook: Book?
+    @State private var editingBook: Book?
+    @State private var movingBookIDs: Set<UUID> = []
+    @State private var pendingDeleteBook: Book?
     @State private var isMoveSheetPresented = false
     @State private var isDeleteConfirmPresented = false
     @State private var isDeleteFolderConfirmPresented = false
@@ -33,6 +36,10 @@ struct FolderBooksView: View {
     private var displayName: String { currentFolder?.name ?? folderName }
     private var otherFolders: [BookFolder] { folders.filter { $0.id != folderID && $0.contentKind == section.contentKind } }
     private var allSelected: Bool { !books.isEmpty && selectedBookIDs.count == books.count }
+    private var singleSelectedBook: Book? {
+        guard selectedBookIDs.count == 1, let id = selectedBookIDs.first else { return nil }
+        return books.first { $0.id == id }
+    }
 
     var body: some View {
         Group {
@@ -42,16 +49,7 @@ struct FolderBooksView: View {
                 ScrollView {
                     LazyVGrid(columns: columns, spacing: 20) {
                         ForEach(sort.ordered(books)) { book in
-                            ShelfBookCell(book: book)
-                                .overlay(alignment: .topTrailing) {
-                                    if isSelecting {
-                                        SelectionBadge(isSelected: selectedBookIDs.contains(book.id))
-                                    }
-                                }
-                                .opacity(isSelecting && selectedBookIDs.contains(book.id) ? 0.72 : 1)
-                                .contentShape(Rectangle())
-                                .onTapGesture { tapBook(book) }
-                                .onLongPressGesture(minimumDuration: 0.35) { longPressBook(book) }
+                            bookCell(book)
                         }
                     }
                     .padding()
@@ -73,6 +71,15 @@ struct FolderBooksView: View {
         } message: {
             Text("将删除所选 \(selectedBookIDs.count) 本书及其阅读记录，此操作不可撤销。")
         }
+        .alert("删除书籍？", isPresented: Binding(
+            get: { pendingDeleteBook != nil },
+            set: { if !$0 { pendingDeleteBook = nil } }
+        )) {
+            Button("删除", role: .destructive) { deletePendingBook() }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("将删除《\(pendingDeleteBook?.title ?? "")》及其阅读记录，此操作不可撤销。")
+        }
         .alert("删除\(folderLabel)？", isPresented: $isDeleteFolderConfirmPresented) {
             Button("删除\(folderLabel)", role: .destructive) { deleteFolder() }
             Button("取消", role: .cancel) {}
@@ -84,24 +91,20 @@ struct FolderBooksView: View {
             Button("保存") { renameFolder() }
             Button("取消", role: .cancel) {}
         }
-        .sheet(isPresented: $isMoveSheetPresented) {
+        .sheet(isPresented: $isMoveSheetPresented, onDismiss: { movingBookIDs.removeAll() }) {
             MoveToFolderSheet(
                 folders: otherFolders,
                 showsRemoveOption: false,
                 folderLabel: folderLabel,
                 onMove: { folder in
-                    guard let folder else { return }
-                    do {
-                        try FolderChanges.move(selectedBookIDs, into: folder.id, in: context.container)
-                        exitSelection()
-                    } catch { deletionError = error.localizedDescription }
+                    guard let folder else {
+                        finishMove()
+                        return
+                    }
+                    moveBooks(movingBookIDs, to: folder)
                 },
                 onCreate: { name in
-                    do {
-                        try FolderChanges.create(name, kind: section.contentKind,
-                                                 moving: selectedBookIDs, in: context.container)
-                        exitSelection()
-                    } catch { deletionError = error.localizedDescription }
+                    createFolder(named: name, moving: movingBookIDs)
                 }
             )
         }
@@ -112,6 +115,52 @@ struct FolderBooksView: View {
             if section == .comics { ComicReaderScreen(book: book) }
             else { ReaderScreen(book: book) }
         }
+        .sheet(item: $editingBook) { book in
+            BookMetadataEditor(book: book)
+        }
+    }
+
+    @ViewBuilder
+    private func bookCell(_ book: Book) -> some View {
+        let cell = ShelfBookCell(book: book)
+            .overlay(alignment: .topTrailing) {
+                if isSelecting {
+                    SelectionBadge(isSelected: selectedBookIDs.contains(book.id))
+                }
+            }
+            .opacity(isSelecting && selectedBookIDs.contains(book.id) ? 0.72 : 1)
+            .contentShape(Rectangle())
+            .onTapGesture { tapBook(book) }
+        if isSelecting {
+            cell
+        } else {
+            cell.contextMenu { bookMenu(book) }
+        }
+    }
+
+    @ViewBuilder
+    private func bookMenu(_ book: Book) -> some View {
+        Button {
+            beginEditing(book)
+        } label: {
+            Label("编辑元数据…", systemImage: "pencil")
+        }
+        Button {
+            removeBookFromFolder(book)
+        } label: {
+            Label("移出\(folderLabel)", systemImage: "tray.and.arrow.up")
+        }
+        Button {
+            beginMove([book.id])
+        } label: {
+            Label("移入\(folderLabel)…", systemImage: "folder")
+        }
+        Divider()
+        Button(role: .destructive) {
+            pendingDeleteBook = book
+        } label: {
+            Label("删除…", systemImage: "trash")
+        }
     }
 
     private var emptyState: some View {
@@ -121,7 +170,7 @@ struct FolderBooksView: View {
                 .foregroundStyle(.secondary)
             Text("\(folderLabel)是空的")
                 .font(.headline)
-            Text("在书架中长按书籍，选择「移入\(folderLabel)」即可加入。")
+            Text("在书架中长按书籍选择「移入\(folderLabel)…」，或多选后移入即可加入。")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -169,12 +218,28 @@ struct FolderBooksView: View {
     }
 
     private var selectionBar: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 8) {
+            if let book = singleSelectedBook {
+                Button {
+                    beginEditing(book)
+                } label: {
+                    Label("编辑", systemImage: "pencil")
+                        .font(.footnote.weight(.medium))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                }
+                .buttonStyle(.plain)
+                .adaptiveGlass(in: Capsule(), interactive: true)
+            }
             Button {
                 removeFromFolder()
             } label: {
                 Label("移出\(folderLabel)", systemImage: "tray.and.arrow.up")
                     .font(.footnote.weight(.medium))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 12)
             }
@@ -183,10 +248,12 @@ struct FolderBooksView: View {
             .adaptiveGlass(in: Capsule(), interactive: true)
 
             Button {
-                isMoveSheetPresented = true
+                beginMove(selectedBookIDs)
             } label: {
                 Label("移入\(folderLabel)", systemImage: "folder")
                     .font(.footnote.weight(.medium))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 12)
             }
@@ -200,6 +267,8 @@ struct FolderBooksView: View {
                 Label("删除", systemImage: "trash")
                     .font(.footnote.weight(.medium))
                     .foregroundStyle(selectedBookIDs.isEmpty ? Color.secondary : Color.red)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 12)
             }
@@ -219,12 +288,6 @@ struct FolderBooksView: View {
         } else {
             selectedBook = book
         }
-    }
-
-    private func longPressBook(_ book: Book) {
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        isSelecting = true
-        selectedBookIDs.insert(book.id)
     }
 
     private func toggleSelection(_ id: UUID) {
@@ -248,6 +311,11 @@ struct FolderBooksView: View {
         selectedBookIDs.removeAll()
     }
 
+    private func beginEditing(_ book: Book) {
+        exitSelection()
+        editingBook = book
+    }
+
     // MARK: - 数据操作
 
     private func removeFromFolder() {
@@ -257,10 +325,50 @@ struct FolderBooksView: View {
         } catch { deletionError = error.localizedDescription }
     }
 
+    private func removeBookFromFolder(_ book: Book) {
+        do {
+            try FolderChanges.move([book.id], into: nil, in: context.container)
+        } catch { deletionError = error.localizedDescription }
+    }
+
+    private func beginMove(_ ids: Set<UUID>) {
+        guard !ids.isEmpty else { return }
+        movingBookIDs = ids
+        isMoveSheetPresented = true
+    }
+
+    private func finishMove() {
+        movingBookIDs.removeAll()
+        if isSelecting { exitSelection() }
+    }
+
+    private func moveBooks(_ ids: Set<UUID>, to folder: BookFolder) {
+        do {
+            try FolderChanges.move(ids, into: folder.id, in: context.container)
+            finishMove()
+        } catch { deletionError = error.localizedDescription }
+    }
+
+    private func createFolder(named name: String, moving ids: Set<UUID>) {
+        do {
+            try FolderChanges.create(name, kind: section.contentKind,
+                                     moving: ids, in: context.container)
+            if !ids.isEmpty { finishMove() }
+        } catch { deletionError = error.localizedDescription }
+    }
+
     private func deleteSelectedBooks() {
         do {
             try LibraryChanges.delete(books: selectedBookIDs, in: context.container)
             exitSelection()
+        } catch { deletionError = error.localizedDescription }
+    }
+
+    private func deletePendingBook() {
+        guard let book = pendingDeleteBook else { return }
+        pendingDeleteBook = nil
+        do {
+            try LibraryChanges.delete(books: [book.id], in: context.container)
         } catch { deletionError = error.localizedDescription }
     }
 
