@@ -36,8 +36,7 @@ struct ReaderHUD: View {
 
 private struct ReaderHUDStatus: View {
     let progress: String
-
-    @State private var batteryLevel: Float = -1
+    @StateObject private var battery = BatteryMonitor()
 
     var body: some View {
         ZStack {
@@ -46,11 +45,11 @@ private struct ReaderHUDStatus: View {
                 .frame(maxWidth: .infinity)
 
             HStack(spacing: 0) {
-                if batteryLevel >= 0 {
+                if battery.level >= 0 {
                     HStack(spacing: 6) {
-                        Image(systemName: Self.batterySymbol(for: batteryLevel))
+                        Image(systemName: Self.batterySymbol(for: battery.level))
                             .font(.system(size: 15))
-                        Text("\(Int((batteryLevel * 100).rounded()))%")
+                        Text("\(Int((battery.level * 100).rounded()))%")
                             .monospacedDigit()
                     }
                 }
@@ -65,15 +64,11 @@ private struct ReaderHUDStatus: View {
         .foregroundStyle(.primary.opacity(0.6))
         .lineLimit(1)
         .minimumScaleFactor(0.8)
-        .onAppear {
-            UIDevice.current.isBatteryMonitoringEnabled = true
-            batteryLevel = UIDevice.current.batteryLevel
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryLevelDidChangeNotification)) { _ in
-            batteryLevel = UIDevice.current.batteryLevel
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryStateDidChangeNotification)) { _ in
-            batteryLevel = UIDevice.current.batteryLevel
+        .task {
+            while !Task.isCancelled {
+                battery.refresh()
+                do { try await Task.sleep(for: .seconds(30)) } catch { return }
+            }
         }
     }
 
@@ -93,4 +88,38 @@ private struct ReaderHUDStatus: View {
         formatter.dateFormat = "HH:mm"
         return formatter
     }()
+}
+
+/// 电池监测在通知之外定时校准，并在回到前台时刷新，避免界面显示过期电量。
+private final class BatteryMonitor: ObservableObject {
+    @Published private(set) var level: Float = -1
+    private var cancellables: Set<AnyCancellable> = []
+
+    init() {
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        refresh()
+        let center = NotificationCenter.default
+        let names: [Notification.Name] = [
+            UIDevice.batteryLevelDidChangeNotification,
+            UIDevice.batteryStateDidChangeNotification,
+            UIApplication.didBecomeActiveNotification
+        ]
+        for name in names {
+            center.publisher(for: name)
+                .receive(on: RunLoop.main)
+                .sink { [weak self] _ in self?.refresh() }
+                .store(in: &cancellables)
+        }
+        DispatchQueue.main.async { [weak self] in self?.refresh() }
+    }
+
+    func refresh() {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.refresh() }
+            return
+        }
+        let value = UIDevice.current.batteryLevel
+        let clamped: Float = value >= 0 ? min(1, max(0, value)) : -1
+        if abs(clamped - level) > 0.0001 { level = clamped }
+    }
 }
