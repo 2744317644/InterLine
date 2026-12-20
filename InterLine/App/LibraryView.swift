@@ -64,12 +64,8 @@ struct LibraryView: View {
                     onDoneSelecting: exitSelection
                 )
                 TabView(selection: $shelf.section) {
-                    if !isSelecting || shelf.section == .books {
-                        shelfPage(.books).tag(ShelfSection.books)
-                    }
-                    if !isSelecting || shelf.section == .comics {
-                        shelfPage(.comics).tag(ShelfSection.comics)
-                    }
+                    shelfPage(.books).tag(ShelfSection.books)
+                    shelfPage(.comics).tag(ShelfSection.comics)
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))
             }
