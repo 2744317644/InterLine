@@ -115,7 +115,7 @@ private struct AppearanceSettings: View {
                 Picker("书架布局", selection: $style) {
                     ForEach(["紧凑", "标准", "大图", "列表"], id: \.self) { Text($0) }
                 }.pickerStyle(.segmented)
-                Text("同时应用于书库、书夹和漫画。").font(.footnote).foregroundStyle(.secondary)
+                Text("同时应用于书库、系列和漫画。").font(.footnote).foregroundStyle(.secondary)
             }
         }.navigationTitle("外观与书架")
     }

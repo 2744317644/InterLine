@@ -58,7 +58,7 @@ struct FolderCover: View {
                         .id(cover.hash)
                         .transition(.opacity)
                 } else {
-                    Image(systemName: "folder.fill")
+                    Image(systemName: "rectangle.stack.fill")
                         .font(.title)
                         .foregroundStyle(Color.accentColor)
                 }
@@ -66,7 +66,7 @@ struct FolderCover: View {
         }
         .overlay(alignment: .bottomLeading) {
             HStack(spacing: 4) {
-                Image(systemName: "folder.fill")
+                Image(systemName: "rectangle.stack.fill")
                 Text("\(books.count)").monospacedDigit()
             }
             .font(.caption2.weight(.semibold))

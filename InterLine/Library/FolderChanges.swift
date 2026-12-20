@@ -7,9 +7,9 @@ enum FolderChanges {
         case missing, wrongSection, emptyName
         var errorDescription: String? {
             switch self {
-            case .missing: return "部分书籍或文件夹已不存在，请刷新后重试。"
-            case .wrongSection: return "书库和漫画的文件夹不能混用。"
-            case .emptyName: return "请输入文件夹名称。"
+            case .missing: return "部分书籍或系列已不存在，请刷新后重试。"
+            case .wrongSection: return "书库和漫画的系列不能混用。"
+            case .emptyName: return "请输入系列名称。"
             }
         }
     }

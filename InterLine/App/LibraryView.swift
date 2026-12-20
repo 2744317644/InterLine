@@ -56,7 +56,7 @@ struct LibraryView: View {
     }
     private var deleteMessage: String {
         if !selectedFolderIDs.isEmpty {
-            return "将删除选中的书籍与\(shelf.section.folderLabel)。夹内的书籍会保留并移回\(shelf.section.rawValue)。此操作不可撤销。"
+            return "将删除选中的书籍与\(shelf.section.folderLabel)。系列内的书籍会保留并移回\(shelf.section.rawValue)。此操作不可撤销。"
         }
         return "将删除所选 \(selectedBookIDs.count) 本书及其阅读记录，此操作不可撤销。"
     }
@@ -247,7 +247,7 @@ struct LibraryView: View {
         Button {
             beginMove([book.id])
         } label: {
-            Label("移入\(shelf.section.folderLabel)…", systemImage: "folder.badge.plus")
+            Label("移入\(shelf.section.folderLabel)…", systemImage: "rectangle.stack.badge.plus")
         }
         Divider()
         Button(role: .destructive) {
@@ -279,7 +279,7 @@ struct LibraryView: View {
                 .foregroundStyle(.secondary)
             Text("\(section.rawValue)是空的")
                 .font(.headline)
-            Text(section == .books ? "点右上角 + 可一次导入多本 EPUB，\n或在其他 App 中选择「用行间打开」。" : "点右上角 + 批量导入 EPUB、PDF 或 MOBI，\n点右上角多选按钮可批量移入漫画夹。")
+            Text(section == .books ? "点右上角 + 可一次导入多本 EPUB，\n或在其他 App 中选择「用行间打开」。" : "点右上角 + 批量导入 EPUB、PDF 或 MOBI，\n点右上角多选按钮可批量移入\(section.folderLabel)。")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -306,7 +306,7 @@ struct LibraryView: View {
                 Button {
                     beginMove(selectedBookIDs)
                 } label: {
-                    Label("移入\(shelf.section.folderLabel)", systemImage: "folder.badge.plus")
+                    Label("移入\(shelf.section.folderLabel)", systemImage: "rectangle.stack.badge.plus")
                         .font(.subheadline.weight(.medium))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 12)
@@ -476,7 +476,7 @@ struct FolderCell: View {
                 .shadow(radius: 2, y: 1)
                 .accessibilityHidden(true)
 
-            ShelfCardDetails(title: folder.name, subtitle: "\(books.count) 本书", isList: style == "列表")
+            ShelfCardDetails(title: folder.name, subtitle: "\(books.count) 本", isList: style == "列表")
         }
         .frame(maxWidth: style == "列表" ? .infinity : width)
     }

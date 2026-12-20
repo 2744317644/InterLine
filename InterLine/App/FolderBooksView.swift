@@ -1,8 +1,9 @@
+import Combine
 import SwiftData
 import SwiftUI
 import UIKit
 
-/// 书夹详情页：展示书夹内书籍，支持长按弹出菜单或右上角按钮进入多选。
+/// 系列详情页：顶部扇形封面与开始阅读，下方网格展示系列内书籍。
 struct FolderBooksView: View {
     let folderID: UUID
     let folderName: String
@@ -26,15 +27,33 @@ struct FolderBooksView: View {
     @State private var isDeleteFolderConfirmPresented = false
     @State private var isRenamePresented = false
     @State private var renameText = ""
-
-    @AppStorage("shelf.style") private var shelfStyle = "标准"
-    private var columns: [GridItem] { AppAppearance.columns(shelfStyle) }
+    @State private var covers: [String: UIImage] = [:]
+    @State private var coverRevision = 0
 
     @AppStorage("shelf.sort") private var sort: ShelfSort = .title
     private var books: [Book] { allBooks.filter { $0.folderID == folderID && $0.contentKind == section.contentKind } }
+    private var orderedBooks: [Book] { sort.ordered(books) }
+    private var fanBooks: [Book] { Array(ShelfSort.title.ordered(books).prefix(5)) }
+    private var fanKey: String {
+        fanBooks.map(\.fileHash).joined(separator: "|") + "#\(coverRevision)"
+    }
     private var currentFolder: BookFolder? { folders.first { $0.id == folderID } }
     private var displayName: String { currentFolder?.name ?? folderName }
     private var otherFolders: [BookFolder] { folders.filter { $0.id != folderID && $0.contentKind == section.contentKind } }
+    private var placeholderIcon: String { section == .comics ? "photo" : "book.closed" }
+    private var gridColumns: [GridItem] {
+        [GridItem(.adaptive(minimum: 104, maximum: 132), spacing: 12, alignment: .top)]
+    }
+    private var startBook: Book? {
+        if let recent = books.filter({ $0.lastOpenedAt != nil })
+            .max(by: { ($0.lastOpenedAt ?? .distantPast) < ($1.lastOpenedAt ?? .distantPast) }) {
+            return recent
+        }
+        return ShelfSort.title.ordered(books).first
+    }
+    private var startLabel: String {
+        books.contains { $0.lastOpenedAt != nil } ? "继续阅读" : "开始阅读"
+    }
     private var allSelected: Bool { !books.isEmpty && selectedBookIDs.count == books.count }
     private var singleSelectedBook: Book? {
         guard selectedBookIDs.count == 1, let id = selectedBookIDs.first else { return nil }
@@ -42,28 +61,27 @@ struct FolderBooksView: View {
     }
 
     var body: some View {
-        Group {
+        ZStack(alignment: .top) {
+            Color(.systemGroupedBackground).ignoresSafeArea()
             if books.isEmpty {
                 emptyState
             } else {
-                ScrollView {
-                    LazyVGrid(columns: columns, spacing: 20) {
-                        ForEach(sort.ordered(books)) { book in
-                            bookCell(book)
-                        }
-                    }
-                    .padding()
-                }
+                contentScroll
             }
+            topBar
+                .padding(.horizontal, 12)
+                .padding(.top, 6)
         }
-        .navigationTitle(isSelecting ? "已选择 \(selectedBookIDs.count) 项" : displayName)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.visible, for: .navigationBar)
-        .toolbar { toolbarContent }
+        .navigationBarBackButtonHidden(true)
+        .toolbar(.hidden, for: .navigationBar)
         .safeAreaInset(edge: .bottom) {
             if isSelecting {
                 selectionBar
             }
+        }
+        .task(id: fanKey) { await loadCovers() }
+        .onReceive(NotificationCenter.default.publisher(for: CoverImages.didInvalidate)) { _ in
+            coverRevision += 1
         }
         .alert("删除所选书籍？", isPresented: $isDeleteConfirmPresented) {
             Button("删除", role: .destructive) { deleteSelectedBooks() }
@@ -84,7 +102,7 @@ struct FolderBooksView: View {
             Button("删除\(folderLabel)", role: .destructive) { deleteFolder() }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("\(folderLabel)「\(displayName)」中的书籍会保留并移回书架。")
+            Text("\(folderLabel)「\(displayName)」中的书籍会保留并移回\(section.rawValue)。")
         }
         .alert("重命名\(folderLabel)", isPresented: $isRenamePresented) {
             TextField("\(folderLabel)名称", text: $renameText)
@@ -112,8 +130,7 @@ struct FolderBooksView: View {
             get: { deletionError != nil }, set: { if !$0 { deletionError = nil } }
         )) { Button("好", role: .cancel) {} } message: { Text(deletionError ?? "") }
         .fullScreenCover(item: $selectedBook) { book in
-            if section == .comics { ComicReaderScreen(book: book) }
-            else { ReaderScreen(book: book) }
+            readerDestination(for: book)
         }
         .sheet(item: $editingBook) { book in
             BookMetadataEditor(book: book)
@@ -121,8 +138,205 @@ struct FolderBooksView: View {
     }
 
     @ViewBuilder
+    private func readerDestination(for book: Book) -> some View {
+        if book.contentKind == "book" && book.fileFormat.lowercased() == "epub" {
+            ReaderScreen(book: book)
+        } else {
+            ComicReaderScreen(book: book)
+        }
+    }
+
+    // MARK: - 页面内容
+
+    private var contentScroll: some View {
+        ScrollView {
+            VStack(spacing: 0) {
+                hero
+                grid
+            }
+        }
+        .scrollIndicators(.hidden)
+        .ignoresSafeArea(edges: .top)
+    }
+
+    private var hero: some View {
+        VStack(spacing: 0) {
+            Color.clear.frame(height: 112)
+            SeriesCoverFan(books: fanBooks, images: covers, placeholderIcon: placeholderIcon)
+                .padding(.horizontal, 12)
+            Text(displayName)
+                .font(.system(size: 26, weight: .bold, design: .rounded))
+                .foregroundStyle(.primary)
+                .multilineTextAlignment(.center)
+                .lineLimit(3)
+                .minimumScaleFactor(0.78)
+                .padding(.horizontal, 28)
+                .padding(.top, 10)
+            Text("\(books.count) 本")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .padding(.top, 4)
+            if let book = startBook {
+                Button {
+                    open(book)
+                } label: {
+                    Label(startLabel, systemImage: "book.fill")
+                        .font(.headline.weight(.semibold))
+                        .foregroundStyle(Color.black.opacity(0.86))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 52)
+                        .background(Color.white, in: Capsule())
+                        .shadow(color: .black.opacity(0.18), radius: 12, y: 6)
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 44)
+                .padding(.top, 18)
+                .accessibilityLabel(startLabel + "《\(book.title)》")
+            }
+        }
+        .padding(.bottom, 18)
+        .frame(maxWidth: .infinity)
+        .background { heroBackground }
+    }
+
+    private var heroBackground: some View {
+        ZStack {
+            if let hash = fanBooks.first?.fileHash, let image = covers[hash] {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .blur(radius: 40, opaque: true)
+                    .scaleEffect(1.25)
+            } else {
+                LinearGradient(
+                    colors: [Color.accentColor.opacity(0.22), Color(.systemGroupedBackground)],
+                    startPoint: .top, endPoint: .bottom
+                )
+            }
+            LinearGradient(
+                stops: [
+                    .init(color: Color(.systemGroupedBackground).opacity(0.25), location: 0),
+                    .init(color: Color(.systemGroupedBackground).opacity(0.55), location: 0.55),
+                    .init(color: Color(.systemGroupedBackground), location: 1)
+                ],
+                startPoint: .top, endPoint: .bottom
+            )
+        }
+        .clipped()
+        .allowsHitTesting(false)
+    }
+
+    private var grid: some View {
+        LazyVGrid(columns: gridColumns, spacing: 14) {
+            ForEach(orderedBooks) { book in
+                bookCell(book)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 16)
+        .padding(.bottom, 40)
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "rectangle.stack")
+                .font(.system(size: 48))
+                .foregroundStyle(.secondary)
+            Text("\(folderLabel)是空的")
+                .font(.headline)
+            Text("在书架中长按书籍选择「移入\(folderLabel)…」，或多选后移入即可加入。")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 32)
+        }
+        .padding(.top, 90)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
+    // MARK: - 顶栏
+
+    private var topBar: some View {
+        GlassToolbar {
+            HStack(spacing: 8) {
+                Button {
+                    if isSelecting { exitSelection() } else { dismiss() }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 15, weight: .semibold))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel(isSelecting ? "退出多选" : "关闭")
+                .toolbarGlass(in: Circle(), interactive: true)
+
+                Spacer(minLength: 0)
+
+                if isSelecting {
+                    Text("已选择 \(selectedBookIDs.count) 项")
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 44)
+                        .toolbarGlass(in: Capsule())
+                    Button(allSelected ? "取消全选" : "全选") { toggleSelectAll() }
+                        .font(.subheadline.weight(.medium))
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                        .toolbarGlass(in: Capsule(), interactive: true)
+                    Button("完成") { exitSelection() }
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                        .toolbarGlass(in: Capsule(), interactive: true)
+                } else {
+                    HStack(spacing: 0) {
+                        ShelfSortMenu()
+                        Button {
+                            isSelecting = true
+                        } label: {
+                            Image(systemName: "checkmark.circle")
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("选择")
+                        Menu {
+                            Button {
+                                renameText = displayName
+                                isRenamePresented = true
+                            } label: {
+                                Label("重命名\(folderLabel)", systemImage: "pencil")
+                            }
+                            Button(role: .destructive) {
+                                isDeleteFolderConfirmPresented = true
+                            } label: {
+                                Label("删除\(folderLabel)", systemImage: "trash")
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis")
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("更多操作")
+                    }
+                    .font(.system(size: 17, weight: .medium))
+                    .toolbarGlass(in: Capsule(), interactive: true)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.primary)
+    }
+
+    // MARK: - 书籍
+
+    @ViewBuilder
     private func bookCell(_ book: Book) -> some View {
-        let cell = ShelfBookCell(book: book)
+        let cell = SeriesBookTile(book: book)
             .overlay(alignment: .topTrailing) {
                 if isSelecting {
                     SelectionBadge(isSelected: selectedBookIDs.contains(book.id))
@@ -153,67 +367,13 @@ struct FolderBooksView: View {
         Button {
             beginMove([book.id])
         } label: {
-            Label("移入\(folderLabel)…", systemImage: "folder")
+            Label("移入\(folderLabel)…", systemImage: "rectangle.stack.badge.plus")
         }
         Divider()
         Button(role: .destructive) {
             pendingDeleteBook = book
         } label: {
             Label("删除…", systemImage: "trash")
-        }
-    }
-
-    private var emptyState: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "folder")
-                .font(.system(size: 48))
-                .foregroundStyle(.secondary)
-            Text("\(folderLabel)是空的")
-                .font(.headline)
-            Text("在书架中长按书籍选择「移入\(folderLabel)…」，或多选后移入即可加入。")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 32)
-        }
-    }
-
-    @ToolbarContentBuilder
-    private var toolbarContent: some ToolbarContent {
-        if isSelecting {
-            ToolbarItem(placement: .topBarLeading) {
-                Button(allSelected ? "取消全选" : "全选") { toggleSelectAll() }
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("完成") { exitSelection() }
-            }
-        } else {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                ShelfSortMenu()
-                if !books.isEmpty {
-                    Button {
-                        isSelecting = true
-                    } label: {
-                        Image(systemName: "checkmark.circle")
-                    }
-                    .accessibilityLabel("选择")
-                }
-                Menu {
-                    Button {
-                        renameText = displayName
-                        isRenamePresented = true
-                    } label: {
-                        Label("重命名\(folderLabel)", systemImage: "pencil")
-                    }
-                    Button(role: .destructive) {
-                        isDeleteFolderConfirmPresented = true
-                    } label: {
-                        Label("删除\(folderLabel)", systemImage: "trash")
-                    }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                }
-            }
         }
     }
 
@@ -250,7 +410,7 @@ struct FolderBooksView: View {
             Button {
                 beginMove(selectedBookIDs)
             } label: {
-                Label("移入\(folderLabel)", systemImage: "folder")
+                Label("移入\(folderLabel)", systemImage: "rectangle.stack.badge.plus")
                     .font(.footnote.weight(.medium))
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
@@ -278,6 +438,19 @@ struct FolderBooksView: View {
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 10)
+    }
+
+    @MainActor
+    private func loadCovers() async {
+        for hash in fanBooks.map(\.fileHash) where covers[hash] == nil {
+            guard let image = await CoverImages.load(hash, pixels: 900) else { continue }
+            guard !Task.isCancelled else { return }
+            covers[hash] = image
+        }
+    }
+
+    private func open(_ book: Book) {
+        selectedBook = book
     }
 
     // MARK: - 选择

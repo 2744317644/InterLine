@@ -163,17 +163,17 @@ struct BookMetadataEditor: View {
     private var basicCard: some View {
         VStack(alignment: .leading, spacing: 0) {
             cardHeader("书籍信息", icon: "book.closed.fill")
-            fieldRow("书名", icon: "book.fill", placeholder: "输入书名", text: $draft.title,
+            fieldRow("书名", icon: "book.fill", text: $draft.title,
                      field: .title, submit: .next,
                      error: draft.trimmedTitle.isEmpty ? "书名不能为空" : nil)
             rowDivider
-            fieldRow("作者", icon: "person.fill", placeholder: "输入作者", text: $draft.author,
+            fieldRow("作者", icon: "person.fill", text: $draft.author,
                      field: .author)
             rowDivider
-            fieldRow("系列", icon: "rectangle.stack.fill", placeholder: "如：三体三部曲", text: $draft.series,
+            fieldRow("系列", icon: "rectangle.stack.fill", text: $draft.series,
                      field: .series)
             rowDivider
-            fieldRow("出版社", icon: "building.2.fill", placeholder: "输入出版社", text: $draft.publisher,
+            fieldRow("出版社", icon: "building.2.fill", text: $draft.publisher,
                      field: .publisher)
         }
         .cardBackground()
@@ -182,13 +182,13 @@ struct BookMetadataEditor: View {
     private var publishingCard: some View {
         VStack(alignment: .leading, spacing: 0) {
             cardHeader("出版信息", icon: "calendar")
-            fieldRow("出版日期", icon: "calendar", placeholder: "如：2008-01-01", text: $draft.publishDate,
+            fieldRow("出版日期", icon: "calendar", text: $draft.publishDate,
                      field: .publishDate)
             rowDivider
-            fieldRow("语言", icon: "globe", placeholder: "如：中文 / zh-CN", text: $draft.language,
+            fieldRow("语言", icon: "globe", text: $draft.language,
                      field: .language, autocapitalization: .never, autocorrectionDisabled: true)
             rowDivider
-            fieldRow("ISBN", icon: "barcode", placeholder: "输入 ISBN", text: $draft.isbn,
+            fieldRow("ISBN", icon: "barcode", text: $draft.isbn,
                      field: .isbn, keyboard: .numbersAndPunctuation,
                      autocapitalization: .never, autocorrectionDisabled: true)
         }
@@ -198,24 +198,15 @@ struct BookMetadataEditor: View {
     private var summaryCard: some View {
         VStack(alignment: .leading, spacing: 0) {
             cardHeader("内容简介", icon: "text.alignleft")
-            ZStack(alignment: .topLeading) {
-                if draft.summary.isEmpty {
-                    Text("填写故事简介、内容说明…")
-                        .font(.body)
-                        .foregroundStyle(Color(.placeholderText))
-                        .padding(.top, 8)
-                        .padding(.leading, 5)
-                        .allowsHitTesting(false)
-                }
-                TextEditor(text: $draft.summary)
-                    .focused($focusedField, equals: .summary)
-                    .font(.body)
-                    .scrollContentBackground(.hidden)
-                    .frame(minHeight: 120)
-                    .padding(.horizontal, -4)
-            }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 12)
+            TextEditor(text: $draft.summary)
+                .focused($focusedField, equals: .summary)
+                .font(.body)
+                .scrollContentBackground(.hidden)
+                .frame(minHeight: 120)
+                .padding(.horizontal, -4)
+                .padding(.vertical, -4)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
         }
         .cardBackground()
     }
@@ -323,7 +314,6 @@ struct BookMetadataEditor: View {
     private func fieldRow(
         _ label: String,
         icon: String,
-        placeholder: String,
         text: Binding<String>,
         field: Field,
         submit: SubmitLabel = .next,
@@ -342,7 +332,7 @@ struct BookMetadataEditor: View {
                 Text(label)
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                TextField(placeholder, text: text)
+                TextField("", text: text)
                     .focused($focusedField, equals: field)
                     .font(.body)
                     .foregroundStyle(.primary)

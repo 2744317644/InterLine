@@ -40,7 +40,7 @@ struct StorageSettings: View {
             } header: {
                 Text("备份与恢复")
             } footer: {
-                Text("备份为未加密的文件夹，包含原书、封面、书夹、书签、进度、单书排版和阅读记录。请妥善保管。恢复时选择整个文件夹，已存在的书籍和进度会保留。")
+                Text("备份为未加密的文件夹，包含原书、封面、系列、书签、进度、单书排版和阅读记录。请妥善保管。恢复时选择整个文件夹，已存在的书籍和进度会保留。")
             }
         }
         .disabled(working != nil || shelf.progress != nil)

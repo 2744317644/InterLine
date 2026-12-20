@@ -1,10 +1,10 @@
 import SwiftUI
 
-/// 把选中的书籍移入已有书夹或新建书夹。
+/// 把选中的书籍移入已有系列或新建系列。
 struct MoveToFolderSheet: View {
     let folders: [BookFolder]
     let showsRemoveOption: Bool
-    var folderLabel: String = "书夹"
+    var folderLabel: String = "系列"
     let onMove: (BookFolder?) -> Void
     let onCreate: (String) -> Void
 
@@ -38,7 +38,7 @@ struct MoveToFolderSheet: View {
                             onMove(folder)
                             dismiss()
                         } label: {
-                            Label(folder.name, systemImage: "folder.fill")
+                            Label(folder.name, systemImage: "rectangle.stack.fill")
                         }
                     }
                 }
