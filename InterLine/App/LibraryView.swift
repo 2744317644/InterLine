@@ -433,7 +433,7 @@ struct LibraryView: View {
         guard let folder = pendingDeleteFolder else { return }
         pendingDeleteFolder = nil
         do {
-            try LibraryChanges.delete(folders: [folder.id], in: context.container)
+            try LibraryChanges.delete(books: [], folders: [folder.id], in: context.container)
         } catch { deletionError = error.localizedDescription }
     }
 
