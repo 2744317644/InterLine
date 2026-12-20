@@ -356,7 +356,7 @@ struct FolderBooksView: View {
 
     @ViewBuilder
     private func bookCell(_ book: Book) -> some View {
-        let cell = SeriesBookTile(book: book)
+        SeriesBookTile(book: book)
             .overlay(alignment: .topTrailing) {
                 if isSelecting {
                     SelectionBadge(isSelected: selectedBookIDs.contains(book.id))
@@ -365,11 +365,11 @@ struct FolderBooksView: View {
             .opacity(isSelecting && selectedBookIDs.contains(book.id) ? 0.72 : 1)
             .contentShape(Rectangle())
             .onTapGesture { tapBook(book) }
-        if isSelecting {
-            cell
-        } else {
-            cell.contextMenu { bookMenu(book) }
-        }
+            .contextMenu {
+                if !isSelecting {
+                    bookMenu(book)
+                }
+            }
     }
 
     @ViewBuilder

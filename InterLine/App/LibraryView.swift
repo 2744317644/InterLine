@@ -203,7 +203,7 @@ struct LibraryView: View {
 
     @ViewBuilder
     private func folderCell(_ folder: BookFolder, books: [Book], rotating: Bool) -> some View {
-        let cell = FolderCell(folder: folder, books: books, rotating: rotating)
+        FolderCell(folder: folder, books: books, rotating: rotating)
             .overlay(alignment: .topTrailing) {
                 if isSelecting {
                     SelectionBadge(isSelected: selectedFolderIDs.contains(folder.id))
@@ -212,16 +212,16 @@ struct LibraryView: View {
             .opacity(isSelecting && selectedFolderIDs.contains(folder.id) ? 0.72 : 1)
             .contentShape(Rectangle())
             .onTapGesture { tapFolder(folder) }
-        if isSelecting {
-            cell
-        } else {
-            cell.contextMenu { folderMenu(folder) }
-        }
+            .contextMenu {
+                if !isSelecting {
+                    folderMenu(folder)
+                }
+            }
     }
 
     @ViewBuilder
     private func bookCell(_ book: Book) -> some View {
-        let cell = ShelfBookCell(book: book)
+        ShelfBookCell(book: book)
             .overlay(alignment: .topTrailing) {
                 if isSelecting {
                     SelectionBadge(isSelected: selectedBookIDs.contains(book.id))
@@ -230,11 +230,11 @@ struct LibraryView: View {
             .opacity(isSelecting && selectedBookIDs.contains(book.id) ? 0.72 : 1)
             .contentShape(Rectangle())
             .onTapGesture { tapBook(book) }
-        if isSelecting {
-            cell
-        } else {
-            cell.contextMenu { bookMenu(book) }
-        }
+            .contextMenu {
+                if !isSelecting {
+                    bookMenu(book)
+                }
+            }
     }
 
     @ViewBuilder

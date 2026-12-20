@@ -10,12 +10,15 @@ enum CoverImages {
         return cache
     }()
 
+    static func cached(_ hash: String, pixels: Int) -> UIImage? {
+        cache.object(forKey: "\(hash)-\(pixels)" as NSString)
+    }
+
     static func load(_ hash: String, pixels: Int) async -> UIImage? {
-        let key = "\(hash)-\(pixels)" as NSString
-        if let existing = cache.object(forKey: key) { return existing }
+        if let existing = cached(hash, pixels: pixels) { return existing }
         guard !Task.isCancelled, let image = thumbnail(url: BookStorage.coverURL(forHash: hash), pixels: pixels)
         else { return nil }
-        cache.setObject(image, forKey: key, cost: pixels * pixels * 4)
+        cache.setObject(image, forKey: "\(hash)-\(pixels)" as NSString, cost: pixels * pixels * 4)
         return image
     }
 
@@ -58,9 +61,11 @@ struct ShelfCover: View {
         let hash = book.fileHash
         let pixels = Int((width * 1.45 * scale).rounded(.up))
         let key = "\(hash)-\(pixels)-\(book.hasCover)-\(revision)"
+        let image = (loaded?.key == key ? loaded?.image : nil)
+            ?? (book.hasCover ? CoverImages.cached(hash, pixels: pixels) : nil)
         ZStack {
-            if let loaded, loaded.key == key {
-                Image(uiImage: loaded.image).resizable().scaledToFill()
+            if let image {
+                Image(uiImage: image).resizable().scaledToFill()
             } else {
                 Rectangle().fill(Color(.secondarySystemBackground))
                 VStack(spacing: 8) {
