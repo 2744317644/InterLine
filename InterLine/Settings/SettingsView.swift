@@ -137,10 +137,12 @@ private struct AppearanceSettings: View {
                 }.pickerStyle(.segmented)
                 Text("同时应用于书库、系列和漫画。").font(.footnote).foregroundStyle(.secondary)
             }
-            Section("书架显示") {
+            Section {
                 Toggle("显示上次阅读卡片", isOn: $lastReadCard)
                 Toggle("封面格式角标", isOn: $showFormatBadge)
                 Toggle("封面进度角标", isOn: $showProgressBadge)
+            } header: {
+                Text("书架显示")
             } footer: {
                 Text("关闭对应开关后，书架、系列与漫画卡片会收起相应内容。")
             }
@@ -232,13 +234,15 @@ struct ComicPreferencesForm: View {
                 }
             }
             .listRowBackground(panelRow)
-            Section("翻页方向") {
+            Section {
                 Toggle("从右到左（日漫）", isOn: $settingsStore.settings.rightToLeft)
+            } header: {
+                Text("翻页方向")
             } footer: {
                 Text("单页/双页的左右翻转方向；音量键与左右点击热区跟随「翻页与操作」设置。")
             }
             .listRowBackground(panelRow)
-            Section("画面与背景") {
+            Section {
                 Picker("背景颜色", selection: Binding(
                     get: { settingsStore.settings.resolvedBackground },
                     set: { settingsStore.settings.background = $0 }
@@ -261,11 +265,13 @@ struct ComicPreferencesForm: View {
                     get: { settingsStore.settings.trimsWhiteBorders },
                     set: { settingsStore.settings.trimWhiteBorders = $0 }
                 ))
+            } header: {
+                Text("画面与背景")
             } footer: {
                 Text("流畅模式按屏幕展示尺寸下采样以节省内存；高清模式保留原图分辨率，加载更慢、占用更高。自动裁白边会裁掉页面四周接近纯白的边缘。")
             }
             .listRowBackground(panelRow)
-            Section("自动翻页") {
+            Section {
                 Toggle("自动翻页", isOn: Binding(
                     get: { settingsStore.settings.isAutoTurnEnabled },
                     set: { settingsStore.settings.autoTurnInterval = $0 ? 8 : nil }
@@ -281,6 +287,8 @@ struct ComicPreferencesForm: View {
                             .font(.subheadline)
                     }
                 }
+            } header: {
+                Text("自动翻页")
             } footer: {
                 Text("隐藏工具栏后开始自动翻页，到达末尾停止。")
             }
