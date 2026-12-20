@@ -2,9 +2,16 @@ import Combine
 import SwiftUI
 import UIKit
 
-/// 沉浸阅读时叠加在正文上的轻量状态栏：左上角当前章节，底部电量、页码进度与时间。
-struct ReaderHUD: View {
-    @ObservedObject var viewModel: ReaderViewModel
+struct ReadingHUDContent {
+    let title: String
+    let pageLabel: String
+    let percent: Double
+    let remainingLabel: String
+}
+
+/// 沉浸阅读时叠加在正文上的轻量状态栏：左上角标题，底部电量、进度与时间。
+struct ReadingHUD: View {
+    let content: ReadingHUDContent
     @AppStorage("hud.showChapter") private var showChapter = true
     @AppStorage("hud.showProgress") private var showProgress = true
     @AppStorage("hud.showBattery") private var showBattery = true
@@ -13,11 +20,11 @@ struct ReaderHUD: View {
     @AppStorage("hud.progressStyle") private var progressStyle: HUDProgressStyle = .combined
 
     var body: some View {
-        let chapter = viewModel.chapterTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let title = content.title.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasStatus = showProgress || showBattery || showTime
         VStack(spacing: 0) {
             if showChapter {
-                Text(chapter.isEmpty ? viewModel.book.title : chapter)
+                Text(title)
                     .font(.footnote)
                     .foregroundStyle(.primary.opacity(0.6))
                     .lineLimit(1)
@@ -45,19 +52,33 @@ struct ReaderHUD: View {
     }
 
     private var statusProgress: String {
-        let progression = min(1, max(0, viewModel.totalProgression))
+        let progression = min(1, max(0, content.percent))
         let percent = String(format: "%.2f", progression * 100)
         switch progressStyle {
         case .page:
-            return viewModel.progressLabel()
+            return content.pageLabel
         case .percent:
             return "\(percent)%"
         case .chapter:
-            let chapter = viewModel.chapterRemainingLabel
-            return chapter.isEmpty ? "\(percent)%" : chapter
+            return content.remainingLabel.isEmpty ? "\(percent)%" : content.remainingLabel
         case .combined:
-            return "\(viewModel.progressLabel()) - \(percent)%"
+            return "\(content.pageLabel) - \(percent)%"
         }
+    }
+}
+
+/// 电子书 HUD：章节名与本章剩余页数来自当前 Locator。
+struct ReaderHUD: View {
+    @ObservedObject var viewModel: ReaderViewModel
+
+    var body: some View {
+        let chapter = viewModel.chapterTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return ReadingHUD(content: ReadingHUDContent(
+            title: chapter.isEmpty ? viewModel.book.title : chapter,
+            pageLabel: viewModel.progressLabel(),
+            percent: viewModel.totalProgression,
+            remainingLabel: viewModel.chapterRemainingLabel
+        ))
     }
 }
 

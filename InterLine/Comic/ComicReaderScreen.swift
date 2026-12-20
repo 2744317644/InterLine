@@ -88,6 +88,10 @@ private struct ComicReaderContent: View {
             }
             .ignoresSafeArea()
 
+            ComicReaderHUD(viewModel: viewModel)
+                .opacity(isChromeVisible ? 0 : 1)
+                .animation(.easeInOut(duration: 0.2), value: isChromeVisible)
+
             chrome
 
             if volumeKeys {
@@ -115,9 +119,10 @@ private struct ComicReaderContent: View {
             _ = viewModel.flush()
         }
         .sheet(isPresented: $isSettingsPresented) {
-            ReadingSettingsPanel(title: "漫画设置") {
+            ReadingSettingsPanel(title: "阅读设置") {
                 ComicPreferencesForm(settingsStore: settingsStore)
             }
+            .preferredColorScheme(settings.resolvedBackground.isDark ? .dark : .light)
         }
     }
 
@@ -174,33 +179,117 @@ private struct ComicReaderContent: View {
     }
 
     private var chrome: some View {
-        let count = max(viewModel.pageCount, 1)
         let remaining = max(viewModel.pageCount - viewModel.lastVisible, 0)
         return ReaderControls(
             isVisible: isChromeVisible,
             centerText: "还剩 \(remaining) 页",
             onBack: {
                 if viewModel.flush() { dismiss() }
-            },
-            trailingLabel: "阅读设置",
-            trailingIcon: "slider.horizontal.3",
-            onTrailing: { isSettingsPresented = true }
+            }
         ) {
-            ComicProgressBar(
-                progress: "\(viewModel.rangeLabel) / \(count)",
-                maximumProgress: "\(count)–\(count) / \(count)"
-            ) {
-                Slider(
-                    value: Binding(
-                        get: { Double(viewModel.currentPageIndex) },
-                        set: { viewModel.setPage(Int($0.rounded())) }
-                    ),
-                    in: 0 ... Double(max(viewModel.pageCount - 1, 1))
-                )
-                .environment(\.layoutDirection, settings.rightToLeft ? .rightToLeft : .leftToRight)
-                .disabled(viewModel.pageCount <= 1)
+            ComicReadingBar(viewModel: viewModel, settings: settings) {
+                isSettingsPresented = true
             }
         }
+    }
+}
+
+private struct ComicReaderHUD: View {
+    @ObservedObject var viewModel: ComicReaderViewModel
+
+    var body: some View {
+        let count = max(viewModel.pageCount, 1)
+        let progress = viewModel.pageCount > 1
+            ? min(1, max(0, Double(viewModel.lastVisible) / Double(viewModel.pageCount - 1)))
+            : 1
+        let remaining = max(viewModel.pageCount - viewModel.lastVisible, 0)
+        ReadingHUD(content: ReadingHUDContent(
+            title: viewModel.book.title,
+            pageLabel: "\(viewModel.rangeLabel) / \(count)",
+            percent: progress,
+            remainingLabel: "还剩 \(remaining) 页"
+        ))
+    }
+}
+
+private struct ComicReadingBar: View {
+    @ObservedObject var viewModel: ComicReaderViewModel
+    let settings: ComicReaderSettings
+    let onSettings: () -> Void
+
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+
+    private var count: Int { max(viewModel.pageCount, 1) }
+    private var maxIndex: Int { max(count - 1, 0) }
+    private var progress: Double {
+        maxIndex > 0 ? min(1, max(0, Double(viewModel.currentPageIndex) / Double(maxIndex))) : 0
+    }
+    private var canGoBack: Bool {
+        (viewModel.spread.pages(at: viewModel.currentPageIndex).first ?? 0) > 0
+    }
+    private var canGoForward: Bool {
+        let last = viewModel.spread.pages(at: viewModel.currentPageIndex).last ?? viewModel.currentPageIndex
+        return last + 1 < viewModel.pageCount
+    }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            sectionButton(-1)
+                .padding(.leading, verticalSizeClass == .compact ? 4 : 8)
+            scrubber
+            sectionButton(1)
+                .padding(.trailing, verticalSizeClass == .compact ? 8 : 12)
+            ReadingCircleButton(label: "阅读设置", icon: "ellipsis", action: onSettings)
+        }
+        .padding(.horizontal, 4)
+        .background { ReadingBarBackground() }
+    }
+
+    private func sectionButton(_ offset: Int) -> some View {
+        Button {
+            _ = viewModel.turnPage(forward: offset > 0)
+        } label: {
+            Image(systemName: offset < 0 ? "backward.end.fill" : "forward.end.fill")
+                .font(.system(size: 16, weight: .semibold))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.primary.opacity(0.72))
+        .disabled(offset < 0 ? !canGoBack : !canGoForward)
+        .accessibilityLabel(offset < 0 ? "上一页" : "下一页")
+    }
+
+    private var scrubber: some View {
+        ReadingScrubber(
+            progress: progress,
+            label: "\(viewModel.rangeLabel) / \(count)",
+            reversed: settings.rightToLeft,
+            accessibilityStep: maxIndex > 0 ? 1.0 / Double(maxIndex) : 1,
+            previewLabel: { value in pageLabel(at: value) },
+            onSeek: { value in
+                let page = pageIndex(for: value)
+                if page != viewModel.currentPageIndex {
+                    viewModel.setPage(page)
+                }
+            }
+        )
+    }
+
+    private func pageIndex(for value: Double) -> Int {
+        min(maxIndex, max(0, Int((value * Double(maxIndex)).rounded())))
+    }
+
+    private func pageLabel(at value: Double) -> String {
+        let page = pageIndex(for: value)
+        let layout = ComicSpread(
+            count: viewModel.pageCount,
+            double: viewModel.spread.double,
+            coverAlone: viewModel.spread.coverAlone
+        )
+        let pages = layout.pages(at: page)
+        guard let first = pages.first, let last = pages.last else { return "1 / \(count)" }
+        return last == first ? "\(first + 1) / \(count)" : "\(first + 1)–\(last + 1) / \(count)"
     }
 }
 

@@ -5,10 +5,10 @@ struct ReaderControls<BottomBar: View>: View {
     let isVisible: Bool
     let centerText: String
     let onBack: () -> Void
-    let trailingLabel: String
-    let trailingIcon: String
+    var trailingLabel: String = ""
+    var trailingIcon: String? = nil
     var trailingEnabled = true
-    let onTrailing: () -> Void
+    var onTrailing: () -> Void = {}
     @ViewBuilder let bottomBar: () -> BottomBar
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -43,8 +43,14 @@ struct ReaderControls<BottomBar: View>: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
                 .frame(maxWidth: .infinity, minHeight: 48)
-            control(trailingLabel, icon: trailingIcon, action: onTrailing)
-                .disabled(!trailingEnabled)
+            if let trailingIcon {
+                control(trailingLabel, icon: trailingIcon, action: onTrailing)
+                    .disabled(!trailingEnabled)
+            } else {
+                Color.clear
+                    .frame(width: 48, height: 48)
+                    .accessibilityHidden(true)
+            }
         }
     }
 
@@ -65,32 +71,122 @@ struct ReaderControls<BottomBar: View>: View {
     }
 }
 
-/// 漫画保留逐页滑块，支持从右向左阅读。
-struct ComicProgressBar<Track: View>: View {
-    let progress: String
-    let maximumProgress: String
-    @ViewBuilder let track: () -> Track
+/// 阅读器底栏圆形玻璃按钮，电子书与漫画共用。
+struct ReadingCircleButton: View {
+    let label: String
+    let icon: String
+    let action: () -> Void
+
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+
+    private var diameter: CGFloat { verticalSizeClass == .compact ? 46 : 56 }
 
     var body: some View {
-        HStack(spacing: 12) {
-            track()
-                .tint(.primary)
-                .frame(minHeight: 44)
-                .accessibilityLabel("阅读进度")
-                .accessibilityValue(progress)
-            // 固定数字区域宽度，跨过 9% 或 99 页时滑轨不会跳动。
-            Text(maximumProgress)
-                .hidden()
-                .overlay(alignment: .trailing) { Text(progress) }
-                .font(.footnote.weight(.medium))
-                .monospacedDigit()
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-                .layoutPriority(1)
-                .accessibilityHidden(true)
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 21, weight: .medium))
+                .frame(width: diameter, height: diameter)
+                .contentShape(Circle())
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 2)
-        .adaptiveGlass(in: Capsule())
+        .buttonStyle(.plain)
+        .adaptiveGlass(in: Circle(), interactive: true)
+        .accessibilityLabel(Text(label))
+    }
+}
+
+/// 阅读器底栏渐变遮罩，电子书与漫画共用。
+struct ReadingBarBackground: View {
+    var body: some View {
+        Rectangle()
+            .fill(.regularMaterial)
+            .mask(LinearGradient(colors: [.clear, .black, .black], startPoint: .top, endPoint: .bottom))
+            .padding(.horizontal, -600)
+            .padding(.top, -42)
+            .padding(.bottom, -54)
+            .allowsHitTesting(false)
+    }
+}
+
+/// 阅读进度滑轨，电子书与漫画共用。
+struct ReadingScrubber: View {
+    let progress: Double
+    let label: String
+    let reversed: Bool
+    let accessibilityStep: Double
+    let previewLabel: (Double) -> String
+    let onSeek: (Double) -> Void
+
+    @GestureState private var preview: Double?
+
+    init(
+        progress: Double,
+        label: String,
+        reversed: Bool = false,
+        accessibilityStep: Double = 0.01,
+        previewLabel: @escaping (Double) -> String,
+        onSeek: @escaping (Double) -> Void
+    ) {
+        self.progress = progress
+        self.label = label
+        self.reversed = reversed
+        self.accessibilityStep = accessibilityStep
+        self.previewLabel = previewLabel
+        self.onSeek = onSeek
+    }
+
+    private var clamped: Double { min(1, max(0, progress)) }
+    private var displayProgress: Double { min(1, max(0, preview ?? clamped)) }
+    private var displayLabel: String { preview.map(previewLabel) ?? label }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let width = max(1, proxy.size.width)
+            ZStack {
+                Capsule()
+                    .fill(.primary.opacity(0.13))
+                    .overlay(alignment: reversed ? .trailing : .leading) {
+                        Rectangle()
+                            .fill(.primary.opacity(0.55))
+                            .frame(width: width * CGFloat(displayProgress))
+                    }
+                    .clipShape(Capsule())
+                    .frame(height: preview == nil ? 8 : 12)
+                Text(displayLabel)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.primary.opacity(0.7))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.65)
+                    .offset(y: 18)
+            }
+            .frame(width: width, height: proxy.size.height)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .updating($preview) { gesture, value, _ in
+                        value = seekValue(x: gesture.location.x, width: width)
+                    }
+                    .onEnded { gesture in
+                        onSeek(seekValue(x: gesture.location.x, width: width))
+                    }
+            )
+        }
+        .frame(height: 52)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("阅读进度")
+        .accessibilityValue(label)
+        .accessibilityAdjustableAction { direction in
+            let step = max(0.0001, accessibilityStep)
+            switch direction {
+            case .increment: onSeek(min(1, clamped + step))
+            case .decrement: onSeek(max(0, clamped - step))
+            @unknown default: break
+            }
+        }
+    }
+
+    private func seekValue(x: CGFloat, width: CGFloat) -> Double {
+        let raw = Double(min(1, max(0, x / width)))
+        return reversed ? 1 - raw : raw
     }
 }
