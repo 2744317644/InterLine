@@ -165,6 +165,7 @@ struct FolderBooksView: View {
         }
         .scrollIndicators(.hidden)
         .ignoresSafeArea(edges: .top)
+        .shelfDynamicType()
     }
 
     private var hero: some View {
@@ -197,13 +198,13 @@ struct FolderBooksView: View {
                 } label: {
                     Label(startLabel, systemImage: "book.fill")
                         .font(.headline.weight(.semibold))
-                        .foregroundStyle(Color.black.opacity(0.86))
+                        .foregroundStyle(.primary)
                         .frame(maxWidth: .infinity)
                         .frame(height: 52)
-                        .background(Color.white, in: Capsule())
-                        .shadow(color: .black.opacity(0.18), radius: 12, y: 6)
+                        .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
+                .toolbarGlass(in: Capsule(), interactive: true)
                 .padding(.horizontal, 44)
                 .padding(.top, 8)
                 .accessibilityLabel(startLabel + "《\(book.title)》")
@@ -273,6 +274,7 @@ struct FolderBooksView: View {
         }
         .padding(.top, 90)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .shelfDynamicType()
     }
 
     // MARK: - 顶栏
@@ -350,26 +352,30 @@ struct FolderBooksView: View {
         }
         .buttonStyle(.plain)
         .foregroundStyle(.primary)
+        .shelfDynamicType()
     }
 
     // MARK: - 书籍
 
     @ViewBuilder
     private func bookCell(_ book: Book) -> some View {
-        SeriesBookTile(book: book)
-            .overlay(alignment: .topTrailing) {
-                if isSelecting {
-                    SelectionBadge(isSelected: selectedBookIDs.contains(book.id))
+        Button {
+            tapBook(book)
+        } label: {
+            SeriesBookTile(book: book)
+                .overlay(alignment: .topTrailing) {
+                    if isSelecting {
+                        SelectionBadge(isSelected: selectedBookIDs.contains(book.id))
+                    }
                 }
+        }
+        .buttonStyle(ShelfPressStyle())
+        .opacity(isSelecting && selectedBookIDs.contains(book.id) ? 0.72 : 1)
+        .contextMenu {
+            if !isSelecting {
+                bookMenu(book)
             }
-            .opacity(isSelecting && selectedBookIDs.contains(book.id) ? 0.72 : 1)
-            .contentShape(Rectangle())
-            .onTapGesture { tapBook(book) }
-            .contextMenu {
-                if !isSelecting {
-                    bookMenu(book)
-                }
-            }
+        }
     }
 
     @ViewBuilder
@@ -443,6 +449,7 @@ struct FolderBooksView: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 10)
         }
+        .shelfDynamicType()
     }
 
     private func selectionLabel(_ title: String, systemImage: String, color: Color) -> some View {

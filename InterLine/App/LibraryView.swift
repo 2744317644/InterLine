@@ -210,6 +210,7 @@ struct LibraryView: View {
                 .padding()
             }
         }
+        .shelfDynamicType()
     }
 
     private func lastReadCard(_ book: Book) -> some View {
@@ -252,38 +253,44 @@ struct LibraryView: View {
 
     @ViewBuilder
     private func folderCell(_ folder: BookFolder, books: [Book], rotating: Bool) -> some View {
-        FolderCell(folder: folder, books: books, rotating: rotating)
-            .overlay(alignment: .topTrailing) {
-                if isSelecting {
-                    SelectionBadge(isSelected: selectedFolderIDs.contains(folder.id))
+        Button {
+            tapFolder(folder)
+        } label: {
+            FolderCell(folder: folder, books: books, rotating: rotating)
+                .overlay(alignment: .topTrailing) {
+                    if isSelecting {
+                        SelectionBadge(isSelected: selectedFolderIDs.contains(folder.id))
+                    }
                 }
+        }
+        .buttonStyle(ShelfPressStyle())
+        .opacity(isSelecting && selectedFolderIDs.contains(folder.id) ? 0.72 : 1)
+        .contextMenu {
+            if !isSelecting {
+                folderMenu(folder)
             }
-            .opacity(isSelecting && selectedFolderIDs.contains(folder.id) ? 0.72 : 1)
-            .contentShape(Rectangle())
-            .onTapGesture { tapFolder(folder) }
-            .contextMenu {
-                if !isSelecting {
-                    folderMenu(folder)
-                }
-            }
+        }
     }
 
     @ViewBuilder
     private func bookCell(_ book: Book) -> some View {
-        ShelfBookCell(book: book)
-            .overlay(alignment: .topTrailing) {
-                if isSelecting {
-                    SelectionBadge(isSelected: selectedBookIDs.contains(book.id))
+        Button {
+            tapBook(book)
+        } label: {
+            ShelfBookCell(book: book)
+                .overlay(alignment: .topTrailing) {
+                    if isSelecting {
+                        SelectionBadge(isSelected: selectedBookIDs.contains(book.id))
+                    }
                 }
+        }
+        .buttonStyle(ShelfPressStyle())
+        .opacity(isSelecting && selectedBookIDs.contains(book.id) ? 0.72 : 1)
+        .contextMenu {
+            if !isSelecting {
+                bookMenu(book)
             }
-            .opacity(isSelecting && selectedBookIDs.contains(book.id) ? 0.72 : 1)
-            .contentShape(Rectangle())
-            .onTapGesture { tapBook(book) }
-            .contextMenu {
-                if !isSelecting {
-                    bookMenu(book)
-                }
-            }
+        }
     }
 
     @ViewBuilder
@@ -333,6 +340,7 @@ struct LibraryView: View {
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
         }
+        .shelfDynamicType()
     }
 
     private var selectionBar: some View {
@@ -370,6 +378,7 @@ struct LibraryView: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 10)
         }
+        .shelfDynamicType()
     }
 
     private func selectionLabel(_ title: String, systemImage: String, color: Color) -> some View {

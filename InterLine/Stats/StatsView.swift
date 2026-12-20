@@ -56,7 +56,7 @@ struct StatsView: View {
             StatCard(icon: "books.vertical.fill", title: "书籍数量", value: "\(books.count)", tint: .blue)
             StatCard(icon: "book.fill", title: "在读书籍", value: "\(readingBookCount)", tint: .orange)
             StatCard(icon: "checkmark.seal.fill", title: "已读书籍", value: "\(finishedBookCount)", tint: .green)
-            StatCard(icon: "note.text", title: "笔记数量", value: "0", tint: .purple)
+            StatCard(icon: "calendar", title: "阅读天数", value: "\(summary.activeDayCount)", tint: .purple)
             StatCard(icon: "clock.fill", title: "累计时间", value: ReadingTimeFormat.string(from: summary.total), tint: .pink)
             StatCard(icon: "chart.line.uptrend.xyaxis", title: "平均时间", value: ReadingTimeFormat.string(from: summary.average), tint: .teal)
         }
@@ -234,6 +234,7 @@ struct ReadingSummary {
     private(set) var total = 0.0
     private(set) var average = 0.0
     private(set) var monthTotal = 0.0
+    private(set) var activeDayCount = 0
     private(set) var days: [Date: [ReadingRecord]] = [:]
 
     init(records: [ReadingRecord], month: Date, calendar: Calendar) {
@@ -248,6 +249,7 @@ struct ReadingSummary {
                 days[day, default: []].append(record)
             }
         }
+        activeDayCount = active.count
         average = active.isEmpty ? 0 : total / Double(active.count)
         for day in days.keys { days[day]?.sort { $0.duration > $1.duration } }
     }

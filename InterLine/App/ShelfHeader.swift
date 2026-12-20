@@ -92,6 +92,7 @@ struct ShelfHeader: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
+        .shelfDynamicType()
         .onAppear { if !query.isEmpty { searching = true } }
     }
 

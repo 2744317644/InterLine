@@ -48,3 +48,29 @@ private func glassEffectValue(interactive: Bool) -> Glass {
     let base = Glass.regular
     return interactive ? base.interactive() : base
 }
+
+/// 书架卡片的按压反馈：缩放与压暗只在按下期间生效，避免与多选态的外层不透明度叠加。
+struct ShelfPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        ShelfPressLabel(configuration: configuration)
+    }
+}
+
+private struct ShelfPressLabel: View {
+    let configuration: ButtonStyleConfiguration
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1)
+            .opacity(configuration.isPressed ? 0.85 : 1)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+extension View {
+    /// 书架网格与工具栏的尺寸固定，超大字号会挤压文字，因此限制在 xxxLarge 以内。
+    func shelfDynamicType() -> some View {
+        dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+    }
+}

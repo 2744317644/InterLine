@@ -102,14 +102,15 @@ struct ShelfView: View {
                 }
                 .frame(width: 0, height: 0)
             }
-            .overlay(alignment: .bottom) {
+            .safeAreaInset(edge: .bottom) {
                 if let toast = shelf.toast {
                     Text(toast)
                         .font(.subheadline)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 10)
                         .adaptiveGlass(in: Capsule())
-                        .padding(.bottom, 32)
+                        .padding(.bottom, 12)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
                         .task(id: toast) {
                             try? await Task.sleep(for: .seconds(2))
                             if !Task.isCancelled { withAnimation { shelf.toast = nil } }
