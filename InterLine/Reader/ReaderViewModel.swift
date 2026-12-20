@@ -409,6 +409,7 @@ extension ReaderViewModel: EPUBNavigatorDelegate {
     /// 为每个 EPUB 资源 WebView 注入用户脚本（每次新 WebView 创建时调用，读取实时开关状态）。
     /// - 图片页居中：流式排版书籍始终注入；
     /// - 东亚排版 CSS：仅在开启 CJK 优化且关闭「原始排版」时注入。
+    /// - 独立装帧页：在上述脚本后恢复原书色块与文字层级。
     func navigator(
         _ navigator: EPUBNavigatorViewController,
         setupUserScripts userContentController: WKUserContentController
@@ -416,7 +417,11 @@ extension ReaderViewModel: EPUBNavigatorDelegate {
         if book.layoutType != "fixed" {
             userContentController.addUserScript(ImageCentering.userScript())
         }
-        guard settingsStore.settings.isCJKStyleEnabled else { return }
-        userContentController.addUserScript(EastAsianCSS.userScript())
+        if settingsStore.settings.isCJKStyleEnabled {
+            userContentController.addUserScript(EastAsianCSS.userScript())
+        }
+        if book.layoutType != "fixed" {
+            userContentController.addUserScript(PublisherPanel.userScript())
+        }
     }
 }
