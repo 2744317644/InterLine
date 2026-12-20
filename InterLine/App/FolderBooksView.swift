@@ -27,15 +27,21 @@ struct FolderBooksView: View {
     @State private var isDeleteFolderConfirmPresented = false
     @State private var isRenamePresented = false
     @State private var renameText = ""
-    @State private var covers: [String: UIImage] = [:]
+    @State private var fanIndex = 0
+    @State private var backdropImage: UIImage?
+    @State private var backdropHash: String?
     @State private var coverRevision = 0
 
     @AppStorage("shelf.sort") private var sort: ShelfSort = .title
     private var books: [Book] { allBooks.filter { $0.folderID == folderID && $0.contentKind == section.contentKind } }
     private var orderedBooks: [Book] { sort.ordered(books) }
-    private var fanBooks: [Book] { Array(ShelfSort.title.ordered(books).prefix(5)) }
-    private var fanKey: String {
-        fanBooks.map(\.fileHash).joined(separator: "|") + "#\(coverRevision)"
+    private var fanBooks: [Book] { ShelfSort.title.ordered(books) }
+    private var fanCenterBook: Book? {
+        guard !fanBooks.isEmpty else { return nil }
+        return fanBooks[min(max(fanIndex, 0), fanBooks.count - 1)]
+    }
+    private var backdropKey: String {
+        "\(fanCenterBook?.fileHash ?? "")-\(fanCenterBook?.hasCover ?? false)-\(coverRevision)"
     }
     private var currentFolder: BookFolder? { folders.first { $0.id == folderID } }
     private var displayName: String { currentFolder?.name ?? folderName }
@@ -79,8 +85,10 @@ struct FolderBooksView: View {
                 selectionBar
             }
         }
-        .task(id: fanKey) { await loadCovers() }
+        .task(id: backdropKey) { await loadBackdrop() }
         .onReceive(NotificationCenter.default.publisher(for: CoverImages.didInvalidate)) { _ in
+            backdropImage = nil
+            backdropHash = nil
             coverRevision += 1
         }
         .alert("删除所选书籍？", isPresented: $isDeleteConfirmPresented) {
@@ -162,7 +170,7 @@ struct FolderBooksView: View {
     private var hero: some View {
         VStack(spacing: 0) {
             Color.clear.frame(height: 112)
-            SeriesCoverFan(books: fanBooks, images: covers, placeholderIcon: placeholderIcon)
+            SeriesCoverFan(books: fanBooks, placeholderIcon: placeholderIcon, currentIndex: $fanIndex)
                 .padding(.horizontal, 12)
             Text(displayName)
                 .font(.system(size: 26, weight: .bold, design: .rounded))
@@ -177,6 +185,13 @@ struct FolderBooksView: View {
                 .foregroundStyle(.secondary)
                 .padding(.top, 4)
             if let book = startBook {
+                Text(startHint(for: book))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .padding(.horizontal, 28)
+                    .padding(.top, 14)
                 Button {
                     open(book)
                 } label: {
@@ -190,7 +205,7 @@ struct FolderBooksView: View {
                 }
                 .buttonStyle(.plain)
                 .padding(.horizontal, 44)
-                .padding(.top, 18)
+                .padding(.top, 8)
                 .accessibilityLabel(startLabel + "《\(book.title)》")
             }
         }
@@ -199,9 +214,13 @@ struct FolderBooksView: View {
         .background { heroBackground }
     }
 
+    private func startHint(for book: Book) -> String {
+        book.lastOpenedAt != nil ? "上次读到《\(book.title)》" : "从《\(book.title)》开始"
+    }
+
     private var heroBackground: some View {
         ZStack {
-            if let hash = fanBooks.first?.fileHash, let image = covers[hash] {
+            if let image = backdropImage {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFill()
@@ -225,6 +244,7 @@ struct FolderBooksView: View {
         }
         .clipped()
         .allowsHitTesting(false)
+        .animation(.easeInOut(duration: 0.3), value: backdropHash)
     }
 
     private var grid: some View {
@@ -441,12 +461,17 @@ struct FolderBooksView: View {
     }
 
     @MainActor
-    private func loadCovers() async {
-        for hash in fanBooks.map(\.fileHash) where covers[hash] == nil {
-            guard let image = await CoverImages.load(hash, pixels: 900) else { continue }
-            guard !Task.isCancelled else { return }
-            covers[hash] = image
+    private func loadBackdrop() async {
+        guard let hash = fanCenterBook?.fileHash else {
+            backdropImage = nil
+            backdropHash = nil
+            return
         }
+        if backdropHash == hash, backdropImage != nil { return }
+        let image = await CoverImages.load(hash, pixels: 600)
+        guard !Task.isCancelled else { return }
+        backdropImage = image
+        backdropHash = hash
     }
 
     private func open(_ book: Book) {
