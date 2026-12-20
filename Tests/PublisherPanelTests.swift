@@ -69,18 +69,27 @@ final class PublisherPanelTests: XCTestCase, WKNavigationDelegate {
 
     func testUnpaintedOrMixedContentRetainsReadingPreferences() async throws {
         for body in [
-            "<div class='message'><p>正文</p></div>",
-            "<section role='doc-colophon'><p>没有色块</p></section>",
-            "<div class='card'><section><p>题图</p></section></div><p>正文</p>"
+            "<div class='message'><p id='prose'>正文</p></div>",
+            "<section role='doc-colophon'><p id='prose'>没有色块</p></section>",
+            "<div class='card'><section><p>题图</p></section></div><p id='prose'>正文</p>"
         ] {
             let web = try await render(body)
             let result = try await web.evaluateJavaScript("""
             (() => {
-                const text = getComputedStyle(document.querySelector('p'));
+                const text = getComputedStyle(document.querySelector('#prose'));
                 return [text.textIndent, text.color, document.documentElement.style.getPropertyValue('--USER__appearance')];
             })()
             """)
             XCTAssertEqual(result as? [String], ["32px", "rgb(255, 255, 255)", "readium-night-on"])
+            if body.contains("class='card'") {
+                let caption = try await web.evaluateJavaScript("""
+                (() => {
+                    const text = getComputedStyle(document.querySelector('.card p'));
+                    return [text.textIndent, text.color, getComputedStyle(document.querySelector('.card')).backgroundColor];
+                })()
+                """)
+                XCTAssertEqual(caption as? [String], ["0px", "rgb(255, 255, 255)", "rgba(0, 0, 0, 0)"])
+            }
         }
     }
 
