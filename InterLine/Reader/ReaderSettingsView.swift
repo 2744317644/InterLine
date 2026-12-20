@@ -47,6 +47,13 @@ struct ReaderSettingsForm: View {
                         Text("页边距 \(store.settings.pageMargins.formatted()) 倍")
                         Slider(value: $store.settings.pageMargins, in: 0.5...2.5, step: 0.1)
                     }
+                    VStack(alignment: .leading) {
+                        Text("上下边距 \(Int(store.settings.verticalMarginPoints.rounded())) pt")
+                        Slider(value: Binding(
+                            get: { store.settings.verticalMarginPoints },
+                            set: { store.settings.verticalMargins = $0 }
+                        ), in: 0...64, step: 2)
+                    }
                 } footer: {
                     Text("原始排版使用书内样式，停用自定义字体、字号、行距和东亚排版。")
                 }

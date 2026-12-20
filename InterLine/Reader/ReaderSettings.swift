@@ -58,6 +58,8 @@ struct ReaderSettings: Codable, Equatable {
     var lineHeight: Double?
     /// 页边距因子，1.0 = 默认。
     var pageMargins: Double = 1.0
+    /// 正文与 HUD 之间的上下边距（pt）；nil = 默认 24pt。
+    var verticalMargins: Double?
     /// false = 横滑分页；true = 连续滚动。
     var scroll: Bool = false
     /// 「原始排版」开关：true 时尊重出版商 CSS，忽略字体/字号等用户样式。
@@ -66,6 +68,11 @@ struct ReaderSettings: Codable, Equatable {
     var importedFont: ImportedFont?
     /// 东亚排版 CSS 注入开关（仅在关闭「原始排版」时生效）。
     var cjkEnhancement: Bool = true
+
+    /// 实际上下边距（pt）。
+    var verticalMarginPoints: Double {
+        min(64, max(0, verticalMargins ?? 24))
+    }
 
     /// 东亚排版 CSS 是否应生效。
     var isCJKStyleEnabled: Bool {

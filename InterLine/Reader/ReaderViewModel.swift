@@ -83,6 +83,7 @@ final class ReaderViewModel: ObservableObject {
                           fontFamilyDeclarations: settingsStore.settings.fontDeclarations)
         )
         bind(navigator)
+        syncContentInsets()
         if let data = book.bookmarkData {
             do {
                 let records = try JSONDecoder().decode([Data].self, from: data)
@@ -121,6 +122,22 @@ final class ReaderViewModel: ObservableObject {
 
     func applyPreferences() {
         navigator.submitPreferences(currentPreferences())
+        syncContentInsets()
+    }
+
+    /// Readium 仅在安全区变化时重算正文内边距；上下边距设置变化时通过
+    /// additionalSafeAreaInsets 触发一次刷新，避免重建整个 navigator。
+    private func syncContentInsets() {
+        guard publication.metadata.layout != .fixed else { return }
+        let inset = UIEdgeInsets(
+            top: 32 + CGFloat(settingsStore.settings.verticalMarginPoints),
+            left: 0,
+            bottom: 32 + CGFloat(settingsStore.settings.verticalMarginPoints),
+            right: 0
+        )
+        if navigator.additionalSafeAreaInsets != inset {
+            navigator.additionalSafeAreaInsets = inset
+        }
     }
 
     /// 系统外观变化（主题「跟随系统」时重新提交）。
@@ -177,6 +194,7 @@ final class ReaderViewModel: ObservableObject {
         tapToken = nil
         navigator = rebuilt
         bind(rebuilt)
+        syncContentInsets()
     }
 
     // MARK: - 阅读位置与书签
@@ -399,9 +417,8 @@ extension ReaderViewModel: EPUBNavigatorDelegate {
             if UIDevice.current.userInterfaceIdiom != .phone { insets = .zero }
             return insets
         }
-        let compact = navigator.view?.traitCollection.verticalSizeClass == .compact
         // HUD 顶部章节名与底部状态行各占约 32pt，再留出正文间距。
-        let gap: CGFloat = compact ? 20 : 24
+        let gap = CGFloat(settingsStore.settings.verticalMarginPoints)
         insets.top = max(insets.top, 0) + 32 + gap
         insets.bottom = max(insets.bottom, 0) + 32 + gap
         return insets
