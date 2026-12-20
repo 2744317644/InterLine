@@ -2,7 +2,67 @@ import Foundation
 import SwiftData
 import UIKit
 
-/// 书籍元数据（书名、作者、封面）的保存回写。
+/// 元数据面板提交的草稿；字段统一裁剪空白，空字符串会保存为 nil。
+struct BookMetadataDraft: Equatable {
+    var title: String = ""
+    var author: String = ""
+    var series: String = ""
+    var publisher: String = ""
+    var publishDate: String = ""
+    var language: String = ""
+    var isbn: String = ""
+    var summary: String = ""
+    var coverData: Data?
+
+    init(book: Book) {
+        title = book.title
+        author = book.author
+        series = book.series ?? ""
+        publisher = book.publisher ?? ""
+        publishDate = book.publishDate ?? ""
+        language = book.language ?? ""
+        isbn = book.isbn ?? ""
+        summary = book.summary ?? ""
+        coverData = nil
+    }
+
+    init(title: String = "", author: String = "", series: String = "", publisher: String = "",
+         publishDate: String = "", language: String = "", isbn: String = "", summary: String = "",
+         coverData: Data? = nil) {
+        self.title = title
+        self.author = author
+        self.series = series
+        self.publisher = publisher
+        self.publishDate = publishDate
+        self.language = language
+        self.isbn = isbn
+        self.summary = summary
+        self.coverData = coverData
+    }
+
+    var trimmedTitle: String { title.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var trimmedAuthor: String { author.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    func matches(_ book: Book) -> Bool {
+        coverData == nil
+            && trimmedTitle == book.title
+            && trimmedAuthor == book.author
+            && Self.clean(series) == book.series
+            && Self.clean(publisher) == book.publisher
+            && Self.clean(publishDate) == book.publishDate
+            && Self.clean(language) == book.language
+            && Self.clean(isbn) == book.isbn
+            && Self.clean(summary) == book.summary
+    }
+
+    static func clean(_ value: String) -> String? {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+}
+
+/// 书籍元数据（书名、作者、系列、出版信息、简介与封面）的保存回写。
 @MainActor
 enum BookMetadataChanges {
     enum Failure: LocalizedError {
@@ -19,14 +79,12 @@ enum BookMetadataChanges {
 
     static func save(
         bookID: UUID,
-        title: String,
-        author: String,
-        coverData: Data?,
+        draft: BookMetadataDraft,
         in container: ModelContainer,
         save: (ModelContext) throws -> Void = { try $0.save() }
     ) throws {
-        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let author = author.trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = draft.trimmedTitle
+        let author = draft.trimmedAuthor
         guard !title.isEmpty else { throw Failure.emptyTitle }
 
         try LibraryChanges.begin()
@@ -39,7 +97,7 @@ enum BookMetadataChanges {
         ).first else { throw Failure.missing }
 
         var coverChange: (url: URL, previous: Data?)?
-        if let coverData, !coverData.isEmpty {
+        if let coverData = draft.coverData, !coverData.isEmpty {
             try BookStorage.ensureDirectories()
             let url = BookStorage.coverURL(forHash: book.fileHash)
             let fm = FileManager.default
@@ -52,6 +110,12 @@ enum BookMetadataChanges {
         do {
             book.title = title
             book.author = author
+            book.series = BookMetadataDraft.clean(draft.series)
+            book.publisher = BookMetadataDraft.clean(draft.publisher)
+            book.publishDate = BookMetadataDraft.clean(draft.publishDate)
+            book.language = BookMetadataDraft.clean(draft.language)
+            book.isbn = BookMetadataDraft.clean(draft.isbn)
+            book.summary = BookMetadataDraft.clean(draft.summary)
             let records = try context.fetch(
                 FetchDescriptor<ReadingRecord>(predicate: #Predicate { $0.bookID == id })
             )

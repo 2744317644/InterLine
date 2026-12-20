@@ -17,6 +17,11 @@ enum MOBIError: LocalizedError {
 struct MOBIExtractionResult {
     let title: String?
     let author: String?
+    let publisher: String?
+    let summary: String?
+    let isbn: String?
+    let publishDate: String?
+    let language: String?
     let coverData: Data?
     let imageURLs: [URL]
 }
@@ -59,6 +64,11 @@ enum MOBIImageExtractor {
 
         var fullName: String?
         var author: String?
+        var publisher: String?
+        var summary: String?
+        var isbn: String?
+        var publishDate: String?
+        var language: String?
         var exthTitle: String?
         var coverOffset: Int?
         var firstImageIndex: Int?
@@ -96,9 +106,29 @@ enum MOBIImageExtractor {
                             if author == nil, let text = decodeString(payload), !text.isEmpty {
                                 author = text
                             }
+                        case 101:
+                            if publisher == nil, let text = decodeString(payload), !text.isEmpty {
+                                publisher = text
+                            }
+                        case 103:
+                            if summary == nil, let text = decodeString(payload), !text.isEmpty {
+                                summary = text
+                            }
+                        case 104:
+                            if isbn == nil, let text = decodeString(payload), !text.isEmpty {
+                                isbn = text
+                            }
+                        case 106:
+                            if publishDate == nil, let text = decodeString(payload), !text.isEmpty {
+                                publishDate = normalizeDate(text)
+                            }
                         case 503:
                             if let text = decodeString(payload), !text.isEmpty {
                                 exthTitle = text
+                            }
+                        case 524:
+                            if language == nil, let text = decodeString(payload), !text.isEmpty {
+                                language = text
                             }
                         case 201:
                             if payload.count >= 4 {
@@ -160,9 +190,24 @@ enum MOBIImageExtractor {
         return MOBIExtractionResult(
             title: (titleCandidate?.isEmpty == false) ? titleCandidate : nil,
             author: author,
+            publisher: publisher,
+            summary: summary,
+            isbn: isbn,
+            publishDate: publishDate,
+            language: language,
             coverData: coverData,
             imageURLs: imageURLs
         )
+    }
+
+    /// EXTH 出版日期常见格式为 `2008-01-01T00:00:00+00:00`，只保留日期部分。
+    private static func normalizeDate(_ text: String) -> String {
+        let head = String(text.prefix(10))
+        let chars = Array(head)
+        if chars.count == 10, chars[4] == "-", chars[7] == "-" {
+            return head
+        }
+        return text
     }
 
     private static func decodeString(_ data: Data) -> String? {

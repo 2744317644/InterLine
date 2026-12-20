@@ -3,7 +3,7 @@ import SwiftData
 import SwiftUI
 import UIKit
 
-/// 电子书与漫画共用的元数据编辑面板：书名、作者与封面。
+/// 电子书与漫画共用的元数据编辑面板：封面、书名、作者、系列、出版信息与简介。
 struct BookMetadataEditor: View {
     let book: Book
 
@@ -11,75 +11,54 @@ struct BookMetadataEditor: View {
     @Environment(\.dismiss) private var dismiss
     @FocusState private var focusedField: Field?
 
-    @State private var title: String
-    @State private var author: String
+    @State private var draft: BookMetadataDraft
     @State private var existingCover: UIImage?
-    @State private var pickerItem: PhotosPickerItem?
     @State private var newCover: UIImage?
+    @State private var pickerItem: PhotosPickerItem?
     @State private var isLoadingCover = false
     @State private var isSaving = false
     @State private var errorMessage: String?
 
-    private enum Field { case title, author }
+    private enum Field: Hashable {
+        case title, author, series, publisher, publishDate, language, isbn, summary
+    }
 
     init(book: Book) {
         self.book = book
-        _title = State(initialValue: book.title)
-        _author = State(initialValue: book.author)
+        _draft = State(initialValue: BookMetadataDraft(book: book))
     }
 
-    private var trimmedTitle: String { title.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var trimmedAuthor: String { author.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var hasChanges: Bool {
-        trimmedTitle != book.title || trimmedAuthor != book.author || newCover != nil
+    private var hasChanges: Bool { !draft.matches(book) }
+    private var canSave: Bool {
+        !draft.trimmedTitle.isEmpty && hasChanges && !isSaving && !isLoadingCover
     }
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
-                    HStack {
-                        Spacer()
-                        PhotosPicker(selection: $pickerItem, matching: .images, photoLibrary: .shared()) {
-                            coverPicker
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("更换封面")
-                        Spacer()
+            ZStack {
+                Color(.systemGroupedBackground).ignoresSafeArea()
+                ScrollView {
+                    VStack(spacing: 16) {
+                        heroCard
+                        basicCard
+                        publishingCard
+                        summaryCard
+                        fileCard
+                        Text("仅更新本机书库中的展示信息，不会修改原始文件。")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                            .multilineTextAlignment(.center)
+                            .padding(.top, 2)
                     }
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets())
-                    Text(isLoadingCover ? "正在读取所选图片…" : "点按封面可从相册选择新图片")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+                    .padding(.bottom, 28)
                 }
-
-                Section("书籍信息") {
-                    TextField("书名", text: $title)
-                        .focused($focusedField, equals: .title)
-                        .submitLabel(.next)
-                        .onSubmit { focusedField = .author }
-                    TextField("作者", text: $author)
-                        .focused($focusedField, equals: .author)
-                        .submitLabel(.done)
-                        .onSubmit { focusedField = nil }
-                    if trimmedTitle.isEmpty {
-                        Text("书名不能为空").font(.footnote).foregroundStyle(.red)
-                    }
-                }
-
-                Section("文件信息") {
-                    LabeledContent("类型", value: book.contentKind == "comic" ? "漫画" : "电子书")
-                    LabeledContent("格式", value: book.fileFormat.uppercased())
-                    if book.pageCount > 0 {
-                        LabeledContent("页数", value: "\(book.pageCount)")
-                    }
-                    LabeledContent("导入时间", value: book.addedAt.formatted(date: .abbreviated, time: .omitted))
-                }
+                .scrollDismissesKeyboard(.interactively)
             }
             .navigationTitle("编辑元数据")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(.visible, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { dismiss() }
@@ -87,7 +66,12 @@ struct BookMetadataEditor: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存") { save() }
-                        .disabled(!hasChanges || trimmedTitle.isEmpty || isSaving || isLoadingCover)
+                        .fontWeight(.semibold)
+                        .disabled(!canSave)
+                }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("完成") { focusedField = nil }
                 }
             }
             .alert("保存失败", isPresented: Binding(
@@ -115,15 +99,146 @@ struct BookMetadataEditor: View {
                         return
                     }
                     newCover = UIImage(data: prepared)
+                    draft.coverData = prepared
                 } catch {
                     guard !Task.isCancelled else { return }
                     errorMessage = "无法读取所选图片。"
                 }
             }
         }
+        .presentationDragIndicator(.visible)
+        .interactiveDismissDisabled(hasChanges && !isSaving)
     }
 
-    private var coverPicker: some View {
+    // MARK: - 卡片
+
+    private var heroCard: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .top, spacing: 16) {
+                PhotosPicker(selection: $pickerItem, matching: .images, photoLibrary: .shared()) {
+                    coverPreview
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("更换封面")
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(draft.trimmedTitle.isEmpty ? "未命名书籍" : draft.trimmedTitle)
+                        .font(.title3.weight(.semibold))
+                        .lineLimit(2)
+                        .foregroundStyle(draft.trimmedTitle.isEmpty ? Color.secondary : Color.primary)
+                    Text(draft.trimmedAuthor.isEmpty ? "未知作者" : draft.trimmedAuthor)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    if !detailLine.isEmpty {
+                        Text(detailLine)
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                    }
+                    HStack(spacing: 6) {
+                        if book.contentKind == "comic" {
+                            badge("漫画", icon: "photo.stack")
+                        } else {
+                            badge("电子书", icon: "book.closed")
+                        }
+                        badge(book.fileFormat.uppercased())
+                        if book.pageCount > 0 {
+                            badge("\(book.pageCount) 页")
+                        }
+                    }
+                    .padding(.top, 2)
+                    Spacer(minLength: 8)
+                    Label(coverHint, systemImage: draft.coverData != nil ? "checkmark.circle.fill" : "photo.on.rectangle.angled")
+                        .font(.caption)
+                        .foregroundStyle(draft.coverData != nil ? Color.accentColor : Color.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(16)
+        }
+        .cardBackground()
+    }
+
+    private var basicCard: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            cardHeader("书籍信息", icon: "book.closed.fill")
+            fieldRow("书名", icon: "book.fill", placeholder: "输入书名", text: $draft.title,
+                     field: .title, submit: .next,
+                     error: draft.trimmedTitle.isEmpty ? "书名不能为空" : nil)
+            rowDivider
+            fieldRow("作者", icon: "person.fill", placeholder: "输入作者", text: $draft.author,
+                     field: .author)
+            rowDivider
+            fieldRow("系列", icon: "rectangle.stack.fill", placeholder: "如：三体三部曲", text: $draft.series,
+                     field: .series)
+            rowDivider
+            fieldRow("出版社", icon: "building.2.fill", placeholder: "输入出版社", text: $draft.publisher,
+                     field: .publisher)
+        }
+        .cardBackground()
+    }
+
+    private var publishingCard: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            cardHeader("出版信息", icon: "calendar")
+            fieldRow("出版日期", icon: "calendar", placeholder: "如：2008-01-01", text: $draft.publishDate,
+                     field: .publishDate)
+            rowDivider
+            fieldRow("语言", icon: "globe", placeholder: "如：中文 / zh-CN", text: $draft.language,
+                     field: .language, autocapitalization: .never, autocorrectionDisabled: true)
+            rowDivider
+            fieldRow("ISBN", icon: "barcode", placeholder: "输入 ISBN", text: $draft.isbn,
+                     field: .isbn, keyboard: .numbersAndPunctuation,
+                     autocapitalization: .never, autocorrectionDisabled: true)
+        }
+        .cardBackground()
+    }
+
+    private var summaryCard: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            cardHeader("内容简介", icon: "text.alignleft")
+            ZStack(alignment: .topLeading) {
+                if draft.summary.isEmpty {
+                    Text("填写故事简介、内容说明…")
+                        .font(.body)
+                        .foregroundStyle(Color(.placeholderText))
+                        .padding(.top, 8)
+                        .padding(.leading, 5)
+                        .allowsHitTesting(false)
+                }
+                TextEditor(text: $draft.summary)
+                    .focused($focusedField, equals: .summary)
+                    .font(.body)
+                    .scrollContentBackground(.hidden)
+                    .frame(minHeight: 120)
+                    .padding(.horizontal, -4)
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 12)
+        }
+        .cardBackground()
+    }
+
+    private var fileCard: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            cardHeader("文件信息", icon: "doc.fill")
+            infoRow("类型", value: book.contentKind == "comic" ? "漫画" : "电子书")
+            rowDivider
+            infoRow("格式", value: book.fileFormat.uppercased())
+            if book.pageCount > 0 {
+                rowDivider
+                infoRow("页数", value: "\(book.pageCount)")
+            }
+            rowDivider
+            infoRow("导入时间", value: book.addedAt.formatted(date: .abbreviated, time: .omitted))
+        }
+        .cardBackground()
+    }
+
+    // MARK: - 组件
+
+    private var coverPreview: some View {
         let image = newCover ?? existingCover
         return ZStack {
             if let image {
@@ -131,12 +246,12 @@ struct BookMetadataEditor: View {
                     .resizable()
                     .scaledToFill()
             } else {
-                Rectangle().fill(Color(.secondarySystemBackground))
-                VStack(spacing: 8) {
+                Rectangle().fill(Color(.tertiarySystemGroupedBackground))
+                VStack(spacing: 6) {
                     Image(systemName: book.contentKind == "comic" ? "photo" : "book.closed")
-                        .font(.title2)
+                        .font(.title3)
                     Text("选择封面")
-                        .font(.footnote)
+                        .font(.caption2)
                 }
                 .foregroundStyle(.secondary)
             }
@@ -146,43 +261,159 @@ struct BookMetadataEditor: View {
                     .background(.ultraThinMaterial, in: Circle())
             }
         }
-        .frame(width: 120, height: 174)
+        .frame(width: 96, height: 138)
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(alignment: .bottomTrailing) {
             Image(systemName: "camera.fill")
-                .font(.system(size: 12, weight: .semibold))
+                .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(.white)
-                .frame(width: 30, height: 30)
-                .background(.black.opacity(0.55), in: Circle())
-                .padding(6)
+                .frame(width: 26, height: 26)
+                .background(.black.opacity(0.6), in: Circle())
+                .padding(5)
         }
-        .shadow(radius: 2, y: 1)
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+        )
+        .shadow(color: .black.opacity(0.14), radius: 6, y: 3)
     }
 
+    private var detailLine: String {
+        [draft.series, draft.publisher, draft.publishDate]
+            .compactMap(BookMetadataDraft.clean)
+            .joined(separator: " · ")
+    }
+
+    private var coverHint: String {
+        if isLoadingCover { return "正在读取所选图片…" }
+        return draft.coverData != nil ? "已选择新封面，保存后生效" : "点按封面从相册更换"
+    }
+
+    private func badge(_ text: String, icon: String? = nil) -> some View {
+        HStack(spacing: 3) {
+            if let icon {
+                Image(systemName: icon).font(.caption2)
+            }
+            Text(text).font(.caption.weight(.medium))
+        }
+        .foregroundStyle(Color.accentColor)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(Color.accentColor.opacity(0.12), in: Capsule())
+    }
+
+    private func cardHeader(_ title: String, icon: String) -> some View {
+        HStack(spacing: 7) {
+            Image(systemName: icon)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Color.accentColor)
+            Text(title)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 14)
+        .padding(.bottom, 6)
+    }
+
+    private var rowDivider: some View {
+        Divider().padding(.leading, 58)
+    }
+
+    private func fieldRow(
+        _ label: String,
+        icon: String,
+        placeholder: String,
+        text: Binding<String>,
+        field: Field,
+        submit: SubmitLabel = .next,
+        keyboard: UIKeyboardType = .default,
+        autocapitalization: TextInputAutocapitalization = .sentences,
+        autocorrectionDisabled: Bool = false,
+        error: String? = nil
+    ) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            Image(systemName: icon)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 30, height: 30)
+                .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(label)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                TextField(placeholder, text: text)
+                    .focused($focusedField, equals: field)
+                    .font(.body)
+                    .foregroundStyle(.primary)
+                    .keyboardType(keyboard)
+                    .textInputAutocapitalization(autocapitalization)
+                    .autocorrectionDisabled(autocorrectionDisabled)
+                    .submitLabel(submit)
+                    .onSubmit { advance(from: field) }
+                if let error {
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 9)
+    }
+
+    private func infoRow(_ label: String, value: String) -> some View {
+        HStack {
+            Text(label)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            Spacer()
+            Text(value)
+                .font(.subheadline)
+                .foregroundStyle(.primary)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 11)
+    }
+
+    private func advance(from field: Field) {
+        switch field {
+        case .title: focusedField = .author
+        case .author: focusedField = .series
+        case .series: focusedField = .publisher
+        case .publisher: focusedField = .publishDate
+        case .publishDate: focusedField = .language
+        case .language: focusedField = .isbn
+        case .isbn, .summary: focusedField = nil
+        }
+    }
+
+    // MARK: - 保存
+
     private func save() {
-        guard !trimmedTitle.isEmpty else { return }
+        guard !draft.trimmedTitle.isEmpty else { return }
         focusedField = nil
         isSaving = true
         defer { isSaving = false }
-        var coverData: Data?
-        if let newCover {
-            guard let encoded = BookMetadataChanges.encodeCover(newCover) else {
-                errorMessage = "无法处理所选封面图片。"
-                return
-            }
-            coverData = encoded
-        }
         do {
             try BookMetadataChanges.save(
                 bookID: book.id,
-                title: trimmedTitle,
-                author: trimmedAuthor,
-                coverData: coverData,
+                draft: draft,
                 in: context.container
             )
             dismiss()
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+}
+
+private extension View {
+    func cardBackground() -> some View {
+        background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.05), lineWidth: 0.5)
+            )
     }
 }

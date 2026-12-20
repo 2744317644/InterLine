@@ -7,6 +7,7 @@ struct LibraryBackup: Codable, Sendable {
         let id: UUID
         let hash, format, kind, title, author, direction, layout: String
         let language: String?
+        let series, publisher, publishDate, isbn, summary: String?
         let added: Date
         let opened, finished: Date?
         let folder: UUID?
@@ -27,6 +28,11 @@ struct LibraryBackup: Codable, Sendable {
             direction = book.writingDirection
             layout = book.layoutType
             language = book.language
+            series = book.series
+            publisher = book.publisher
+            publishDate = book.publishDate
+            isbn = book.isbn
+            summary = book.summary
             added = book.addedAt
             opened = book.lastOpenedAt
             finished = book.finishedAt
@@ -166,7 +172,9 @@ struct LibraryBackup: Codable, Sendable {
                             totalProgression: item.progress,
                             hasCover: FileManager.default.fileExists(atPath: BookStorage.coverURL(forHash: item.hash).path),
                             finishedAt: item.finished, folderID: item.folder.flatMap { folders[$0] == item.kind ? $0 : nil },
-                            fileFormat: item.format, contentKind: item.kind, currentPageIndex: item.page, pageCount: item.count)
+                            fileFormat: item.format, contentKind: item.kind, currentPageIndex: item.page, pageCount: item.count,
+                            series: item.series, publisher: item.publisher, publishDate: item.publishDate,
+                            isbn: item.isbn, summary: item.summary)
             book.bookmarkData = item.bookmarks
             book.readingPreferences = item.preferences
             context.insert(book)

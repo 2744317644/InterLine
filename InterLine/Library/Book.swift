@@ -12,6 +12,12 @@ final class Book {
     var title: String
     var author: String
     var language: String?
+    /// 系列、出版社、出版日期、ISBN 与简介，均可由用户在元数据面板编辑。
+    var series: String?
+    var publisher: String?
+    var publishDate: String?
+    var isbn: String?
+    var summary: String?
     /// ltr / rtl / vertical-rl
     var writingDirection: String
     /// reflowable / fixed
@@ -54,13 +60,23 @@ final class Book {
         fileFormat: String = "epub",
         contentKind: String = "book",
         currentPageIndex: Int = 0,
-        pageCount: Int = 0
+        pageCount: Int = 0,
+        series: String? = nil,
+        publisher: String? = nil,
+        publishDate: String? = nil,
+        isbn: String? = nil,
+        summary: String? = nil
     ) {
         self.id = id
         self.fileHash = fileHash
         self.title = title
         self.author = author
         self.language = language
+        self.series = series
+        self.publisher = publisher
+        self.publishDate = publishDate
+        self.isbn = isbn
+        self.summary = summary
         self.writingDirection = writingDirection
         self.layoutType = layoutType
         self.addedAt = addedAt

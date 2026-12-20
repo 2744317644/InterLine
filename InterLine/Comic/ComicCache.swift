@@ -14,6 +14,11 @@ enum ComicCache {
         let count: Int
         let title: String?
         let author: String?
+        let publisher: String?
+        let summary: String?
+        let isbn: String?
+        let publishDate: String?
+        let language: String?
         let cover: Data?
     }
 
@@ -41,18 +46,33 @@ enum ComicCache {
         let pages: [URL]
         let title: String?
         let author: String?
+        let publisher: String?
+        let summary: String?
+        let isbn: String?
+        let publishDate: String?
+        let language: String?
         let cover: Data?
         if file.pathExtension.lowercased() == "mobi" {
             let result = try MOBIImageExtractor.extract(from: file, cacheDirectory: temp)
             pages = result.imageURLs
             title = result.title
             author = result.author
+            publisher = result.publisher
+            summary = result.summary
+            isbn = result.isbn
+            publishDate = result.publishDate
+            language = result.language
             cover = result.coverData
         } else {
             let result = try EPUBImageExtractor.extractImages(from: file, cacheDirectory: temp)
             pages = result.pages
             title = nil
             author = nil
+            publisher = nil
+            summary = nil
+            isbn = nil
+            publishDate = nil
+            language = nil
             cover = result.cover
         }
         let manifest = Manifest(version: version, hash: hash, pages: pages.map(\.lastPathComponent),
@@ -63,7 +83,10 @@ enum ComicCache {
             ?? pages.first.flatMap { CoverImages.thumbnail(url: $0, pixels: 900) }
         try Task.checkCancellation()
         try files.install(temp, at: target)
-        return Details(count: pages.count, title: title, author: author, cover: thumbnail?.jpegData(compressionQuality: 0.85))
+        return Details(count: pages.count, title: title, author: author,
+                       publisher: publisher, summary: summary, isbn: isbn,
+                       publishDate: publishDate, language: language,
+                       cover: thumbnail?.jpegData(compressionQuality: 0.85))
     }
 
     @MainActor static func open(file: URL, hash: String, count: Int) async throws -> ImageDirectoryComicPageSource {

@@ -63,6 +63,18 @@ struct BookImporter {
         let language = metadata.languages.first
         let writingDirection: String = (metadata.readingProgression == .rtl) ? "rtl" : "ltr"
         let layoutType = (metadata.layout == .fixed) ? "fixed" : "reflowable"
+        let series = Self.nonEmpty(metadata.belongsToSeries.map(\.name).joined(separator: ", "))
+        let publisher = Self.nonEmpty(metadata.publishers.map(\.name).joined(separator: ", "))
+        let publishDate = metadata.published.map { date -> String in
+            let parts = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day], from: date)
+            guard let year = parts.year, let month = parts.month, let day = parts.day else { return "" }
+            return String(format: "%04d-%02d-%02d", year, month, day)
+        }
+        let identifier = metadata.identifier ?? ""
+        let isbn = identifier.lowercased().contains("isbn")
+            ? Self.nonEmpty(identifier.replacingOccurrences(of: "urn:isbn:", with: "", options: .caseInsensitive))
+            : nil
+        let summary = Self.nonEmpty(metadata.description)
 
         // 封面提取：缩到 600x900 内存放为 JPEG。
         var hasCover = false
@@ -81,12 +93,23 @@ struct BookImporter {
             layoutType: layoutType,
             hasCover: hasCover,
             fileFormat: "epub",
-            contentKind: "book"
+            contentKind: "book",
+            series: series,
+            publisher: publisher,
+            publishDate: Self.nonEmpty(publishDate),
+            isbn: isbn,
+            summary: summary
         )
         context.insert(book)
         do { try commit(context) } catch { context.rollback(); throw error }
         files.commit()
         return .imported(book)
+    }
+
+    private static func nonEmpty(_ value: String?) -> String? {
+        guard let value else { return nil }
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
     }
 
 }

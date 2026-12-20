@@ -55,6 +55,11 @@ struct ComicImporter {
         let fallbackTitle = sourceURL.deletingPathExtension().lastPathComponent
         var title = fallbackTitle
         var author = ""
+        var publisher: String?
+        var summary: String?
+        var isbn: String?
+        var publishDate: String?
+        var language: String?
         var coverData: Data?
         let pageCount: Int
         if ext == "pdf" {
@@ -62,6 +67,20 @@ struct ComicImporter {
                 throw ComicImportError.invalidPDF
             }
             pageCount = source.pageCount
+            if let document = PDFDocument(url: destination), let attributes = document.documentAttributes {
+                if let value = Self.nonEmpty(attributes[PDFDocumentAttribute.titleAttribute] as? String) {
+                    title = value
+                }
+                if let value = Self.nonEmpty(attributes[PDFDocumentAttribute.authorAttribute] as? String) {
+                    author = value
+                }
+                summary = Self.nonEmpty(attributes[PDFDocumentAttribute.subjectAttribute] as? String)
+                if let date = attributes[PDFDocumentAttribute.creationDateAttribute] as? Date {
+                    publishDate = Self.dateText(date)
+                } else if let text = Self.nonEmpty(attributes[PDFDocumentAttribute.creationDateAttribute] as? String) {
+                    publishDate = String(text.prefix(10))
+                }
+            }
             let image = await source.image(at: 0, targetSize: CGSize(width: 600, height: 900))
             coverData = await Self.encode(image)
         } else {
@@ -69,6 +88,11 @@ struct ComicImporter {
             pageCount = result.count
             title = result.title ?? fallbackTitle
             author = result.author ?? ""
+            publisher = result.publisher
+            summary = result.summary
+            isbn = result.isbn
+            publishDate = result.publishDate
+            language = result.language
             coverData = result.cover
         }
         let hasCover = files.addCover(coverData, hash: hash)
@@ -76,14 +100,19 @@ struct ComicImporter {
             fileHash: hash,
             title: title,
             author: author,
-            language: nil,
+            language: language,
             writingDirection: "ltr",
             layoutType: "fixed",
             hasCover: hasCover,
             fileFormat: ext,
             contentKind: "comic",
             currentPageIndex: 0,
-            pageCount: pageCount
+            pageCount: pageCount,
+            series: nil,
+            publisher: publisher,
+            publishDate: publishDate,
+            isbn: isbn,
+            summary: summary
         )
         context.insert(book)
         do { try commit(context) } catch { context.rollback(); throw error }
@@ -93,5 +122,17 @@ struct ComicImporter {
 
     private nonisolated static func encode(_ image: UIImage?) async -> Data? {
         image?.jpegData(compressionQuality: 0.85)
+    }
+
+    private static func nonEmpty(_ value: String?) -> String? {
+        guard let value else { return nil }
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    private static func dateText(_ date: Date) -> String {
+        let parts = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day], from: date)
+        guard let year = parts.year, let month = parts.month, let day = parts.day else { return "" }
+        return String(format: "%04d-%02d-%02d", year, month, day)
     }
 }
