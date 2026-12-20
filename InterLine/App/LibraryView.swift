@@ -31,6 +31,7 @@ struct LibraryView: View {
     @State private var isDeleteConfirmPresented = false
 
     @AppStorage("shelf.style") private var shelfStyle = "标准"
+    @AppStorage("shelf.lastReadCard") private var showLastRead = true
     private var columns: [GridItem] { AppAppearance.columns(shelfStyle) }
 
     @AppStorage("shelf.sort") private var sort: ShelfSort = .title
@@ -192,7 +193,7 @@ struct LibraryView: View {
             .max { ($0.lastOpenedAt ?? .distantPast) < ($1.lastOpenedAt ?? .distantPast) }
         return ScrollView {
             VStack(spacing: 0) {
-                if let lastRead, !isSelecting, query.isEmpty {
+                if let lastRead, showLastRead, !isSelecting, query.isEmpty {
                     lastReadCard(lastRead)
                         .padding(.horizontal, 16)
                         .padding(.top, 16)
@@ -546,6 +547,7 @@ struct BookCell: View {
         return layout {
             cover
                 .frame(width: width, height: width * 1.45)
+                .overlay { ShelfCoverBadges(book: book) }
                 .clipShape(RoundedRectangle(cornerRadius: 8))
                 .shadow(radius: 2, y: 1)
 

@@ -74,12 +74,14 @@ private struct ComicReaderContent: View {
     @EnvironmentObject private var settingsStore: ComicSettingsStore
     @State private var isSettingsPresented = false
     @State private var isChromeVisible = true
+    @AppStorage("reader.statusBarMode") private var statusBarMode: ReaderStatusBarMode = .immersive
+    @AppStorage("reading.volumeKeys") private var volumeKeys = false
 
     private var settings: ComicReaderSettings { settingsStore.settings }
 
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
+            settings.resolvedBackground.color.ignoresSafeArea()
 
             GeometryReader { geo in
                 pageContent(size: geo.size)
@@ -87,9 +89,21 @@ private struct ComicReaderContent: View {
             .ignoresSafeArea()
 
             chrome
+
+            if volumeKeys {
+                VolumeKeyControl(enabled: true) { forward in
+                    Task { @MainActor in
+                        _ = viewModel.turnPage(forward: forward)
+                    }
+                }
+                .frame(width: 1, height: 1)
+                .opacity(0.01)
+                .allowsHitTesting(false)
+            }
         }
-        .preferredColorScheme(.dark)
-        .statusBarHidden(!isChromeVisible)
+        .preferredColorScheme(settings.resolvedBackground.isDark ? .dark : .light)
+        .statusBarHidden(statusBarMode.isHidden(chromeVisible: isChromeVisible))
+        .task(id: autoTurnKey) { await runAutoTurn() }
         .onChange(of: scenePhase, initial: true) { _, phase in
             viewModel.sceneChanged(active: phase == .active)
         }
@@ -104,6 +118,34 @@ private struct ComicReaderContent: View {
             ReadingSettingsPanel(title: "漫画设置") {
                 ComicPreferencesForm(settingsStore: settingsStore)
             }
+        }
+    }
+
+    private struct AutoTurnKey: Hashable {
+        let interval: Double?
+        let hidden: Bool
+        let active: Bool
+    }
+
+    private var autoTurnKey: AutoTurnKey {
+        AutoTurnKey(
+            interval: settings.autoTurnInterval,
+            hidden: !isChromeVisible,
+            active: scenePhase == .active
+        )
+    }
+
+    @MainActor
+    private func runAutoTurn() async {
+        guard let interval = settings.autoTurnInterval,
+              interval > 0,
+              !isChromeVisible,
+              scenePhase == .active else { return }
+        while !Task.isCancelled {
+            do { try await Task.sleep(for: .seconds(max(2, interval))) } catch { return }
+            guard !Task.isCancelled else { return }
+            guard !isChromeVisible, scenePhase == .active else { return }
+            if !viewModel.turnPage(forward: true) { return }
         }
     }
 
@@ -181,6 +223,7 @@ private struct ComicPagedView: View {
     @AppStorage("comic.autoDouble") private var autoDouble = false
     @AppStorage("comic.zoom") private var doubleZoom = 2.0
     @AppStorage("comic.fit") private var fit = "完整显示"
+    @AppStorage("reading.edge") private var edge = 0.3
     private var isDouble: Bool { settings.layout == .doublePage || (autoDouble && size.width > size.height) }
     private var rtl: Bool { settings.rightToLeft }
     private var canZoom: Bool { !isDouble }
@@ -224,17 +267,37 @@ private struct ComicPagedView: View {
         .onChange(of: settings.rightToLeft) { _, _ in
             resetZoom()
         }
+        .onChange(of: settings.renderOptions) { _, _ in
+            prefetchNeighbors()
+        }
+    }
+
+    /// 与当前页面实际绘制尺寸一致的目标像素尺寸，保证预取命中同一缓存键。
+    private func targetSize(for index: Int) -> CGSize {
+        let scale = displayScale
+        if isDouble {
+            return CGSize(width: max(1, size.width / 2) * scale, height: max(1, size.height) * scale)
+        }
+        let raw = viewModel.source.pageSize(at: index)
+        let aspect = raw.width > 0 && raw.height > 0 ? raw.width / raw.height : size.width / max(size.height, 1)
+        let drawing: CGSize = fit == "适宽" ? CGSize(width: size.width, height: size.width / aspect) :
+            (fit == "适高" ? CGSize(width: size.height * aspect, height: size.height) : size)
+        return CGSize(width: max(1, drawing.width) * scale, height: max(1, drawing.height) * scale)
     }
 
     @ViewBuilder
     private var pagedContent: some View {
+        let options = settings.renderOptions
+        let darkBackground = settings.resolvedBackground.isDark
         if isDouble {
             HStack(spacing: 2) {
                 ForEach(pages, id: \.self) { index in
                     ComicPageImageView(
                         source: viewModel.source,
                         index: index,
-                        targetSize: CGSize(width: size.width / 2 * displayScale, height: size.height * displayScale)
+                        targetSize: targetSize(for: index),
+                        options: options,
+                        isDarkBackground: darkBackground
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background {
@@ -260,7 +323,9 @@ private struct ComicPagedView: View {
                 ComicPageImageView(
                     source: viewModel.source,
                     index: index,
-                    targetSize: CGSize(width: drawing.width * displayScale, height: drawing.height * displayScale)
+                    targetSize: targetSize(for: index),
+                    options: options,
+                    isDarkBackground: darkBackground
                 )
                 .frame(width: drawing.width, height: drawing.height)
                 .frame(minWidth: size.width, minHeight: size.height)
@@ -367,9 +432,10 @@ private struct ComicPagedView: View {
             return
         }
         let width = max(size.width, 1)
-        if location.x < width / 3 {
+        let edgeWidth = width * CGFloat(min(max(edge, 0.15), 0.45))
+        if location.x < edgeWidth {
             rtl ? goNext() : goPrev()
-        } else if location.x > width * 2 / 3 {
+        } else if location.x > width - edgeWidth {
             rtl ? goPrev() : goNext()
         } else {
             onToggleChrome()
@@ -392,7 +458,6 @@ private struct ComicPagedView: View {
 
     private func prefetchNeighbors() {
         guard pageCount > 0 else { return }
-        let target = CGSize(width: size.width * displayScale, height: size.height * displayScale)
         let current = pages
         var indices = current
         if let first = current.first {
@@ -402,7 +467,10 @@ private struct ComicPagedView: View {
             indices.append(last + 1)
             indices.append(last + 2)
         }
-        viewModel.source.prefetch(indices: indices, targetSize: target)
+        let options = settings.renderOptions
+        for index in Set(indices) where index >= 0 && index < pageCount {
+            viewModel.source.prefetch(indices: [index], targetSize: targetSize(for: index), options: options)
+        }
     }
 
     private func resetZoom() {
@@ -435,32 +503,36 @@ private struct ComicVerticalView: View {
 
     @Environment(\.displayScale) private var displayScale
     @State private var scrolledID: Int?
+    @AppStorage("reading.edge") private var edge = 0.3
 
     var body: some View {
         ScrollView(.vertical) {
-            LazyVStack(spacing: 0) {
+            LazyVStack(spacing: settings.verticalSpacingPoints) {
                 ForEach(0 ..< max(viewModel.pageCount, 0), id: \.self) { index in
                     let aspect = pageAspect(index)
                     ComicPageImageView(
                         source: viewModel.source,
                         index: index,
-                        targetSize: CGSize(width: size.width * displayScale, height: size.width * aspect * displayScale)
+                        targetSize: CGSize(width: size.width * displayScale, height: size.width * aspect * displayScale),
+                        options: settings.renderOptions,
+                        isDarkBackground: settings.resolvedBackground.isDark
                     )
                     .frame(width: size.width, height: size.width * aspect)
-                    .background(Color.black)
+                    .background(settings.resolvedBackground.color)
                     .id(index)
                 }
             }
             .scrollTargetLayout()
         }
+        .background(settings.resolvedBackground.color)
         .coordinateSpace(name: "comicViewport")
         .onPreferenceChange(ComicBottom.self) { bottom in
             viewModel.setBottom(bottom <= size.height + 1)
         }
         .scrollPosition(id: $scrolledID, anchor: .top)
         .simultaneousGesture(
-            TapGesture().onEnded {
-                onToggleChrome()
+            SpatialTapGesture().onEnded { value in
+                handleTap(at: value.location)
             }
         )
         .onAppear {
@@ -484,6 +556,21 @@ private struct ComicVerticalView: View {
                 }
             }
         }
+        .onChange(of: settings.renderOptions) { _, _ in
+            prefetchWindow(around: viewModel.currentPageIndex)
+        }
+    }
+
+    private func handleTap(at location: CGPoint) {
+        let width = max(size.width, 1)
+        let edgeWidth = width * CGFloat(min(max(edge, 0.15), 0.45))
+        if location.x < edgeWidth {
+            _ = viewModel.turnPage(forward: settings.rightToLeft)
+        } else if location.x > width - edgeWidth {
+            _ = viewModel.turnPage(forward: !settings.rightToLeft)
+        } else {
+            onToggleChrome()
+        }
     }
 
     private func pageAspect(_ index: Int) -> CGFloat {
@@ -496,14 +583,17 @@ private struct ComicVerticalView: View {
     private func prefetchWindow(around index: Int) {
         let count = viewModel.pageCount
         guard count > 0 else { return }
-        let lower = max(index - 4, 0)
-        let upper = min(index + 6, count - 1)
+        let highQuality = settings.resolvedImageQuality == .high
+        let lower = max(index - (highQuality ? 1 : 4), 0)
+        let upper = min(index + (highQuality ? 2 : 6), count - 1)
         guard lower <= upper else { return }
+        let options = settings.renderOptions
         for i in lower ... upper {
             let aspect = pageAspect(i)
             viewModel.source.prefetch(
                 indices: [i],
-                targetSize: CGSize(width: size.width * displayScale, height: size.width * aspect * displayScale)
+                targetSize: CGSize(width: size.width * displayScale, height: size.width * aspect * displayScale),
+                options: options
             )
         }
     }
@@ -515,15 +605,29 @@ private struct ComicPageImageView: View {
     let source: ComicPageSource
     let index: Int
     let targetSize: CGSize
+    let options: ComicPageRenderOptions
+    let isDarkBackground: Bool
 
     @State private var image: UIImage?
     @State private var failed = false
 
-    init(source: ComicPageSource, index: Int, targetSize: CGSize) {
+    init(
+        source: ComicPageSource,
+        index: Int,
+        targetSize: CGSize,
+        options: ComicPageRenderOptions,
+        isDarkBackground: Bool
+    ) {
         self.source = source
         self.index = index
         self.targetSize = targetSize
-        _image = State(initialValue: source.cachedImage(at: index, targetSize: targetSize))
+        self.options = options
+        self.isDarkBackground = isDarkBackground
+        _image = State(initialValue: source.cachedImage(at: index, targetSize: targetSize, options: options))
+    }
+
+    private var taskKey: String {
+        "\(index)-\(Int(targetSize.width))x\(Int(targetSize.height))-\(options.quality.rawValue)-\(options.trimWhiteBorders ? 1 : 0)"
     }
 
     var body: some View {
@@ -536,22 +640,27 @@ private struct ComicPageImageView: View {
             } else if failed {
                 Image(systemName: "photo")
                     .font(.largeTitle)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(isDarkBackground ? Color.white.opacity(0.55) : Color.secondary)
             } else {
                 ProgressView()
-                    .tint(.white)
+                    .tint(isDarkBackground ? .white : .gray)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .task(id: "\(index)-\(Int(targetSize.width))x\(Int(targetSize.height))") {
-            if let cached = source.cachedImage(at: index, targetSize: targetSize) {
+        .task(id: taskKey) {
+            if let cached = source.cachedImage(at: index, targetSize: targetSize, options: options) {
                 image = cached
                 failed = false
                 return
             }
             let width = targetSize.width
             let height = targetSize.height
-            let loaded = await source.image(at: index, targetSize: CGSize(width: width, height: height))
+            let loaded = await source.image(
+                at: index,
+                targetSize: CGSize(width: width, height: height),
+                options: options
+            )
+            guard !Task.isCancelled else { return }
             if let loaded {
                 image = loaded
                 failed = false

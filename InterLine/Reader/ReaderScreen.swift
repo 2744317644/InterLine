@@ -67,6 +67,9 @@ private struct ReaderContent: View {
 
     @State private var isTOCPresented = false
     @State private var isSettingsPresented = false
+    @State private var clock = Date()
+    @AppStorage("reader.statusBarMode") private var statusBarMode: ReaderStatusBarMode = .immersive
+    @AppStorage("reading.volumeKeys") private var volumeKeys = false
 
     private var canvas: some View {
         ZStack {
@@ -79,8 +82,25 @@ private struct ReaderContent: View {
                 .animation(.easeInOut(duration: 0.2), value: viewModel.isChromeVisible)
 
             chrome.environment(\.colorScheme, controlsScheme)
+
+            if volumeKeys {
+                VolumeKeyControl(enabled: true) { forward in
+                    Task { await viewModel.turnPage(forward: forward) }
+                }
+                .frame(width: 1, height: 1)
+                .opacity(0.01)
+                .allowsHitTesting(false)
+            }
         }
-        .statusBarHidden(!viewModel.isChromeVisible)
+        .background {
+            GeometryReader { proxy in
+                Color.clear
+                    .onChange(of: proxy.size, initial: true) { _, size in
+                        viewModel.viewportChanged(size)
+                    }
+            }
+        }
+        .statusBarHidden(statusBarMode.isHidden(chromeVisible: viewModel.isChromeVisible))
         .task { await viewModel.loadPositionCount() }
         .alert("书签", isPresented: Binding(
             get: { viewModel.bookmarkError != nil && !isTOCPresented },
@@ -130,6 +150,8 @@ private struct ReaderContent: View {
 
     var body: some View {
         saveAlert
+        .task(id: autoTurnKey) { await runAutoTurn() }
+        .task { await runClock() }
         .sheet(isPresented: $isTOCPresented) {
             TableOfContentsView(viewModel: viewModel)
                 .preferredColorScheme(controlsScheme)
@@ -148,10 +170,43 @@ private struct ReaderContent: View {
     }
 
     private var controlsScheme: ColorScheme {
-        switch settingsStore.settings.theme {
-        case .auto: return colorScheme
-        case .light, .sepia: return .light
-        case .dark: return .dark
+        settingsStore.settings.isDarkAppearance(systemIsDark: colorScheme == .dark, at: clock) ? .dark : .light
+    }
+
+    private struct AutoTurnKey: Hashable {
+        let interval: Double?
+        let hidden: Bool
+        let active: Bool
+    }
+
+    private var autoTurnKey: AutoTurnKey {
+        AutoTurnKey(
+            interval: settingsStore.settings.autoTurnInterval,
+            hidden: !viewModel.isChromeVisible,
+            active: scenePhase == .active
+        )
+    }
+
+    @MainActor
+    private func runAutoTurn() async {
+        guard let interval = settingsStore.settings.autoTurnInterval,
+              interval > 0,
+              !viewModel.isChromeVisible,
+              scenePhase == .active else { return }
+        while !Task.isCancelled {
+            do { try await Task.sleep(for: .seconds(max(2, interval))) } catch { return }
+            guard !Task.isCancelled else { return }
+            let moved = await viewModel.turnPage(forward: true)
+            if !moved { return }
+        }
+    }
+
+    @MainActor
+    private func runClock() async {
+        while !Task.isCancelled {
+            clock = .now
+            viewModel.refreshForTimeOfDay(clock)
+            do { try await Task.sleep(for: .seconds(30)) } catch { return }
         }
     }
 

@@ -5,23 +5,40 @@ import UIKit
 /// 沉浸阅读时叠加在正文上的轻量状态栏：左上角当前章节，底部电量、页码进度与时间。
 struct ReaderHUD: View {
     @ObservedObject var viewModel: ReaderViewModel
+    @AppStorage("hud.showChapter") private var showChapter = true
+    @AppStorage("hud.showProgress") private var showProgress = true
+    @AppStorage("hud.showBattery") private var showBattery = true
+    @AppStorage("hud.showTime") private var showTime = true
+    @AppStorage("hud.batteryStyle") private var batteryStyle: HUDBatteryStyle = .percent
+    @AppStorage("hud.progressStyle") private var progressStyle: HUDProgressStyle = .combined
 
     var body: some View {
         let chapter = viewModel.chapterTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let hasStatus = showProgress || showBattery || showTime
         VStack(spacing: 0) {
-            Text(chapter.isEmpty ? viewModel.book.title : chapter)
-                .font(.footnote)
-                .foregroundStyle(.primary.opacity(0.6))
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 16)
-                .padding(.top, 14)
+            if showChapter {
+                Text(chapter.isEmpty ? viewModel.book.title : chapter)
+                    .font(.footnote)
+                    .foregroundStyle(.primary.opacity(0.6))
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 14)
+            }
 
             Spacer(minLength: 0)
 
-            ReaderHUDStatus(progress: statusProgress)
+            if hasStatus {
+                ReaderHUDStatus(
+                    progress: statusProgress,
+                    showProgress: showProgress,
+                    showBattery: showBattery,
+                    showTime: showTime,
+                    batteryStyle: batteryStyle
+                )
                 .padding(.horizontal, 16)
                 .padding(.bottom, 12)
+            }
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
@@ -30,33 +47,53 @@ struct ReaderHUD: View {
     private var statusProgress: String {
         let progression = min(1, max(0, viewModel.totalProgression))
         let percent = String(format: "%.2f", progression * 100)
-        return "\(viewModel.progressLabel()) - \(percent)%"
+        switch progressStyle {
+        case .page:
+            return viewModel.progressLabel()
+        case .percent:
+            return "\(percent)%"
+        case .chapter:
+            let chapter = viewModel.chapterRemainingLabel
+            return chapter.isEmpty ? "\(percent)%" : chapter
+        case .combined:
+            return "\(viewModel.progressLabel()) - \(percent)%"
+        }
     }
 }
 
 private struct ReaderHUDStatus: View {
     let progress: String
+    let showProgress: Bool
+    let showBattery: Bool
+    let showTime: Bool
+    let batteryStyle: HUDBatteryStyle
     @StateObject private var battery = BatteryMonitor()
 
     var body: some View {
         ZStack {
-            Text(progress)
-                .monospacedDigit()
-                .frame(maxWidth: .infinity)
+            if showProgress {
+                Text(progress)
+                    .monospacedDigit()
+                    .frame(maxWidth: .infinity)
+            }
 
             HStack(spacing: 0) {
-                if battery.level >= 0 {
+                if showBattery, battery.level >= 0 {
                     HStack(spacing: 6) {
                         Image(systemName: Self.batterySymbol(for: battery.level))
                             .font(.system(size: 15))
-                        Text("\(Int((battery.level * 100).rounded()))%")
-                            .monospacedDigit()
+                        if batteryStyle == .percent {
+                            Text("\(Int((battery.level * 100).rounded()))%")
+                                .monospacedDigit()
+                        }
                     }
                 }
                 Spacer(minLength: 0)
-                TimelineView(.everyMinute) { context in
-                    Text(Self.timeFormatter.string(from: context.date))
-                        .monospacedDigit()
+                if showTime {
+                    TimelineView(.everyMinute) { context in
+                        Text(Self.timeFormatter.string(from: context.date))
+                            .monospacedDigit()
+                    }
                 }
             }
         }

@@ -20,6 +20,9 @@ struct SettingsView: View {
                     NavigationLink { InteractionSettings() } label: {
                         row("翻页与操作", "hand.tap.fill", .teal)
                     }
+                    NavigationLink { ReadingHUDSettings().navigationTitle("HUD 与状态栏") } label: {
+                        row("HUD 与状态栏", "rectangle.grid.1x2.fill", .purple)
+                    }
                     NavigationLink { ComicPreferencesForm(settingsStore: comics).navigationTitle("漫画阅读") } label: {
                         row("漫画阅读", "rectangle.split.2x1.fill", .orange, comics.settings.layout.displayName)
                     }
@@ -85,6 +88,9 @@ private struct AppearanceSettings: View {
     @AppStorage("app.theme") private var theme = "auto"
     @AppStorage("app.tint") private var tint = "默认"
     @AppStorage("shelf.style") private var style = "标准"
+    @AppStorage("shelf.lastReadCard") private var lastReadCard = true
+    @AppStorage("shelf.showFormatBadge") private var showFormatBadge = true
+    @AppStorage("shelf.showProgressBadge") private var showProgressBadge = true
 
     var body: some View {
         Form {
@@ -131,6 +137,13 @@ private struct AppearanceSettings: View {
                 }.pickerStyle(.segmented)
                 Text("同时应用于书库、系列和漫画。").font(.footnote).foregroundStyle(.secondary)
             }
+            Section("书架显示") {
+                Toggle("显示上次阅读卡片", isOn: $lastReadCard)
+                Toggle("封面格式角标", isOn: $showFormatBadge)
+                Toggle("封面进度角标", isOn: $showProgressBadge)
+            } footer: {
+                Text("关闭对应开关后，书架、系列与漫画卡片会收起相应内容。")
+            }
         }.navigationTitle("外观与书架")
     }
 }
@@ -138,10 +151,18 @@ private struct AppearanceSettings: View {
 private struct InteractionSettings: View {
     @AppStorage("reading.awake") private var awake = false
     @AppStorage("reading.edge") private var edge = 0.3
+    @AppStorage("reading.volumeKeys") private var volumeKeys = false
     var body: some View {
         Form {
             Section("屏幕") { Toggle("阅读时保持屏幕常亮", isOn: $awake) }
-            Section("电子书左右翻页区域") {
+            Section {
+                Toggle("音量键翻页", isOn: $volumeKeys)
+            } header: {
+                Text("实体按键")
+            } footer: {
+                Text("音量减为下一页，音量加为上一页；电子书与漫画阅读时生效，停止阅读后恢复系统音量。")
+            }
+            Section("左右翻页区域") {
                 GeometryReader { g in
                     HStack(spacing: 0) {
                         Text("翻页").frame(width: g.size.width * CGFloat(edge))
@@ -152,7 +173,7 @@ private struct InteractionSettings: View {
                     .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 12))
                 }.frame(height: 50)
                 Slider(value: $edge, in: 0.15...0.4, step: 0.05)
-                Text("左右各 \(Int((edge * 100).rounded()))%，分页阅读时生效。").foregroundStyle(.secondary).font(.footnote)
+                Text("左右各 \(Int((edge * 100).rounded()))%，电子书与漫画分页阅读时生效。").foregroundStyle(.secondary).font(.footnote)
             }
         }.navigationTitle("翻页与操作")
     }
@@ -197,10 +218,71 @@ struct ComicPreferencesForm: View {
                 if settingsStore.settings.layout == .doublePage || (settingsStore.settings.layout == .single && autoDouble) {
                     Toggle("封面单独一页", isOn: $settingsStore.settings.coverAlone)
                 }
+                if settingsStore.settings.layout == .vertical {
+                    HStack {
+                        Text("页间距")
+                        Slider(value: Binding(
+                            get: { Double(settingsStore.settings.verticalSpacingPoints) },
+                            set: { settingsStore.settings.verticalSpacing = $0 }
+                        ), in: 0...24, step: 2)
+                        Text("\(Int(settingsStore.settings.verticalSpacingPoints.rounded())) pt")
+                            .monospacedDigit()
+                            .font(.subheadline)
+                    }
+                }
             }
             .listRowBackground(panelRow)
             Section("翻页方向") {
                 Toggle("从右到左（日漫）", isOn: $settingsStore.settings.rightToLeft)
+            } footer: {
+                Text("单页/双页的左右翻转方向；音量键与左右点击热区跟随「翻页与操作」设置。")
+            }
+            .listRowBackground(panelRow)
+            Section("画面与背景") {
+                Picker("背景颜色", selection: Binding(
+                    get: { settingsStore.settings.resolvedBackground },
+                    set: { settingsStore.settings.background = $0 }
+                )) {
+                    ForEach(ComicBackground.allCases) { option in
+                        Text(option.displayName).tag(option)
+                    }
+                }
+                .pickerStyle(.segmented)
+                Picker("图片清晰度", selection: Binding(
+                    get: { settingsStore.settings.resolvedImageQuality },
+                    set: { settingsStore.settings.imageQuality = $0 }
+                )) {
+                    ForEach(ComicImageQuality.allCases) { option in
+                        Text(option.displayName).tag(option)
+                    }
+                }
+                .pickerStyle(.segmented)
+                Toggle("自动裁白边", isOn: Binding(
+                    get: { settingsStore.settings.trimsWhiteBorders },
+                    set: { settingsStore.settings.trimWhiteBorders = $0 }
+                ))
+            } footer: {
+                Text("流畅模式按屏幕展示尺寸下采样以节省内存；高清模式保留原图分辨率，加载更慢、占用更高。自动裁白边会裁掉页面四周接近纯白的边缘。")
+            }
+            .listRowBackground(panelRow)
+            Section("自动翻页") {
+                Toggle("自动翻页", isOn: Binding(
+                    get: { settingsStore.settings.isAutoTurnEnabled },
+                    set: { settingsStore.settings.autoTurnInterval = $0 ? 8 : nil }
+                ))
+                if settingsStore.settings.isAutoTurnEnabled {
+                    HStack {
+                        Slider(value: Binding(
+                            get: { max(2, settingsStore.settings.autoTurnInterval ?? 8) },
+                            set: { settingsStore.settings.autoTurnInterval = $0 }
+                        ), in: 2...30, step: 1)
+                        Text("每 \(Int(settingsStore.settings.autoTurnSeconds.rounded())) 秒")
+                            .monospacedDigit()
+                            .font(.subheadline)
+                    }
+                }
+            } footer: {
+                Text("隐藏工具栏后开始自动翻页，到达末尾停止。")
             }
             .listRowBackground(panelRow)
         }

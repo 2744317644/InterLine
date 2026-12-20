@@ -1,26 +1,44 @@
 import UIKit
 
+/// 单页解码选项：清晰度与白边裁剪。
+struct ComicPageRenderOptions: Equatable, Hashable {
+    var quality: ComicImageQuality = .standard
+    var trimWhiteBorders: Bool = false
+}
+
 /// 漫画页面来源抽象：PDF、MOBI、EPUB 图片包均实现该协议。
 protocol ComicPageSource: AnyObject {
     var pageCount: Int { get }
     /// 页面像素尺寸（用于计算条漫高度与渲染目标）。
     func pageSize(at index: Int) -> CGSize
     /// 按目标容器尺寸异步获取页面图片（PDF 等矢量源按尺寸离屏渲染）。
-    func image(at index: Int, targetSize: CGSize) async -> UIImage?
+    func image(at index: Int, targetSize: CGSize, options: ComicPageRenderOptions) async -> UIImage?
     /// 预取指定页（前后页预加载）。
-    func prefetch(indices: [Int], targetSize: CGSize)
+    func prefetch(indices: [Int], targetSize: CGSize, options: ComicPageRenderOptions)
     /// 同步读取已缓存/已解码的页面，避免滚动时先闪黑屏。
-    func cachedImage(at index: Int, targetSize: CGSize) -> UIImage?
+    func cachedImage(at index: Int, targetSize: CGSize, options: ComicPageRenderOptions) -> UIImage?
 }
 
 extension ComicPageSource {
+    func image(at index: Int, targetSize: CGSize) async -> UIImage? {
+        await image(at: index, targetSize: targetSize, options: ComicPageRenderOptions())
+    }
+
     func prefetch(indices: [Int], targetSize: CGSize) {
+        prefetch(indices: indices, targetSize: targetSize, options: ComicPageRenderOptions())
+    }
+
+    func cachedImage(at index: Int, targetSize: CGSize) -> UIImage? {
+        cachedImage(at: index, targetSize: targetSize, options: ComicPageRenderOptions())
+    }
+
+    func prefetch(indices: [Int], targetSize: CGSize, options: ComicPageRenderOptions) {
         for index in indices where index >= 0 && index < pageCount {
             Task { [weak self] in
-                _ = await self?.image(at: index, targetSize: targetSize)
+                _ = await self?.image(at: index, targetSize: targetSize, options: options)
             }
         }
     }
 
-    func cachedImage(at index: Int, targetSize: CGSize) -> UIImage? { nil }
+    func cachedImage(at index: Int, targetSize: CGSize, options: ComicPageRenderOptions) -> UIImage? { nil }
 }

@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import SwiftUI
 
 enum ComicLayoutMode: String, Codable, CaseIterable, Identifiable {
     case single
@@ -17,12 +18,87 @@ enum ComicLayoutMode: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+enum ComicBackground: String, Codable, CaseIterable, Identifiable {
+    case black, darkGray, white
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .black: return "黑色"
+        case .darkGray: return "深灰"
+        case .white: return "白色"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .black: return .black
+        case .darkGray: return Color(red: 0.11, green: 0.11, blue: 0.12)
+        case .white: return .white
+        }
+    }
+
+    var isDark: Bool { self != .white }
+}
+
+enum ComicImageQuality: String, Codable, CaseIterable, Identifiable {
+    case standard, high
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .standard: return "流畅"
+        case .high: return "高清"
+        }
+    }
+}
+
 struct ComicReaderSettings: Codable, Equatable {
     var layout: ComicLayoutMode = .vertical
     /// true = RTL（日漫从右到左）。
     var rightToLeft: Bool = false
     /// 双页模式下封面单独一页。
     var coverAlone: Bool = true
+    /// 连续纵向页间距（pt）；nil = 默认 0。
+    var verticalSpacing: Double?
+    /// 阅读器背景；nil = 黑色。
+    var background: ComicBackground?
+    /// 图片解码清晰度；nil = 流畅。
+    var imageQuality: ComicImageQuality?
+    /// 自动裁掉页面四周接近纯白的边缘；nil = 关闭。
+    var trimWhiteBorders: Bool?
+    /// 自动翻页间隔（秒）；nil = 关闭。
+    var autoTurnInterval: Double?
+
+    var verticalSpacingPoints: CGFloat {
+        CGFloat(min(24, max(0, verticalSpacing ?? 0)))
+    }
+
+    var resolvedBackground: ComicBackground {
+        background ?? .black
+    }
+
+    var resolvedImageQuality: ComicImageQuality {
+        imageQuality ?? .standard
+    }
+
+    var trimsWhiteBorders: Bool {
+        trimWhiteBorders ?? false
+    }
+
+    var renderOptions: ComicPageRenderOptions {
+        ComicPageRenderOptions(quality: resolvedImageQuality, trimWhiteBorders: trimsWhiteBorders)
+    }
+
+    var isAutoTurnEnabled: Bool {
+        (autoTurnInterval ?? 0) > 0
+    }
+
+    var autoTurnSeconds: Double {
+        max(2, autoTurnInterval ?? 8)
+    }
 }
 
 final class ComicSettingsStore: ObservableObject {

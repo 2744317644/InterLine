@@ -264,6 +264,7 @@ struct SeriesBookTile: View {
                         .padding(.bottom, 7)
                         .shadow(color: .black.opacity(0.55), radius: 2, y: 1)
                 }
+                .overlay { ShelfCoverBadges(book: book, progressAlignment: .topTrailing) }
             }
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .shadow(color: .black.opacity(0.12), radius: 4, y: 2)

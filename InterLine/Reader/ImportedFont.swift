@@ -39,6 +39,27 @@ struct ImportedFont: Codable, Equatable {
     func registerPreview() {
         if let url { CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil) }
     }
+
+    static func installed() -> [ImportedFont] {
+        let fm = FileManager.default
+        let urls = (try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+        return urls
+            .filter { ["ttf", "otf"].contains($0.pathExtension.lowercased()) }
+            .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+            .map { url in
+                ImportedFont(file: url.lastPathComponent, name: fontName(at: url) ?? url.deletingPathExtension().lastPathComponent)
+            }
+    }
+
+    func delete() {
+        guard let url else { return }
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    private static func fontName(at url: URL) -> String? {
+        guard let provider = CGDataProvider(url: url as CFURL), let font = CGFont(provider) else { return nil }
+        return font.postScriptName as String?
+    }
 }
 
 extension ReaderSettings {

@@ -49,7 +49,74 @@ enum ReaderFont: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+enum ReaderParagraphIndent: String, Codable, CaseIterable, Identifiable {
+    case automatic, none, one, two
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .automatic: return "默认"
+        case .none: return "无"
+        case .one: return "1 字"
+        case .two: return "2 字"
+        }
+    }
+
+    /// 传给 Readium 的缩进值（rem）；nil 表示不覆盖，留给默认/东亚排版处理。
+    var rem: Double? {
+        switch self {
+        case .automatic: return nil
+        case .none: return 0
+        case .one: return 1
+        case .two: return 2
+        }
+    }
+}
+
+enum ReaderTextAlign: String, Codable, CaseIterable, Identifiable {
+    case justify, left
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .justify: return "两端对齐"
+        case .left: return "左对齐"
+        }
+    }
+
+    var readium: TextAlignment {
+        switch self {
+        case .justify: return .justify
+        case .left: return .left
+        }
+    }
+}
+
+enum ReaderFontWeight: String, Codable, CaseIterable, Identifiable {
+    case light, regular, medium, bold
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .light: return "细"
+        case .regular: return "常规"
+        case .medium: return "中粗"
+        case .bold: return "粗"
+        }
+    }
+
+    var value: Double {
+        switch self {
+        case .light: return 0.8
+        case .regular: return 1.0
+        case .medium: return 1.2
+        case .bold: return 1.4
+        }
+    }
+}
+
 /// 全局阅读设置（Codable，持久化到 UserDefaults）。
+/// 新增字段保持可选，确保旧设置与按书偏好可继续解码。
 struct ReaderSettings: Codable, Equatable {
     var theme: ReaderTheme = .auto
     /// 1.0 = 100%。
@@ -68,6 +135,29 @@ struct ReaderSettings: Codable, Equatable {
     var importedFont: ImportedFont?
     /// 东亚排版 CSS 注入开关（仅在关闭「原始排版」时生效）。
     var cjkEnhancement: Bool = true
+    /// 段落首行缩进；nil = 默认（由排版/CJK 增强决定）。
+    var paragraphIndent: ReaderParagraphIndent?
+    /// 段落上下间距（rem）；nil = 默认（CJK 增强固定值）。
+    var paragraphSpacing: Double?
+    /// 段落对齐方式；nil = 默认两端对齐。
+    var textAlign: ReaderTextAlign?
+    /// 字重；nil = 常规。
+    var fontWeight: ReaderFontWeight?
+    /// 横屏时双栏分页；nil = 关闭。
+    var landscapeTwoColumns: Bool?
+    /// 翻页/滚动动画；nil = 开启。
+    var animatePageTurn: Bool?
+    /// 自动翻页间隔（秒）；nil = 关闭。
+    var autoTurnInterval: Double?
+    /// 自定义阅读配色（十六进制字符串）；两者同时存在时生效。
+    var customBackgroundHex: String?
+    var customTextColorHex: String?
+    /// 夜间按时间自动切换深色主题；nil = 关闭。
+    var autoNight: Bool?
+    /// 自动夜间开始时间（当天分钟数）；nil = 22:00。
+    var nightStartMinutes: Int?
+    /// 自动夜间结束时间（当天分钟数）；nil = 07:00。
+    var nightEndMinutes: Int?
 
     /// 实际上下边距（pt）。
     var verticalMarginPoints: Double {
@@ -77,6 +167,97 @@ struct ReaderSettings: Codable, Equatable {
     /// 东亚排版 CSS 是否应生效。
     var isCJKStyleEnabled: Bool {
         cjkEnhancement && !usePublisherStyles
+    }
+
+    var resolvedParagraphSpacing: Double? {
+        paragraphSpacing.map { min(1.5, max(0, $0)) }
+    }
+
+    var resolvedFontWeight: Double? {
+        fontWeight?.value
+    }
+
+    var resolvedTextAlign: TextAlignment? {
+        textAlign?.readium
+    }
+
+    var landscapeTwoColumnsEnabled: Bool {
+        landscapeTwoColumns ?? false
+    }
+
+    var isPageTurnAnimated: Bool {
+        animatePageTurn ?? true
+    }
+
+    var isAutoTurnEnabled: Bool {
+        (autoTurnInterval ?? 0) > 0
+    }
+
+    var autoTurnSeconds: Double {
+        max(2, autoTurnInterval ?? 8)
+    }
+
+    var customColorsEnabled: Bool {
+        customBackgroundHex != nil && customTextColorHex != nil
+    }
+
+    var isAutoNightEnabled: Bool {
+        autoNight ?? false
+    }
+
+    var nightStartMinute: Int {
+        min(1439, max(0, nightStartMinutes ?? 22 * 60))
+    }
+
+    var nightEndMinute: Int {
+        min(1439, max(0, nightEndMinutes ?? 7 * 60))
+    }
+
+    func isNight(at date: Date, calendar: Calendar = .current) -> Bool {
+        guard isAutoNightEnabled else { return false }
+        let parts = calendar.dateComponents([.hour, .minute], from: date)
+        let minute = (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
+        let start = nightStartMinute
+        let end = nightEndMinute
+        guard start != end else { return false }
+        return start < end ? (minute >= start && minute < end) : (minute >= start || minute < end)
+    }
+
+    /// 解析后的主题：自动夜间在时间段内切为深色。
+    func resolvedTheme(systemIsDark: Bool, at date: Date = .now) -> ReaderTheme {
+        if isNight(at: date) { return .dark }
+        return theme
+    }
+
+    /// 传给 Readium 的主题；自定义配色时按背景亮度选择明暗基础主题。
+    func readiumTheme(systemIsDark: Bool, at date: Date = .now) -> Theme {
+        if customColorsEnabled, let background = customBackgroundHex,
+           let luminance = Self.hexLuminance(background) {
+            return luminance < 0.5 ? .dark : .light
+        }
+        return resolvedTheme(systemIsDark: systemIsDark, at: date).readiumTheme(systemIsDark: systemIsDark)
+    }
+
+    /// HUD/工具栏使用的明暗判断。
+    func isDarkAppearance(systemIsDark: Bool, at date: Date = .now) -> Bool {
+        if customColorsEnabled, let background = customBackgroundHex,
+           let luminance = Self.hexLuminance(background) {
+            return luminance < 0.5
+        }
+        switch resolvedTheme(systemIsDark: systemIsDark, at: date) {
+        case .dark: return true
+        case .light, .sepia: return false
+        case .auto: return systemIsDark
+        }
+    }
+
+    private static func hexLuminance(_ hex: String) -> Double? {
+        let cleaned = hex.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+        guard cleaned.count == 6, let value = Int(cleaned, radix: 16) else { return nil }
+        let r = Double((value >> 16) & 0xFF) / 255
+        let g = Double((value >> 8) & 0xFF) / 255
+        let b = Double(value & 0xFF) / 255
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
     }
 }
 
@@ -138,16 +319,33 @@ final class ReaderSettingsStore: ObservableObject {
     }
 
     /// 把应用层设置映射为 Readium EPUBPreferences。
-    func preferences(for publication: Publication, systemIsDark: Bool) -> EPUBPreferences {
-        EPUBPreferences(
-            columnCount: .one,
+    func preferences(
+        for publication: Publication,
+        systemIsDark: Bool,
+        at date: Date = .now,
+        landscape: Bool = false
+    ) -> EPUBPreferences {
+        let customBackground = settings.customColorsEnabled
+            ? settings.customBackgroundHex.flatMap { Color(hex: $0) } : nil
+        let customText = settings.customColorsEnabled
+            ? settings.customTextColorHex.flatMap { Color(hex: $0) } : nil
+        let columns: ColumnCount = landscape && settings.landscapeTwoColumnsEnabled && !settings.scroll
+            ? .two : .one
+        return EPUBPreferences(
+            backgroundColor: customBackground,
+            columnCount: columns,
             fontFamily: settings.importedFont?.url == nil ? settings.font.fontFamily : "InterLineLocal",
             fontSize: settings.fontSize,
+            fontWeight: settings.resolvedFontWeight,
             lineHeight: settings.lineHeight,
             pageMargins: settings.pageMargins,
+            paragraphIndent: settings.paragraphIndent?.rem,
+            paragraphSpacing: settings.resolvedParagraphSpacing,
             publisherStyles: settings.usePublisherStyles,
             scroll: settings.scroll,
-            theme: settings.theme.readiumTheme(systemIsDark: systemIsDark)
+            textAlign: settings.resolvedTextAlign,
+            textColor: customText,
+            theme: settings.readiumTheme(systemIsDark: systemIsDark, at: date)
         )
     }
 }

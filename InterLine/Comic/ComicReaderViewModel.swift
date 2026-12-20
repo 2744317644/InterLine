@@ -71,6 +71,23 @@ final class ComicReaderViewModel: ObservableObject {
         scheduleSave()
     }
 
+    /// 音量键与自动翻页共用：按当前对开布局前进/后退一屏，到末尾或开头返回 false。
+    @discardableResult
+    func turnPage(forward: Bool, animated: Bool = true) -> Bool {
+        let pages = spread.pages(at: currentPageIndex)
+        guard !pages.isEmpty else { return false }
+        if forward {
+            guard let last = pages.last, last + 1 < pageCount else { return false }
+            setPage(last + 1, animated: animated)
+            return true
+        } else {
+            guard let first = pages.first, first > 0 else { return false }
+            let target = spread.pages(at: first - 1).first ?? first - 1
+            setPage(target, animated: animated)
+            return true
+        }
+    }
+
     func sceneChanged(active: Bool) {
         self.active = active
         if active {

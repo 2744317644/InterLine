@@ -55,6 +55,8 @@ final class ReaderViewModel: ObservableObject {
     private var backgroundWindowSize: CGSize?
     private var pendingAppearanceUpdate = false
     private var navigationTask: Task<Void, Never>?
+    private var isLandscape = false
+    private var lastAutoNight = false
     @Published var saveFailed = false
 
     /// 进度持久化防抖间隔。
@@ -84,6 +86,8 @@ final class ReaderViewModel: ObservableObject {
         )
         bind(navigator)
         syncContentInsets()
+        navigationAdapter.animatedTransition = settingsStore.settings.isPageTurnAnimated
+        lastAutoNight = settingsStore.settings.isNight(at: .now)
         if let data = book.bookmarkData {
             do {
                 let records = try JSONDecoder().decode([Data].self, from: data)
@@ -117,12 +121,46 @@ final class ReaderViewModel: ObservableObject {
     // MARK: - 设置
 
     private func currentPreferences() -> EPUBPreferences {
-        settingsStore.preferences(for: publication, systemIsDark: systemIsDark)
+        settingsStore.preferences(
+            for: publication,
+            systemIsDark: systemIsDark,
+            at: .now,
+            landscape: isLandscape
+        )
     }
 
     func applyPreferences() {
+        navigationAdapter.animatedTransition = settingsStore.settings.isPageTurnAnimated
         navigator.submitPreferences(currentPreferences())
         syncContentInsets()
+        lastAutoNight = settingsStore.settings.isNight(at: .now)
+    }
+
+    /// 横竖屏切换时，按需重新提交双栏偏好。
+    func viewportChanged(_ size: CGSize) {
+        guard size.width > 0, size.height > 0 else { return }
+        let landscape = size.width > size.height
+        guard landscape != isLandscape else { return }
+        isLandscape = landscape
+        if settingsStore.settings.landscapeTwoColumnsEnabled {
+            applyPreferences()
+        }
+    }
+
+    /// 自动夜间跨过起止时间点时刷新主题。
+    func refreshForTimeOfDay(_ date: Date = .now) {
+        guard settingsStore.settings.isAutoNightEnabled else { return }
+        let night = settingsStore.settings.isNight(at: date)
+        guard night != lastAutoNight else { return }
+        applyPreferences()
+    }
+
+    @discardableResult
+    func turnPage(forward: Bool, animated: Bool? = nil) async -> Bool {
+        let options = NavigatorGoOptions(animated: animated ?? settingsStore.settings.isPageTurnAnimated)
+        return forward
+            ? await navigator.goForward(options: options)
+            : await navigator.goBackward(options: options)
     }
 
     /// Readium 仅在安全区变化时重算正文内边距；上下边距设置变化时通过
