@@ -503,7 +503,6 @@ private struct ComicVerticalView: View {
 
     @Environment(\.displayScale) private var displayScale
     @State private var scrolledID: Int?
-    @AppStorage("reading.edge") private var edge = 0.3
 
     var body: some View {
         ScrollView(.vertical) {
@@ -531,8 +530,8 @@ private struct ComicVerticalView: View {
         }
         .scrollPosition(id: $scrolledID, anchor: .top)
         .simultaneousGesture(
-            SpatialTapGesture().onEnded { value in
-                handleTap(at: value.location)
+            SpatialTapGesture().onEnded { _ in
+                onToggleChrome()
             }
         )
         .onAppear {
@@ -558,18 +557,6 @@ private struct ComicVerticalView: View {
         }
         .onChange(of: settings.renderOptions) { _, _ in
             prefetchWindow(around: viewModel.currentPageIndex)
-        }
-    }
-
-    private func handleTap(at location: CGPoint) {
-        let width = max(size.width, 1)
-        let edgeWidth = width * CGFloat(min(max(edge, 0.15), 0.45))
-        if location.x < edgeWidth {
-            _ = viewModel.turnPage(forward: settings.rightToLeft)
-        } else if location.x > width - edgeWidth {
-            _ = viewModel.turnPage(forward: !settings.rightToLeft)
-        } else {
-            onToggleChrome()
         }
     }
 
