@@ -54,6 +54,7 @@ struct ReaderScreen: View {
                 errorMessage = error.localizedDescription
             }
         }
+        .suppressHighRefreshLock()
     }
 }
 

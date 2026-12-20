@@ -47,6 +47,7 @@ struct ComicReaderScreen: View {
                 errorMessage = error.localizedDescription
             }
         }
+        .suppressHighRefreshLock()
     }
 
     private static func makePageSource(for book: Book) async throws -> ComicPageSource {

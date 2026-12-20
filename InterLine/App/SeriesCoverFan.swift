@@ -33,6 +33,7 @@ struct SeriesCoverFan: View {
         .frame(height: 232)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("系列封面")
+        .sensoryFeedback(.selection, trigger: currentIndex)
         .onAppear {
             settledPosition = CGFloat(safeIndex)
         }
@@ -86,9 +87,9 @@ struct SeriesCoverFan: View {
                 let visualPull = limitedPull(pull, count: count)
                 let predictedPull = -value.predictedEndTranslation.width / step
                 var shift = 0
-                if visualPull > 0.22 || (visualPull > 0.04 && predictedPull > 0.55) {
+                if visualPull > 0.2 || (visualPull > 0.04 && predictedPull > 0.5) {
                     shift = 1
-                } else if visualPull < -0.22 || (visualPull < -0.04 && predictedPull < -0.55) {
+                } else if visualPull < -0.2 || (visualPull < -0.04 && predictedPull < -0.5) {
                     shift = -1
                 }
                 finishDrag(by: shift, count: count)
@@ -137,7 +138,7 @@ struct SeriesCoverFan: View {
             resolved = min(max(target, 0), count - 1)
             delta = resolved - base
         }
-        withAnimation(.spring(response: 0.4, dampingFraction: 0.84)) {
+        withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
             currentIndex = resolved
             settledPosition += CGFloat(delta)
             dragOffset = 0
@@ -176,7 +177,8 @@ private struct SeriesCoverFanStage: View, Animatable {
                 let offset = relativeOffset(for: index)
                 if abs(offset) < 3.6 {
                     let placement = placement(for: offset)
-                    cover(book)
+                    let prominence = max(0, 1 - abs(offset) / 2.4)
+                    cover(book, prominence: prominence)
                         .scaleEffect(placement.scale)
                         .rotationEffect(.degrees(placement.rotation))
                         .offset(x: placement.x, y: placement.y)
@@ -235,7 +237,7 @@ private struct SeriesCoverFanStage: View, Animatable {
             + (t3 - t2) * m1
     }
 
-    private func cover(_ book: Book) -> some View {
+    private func cover(_ book: Book, prominence: CGFloat) -> some View {
         ShelfCover(book: book, width: 150, icon: placeholderIcon)
             .frame(width: coverWidth, height: coverHeight)
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -243,7 +245,8 @@ private struct SeriesCoverFanStage: View, Animatable {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .strokeBorder(Color.white.opacity(0.25), lineWidth: 0.8)
             )
-            .shadow(color: .black.opacity(0.28), radius: 12, y: 8)
+            .shadow(color: .black.opacity(Double(0.18 + 0.14 * prominence)),
+                    radius: 8 + 6 * prominence, y: 4 + 4 * prominence)
     }
 }
 

@@ -81,6 +81,7 @@ enum AppAppearance {
 }
 
 private struct AppearanceSettings: View {
+    @EnvironmentObject private var highRefresh: HighRefreshManager
     @AppStorage("app.theme") private var theme = "auto"
     @AppStorage("app.tint") private var tint = "默认"
     @AppStorage("shelf.style") private var style = "标准"
@@ -110,6 +111,19 @@ private struct AppearanceSettings: View {
                         .accessibilityAddTraits(name == tint ? .isSelected : [])
                     }
                 }
+            }
+            Section {
+                Toggle(isOn: $highRefresh.isEnabled) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("高刷锁定")
+                        Text("仅限阅读时以外")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+            } header: {
+                Text("刷新率")
+            } footer: {
+                Text("开启后，书架、系列和设置等非阅读界面会尽量锁定在 ProMotion 最高刷新率；进入电子书或漫画阅读时自动暂停。仅支持 ProMotion 屏幕的设备生效，低电量模式或系统“限制帧速率”开启时由系统接管。")
             }
             Section("书架布局") {
                 Picker("书架布局", selection: $style) {
