@@ -3,8 +3,7 @@ import SwiftUI
 /// 仅覆盖工具栏区域，保留正文中央的点击、翻页和缩放手势。
 struct ReaderControls<BottomBar: View>: View {
     let isVisible: Bool
-    let title: String
-    var subtitle: String? = nil
+    let centerText: String
     let onBack: () -> Void
     let trailingLabel: String
     let trailingIcon: String
@@ -14,7 +13,6 @@ struct ReaderControls<BottomBar: View>: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.verticalSizeClass) private var verticalSizeClass
-    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         VStack(spacing: 0) {
@@ -39,21 +37,12 @@ struct ReaderControls<BottomBar: View>: View {
     private var topBar: some View {
         HStack(spacing: 10) {
             control("返回", icon: "chevron.backward", action: onBack)
-            VStack(spacing: 2) {
-                if let subtitle, verticalSizeClass != .compact, !typeSize.isAccessibilitySize {
-                    Text(subtitle)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-                Text(title)
-                    .font(.subheadline.weight(.semibold))
-            }
-            .lineLimit(1)
-            .padding(.horizontal, 18)
-            .padding(.vertical, 6)
-            .frame(maxWidth: .infinity, minHeight: 48)
-            .toolbarGlass(in: Capsule())
-            .accessibilityElement(children: .combine)
+            Text(centerText)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .frame(maxWidth: .infinity, minHeight: 48)
             control(trailingLabel, icon: trailingIcon, action: onTrailing)
                 .disabled(!trailingEnabled)
         }

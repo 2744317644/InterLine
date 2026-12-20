@@ -155,15 +155,11 @@ private struct ReaderContent: View {
     }
 
     private var chrome: some View {
-        let book = viewModel.book.title
-        let chapter = viewModel.chapterTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let hasChapter = !chapter.isEmpty && chapter != book
         let marked = viewModel.visibleBookmark != nil
 
         return ReaderControls(
             isVisible: viewModel.isChromeVisible,
-            title: hasChapter ? chapter : book,
-            subtitle: hasChapter ? book : nil,
+            centerText: viewModel.chapterRemainingLabel,
             onBack: {
                 if viewModel.flushProgress() { dismiss() }
             },

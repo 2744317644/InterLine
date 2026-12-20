@@ -34,6 +34,8 @@ final class ReaderViewModel: ObservableObject {
     @Published var isChromeVisible = true
     @Published var footnote: Footnote?
     @Published private(set) var positionCount = 0
+    @Published private(set) var chapterRemainingPages = 0
+    private var publicationPositions: [Locator] = []
     @Published private(set) var bookmarks: [Locator] = []
     @Published var bookmarkError: String?
     private var canSaveBookmarks = true
@@ -181,7 +183,33 @@ final class ReaderViewModel: ObservableObject {
 
     func loadPositionCount() async {
         guard positionCount == 0, let positions = try? await publication.positions().get() else { return }
+        publicationPositions = positions
         positionCount = positions.count
+        updateChapterRemaining()
+    }
+
+    /// 当前章节（按 spine 资源划分）从当前页起还剩多少页。
+    private func updateChapterRemaining() {
+        guard let current = currentLocator, !publicationPositions.isEmpty else {
+            chapterRemainingPages = 0
+            return
+        }
+        let href = current.href
+        let chapter = publicationPositions.filter { $0.href == href }
+        guard !chapter.isEmpty else {
+            chapterRemainingPages = 0
+            return
+        }
+        if let position = current.locations.position {
+            chapterRemainingPages = chapter.filter { ($0.locations.position ?? 0) >= position }.count
+        } else {
+            let progression = current.locations.progression ?? 0
+            chapterRemainingPages = chapter.filter { ($0.locations.progression ?? 0) >= progression }.count
+        }
+    }
+
+    var chapterRemainingLabel: String {
+        chapterRemainingPages > 0 ? "本章还剩 \(chapterRemainingPages) 页" : ""
     }
 
     func progressLabel(preview: Double? = nil) -> String {
@@ -342,6 +370,7 @@ extension ReaderViewModel: EPUBNavigatorDelegate {
         if let progression = locator.locations.totalProgression {
             totalProgression = progression
         }
+        updateChapterRemaining()
         scheduleSave()
     }
 

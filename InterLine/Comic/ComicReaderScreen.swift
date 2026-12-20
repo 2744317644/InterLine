@@ -132,9 +132,10 @@ private struct ComicReaderContent: View {
 
     private var chrome: some View {
         let count = max(viewModel.pageCount, 1)
+        let remaining = max(viewModel.pageCount - viewModel.lastVisible, 0)
         return ReaderControls(
             isVisible: isChromeVisible,
-            title: viewModel.book.title,
+            centerText: "还剩 \(remaining) 页",
             onBack: {
                 if viewModel.flush() { dismiss() }
             },
