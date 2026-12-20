@@ -50,7 +50,8 @@ final class ReaderViewModel: ObservableObject {
     private var isSceneActive = true
 
     private let session = ReadingSession()
-    private var needsRebuild = false
+    private var backgroundWindowSize: CGSize?
+    private var pendingAppearanceUpdate = false
     private var navigationTask: Task<Void, Never>?
     @Published var saveFailed = false
 
@@ -121,25 +122,40 @@ final class ReaderViewModel: ObservableObject {
     }
 
     /// 系统外观变化（主题「跟随系统」时重新提交）。
-    /// 后台期间不提交偏好，避免 WebView 在非激活状态重排；回前台时随重建一起生效。
+    /// 后台期间不提交偏好，避免 WebView 在非激活状态重排；回前台时再提交。
     func updateSystemAppearance(isDark: Bool) {
         guard systemIsDark != isDark else { return }
         systemIsDark = isDark
-        guard isSceneActive else { return }
-        if settingsStore.settings.theme == .auto {
-            applyPreferences()
+        guard settingsStore.settings.theme == .auto else { return }
+        guard isSceneActive else {
+            pendingAppearanceUpdate = true
+            return
         }
+        applyPreferences()
     }
 
+    private var windowSize: CGSize? {
+        guard let view = navigator.view else { return nil }
+        return view.window?.bounds.size ?? view.bounds.size
+    }
+
+    /// 前后台切换。后台期间窗口尺寸变化（转屏、iPad 分屏调整）时，回前台重建
+    /// navigator 以当前视口重新排版并保留阅读位置；尺寸未变时保留原 navigator，
+    /// 避免每次切回前台都重新加载页面。
     func scenePhaseChanged(isActive: Bool, background: Bool = false) {
+        if background { backgroundWindowSize = windowSize }
         isSceneActive = isActive
-        if background { needsRebuild = true }
         guard isActive else { flushProgress(); return }
         session.resume()
         if saveFailed { persist() }
-        if needsRebuild {
-            needsRebuild = false
+        let sizeChanged = backgroundWindowSize != nil && backgroundWindowSize != windowSize
+        backgroundWindowSize = nil
+        if sizeChanged {
+            pendingAppearanceUpdate = false
             rebuildNavigator()
+        } else if pendingAppearanceUpdate {
+            pendingAppearanceUpdate = false
+            applyPreferences()
         }
     }
 
