@@ -84,6 +84,95 @@ final class PublisherPanelTests: XCTestCase, WKNavigationDelegate {
         }
     }
 
+    func testTitleAndContentsUseBookTypographyInsteadOfParagraphIndent() async throws {
+        let web = try await render("""
+        <style>
+        .title-main p {text-indent:0; margin:0; font-family:serif}
+        .title-main .name {font-size:2em}
+        .title-main .credit {font-size:0.75em}
+        .toc p {text-indent:0; margin:0; line-height:1.1}
+        </style>
+        <div class="title-main"><p class="name">书名</p><p class="credit">作者</p></div>
+        <div class="toc"><a href="#one"><p>第一章</p></a></div>
+        """, theme: "sepia")
+        let result = try await web.evaluateJavaScript("""
+        (() => {
+            const css = selector => getComputedStyle(document.querySelector(selector));
+            return [css('.name').fontSize, css('.credit').fontSize, css('.credit').textIndent,
+                    css('.toc p').marginTop, css('.toc p').textIndent, css('.name').fontFamily];
+        })()
+        """)
+        XCTAssertEqual(result as? [String], ["32px", "12px", "0px", "0px", "0px", "serif"])
+    }
+
+    func testColoredHeadingResizesWithReaderAndKeepsProseIndependent() async throws {
+        let web = try await render("""
+        <style>
+        h4 {font-size:1.5em; color:#235488}
+        h4 span {color:#a10000; background:#ffff99}
+        .biaoti2 {font-size:1.25em; text-indent:0; margin:1em 0}
+        :root[style*="readium-advanced-on"] h4 {font-size:1rem !important}
+        </style>
+        <h4><span>第一章</span> 标题</h4><p class="biaoti2">副标题</p><p id="prose">普通正文</p>
+        """)
+        let result = try await web.evaluateJavaScript("""
+        (() => {
+            const root = document.documentElement;
+            const css = sel => getComputedStyle(document.querySelector(sel));
+            const night = css('h4').color;
+            root.style.setProperty('--USER__appearance', 'readium-sepia-on');
+            root.style.fontSize = '20px';
+            return [css('h4').fontSize, css('span').color, css('span').backgroundColor, css('.biaoti2').fontSize,
+                    css('.biaoti2').textIndent, css('#prose').textIndent, css('#prose').fontSize,
+                    String(night !== css('h4').color), String(document.querySelector('#prose').hasAttribute('style'))];
+        })()
+        """)
+        XCTAssertEqual(result as? [String], ["30px", "rgb(161, 0, 0)", "rgb(255, 255, 153)", "25px",
+                                             "0px", "40px", "20px", "true", "false"])
+    }
+
+    func testCreditsAndDialogueKeepTheirOwnStyles() async throws {
+        let web = try await render("""
+        <style>
+        .meg {font-size:1.25em; text-indent:0}
+        .message {text-indent:0; margin-top:0.25em}
+        .dialog {color:white; background:#235488}
+        </style>
+        <div><p class="meg">制作信息</p><p class="message">作者</p></div>
+        <div class="dialog"><span>对话内容</span></div>
+        """)
+        let result = try await web.evaluateJavaScript("""
+        (() => {
+            const css = sel => getComputedStyle(document.querySelector(sel));
+            return [css('.meg').fontSize, css('.message').textIndent, css('.message').marginTop,
+                    css('.dialog').backgroundColor, css('.dialog span').color];
+        })()
+        """)
+        XCTAssertEqual(result as? [String], ["20px", "0px", "4px", "rgb(35, 84, 136)", "rgb(255, 255, 255)"])
+    }
+
+    func testNoteAndRubyRetainRelativeSizesAndHangingIndent() async throws {
+        let web = try await render("""
+        <style>
+        ruby rt {font-size:0.625em}
+        aside li {font-size:0.875em}
+        aside p {text-indent:-2em; margin-left:2em}
+        .em14 {font-size:1.4em}
+        </style>
+        <p><ruby>字<rt>音</rt></ruby></p>
+        <aside role="doc-footnote"><ol><li><p>注释</p></li></ol></aside>
+        <p class="em14">强调</p>
+        """)
+        let result = try await web.evaluateJavaScript("""
+        (() => {
+            const p = getComputedStyle(document.querySelector('aside p'));
+            return [getComputedStyle(document.querySelector('rt')).fontSize, p.fontSize, p.textIndent, p.marginLeft,
+                    String(Math.round(parseFloat(getComputedStyle(document.querySelector('.em14')).fontSize) * 10))];
+        })()
+        """)
+        XCTAssertEqual(result as? [String], ["10px", "14px", "-28px", "28px", "224"])
+    }
+
     func testProtectionDoesNotRequireCJKEnhancement() async throws {
         let web = try await render("<div class='card'><section><p class='heading'>Title</p></section></div>",
                                    theme: "sepia", cjk: false)
