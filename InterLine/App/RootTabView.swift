@@ -33,6 +33,7 @@ struct RootTabView: View {
                 .tabItem { Label("设置", systemImage: "gearshape.fill") }
                 .tag(RootTab.settings)
         }
+        .modifier(TabBarMinimizeModifier())
         .preferredColorScheme(theme == "auto" ? nil : (theme == "dark" ? .dark : .light))
         .tint(AppAppearance.color(tint))
         .environmentObject(shelf)
@@ -64,6 +65,18 @@ struct RootTabView: View {
             let section: ShelfSection = ["pdf", "mobi"].contains(url.pathExtension.lowercased()) ? .comics : .books
             shelf.section = section
             shelf.enqueue([url], in: section, context: context)
+        }
+    }
+}
+
+/// iOS 26+ 悬浮标签栏在向下滚动时收起到左下角为当前标签圆钮，向上滚动或轻点恢复。
+private struct TabBarMinimizeModifier: ViewModifier {
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.tabBarMinimizeBehavior(.onScrollDown)
+        } else {
+            content
         }
     }
 }
