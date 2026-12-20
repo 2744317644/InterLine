@@ -78,7 +78,7 @@ final class HighRefreshManager: NSObject, ObservableObject {
         guard maxFPS > 60 else { return }
         let link = CADisplayLink(target: self, selector: #selector(frameTick(_:)))
         let fps = Float(maxFPS)
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: fps, maximum: fps, preferred: fps)
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: min(80, fps), maximum: fps, preferred: fps)
         link.add(to: .main, forMode: .common)
         displayLink = link
     }

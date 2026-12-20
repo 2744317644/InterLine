@@ -51,14 +51,6 @@ struct SeriesCoverFan: View {
         return min(max(currentIndex, 0), books.count - 1)
     }
 
-    private var settledIndex: Int {
-        let count = books.count
-        guard count > 0 else { return 0 }
-        let rounded = Int(settledPosition.rounded())
-        if count >= 5 { return ((rounded % count) + count) % count }
-        return min(max(rounded, 0), count - 1)
-    }
-
     private func dragGesture(step: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 4)
             .onChanged { value in
@@ -72,8 +64,7 @@ struct SeriesCoverFan: View {
                 }
                 guard dragAxis == .horizontal else { return }
                 let pull = -value.translation.width / step
-                let limited = limitedPull(pull, count: count)
-                dragOffset = -limited * step
+                dragOffset = -constrainedPull(pull, count: count) * step
             }
             .onEnded { value in
                 let count = books.count
@@ -84,63 +75,52 @@ struct SeriesCoverFan: View {
                     return
                 }
                 let pull = -value.translation.width / step
-                let visualPull = limitedPull(pull, count: count)
                 let predictedPull = -value.predictedEndTranslation.width / step
-                var shift = 0
-                if visualPull > 0.2 || (visualPull > 0.04 && predictedPull > 0.5) {
-                    shift = 1
-                } else if visualPull < -0.2 || (visualPull < -0.04 && predictedPull < -0.5) {
-                    shift = -1
-                }
-                finishDrag(by: shift, count: count)
+                finishDrag(pull: pull, predictedPull: predictedPull, count: count)
             }
     }
 
-    /// 每次手势最多轮换一本，超出或到达边界时用阻尼收敛，避免快速甩动跳过多本。
-    private func limitedPull(_ pull: CGFloat, count: Int) -> CGFloat {
+    /// 可连续滑过多本；只有非循环模式到达首尾时施加边缘阻尼。
+    private func constrainedPull(_ pull: CGFloat, count: Int) -> CGFloat {
         guard count > 1 else { return 0 }
-        let maxForward: CGFloat
-        let maxBackward: CGFloat
-        if count >= 5 {
-            maxForward = 1
-            maxBackward = 1
-        } else {
-            let index = settledIndex
-            maxForward = CGFloat(min(1, count - 1 - index))
-            maxBackward = CGFloat(min(1, index))
-        }
-        if pull >= 0 {
-            return softLimit(pull, limit: maxForward)
-        }
-        return -softLimit(-pull, limit: maxBackward)
+        if count >= 5 { return pull }
+        let base = Int(settledPosition.rounded())
+        let lower = CGFloat(-base)
+        let upper = CGFloat(count - 1 - base)
+        if pull < lower { return lower - rubberBand(lower - pull) }
+        if pull > upper { return upper + rubberBand(pull - upper) }
+        return pull
     }
 
-    private func softLimit(_ value: CGFloat, limit: CGFloat) -> CGFloat {
-        guard value >= 0 else { return 0 }
-        guard value > limit else { return value }
-        let overflow = value - limit
-        return limit + (1 - 1 / (overflow * 2.4 + 1)) * 0.26
+    private func rubberBand(_ overflow: CGFloat) -> CGFloat {
+        guard overflow > 0 else { return 0 }
+        return (1 - 1 / (overflow * 2.4 + 1)) * 0.32
     }
 
-    private func finishDrag(by shift: Int, count: Int) {
+    private func finishDrag(pull: CGFloat, predictedPull: CGFloat, count: Int) {
         guard count > 0 else {
             dragOffset = 0
             return
         }
-        let base = settledIndex
-        let target = base + shift
-        let resolved: Int
-        let delta: Int
+        let base = settledPosition
+        let currentPosition = base + constrainedPull(pull, count: count)
+        let projected = base + constrainedPull(predictedPull, count: count)
+        let rawTarget = Int(projected.rounded())
+        let targetPosition: CGFloat
+        let resolvedIndex: Int
         if count >= 5 {
-            resolved = ((target % count) + count) % count
-            delta = shift
+            targetPosition = CGFloat(rawTarget)
+            resolvedIndex = ((rawTarget % count) + count) % count
         } else {
-            resolved = min(max(target, 0), count - 1)
-            delta = resolved - base
+            let target = min(max(rawTarget, 0), count - 1)
+            targetPosition = CGFloat(target)
+            resolvedIndex = target
         }
-        withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
-            currentIndex = resolved
-            settledPosition += CGFloat(delta)
+        let distance = abs(targetPosition - currentPosition)
+        let response = min(0.55, 0.3 + 0.06 * distance)
+        withAnimation(.spring(response: response, dampingFraction: 0.86)) {
+            currentIndex = resolvedIndex
+            settledPosition = targetPosition
             dragOffset = 0
         }
     }
@@ -164,6 +144,12 @@ private struct SeriesCoverFanStage: View, Animatable {
     private static let scales: [CGFloat] = [1, 0.82, 0.67, 0.55]
     private static let rotations: [CGFloat] = [0, 7, 12, 17]
 
+    private struct Slot: Identifiable {
+        let book: Book
+        let offset: CGFloat
+        var id: UUID { book.id }
+    }
+
     private struct Placement {
         let x: CGFloat
         let y: CGFloat
@@ -173,33 +159,36 @@ private struct SeriesCoverFanStage: View, Animatable {
 
     var body: some View {
         ZStack {
-            ForEach(Array(books.enumerated()), id: \.element.id) { index, book in
-                let offset = relativeOffset(for: index)
-                if abs(offset) < 3.6 {
-                    let placement = placement(for: offset)
-                    let prominence = max(0, 1 - abs(offset) / 2.4)
-                    cover(book, prominence: prominence)
-                        .scaleEffect(placement.scale)
-                        .rotationEffect(.degrees(placement.rotation))
-                        .offset(x: placement.x, y: placement.y)
-                        .opacity(opacity(for: offset))
-                        .zIndex(Double(10 - abs(offset)))
-                }
+            ForEach(slots) { slot in
+                let offset = slot.offset
+                let placement = placement(for: offset)
+                cover(slot.book)
+                    .scaleEffect(placement.scale)
+                    .rotationEffect(.degrees(placement.rotation))
+                    .offset(x: placement.x, y: placement.y)
+                    .opacity(opacity(for: offset))
+                    .zIndex(Double(10 - abs(offset)))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func relativeOffset(for index: Int) -> CGFloat {
+    /// 只保留当前档位附近的少量封面，避免每帧遍历整条系列。
+    private var slots: [Slot] {
         let count = books.count
-        guard count > 0 else { return 0 }
+        guard count > 0 else { return [] }
         if count >= 5 {
-            var value = (CGFloat(index) - position).truncatingRemainder(dividingBy: CGFloat(count))
-            if value > CGFloat(count) / 2 { value -= CGFloat(count) }
-            if value < -CGFloat(count) / 2 { value += CGFloat(count) }
-            return value
+            let center = Int(position.rounded())
+            let span = min(count, 7)
+            let lower = center - span / 2
+            return (lower..<(lower + span)).map { raw in
+                let index = ((raw % count) + count) % count
+                return Slot(book: books[index], offset: CGFloat(raw) - position)
+            }
         }
-        return CGFloat(index) - position
+        return books.enumerated().map { index, book in
+            Slot(book: book, offset: CGFloat(index) - position)
+        }
     }
 
     private func placement(for offset: CGFloat) -> Placement {
@@ -237,7 +226,7 @@ private struct SeriesCoverFanStage: View, Animatable {
             + (t3 - t2) * m1
     }
 
-    private func cover(_ book: Book, prominence: CGFloat) -> some View {
+    private func cover(_ book: Book) -> some View {
         ShelfCover(book: book, width: 150, icon: placeholderIcon)
             .frame(width: coverWidth, height: coverHeight)
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -245,8 +234,7 @@ private struct SeriesCoverFanStage: View, Animatable {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .strokeBorder(Color.white.opacity(0.25), lineWidth: 0.8)
             )
-            .shadow(color: .black.opacity(Double(0.18 + 0.14 * prominence)),
-                    radius: 8 + 6 * prominence, y: 4 + 4 * prominence)
+            .shadow(color: .black.opacity(0.24), radius: 9, y: 5)
     }
 }
 
