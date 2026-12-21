@@ -46,8 +46,11 @@ struct StatsView: View {
                                                description: Text("开始阅读后，这里会记录每天读过的书籍与时长。"))
                             .padding(.top, 24)
                     } else {
+                        let charts = ReadingChartData(records: records, month: displayedMonth, calendar: calendar)
                         motivationCard
                         calendarCard(summary)
+                        DailyDurationChartCard(data: charts)
+                        CumulativeDurationChartCard(data: charts)
                     }
                 }
                 .padding(.horizontal, 16)
