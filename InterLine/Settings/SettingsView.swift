@@ -214,6 +214,7 @@ extension View {
 
 struct ComicPreferencesForm: View {
     @Environment(\.readingPanelRow) private var panelRow
+    @Environment(\.readingPanel) private var isReaderPanel
     @ObservedObject var settingsStore: ComicSettingsStore
     @AppStorage("comic.autoDouble") private var autoDouble = false
     @AppStorage("comic.zoom") private var zoom = 2.0
@@ -221,6 +222,16 @@ struct ComicPreferencesForm: View {
 
     var body: some View {
         Form {
+            if isReaderPanel {
+                Section("屏幕") {
+                    HStack(spacing: 10) {
+                        Text("亮度")
+                        ReadingBrightnessRow()
+                    }
+                    ReadingPortraitLockToggle()
+                }
+                .listRowBackground(panelRow)
+            }
             Section("阅读模式") {
                 Picker("阅读模式", selection: $settingsStore.settings.layout) {
                     ForEach(ComicLayoutMode.allCases) { mode in Text(mode.displayName).tag(mode) }

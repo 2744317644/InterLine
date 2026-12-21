@@ -18,6 +18,7 @@ struct ReaderQuickSettings: View {
                         note("书内原始排版已开启，字号与字体不会生效。")
                     }
                     modeCard
+                    screenCard
                     moreLink
                     if store.supportsOverride {
                         note(store.isIndependent ? "当前只修改本书的排版。" : "当前修改会影响所有使用默认排版的书籍。")
@@ -83,6 +84,19 @@ struct ReaderQuickSettings: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
+            }
+        }
+    }
+
+    private var screenCard: some View {
+        DeckCard {
+            VStack(spacing: 12) {
+                HStack(spacing: 10) {
+                    Text("亮度").font(.subheadline)
+                    ReadingBrightnessRow()
+                }
+                ReadingPortraitLockToggle()
+                    .font(.subheadline)
             }
         }
     }

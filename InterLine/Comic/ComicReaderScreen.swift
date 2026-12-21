@@ -48,6 +48,8 @@ struct ComicReaderScreen: View {
             }
         }
         .suppressHighRefreshLock()
+        .readingBrightness()
+        .readingOrientationLock()
     }
 
     private static func makePageSource(for book: Book) async throws -> ComicPageSource {

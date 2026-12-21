@@ -1,8 +1,10 @@
 import SwiftData
 import SwiftUI
+import UIKit
 
 @main
 struct InterLineApp: App {
+    @UIApplicationDelegateAdaptor(AppOrientation.self) private var appDelegate
     @StateObject private var settingsStore = ReaderSettingsStore()
 
     @StateObject private var comics = ComicSettingsStore()

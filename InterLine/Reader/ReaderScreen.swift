@@ -55,6 +55,8 @@ struct ReaderScreen: View {
             }
         }
         .suppressHighRefreshLock()
+        .readingBrightness()
+        .readingOrientationLock()
     }
 }
 
