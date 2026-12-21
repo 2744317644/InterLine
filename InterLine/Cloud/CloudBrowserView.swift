@@ -256,18 +256,31 @@ struct CloudFolderListView: View {
                     Section {
                         ForEach(entries) { entry in
                             row(for: entry)
+                                .listRowInsets(EdgeInsets(top: 4, leading: 24, bottom: 4, trailing: 24))
+                                .listRowBackground(rowCard)
+                                .listRowSeparator(.hidden)
                         }
                     } footer: {
                         footer
                     }
                 }
-                .listStyle(.insetGrouped)
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
                 .refreshable { await load() }
             }
         }
+        .background(Color(.systemGroupedBackground).ignoresSafeArea())
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .task(id: refreshKey) { await load() }
+    }
+
+    /// 与书架、统计一致的卡片式行底，替代系统分组列表。
+    private var rowCard: some View {
+        RoundedRectangle(cornerRadius: 16, style: .continuous)
+            .fill(Color.primary.opacity(0.045))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 3)
     }
 
     @ViewBuilder
