@@ -65,8 +65,16 @@ struct CloudBrowserView: View {
                     folder: folder,
                     title: folder.name,
                     section: section,
-                    selection: $selection,
+                    selection: $selection
+                )
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if !selection.isEmpty {
+                CloudSelectionBar(
+                    count: selection.count,
                     onShowSummary: { showSelectionSummary = true },
+                    onClear: { selection.removeAll() },
                     onImport: { importSelection() }
                 )
             }
@@ -115,9 +123,7 @@ struct CloudBrowserView: View {
                 folder: root,
                 title: root.name == provider.displayName ? provider.displayName : "\(provider.displayName) · \(root.name)",
                 section: section,
-                selection: $selection,
-                onShowSummary: { showSelectionSummary = true },
-                onImport: { importSelection() }
+                selection: $selection
             )
         }
     }
@@ -136,8 +142,8 @@ struct CloudBrowserView: View {
     }
 }
 
-/// 已选文件操作条（已选 N 项 / 清空 / 导入），挂在每个目录列表底部，
-/// 这样进入子文件夹后依然可见可操作。
+/// 已选文件操作条（已选 N 项 / 清空 / 导入），由浏览器导航栈统一持有，
+/// 整个导入流程共用同一个实例，不会随页面切换重复出现。
 private struct CloudSelectionBar: View {
     let count: Int
     let onShowSummary: () -> Void
@@ -202,8 +208,6 @@ struct CloudFolderListView: View {
     let title: String
     let section: ShelfSection
     @Binding var selection: [CloudSelectionKey: CloudDownloadItem]
-    let onShowSummary: () -> Void
-    let onImport: () -> Void
 
     @State private var entries: [CloudEntry] = []
     @State private var nextMarker: String?
@@ -263,16 +267,6 @@ struct CloudFolderListView: View {
         }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
-        .safeAreaInset(edge: .bottom) {
-            if !selection.isEmpty {
-                CloudSelectionBar(
-                    count: selection.count,
-                    onShowSummary: onShowSummary,
-                    onClear: { selection.removeAll() },
-                    onImport: onImport
-                )
-            }
-        }
         .task(id: refreshKey) { await load() }
     }
 
