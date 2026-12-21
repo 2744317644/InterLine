@@ -189,6 +189,7 @@ struct LibraryView: View {
 
     private func enterSelection() {
         isSelecting = true
+        TabBarVisibility.setHidden(true, animated: true)
     }
 
     @ViewBuilder
@@ -479,9 +480,11 @@ struct LibraryView: View {
     }
 
     private func exitSelection() {
+        guard isSelecting else { return }
         isSelecting = false
         selectedBookIDs.removeAll()
         selectedFolderIDs.removeAll()
+        if path.isEmpty { TabBarVisibility.setHidden(false, animated: true) }
     }
 
     private func beginEditing(_ book: Book) {
