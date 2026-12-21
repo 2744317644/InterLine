@@ -345,6 +345,7 @@ actor BaiduPanClient: CloudDriveClient {
         let (data, response) = try await transport.send(request)
         let poll = try Self.parseTokenPoll(data, now: now())
         if case .authorized(var session) = poll {
+            session.clientId = credentials.trimmed.clientId
             if session.accountName == nil {
                 session.accountName = store.session(for: .baidu)?.accountName
             }
@@ -521,6 +522,9 @@ actor BaiduPanClient: CloudDriveClient {
             updated.refreshToken = newRefresh
         }
         updated.expiresAt = now().addingTimeInterval(expiresIn)
+        if updated.clientId?.isEmpty != false {
+            updated.clientId = credentials.trimmed.clientId
+        }
         if let scope = raw.scope {
             updated.scope = scope
         }

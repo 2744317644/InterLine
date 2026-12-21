@@ -100,7 +100,9 @@ struct CloudBrowserView: View {
             ContentUnavailableView {
                 Label("尚未登录\(provider.displayName)", systemImage: provider.symbolName)
             } description: {
-                Text("使用你在开放平台创建的应用凭证登录并授权后，即可浏览\(provider.displayName)中的书籍并导入到本机「\(section.rawValue)」。")
+                Text(cloud.usesBuiltInApp(provider)
+                     ? "点击「登录并授权」后按提示扫码或输入用户码，即可浏览\(provider.displayName)中的书籍并导入到本机「\(section.rawValue)」。"
+                     : "使用你在开放平台创建的应用凭证登录并授权后，即可浏览\(provider.displayName)中的书籍并导入到本机「\(section.rawValue)」。")
             } actions: {
                 Button("登录并授权") {
                     showAuth = true
@@ -112,7 +114,7 @@ struct CloudBrowserView: View {
             CloudFolderListView(
                 provider: provider,
                 folder: root,
-                title: "\(provider.displayName) · \(root.name)",
+                title: root.name == provider.displayName ? provider.displayName : "\(provider.displayName) · \(root.name)",
                 section: section,
                 selection: $selection
             )
@@ -204,7 +206,7 @@ struct CloudFolderListView: View {
 
     private var refreshKey: String {
         let session = cloud.sessions[provider]
-        let credentials = cloud.credentials[provider]
+        let credentials = cloud.configuredCredentials(for: provider)
         return [
             provider.rawValue,
             folder.id,

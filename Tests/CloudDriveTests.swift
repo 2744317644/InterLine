@@ -838,4 +838,161 @@ final class CloudDriveTests: XCTestCase {
         XCTAssertEqual(baiduClient?.provider, .baidu)
         XCTAssertEqual(baiduClient?.rootFolder.id, "/apps/demo")
     }
+
+    // MARK: - 内置应用与会话绑定
+
+    func testBuiltInAppsResolvePrefersStoredCredentialsAndKeepsRootPath() {
+        let builtIn: [CloudProvider: CloudCredentials] = [
+            .baidu: CloudCredentials(clientId: "builtin-key", clientSecret: "builtin-secret"),
+            .aliyun: CloudCredentials(clientId: "builtin-ali")
+        ]
+        XCTAssertEqual(CloudBuiltInApps.resolve(stored: nil, provider: .aliyun, builtIn: builtIn), CloudCredentials(clientId: "builtin-ali"))
+        XCTAssertEqual(
+            CloudBuiltInApps.resolve(stored: CloudCredentials(clientId: "  "), provider: .aliyun, builtIn: builtIn),
+            CloudCredentials(clientId: "builtin-ali")
+        )
+        // 仅保存起始目录 / 根文件夹 ID 时沿用内置应用并带上目录
+        XCTAssertEqual(
+            CloudBuiltInApps.resolve(stored: CloudCredentials(rootPath: " folder9 "), provider: .aliyun, builtIn: builtIn),
+            CloudCredentials(clientId: "builtin-ali", rootPath: "folder9")
+        )
+        XCTAssertEqual(
+            CloudBuiltInApps.resolve(stored: CloudCredentials(rootPath: "/apps/demo"), provider: .baidu, builtIn: builtIn),
+            CloudCredentials(clientId: "builtin-key", clientSecret: "builtin-secret", rootPath: "/apps/demo")
+        )
+        // 用户自己的完整凭证优先
+        XCTAssertEqual(
+            CloudBuiltInApps.resolve(stored: CloudCredentials(clientId: "mine", rootPath: "folder9"), provider: .aliyun, builtIn: builtIn),
+            CloudCredentials(clientId: "mine", rootPath: "folder9")
+        )
+        XCTAssertNil(CloudBuiltInApps.resolve(stored: nil, provider: .aliyun, builtIn: [:]))
+        XCTAssertTrue(CloudBuiltInApps.all.isEmpty, "仓库内不应内置任何第三方或维护者凭证")
+    }
+
+    func testStoreUsesBuiltInAppAndFallsBackAfterRemovingCustomCredentials() {
+        let credentialStore = CloudCredentialStore(store: makeSecretStore())
+        let builtIn: [CloudProvider: CloudCredentials] = [
+            .aliyun: CloudCredentials(clientId: "builtin-ali", clientSecret: "bs", rootPath: "builtinFolder")
+        ]
+        let store = CloudDriveStore(credentialStore: credentialStore, builtIn: builtIn)
+        XCTAssertTrue(store.isConfigured(.aliyun))
+        XCTAssertTrue(store.hasBuiltInApp(.aliyun))
+        XCTAssertTrue(store.usesBuiltInApp(.aliyun))
+        XCTAssertEqual(store.configuredCredentials(for: .aliyun)?.clientId, "builtin-ali")
+        XCTAssertFalse(store.hasBuiltInApp(.baidu))
+        XCTAssertFalse(store.isConfigured(.baidu))
+        XCTAssertEqual(store.rootFolder(for: .aliyun).id, "builtinFolder")
+        XCTAssertEqual(store.rootFolder(for: .aliyun).name, "阿里云盘")
+
+        let transport = MockCloudTransport([])
+        let client = store.makeClient(for: .aliyun, transport: transport)
+        XCTAssertEqual(client?.provider, .aliyun)
+        XCTAssertEqual(client?.rootFolder.id, "builtinFolder")
+
+        // 内置应用下保存的会话会绑定内置应用的 clientId
+        store.saveSession(CloudSession(accessToken: "at", refreshToken: "rt", expiresAt: fixedNow.addingTimeInterval(3600)), for: .aliyun)
+        XCTAssertEqual(store.sessions[.aliyun]?.clientId, "builtin-ali")
+        XCTAssertTrue(store.isSignedIn(.aliyun))
+
+        // 仅设置根文件夹 ID 时保留内置应用会话，并更新根目录
+        store.saveCredentials(CloudCredentials(rootPath: "customFolder"), for: .aliyun)
+        XCTAssertTrue(store.usesBuiltInApp(.aliyun))
+        XCTAssertEqual(store.configuredCredentials(for: .aliyun), CloudCredentials(clientId: "builtin-ali", clientSecret: "bs", rootPath: "customFolder"))
+        XCTAssertEqual(store.rootFolder(for: .aliyun).id, "customFolder")
+        XCTAssertTrue(store.isSignedIn(.aliyun))
+
+        // 填写自定义凭证后优先使用自定义，并清除绑定内置应用的会话
+        store.saveCredentials(CloudCredentials(clientId: "mine", clientSecret: "s", rootPath: "abc"), for: .aliyun)
+        XCTAssertFalse(store.usesBuiltInApp(.aliyun))
+        XCTAssertTrue(store.hasBuiltInApp(.aliyun))
+        XCTAssertEqual(store.configuredCredentials(for: .aliyun)?.clientId, "mine")
+        XCTAssertEqual(store.rootFolder(for: .aliyun).id, "abc")
+        XCTAssertFalse(store.isSignedIn(.aliyun))
+        XCTAssertNil(credentialStore.session(for: .aliyun))
+
+        store.saveSession(CloudSession(accessToken: "at2", refreshToken: "rt2", expiresAt: fixedNow.addingTimeInterval(3600)), for: .aliyun)
+        XCTAssertEqual(store.sessions[.aliyun]?.clientId, "mine")
+        XCTAssertEqual(store.makeClient(for: .aliyun, transport: transport)?.rootFolder.id, "abc")
+
+        // 仅改根文件夹保留自定义会话
+        store.saveCredentials(CloudCredentials(clientId: "mine", clientSecret: "s", rootPath: "xyz"), for: .aliyun)
+        XCTAssertTrue(store.isSignedIn(.aliyun))
+        XCTAssertEqual(store.rootFolder(for: .aliyun).id, "xyz")
+
+        // 清除自定义凭证后回退内置应用，同时清除会话
+        store.removeCredentials(for: .aliyun)
+        XCTAssertTrue(store.usesBuiltInApp(.aliyun))
+        XCTAssertTrue(store.isConfigured(.aliyun))
+        XCTAssertFalse(store.isSignedIn(.aliyun))
+        XCTAssertEqual(store.rootFolder(for: .aliyun).id, "builtinFolder")
+        XCTAssertNil(credentialStore.credentials(for: .aliyun))
+        XCTAssertNil(credentialStore.session(for: .aliyun))
+
+        // 重新加载后仍回退内置应用
+        let reloaded = CloudDriveStore(credentialStore: credentialStore, builtIn: builtIn)
+        XCTAssertTrue(reloaded.usesBuiltInApp(.aliyun))
+        XCTAssertTrue(reloaded.isConfigured(.aliyun))
+    }
+
+    func testStoreReloadMigratesLegacySessionAndClearsMismatchedClient() {
+        let credentialStore = CloudCredentialStore(store: makeSecretStore())
+        credentialStore.saveCredentials(CloudCredentials(clientId: "cidA"), for: .aliyun)
+        credentialStore.saveSession(CloudSession(accessToken: "at", refreshToken: "rt", clientId: "cidB"), for: .aliyun)
+
+        let store = CloudDriveStore(credentialStore: credentialStore, builtIn: [:])
+        XCTAssertNil(store.sessions[.aliyun])
+        XCTAssertNil(credentialStore.session(for: .aliyun))
+        XCTAssertFalse(store.isSignedIn(.aliyun))
+
+        // 旧版本会话没有 clientId，重新加载时迁移为当前生效应用
+        credentialStore.saveSession(CloudSession(accessToken: "at", refreshToken: "rt"), for: .aliyun)
+        store.reload()
+        XCTAssertEqual(store.sessions[.aliyun]?.clientId, "cidA")
+        XCTAssertEqual(credentialStore.session(for: .aliyun)?.clientId, "cidA")
+        XCTAssertTrue(store.isSignedIn(.aliyun))
+
+        // 会话绑定的应用与当前生效应用不一致时清除
+        credentialStore.saveSession(CloudSession(accessToken: "at", refreshToken: "rt", clientId: "cidB"), for: .aliyun)
+        store.reload()
+        XCTAssertNil(store.sessions[.aliyun])
+        XCTAssertNil(credentialStore.session(for: .aliyun))
+        XCTAssertFalse(store.isSignedIn(.aliyun))
+    }
+
+    func testAliyunCompleteLoginRecordsClientIdAndConfiguredRootFolder() async throws {
+        let store = CloudCredentialStore(store: makeSecretStore())
+        let transport = MockCloudTransport([
+            .init(body: #"{"token_type":"Bearer","access_token":"at1","refresh_token":"r1","expires_in":7200}"#),
+            .init(body: #"{"user_id":"u1","name":"测试用户","default_drive_id":"d1"}"#),
+            .init(body: #"{"items":[]}"#)
+        ])
+        let client = makeAliyunClient(
+            store: store,
+            transport: transport,
+            credentials: CloudCredentials(clientId: "cid", clientSecret: "sec", rootPath: "folder9")
+        )
+        XCTAssertEqual(client.rootFolder, CloudFolder(id: "folder9", name: "阿里云盘", path: nil))
+
+        try await client.completeLogin(authCode: "ac", codeVerifier: "ver")
+        XCTAssertEqual(store.session(for: .aliyun)?.clientId, "cid")
+
+        _ = try await client.list(folder: client.rootFolder, marker: nil)
+        XCTAssertEqual(transport.requests.count, 3)
+        let listBody = try jsonBody(of: transport.requests[2])
+        XCTAssertEqual(listBody["parent_file_id"] as? String, "folder9")
+    }
+
+    func testBaiduDeviceLoginRecordsClientId() async throws {
+        let store = CloudCredentialStore(store: makeSecretStore())
+        let transport = MockCloudTransport([
+            .init(body: #"{"access_token":"at","refresh_token":"rt","expires_in":2592000,"scope":"basic,netdisk"}"#)
+        ])
+        let client = makeBaiduClient(store: store, transport: transport)
+        let poll = try await client.pollDeviceToken("dc")
+        guard case .authorized(let session) = poll else {
+            return XCTFail("应为 authorized，实际 \(poll)")
+        }
+        XCTAssertEqual(session.clientId, "appkey")
+        XCTAssertEqual(store.session(for: .baidu)?.clientId, "appkey")
+    }
 }

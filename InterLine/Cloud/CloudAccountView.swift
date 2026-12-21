@@ -18,7 +18,7 @@ extension CloudProvider {
     var consoleURL: URL? {
         switch self {
         case .baidu: return URL(string: "https://pan.baidu.com/union/console/applist")
-        case .aliyun: return nil
+        case .aliyun: return URL(string: "https://www.alipan.com/developer/f")
         }
     }
 
@@ -37,8 +37,12 @@ extension CloudProvider {
         self == .baidu ? "SecretKey" : "AppSecret（可选）"
     }
 
+    var rootFieldPlaceholder: String {
+        self == .baidu ? "起始目录（可选，默认 /）" : "根文件夹 ID（可选，默认 root）"
+    }
+
     var consoleLabel: String {
-        self == .baidu ? "百度网盘开放平台控制台" : "阿里云盘开放平台指南"
+        self == .baidu ? "百度网盘开放平台控制台" : "阿里云盘开发者门户"
     }
 
     var guideLabel: String {
@@ -48,9 +52,9 @@ extension CloudProvider {
     var secretFooter: String {
         switch self {
         case .baidu:
-            return "在百度网盘开放平台创建「软件应用」后获取 AppKey 与 SecretKey。请填写你自己的应用凭证，行间不内置任何开发者凭证。"
+            return "在百度网盘开放平台创建「软件应用」后获取 AppKey 与 SecretKey。若安装包已内置应用，这里可以留空直接登录；填写后将优先使用你自己的凭证。行间不内置任何第三方应用的密钥。"
         case .aliyun:
-            return "在阿里云盘开放平台创建应用后获取 AppID。扫码授权使用 PKCE（S256），AppSecret 可留空；若应用要求密钥，请一并填写。行间不内置任何开发者凭证。"
+            return "在阿里云盘开放平台创建应用后获取 AppID。扫码授权使用 PKCE（S256），AppSecret 可留空；若应用要求密钥，请一并填写。若安装包已内置应用，这里可以留空直接登录；填写后将优先使用你自己的凭证。行间不内置任何第三方应用的密钥。"
         }
     }
 
@@ -59,8 +63,43 @@ extension CloudProvider {
         case .baidu:
             return "百度网盘开放平台控制台 → 创建应用 → 获取 AppKey / SecretKey。2026 年起创建的应用默认只能访问 /apps/应用名称 目录，可把起始目录设为该路径（可在设置中修改）。未上线应用有用户数与调用频率限制。"
         case .aliyun:
-            return "阿里云盘开放平台 → 创建应用并提交使用场景 → 获取 AppID（及 AppSecret）。授权时使用阿里云盘 App 扫码确认；首次登录会列出默认空间、资源库与备份盘。"
+            return "阿里云盘开发者门户 → 创建应用并提交使用场景 → 获取 AppID（及 AppSecret）。授权时使用阿里云盘 App 扫码确认；首次登录会列出默认空间、资源库与备份盘。只想展示某个文件夹时，可把根文件夹 ID 设为该文件夹链接里的 file_id。"
         }
+    }
+}
+
+/// 开放平台凭证输入项（不含 Section，便于嵌入 DisclosureGroup）。
+struct CloudCredentialsFields: View {
+    let provider: CloudProvider
+    @Binding var draft: CloudCredentials
+    @State private var showSecret = false
+
+    var body: some View {
+        TextField(provider.credentialTitle, text: $draft.clientId)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+        HStack(spacing: 8) {
+            if showSecret {
+                TextField(provider.secretTitle, text: $draft.clientSecret)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+            } else {
+                SecureField(provider.secretTitle, text: $draft.clientSecret)
+            }
+            Button {
+                showSecret.toggle()
+            } label: {
+                Image(systemName: showSecret ? "eye.slash" : "eye")
+                    .foregroundStyle(.secondary)
+                    .frame(width: 32, height: 32)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(showSecret ? "隐藏密钥" : "显示密钥")
+        }
+        TextField(provider.rootFieldPlaceholder, text: $draft.rootPath)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
     }
 }
 
@@ -68,37 +107,10 @@ extension CloudProvider {
 struct CloudCredentialsForm: View {
     let provider: CloudProvider
     @Binding var draft: CloudCredentials
-    @State private var showSecret = false
 
     var body: some View {
         Section {
-            TextField(provider.credentialTitle, text: $draft.clientId)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-            HStack(spacing: 8) {
-                if showSecret {
-                    TextField(provider.secretTitle, text: $draft.clientSecret)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                } else {
-                    SecureField(provider.secretTitle, text: $draft.clientSecret)
-                }
-                Button {
-                    showSecret.toggle()
-                } label: {
-                    Image(systemName: showSecret ? "eye.slash" : "eye")
-                        .foregroundStyle(.secondary)
-                        .frame(width: 32, height: 32)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(showSecret ? "隐藏密钥" : "显示密钥")
-            }
-            if provider == .baidu {
-                TextField("起始目录（可选，默认 /）", text: $draft.rootPath)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-            }
+            CloudCredentialsFields(provider: provider, draft: $draft)
         } header: {
             Text("开放平台凭证")
         } footer: {
@@ -147,7 +159,7 @@ struct CloudSetupView: View {
                     Label("先配置\(provider.displayName)开放平台凭证", systemImage: provider.symbolName)
                         .font(.headline)
                         .foregroundStyle(provider.accentColor)
-                    Text("行间不内置开发者凭证。请用你自己的开放平台应用凭证登录，授权后即可浏览并下载书籍到本机「\(section.rawValue)」。凭证与登录状态仅保存在本机钥匙串，直连官方接口，不经过任何第三方服务器。")
+                    Text("行间不内置任何第三方应用的凭证。请用你自己在开放平台申请的应用凭证登录，授权后即可浏览并下载书籍到本机「\(section.rawValue)」。凭证与登录状态仅保存在本机钥匙串，直连官方接口，不经过任何第三方服务器。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -219,7 +231,7 @@ struct CloudAccountsView: View {
             } header: {
                 Text("网盘导入")
             } footer: {
-                Text("从网盘导入会通过各平台官方开放接口读取目录，并下载所选书籍到本机导入，不会修改或删除网盘里的文件。凭证与登录状态仅保存在本机钥匙串。")
+                Text("从网盘导入会通过各平台官方开放接口读取目录，并下载所选书籍到本机导入，不会修改或删除网盘里的文件。凭证与登录状态仅保存在本机钥匙串；若某个平台显示「内置应用」，说明无需填写凭证，直接登录授权即可，也可在该平台设置里改用你自己的开放平台凭证。")
             }
         }
         .navigationTitle("网盘导入")
@@ -232,6 +244,7 @@ struct CloudAccountsView: View {
             }
             return "已登录"
         }
+        if cloud.usesBuiltInApp(provider) { return "内置应用 · 未登录" }
         if cloud.isConfigured(provider) { return "已配置凭证 · 未登录" }
         return "未配置"
     }
@@ -247,20 +260,45 @@ struct CloudProviderAccountView: View {
     @State private var showAuth = false
     @State private var confirmRemove = false
     @State private var loaded = false
+    @State private var showCustom = false
 
     private var session: CloudSession? { cloud.sessions[provider] }
     private var signedIn: Bool { cloud.isSignedIn(provider) }
+    private var hasBuiltIn: Bool { cloud.hasBuiltInApp(provider) }
+    private var usesBuiltIn: Bool { cloud.usesBuiltInApp(provider) }
+    private var hasStoredCredentials: Bool { cloud.credentials[provider]?.isComplete(for: provider) ?? false }
+    private var hasStoredEntry: Bool {
+        guard let stored = cloud.credentials[provider]?.trimmed else { return false }
+        return !stored.clientId.isEmpty || !stored.clientSecret.isEmpty || !stored.rootPath.isEmpty
+    }
+
+    private var canSaveDraft: Bool {
+        if draft.isComplete(for: provider) { return true }
+        return hasBuiltIn && !draft.trimmed.rootPath.isEmpty
+    }
 
     private var statusText: String {
         if signedIn { return "已登录" }
+        if usesBuiltIn { return "内置应用 · 未登录" }
         if cloud.isConfigured(provider) { return "已配置凭证 · 未登录" }
         return "未配置"
+    }
+
+    private var appText: String {
+        if usesBuiltIn { return "内置应用（免配置）" }
+        if hasStoredCredentials { return "自定义凭证" }
+        return "未配置"
+    }
+
+    private var canAuthenticate: Bool {
+        draft.isComplete(for: provider) || cloud.isConfigured(provider)
     }
 
     var body: some View {
         Form {
             Section {
                 LabeledContent("状态", value: statusText)
+                LabeledContent("应用", value: appText)
                 if let name = session?.accountName, !name.isEmpty {
                     LabeledContent("账号", value: name)
                 }
@@ -272,10 +310,9 @@ struct CloudProviderAccountView: View {
                     }
                 }
                 Button(signedIn ? "重新授权" : "登录并授权") {
-                    cloud.saveCredentials(draft, for: provider)
-                    showAuth = true
+                    startAuth()
                 }
-                .disabled(!draft.isComplete(for: provider))
+                .disabled(!canAuthenticate)
                 if signedIn {
                     Button("退出登录", role: .destructive) {
                         cloud.signOut(provider)
@@ -285,28 +322,62 @@ struct CloudProviderAccountView: View {
             } header: {
                 Text("账号")
             } footer: {
-                if provider == .aliyun && signedIn {
+                if usesBuiltIn {
+                    Text("当前使用安装包内置的应用，无需填写开放平台凭证。点击「登录并授权」后按提示扫码或输入用户码即可。")
+                } else if provider == .aliyun && signedIn {
                     Text("阿里云盘会同时返回默认空间、资源库与备份盘，可在这里切换要浏览的存储盘。")
                 }
             }
 
-            CloudCredentialsForm(provider: provider, draft: $draft)
+            if hasBuiltIn {
+                Section {
+                    DisclosureGroup(isExpanded: $showCustom) {
+                        CloudCredentialsFields(provider: provider, draft: $draft)
+                        Button("保存凭证") {
+                            saveCredentials()
+                        }
+                        .disabled(!canSaveDraft)
+                        if hasStoredEntry {
+                            Button("清除自定义凭证", role: .destructive) {
+                                confirmRemove = true
+                            }
+                        }
+                        if let notice {
+                            Text(notice)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    } label: {
+                        Label("使用自己的应用凭证", systemImage: "key.fill")
+                    }
+                } header: {
+                    Text("应用凭证")
+                } footer: {
+                    Text(hasStoredCredentials
+                         ? "当前优先使用你填写并保存的凭证；修改 AppID / AppKey 等身份信息会退出当前登录。只改起始目录不会退出。清除后恢复使用内置应用。"
+                         : (hasStoredEntry
+                            ? "当前使用内置应用，并沿用你设置的起始目录 / 根文件夹 ID。展开填写完整凭证后将优先使用你自己的应用。"
+                            : "通常无需填写。若你在开放平台申请了自己的应用，可展开填写，填写后将优先于内置应用使用；也可以只填写起始目录 / 根文件夹 ID 来限定浏览范围。"))
+                }
+            } else {
+                CloudCredentialsForm(provider: provider, draft: $draft)
 
-            Section {
-                Button("保存凭证") {
-                    saveCredentials()
+                Section {
+                    Button("保存凭证") {
+                        saveCredentials()
+                    }
+                    .disabled(!canSaveDraft)
+                    if let notice {
+                        Text(notice)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    Button("清除凭证", role: .destructive) {
+                        confirmRemove = true
+                    }
+                } footer: {
+                    Text("修改 AppID / AppKey 等身份信息会自动退出当前登录；只改起始目录不会退出。")
                 }
-                .disabled(!draft.isComplete(for: provider))
-                if let notice {
-                    Text(notice)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-                Button("清除凭证", role: .destructive) {
-                    confirmRemove = true
-                }
-            } footer: {
-                Text("修改 AppID / AppKey 等身份信息会自动退出当前登录；只改起始目录不会退出。")
             }
 
             CloudProviderHelpSection(provider: provider)
@@ -318,20 +389,41 @@ struct CloudProviderAccountView: View {
             if let existing = cloud.credentials[provider] {
                 draft = existing
             }
+            if hasStoredEntry { showCustom = true }
         }
-        .confirmationDialog("清除\(provider.displayName)凭证？", isPresented: $confirmRemove, titleVisibility: .visible) {
-            Button("清除凭证与登录状态", role: .destructive) {
+        .confirmationDialog(confirmTitle, isPresented: $confirmRemove, titleVisibility: .visible) {
+            Button(hasBuiltIn ? "清除自定义凭证并退出登录" : "清除凭证与登录状态", role: .destructive) {
                 cloud.removeCredentials(for: provider)
                 draft = CloudCredentials()
-                notice = "已清除凭证与登录状态。"
+                showCustom = false
+                notice = hasBuiltIn ? "已清除自定义凭证，恢复使用内置应用。" : "已清除凭证与登录状态。"
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("清除后需要重新填写开放平台凭证并再次授权。")
+            Text(confirmMessage)
         }
         .sheet(isPresented: $showAuth) {
             CloudAuthSheet(provider: provider)
         }
+    }
+
+    private var confirmTitle: String {
+        hasBuiltIn ? "清除自定义凭证？" : "清除\(provider.displayName)凭证？"
+    }
+
+    private var confirmMessage: String {
+        if hasBuiltIn {
+            return "清除后将恢复使用内置应用（免配置），当前登录状态也会退出。"
+        }
+        return "清除后需要重新填写开放平台凭证并再次授权。"
+    }
+
+    private func startAuth() {
+        if draft.isComplete(for: provider) {
+            cloud.saveCredentials(draft, for: provider)
+        }
+        notice = nil
+        showAuth = true
     }
 
     private func driveBinding(_ options: [CloudDriveOption]) -> Binding<String> {
@@ -345,11 +437,12 @@ struct CloudProviderAccountView: View {
     }
 
     private func saveCredentials() {
-        let old = cloud.credentials[provider]?.trimmed
+        let old = cloud.configuredCredentials(for: provider)
         let trimmed = draft.trimmed
         draft = trimmed
         cloud.saveCredentials(trimmed, for: provider)
-        let identityChanged = old?.clientId != trimmed.clientId || old?.clientSecret != trimmed.clientSecret
+        let new = cloud.configuredCredentials(for: provider)
+        let identityChanged = old?.clientId != new?.clientId || old?.clientSecret != new?.clientSecret
         notice = identityChanged ? "凭证已保存，请重新登录授权。" : "凭证已保存。"
     }
 }

@@ -66,6 +66,8 @@ struct CloudSession: Codable, Equatable, Sendable {
     var driveId: String?
     var driveKey: String?
     var driveOptions: [CloudDriveOption]
+    /// 授权时所用开放平台应用的 Client ID / AppKey，用于在内置应用与自定义凭证切换后判定会话是否仍有效。
+    var clientId: String?
 
     init(
         accessToken: String,
@@ -75,7 +77,8 @@ struct CloudSession: Codable, Equatable, Sendable {
         scope: String? = nil,
         driveId: String? = nil,
         driveKey: String? = nil,
-        driveOptions: [CloudDriveOption] = []
+        driveOptions: [CloudDriveOption] = [],
+        clientId: String? = nil
     ) {
         self.accessToken = accessToken
         self.refreshToken = refreshToken
@@ -85,6 +88,7 @@ struct CloudSession: Codable, Equatable, Sendable {
         self.driveId = driveId
         self.driveKey = driveKey
         self.driveOptions = driveOptions
+        self.clientId = clientId
     }
 
     /// 提前 60 秒视为过期，避免请求途中失效。

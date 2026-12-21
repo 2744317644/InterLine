@@ -112,7 +112,7 @@ struct AliyunTokenExpired: Error {}
 /// 官方 iOS SDK 没有令牌刷新逻辑且把令牌存在 UserDefaults，因此这里直接实现 REST 层。
 actor AliyunPanClient: CloudDriveClient {
     nonisolated let provider: CloudProvider = .aliyun
-    nonisolated let rootFolder = CloudFolder(id: "root", name: "阿里云盘", path: nil)
+    nonisolated let rootFolder: CloudFolder
 
     static let baseURL = "https://openapi.alipan.com"
     static let scopes = ["user:base", "file:all:read"]
@@ -146,6 +146,13 @@ actor AliyunPanClient: CloudDriveClient {
         self.store = store
         self.transport = transport
         self.now = now
+        // 可选「根文件夹 ID」：对应开放平台文档里的 root 或某个文件夹的 file_id。
+        let configuredRoot = credentials.trimmed.rootPath
+        self.rootFolder = CloudFolder(
+            id: configuredRoot.isEmpty ? "root" : configuredRoot,
+            name: "阿里云盘",
+            path: nil
+        )
     }
 
     // MARK: - PKCE（纯函数，便于测试）
@@ -384,7 +391,8 @@ actor AliyunPanClient: CloudDriveClient {
                 refreshToken: token.refreshToken,
                 expiresAt: now().addingTimeInterval(expiresIn),
                 accountName: nil,
-                scope: token.scope
+                scope: token.scope,
+                clientId: trimmed.clientId
             )
             store.saveSession(session, for: .aliyun)
         } catch let error as CloudDriveError {
@@ -520,6 +528,9 @@ actor AliyunPanClient: CloudDriveClient {
             updated.expiresAt = now().addingTimeInterval(expiresIn)
             if let scope = token.scope {
                 updated.scope = scope
+            }
+            if updated.clientId?.isEmpty != false {
+                updated.clientId = trimmed.clientId
             }
             store.saveSession(updated, for: .aliyun)
             return token.accessToken
