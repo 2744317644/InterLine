@@ -336,7 +336,7 @@ struct FolderBooksView: View {
                         .toolbarGlass(in: Capsule(), interactive: true)
                 } else {
                     HStack(spacing: 0) {
-                        ShelfSortMenu()
+                        ShelfSortMenu(showsFilter: false)
                         Button {
                             isSelecting = true
                         } label: {

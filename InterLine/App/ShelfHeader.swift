@@ -33,21 +33,50 @@ enum ShelfSort: String, CaseIterable, Identifiable {
     }
 }
 
+/// 书架的阅读状态筛选：按是否打开过、是否读完划分。
+enum ShelfReadingFilter: String, CaseIterable, Identifiable {
+    case all = "全部"
+    case reading = "在读"
+    case unread = "未读"
+    case finished = "已读"
+
+    var id: Self { self }
+
+    func matches(_ book: Book) -> Bool {
+        switch self {
+        case .all: return true
+        case .unread: return book.lastOpenedAt == nil
+        case .reading: return book.lastOpenedAt != nil && book.finishedAt == nil
+        case .finished: return book.finishedAt != nil
+        }
+    }
+}
+
 struct ShelfSortMenu: View {
+    /// 系列详情页只有排序，没有状态筛选（筛选只作用于书架根目录）。
+    var showsFilter = true
     @AppStorage("shelf.sort") private var sort: ShelfSort = .title
+    @AppStorage("shelf.filter") private var filter: ShelfReadingFilter = .all
+
+    private var filtering: Bool { showsFilter && filter != .all }
 
     var body: some View {
         Menu {
             Picker("排序方式", selection: $sort) {
                 ForEach(ShelfSort.allCases) { item in Text(item.rawValue).tag(item) }
             }
+            if showsFilter {
+                Picker("阅读状态", selection: $filter) {
+                    ForEach(ShelfReadingFilter.allCases) { item in Text(item.rawValue).tag(item) }
+                }
+            }
         } label: {
-            Image(systemName: "line.3.horizontal.decrease")
+            Image(systemName: filtering ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease")
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
-        .accessibilityLabel("排序方式")
-        .accessibilityValue(sort.rawValue)
+        .accessibilityLabel(showsFilter ? "排序与筛选" : "排序方式")
+        .accessibilityValue(filtering ? "\(sort.rawValue)，\(filter.rawValue)" : sort.rawValue)
     }
 }
 

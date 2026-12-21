@@ -37,6 +37,7 @@ struct LibraryView: View {
     private var columns: [GridItem] { AppAppearance.columns(shelfStyle) }
 
     @AppStorage("shelf.sort") private var sort: ShelfSort = .title
+    @AppStorage("shelf.filter") private var filter: ShelfReadingFilter = .all
     @State private var search = ""
     private var query: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var bookItems: [Book] {
@@ -49,10 +50,17 @@ struct LibraryView: View {
             $0.contentKind == shelf.section.contentKind && !pendingDeletion.hiddenFolderIDs.contains($0.id)
         }
     }
-    private var visibleFolders: [BookFolder] { folders.filter { $0.matchesShelfSearch(query) } }
+    /// 状态筛选生效时收起系列卡片，只平铺符合条件的书。
+    private var visibleFolders: [BookFolder] {
+        filter == .all ? folders.filter { $0.matchesShelfSearch(query) } : []
+    }
     private var rootBooks: [Book] {
         let term = query
-        return bookItems.filter { term.isEmpty ? $0.folderID == nil : $0.matchesShelfSearch(term) }
+        return bookItems.filter { book in
+            guard filter.matches(book) else { return false }
+            if filter == .all && term.isEmpty { return book.folderID == nil }
+            return term.isEmpty || book.matchesShelfSearch(term)
+        }
     }
     private var selectionCount: Int { selectedBookIDs.count + selectedFolderIDs.count }
     private var hasSelection: Bool { selectionCount > 0 }
@@ -197,14 +205,25 @@ struct LibraryView: View {
         let sectionBooks = allBooks.filter {
             $0.contentKind == section.contentKind && !pendingDeletion.hiddenBookIDs.contains($0.id)
         }
-        let sectionFolders = allFolders.filter {
+        let sectionFolders = filter == .all ? allFolders.filter {
             $0.contentKind == section.contentKind
                 && !pendingDeletion.hiddenFolderIDs.contains($0.id)
                 && $0.matchesShelfSearch(query)
+        } : []
+        let items = sectionBooks.filter { book in
+            guard filter.matches(book) else { return false }
+            if filter == .all && query.isEmpty { return book.folderID == nil }
+            return query.isEmpty || book.matchesShelfSearch(query)
         }
-        let items = sectionBooks.filter { query.isEmpty ? $0.folderID == nil : $0.matchesShelfSearch(query) }
         if items.isEmpty && sectionFolders.isEmpty {
-            if query.isEmpty { emptyState(section) } else { ContentUnavailableView.search(text: query) }
+            if !query.isEmpty {
+                ContentUnavailableView.search(text: query)
+            } else if filter != .all {
+                ContentUnavailableView("没有\(filter.rawValue)的\(section == .comics ? "漫画" : "书")",
+                                       systemImage: "books.vertical")
+            } else {
+                emptyState(section)
+            }
         } else {
             libraryScroll(items, folders: sectionFolders, all: sectionBooks, section: section)
         }
@@ -217,7 +236,7 @@ struct LibraryView: View {
             .max { ($0.lastOpenedAt ?? .distantPast) < ($1.lastOpenedAt ?? .distantPast) }
         return ScrollView {
             VStack(spacing: 0) {
-                if let lastRead, showLastRead, !isSelecting, query.isEmpty {
+                if let lastRead, showLastRead, !isSelecting, query.isEmpty, filter == .all {
                     lastReadCard(lastRead)
                         .padding(.horizontal, 16)
                         .padding(.top, 16)
