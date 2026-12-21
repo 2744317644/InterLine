@@ -46,6 +46,7 @@ struct StatsView: View {
                                                description: Text("开始阅读后，这里会记录每天读过的书籍与时长。"))
                             .padding(.top, 24)
                     } else {
+                        motivationCard
                         calendarCard(summary)
                     }
                 }
@@ -87,6 +88,94 @@ struct StatsView: View {
             StatCard(icon: "clock.fill", title: "累计时间", value: ReadingTimeFormat.string(from: summary.total), tint: .pink)
             StatCard(icon: "chart.line.uptrend.xyaxis", title: "日均时间", value: ReadingTimeFormat.string(from: summary.average), tint: .teal)
         }
+    }
+
+    // MARK: - 激励指标
+
+    private var activeDays: Set<Date> {
+        Set(records.filter { $0.duration > 0 }.map { calendar.startOfDay(for: $0.day) })
+    }
+
+    /// 连续阅读天数：今天还没读时从昨天起算，避免一早清零。
+    private var streak: Int {
+        let today = calendar.startOfDay(for: .now)
+        var cursor = activeDays.contains(today)
+            ? today
+            : (calendar.date(byAdding: .day, value: -1, to: today) ?? today)
+        var count = 0
+        while activeDays.contains(cursor) {
+            count += 1
+            guard let previous = calendar.date(byAdding: .day, value: -1, to: cursor) else { break }
+            cursor = previous
+        }
+        return count
+    }
+
+    private var streakHint: String {
+        if streak == 0 { return "今天读一点就能开始" }
+        return activeDays.contains(calendar.startOfDay(for: .now)) ? "今天已读，继续保持" : "今天还没读，读一点就能延续"
+    }
+
+    private var weekTotals: (current: Double, previous: Double) {
+        let today = calendar.startOfDay(for: .now)
+        guard let start = calendar.dateInterval(of: .weekOfYear, for: today)?.start,
+              let previousStart = calendar.date(byAdding: .weekOfYear, value: -1, to: start) else {
+            return (0, 0)
+        }
+        var current = 0.0
+        var previous = 0.0
+        for record in records where record.duration > 0 {
+            let day = calendar.startOfDay(for: record.day)
+            if day >= start {
+                current += record.duration
+            } else if day >= previousStart {
+                previous += record.duration
+            }
+        }
+        return (current, previous)
+    }
+
+    private var weekComparison: String {
+        let totals = weekTotals
+        guard totals.previous > 0 else {
+            return totals.current > 0 ? "上周没有记录" : "本周还没有记录"
+        }
+        let delta = (totals.current - totals.previous) / totals.previous
+        if abs(delta) < 0.01 { return "与上周持平" }
+        let percent = Int((abs(delta) * 100).rounded())
+        return delta > 0 ? "较上周多 \(percent)%" : "较上周少 \(percent)%"
+    }
+
+    private var motivationCard: some View {
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 16))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: 16))
+        return layout {
+            motivationBlock(icon: "flame.fill", title: "连续阅读", value: "\(streak) 天", hint: streakHint)
+            motivationBlock(icon: "calendar.badge.clock", title: "本周",
+                            value: ReadingTimeFormat.string(from: weekTotals.current), hint: weekComparison)
+        }
+        .padding(16)
+        .adaptiveGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("连续阅读 \(streak) 天，\(streakHint)。本周 \(ReadingTimeFormat.string(from: weekTotals.current))，\(weekComparison)")
+    }
+
+    private func motivationBlock(icon: String, title: String, value: String, hint: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label(title, systemImage: icon)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text(value)
+                .font(.system(size: 26, weight: .bold, design: .rounded))
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+                .contentTransition(.numericText())
+            Text(hint)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     // MARK: - 月历
