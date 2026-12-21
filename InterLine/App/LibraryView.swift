@@ -40,7 +40,7 @@ struct LibraryView: View {
     private var query: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var bookItems: [Book] { allBooks.filter { $0.contentKind == shelf.section.contentKind } }
     private var folders: [BookFolder] { allFolders.filter { $0.contentKind == shelf.section.contentKind } }
-    private var visibleFolders: [BookFolder] { query.isEmpty ? folders : [] }
+    private var visibleFolders: [BookFolder] { folders.filter { $0.matchesShelfSearch(query) } }
     private var rootBooks: [Book] {
         let term = query
         return bookItems.filter { term.isEmpty ? $0.folderID == nil : $0.matchesShelfSearch(term) }
@@ -185,7 +185,9 @@ struct LibraryView: View {
     @ViewBuilder
     private func shelfPage(_ section: ShelfSection) -> some View {
         let sectionBooks = allBooks.filter { $0.contentKind == section.contentKind }
-        let sectionFolders = query.isEmpty ? allFolders.filter { $0.contentKind == section.contentKind } : []
+        let sectionFolders = allFolders.filter {
+            $0.contentKind == section.contentKind && $0.matchesShelfSearch(query)
+        }
         let items = sectionBooks.filter { query.isEmpty ? $0.folderID == nil : $0.matchesShelfSearch(query) }
         if items.isEmpty && sectionFolders.isEmpty {
             if query.isEmpty { emptyState(section) } else { ContentUnavailableView.search(text: query) }

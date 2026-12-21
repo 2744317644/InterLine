@@ -190,3 +190,9 @@ extension Book {
         query.isEmpty || title.localizedStandardContains(query) || author.localizedStandardContains(query)
     }
 }
+
+extension BookFolder {
+    func matchesShelfSearch(_ query: String) -> Bool {
+        query.isEmpty || name.localizedStandardContains(query)
+    }
+}
