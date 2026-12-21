@@ -28,15 +28,25 @@ struct MoveToFolderSheet: View {
                 }
 
                 Section("新建\(folderLabel)") {
-                    HStack {
+                    HStack(spacing: 10) {
+                        Image(systemName: "plus.rectangle.on.folder")
+                            .foregroundStyle(Color.accentColor)
                         TextField("\(folderLabel)名称", text: $newFolderName)
+                            .textFieldStyle(.plain)
                         Button("创建") {
                             guard !trimmedName.isEmpty else { return }
                             onCreate(trimmedName)
                             dismiss()
                         }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
                         .disabled(trimmedName.isEmpty)
                     }
+                    .padding(14)
+                    .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
                 }
 
                 Section("移入已有\(folderLabel)") {
