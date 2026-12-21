@@ -16,7 +16,7 @@ struct ReaderThemeSwatches: View {
                         tile(theme)
                         Text(theme.displayName)
                             .font(.caption)
-                            .foregroundStyle(!overridden && selection == theme ? Color.primary : Color.secondary)
+                            .foregroundStyle(Color.primary.opacity(!overridden && selection == theme ? 1 : 0.78))
                     }
                 }
                 .buttonStyle(.plain)
@@ -38,8 +38,13 @@ struct ReaderThemeSwatches: View {
             }
             Text("文")
                 .font(.system(size: 17, weight: .medium))
-                .foregroundStyle(theme == .auto ? Color.white : ink(theme))
-                .shadow(color: theme == .auto ? .black.opacity(0.6) : .clear, radius: 1.5)
+                .foregroundStyle(LinearGradient(
+                    stops: [
+                        .init(color: theme == .auto ? ink(.light) : ink(theme), location: 0.5),
+                        .init(color: ink(theme), location: 0.5)
+                    ],
+                    startPoint: .leading, endPoint: .trailing
+                ))
         }
         .frame(maxWidth: .infinity)
         .frame(height: 46)
@@ -135,13 +140,13 @@ struct ReaderFontChips: View {
         Button(action: action) {
             Text(title)
                 .font(font)
-                .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
+                .foregroundStyle(.primary)
                 .lineLimit(1)
                 .padding(.horizontal, 12)
                 .frame(minHeight: 34)
                 .background(isSelected ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.08), in: Capsule())
                 .overlay {
-                    Capsule().strokeBorder(isSelected ? Color.accentColor.opacity(0.55) : .clear, lineWidth: 1)
+                    Capsule().strokeBorder(isSelected ? Color.accentColor : .clear, lineWidth: 1.5)
                 }
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())

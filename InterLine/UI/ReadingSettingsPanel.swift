@@ -53,6 +53,16 @@ struct ReaderSheetStyle: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
+    // 给快捷设置多留一行亮度滑杆的空间。展开时仍露出一部分书页，
+    // 避免 iOS 26 在 .large 切成贴边实色面板，失去玻璃背后的采样内容。
+    private var quickHeight: PresentationDetent { .fraction(0.60) }
+    private var expandedHeight: PresentationDetent {
+        if #available(iOS 26.0, *), !reduceTransparency {
+            return .fraction(0.87)
+        }
+        return .large
+    }
+
     func body(content: Content) -> some View {
         content
             .environment(\.readingPanel, true)
@@ -66,9 +76,9 @@ struct ReaderSheetStyle: ViewModifier {
                     Rectangle().fill(.thinMaterial)
                 }
             }
-            .presentationDetents([.medium, .large], selection: Binding(
-                get: { expanded || verticalSizeClass == .compact ? .large : .medium },
-                set: { if verticalSizeClass != .compact { expanded = $0 == .large } }
+            .presentationDetents(verticalSizeClass == .compact ? [.large] : [quickHeight, expandedHeight], selection: Binding(
+                get: { verticalSizeClass == .compact ? .large : (expanded ? expandedHeight : quickHeight) },
+                set: { if verticalSizeClass != .compact { expanded = $0 == expandedHeight } }
             ))
             .presentationDragIndicator(.visible)
     }

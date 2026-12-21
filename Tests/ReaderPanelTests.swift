@@ -46,6 +46,13 @@ final class ReaderPanelTests: XCTestCase {
                 attachment.lifetime = .keepAlways
                 add(attachment)
                 XCTAssertTrue(sheet.view.bounds.width > 0)
+                if #available(iOS 26.0, *), window.traitCollection.userInterfaceIdiom == .phone,
+                   window.traitCollection.verticalSizeClass == .regular,
+                   !UIAccessibility.isReduceTransparencyEnabled {
+                    let height = sheet.view.bounds.height / window.bounds.height
+                    XCTAssertGreaterThan(height, expanded ? 0.74 : 0.50)
+                    XCTAssertLessThan(height, expanded ? 0.92 : 0.74)
+                }
                 XCTAssertEqual(store.settings, settings)
                 host.dismiss(animated: false)
             }
