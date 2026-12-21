@@ -20,7 +20,6 @@ struct ReaderSettingsForm: View {
             importedFontsSection
             colorsSection
             turnSection
-            hudSection
             Button("恢复默认排版") { reset = true }
                 .listRowBackground(panelRow)
         }
@@ -191,18 +190,6 @@ struct ReaderSettingsForm: View {
             Text("翻页")
         } footer: {
             Text("自动翻页在隐藏工具栏后开始，页末停止；连续滚动模式下每次前进一屏。")
-        }
-        .listRowBackground(panelRow)
-    }
-
-    private var hudSection: some View {
-        Section {
-            NavigationLink {
-                ReadingHUDSettings()
-                    .navigationTitle("HUD 与状态栏")
-            } label: {
-                Text("HUD 与状态栏")
-            }
         }
         .listRowBackground(panelRow)
     }
