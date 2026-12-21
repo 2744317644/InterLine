@@ -106,11 +106,6 @@ private struct ComicReaderContent: View {
             }
         }
         .preferredColorScheme(settings.resolvedBackground.isDark ? .dark : .light)
-        .background {
-            EdgeSwipeBack(enabled: !isSettingsPresented) {
-                if viewModel.flush() { dismiss() }
-            }
-        }
         .statusBarHidden(statusBarMode.isHidden(chromeVisible: isChromeVisible))
         .task(id: autoTurnKey) { await runAutoTurn() }
         .onChange(of: scenePhase, initial: true) { _, phase in
@@ -440,7 +435,6 @@ private struct ComicPagedView: View {
     private var dragGesture: some Gesture {
         DragGesture(minimumDistance: 8)
             .onChanged { value in
-                if value.startLocation.x < 20 { return }
                 if pansHorizontally { return }
                 if canZoom && zoomScale > 1 {
                     dragTranslation = value.translation
@@ -454,11 +448,6 @@ private struct ComicPagedView: View {
                 }
             }
             .onEnded { value in
-                if value.startLocation.x < 20 {
-                    dragAxisLocked = nil
-                    dragTranslation = .zero
-                    return
-                }
                 if pansHorizontally { return }
                 let translation = value.translation
                 dragAxisLocked = nil

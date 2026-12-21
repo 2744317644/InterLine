@@ -66,6 +66,16 @@ struct FolderBooksView: View {
         guard selectedBookIDs.count == 1, let id = selectedBookIDs.first else { return nil }
         return books.first { $0.id == id }
     }
+    private var canSwipeBack: Bool {
+        !isMoveSheetPresented
+            && editingBook == nil
+            && selectedBook == nil
+            && !isDeleteConfirmPresented
+            && pendingDeleteBook == nil
+            && !isDeleteFolderConfirmPresented
+            && !isRenamePresented
+            && deletionError == nil
+    }
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -80,7 +90,9 @@ struct FolderBooksView: View {
                 .padding(.top, 6)
         }
         .background {
-            NavigationSwipeBackEnabler()
+            EdgeSwipeBack(enabled: canSwipeBack) {
+                dismiss()
+            }
         }
         .navigationBarBackButtonHidden(true)
         .toolbar(.hidden, for: .navigationBar)

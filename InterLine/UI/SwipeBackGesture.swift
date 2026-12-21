@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// 为全屏阅读器添加系统风格的左边缘右滑返回手势。
+/// 为自定义导航栏页面添加左边缘右滑返回手势。
 struct EdgeSwipeBack: UIViewControllerRepresentable {
     var enabled = true
     let action: () -> Void
@@ -112,58 +112,5 @@ private final class WindowObservingView: UIView {
     override func didMoveToWindow() {
         super.didMoveToWindow()
         onWindowChange?(window)
-    }
-}
-
-/// 恢复自定义导航栏（隐藏系统返回按钮）页面的系统边缘返回手势。
-struct NavigationSwipeBackEnabler: UIViewControllerRepresentable {
-    func makeUIViewController(context: Context) -> SwipeBackHostController {
-        SwipeBackHostController()
-    }
-
-    func updateUIViewController(_ controller: SwipeBackHostController, context: Context) {
-        controller.enable()
-    }
-
-    static func dismantleUIViewController(_ controller: SwipeBackHostController, coordinator: ()) {
-        controller.restore()
-    }
-}
-
-final class SwipeBackHostController: UIViewController, UIGestureRecognizerDelegate {
-    private weak var previousDelegate: UIGestureRecognizerDelegate?
-    private weak var navigationControllerReference: UINavigationController?
-
-    override func didMove(toParent parent: UIViewController?) {
-        super.didMove(toParent: parent)
-        enable()
-    }
-
-    override func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
-        enable()
-    }
-
-    func enable() {
-        guard let navigationController = navigationController ?? parent?.navigationController else { return }
-        guard let gesture = navigationController.interactivePopGestureRecognizer else { return }
-        navigationControllerReference = navigationController
-        if gesture.delegate !== self {
-            previousDelegate = gesture.delegate
-            gesture.delegate = self
-        }
-        gesture.isEnabled = true
-    }
-
-    func restore() {
-        guard let navigationController = navigationControllerReference ?? navigationController,
-              let gesture = navigationController.interactivePopGestureRecognizer,
-              gesture.delegate === self
-        else { return }
-        gesture.delegate = previousDelegate
-    }
-
-    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        (navigationController?.viewControllers.count ?? 0) > 1
     }
 }
