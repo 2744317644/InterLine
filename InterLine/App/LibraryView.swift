@@ -123,6 +123,13 @@ struct LibraryView: View {
                 FolderBooksView(folderID: route.id, folderName: route.name, section: route.section)
             }
         }
+        .background {
+            TabBarControllerAccessor()
+                .frame(width: 0, height: 0)
+        }
+        .onChange(of: path.isEmpty) { _, isEmpty in
+            if isEmpty { TabBarVisibility.setHidden(false, animated: true) }
+        }
         .onChange(of: shelf.section) { _, _ in
             path.removeAll()
             if isSelecting { exitSelection() }
@@ -411,6 +418,7 @@ struct LibraryView: View {
         if isSelecting {
             toggleFolderSelection(folder.id)
         } else {
+            TabBarVisibility.setHidden(true, animated: true)
             path.append(FolderRoute(id: folder.id, name: folder.name, section: shelf.section))
         }
     }
