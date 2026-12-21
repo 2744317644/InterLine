@@ -178,7 +178,7 @@ struct ReaderTabbedSettings: View {
         NavigationStack {
             VStack(spacing: 0) {
                 Picker("设置分类", selection: $selected) {
-                    ForEach(ReaderSettingsCategory.allCases) { category in
+                    ForEach(ReaderSettingsCategory.allCases, id: \.self) { category in
                         Text(category.displayName).tag(category)
                     }
                 }

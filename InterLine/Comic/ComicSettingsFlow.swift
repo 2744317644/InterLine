@@ -185,7 +185,7 @@ struct ComicTabbedSettings: View {
         NavigationStack {
             VStack(spacing: 0) {
                 Picker("设置分类", selection: $selected) {
-                    ForEach(ComicSettingsCategory.allCases) { category in
+                    ForEach(ComicSettingsCategory.allCases, id: \.self) { category in
                         Text(category.displayName).tag(category)
                     }
                 }
