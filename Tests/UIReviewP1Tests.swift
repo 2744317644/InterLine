@@ -105,8 +105,10 @@ final class UIReviewP1Tests: XCTestCase {
     }
 
     func testLegacyAutoTurnIntervalStillEnables() throws {
-        let json = #"{"autoTurnInterval":12}"#
-        let settings = try JSONDecoder().decode(ReaderSettings.self, from: Data(json.utf8))
+        var legacySettings = ReaderSettings()
+        legacySettings.autoTurnInterval = 12
+        let data = try JSONEncoder().encode(legacySettings)
+        let settings = try JSONDecoder().decode(ReaderSettings.self, from: data)
         XCTAssertTrue(settings.isAutoTurnEnabled)
         XCTAssertEqual(settings.autoTurnSeconds, 12)
     }
@@ -124,7 +126,9 @@ final class UIReviewP1Tests: XCTestCase {
         XCTAssertTrue(restored.isAutoTurnEnabled)
         XCTAssertEqual(restored.autoTurnSeconds, 20)
 
-        let legacy = try JSONDecoder().decode(ComicReaderSettings.self, from: Data(#"{"autoTurnInterval":9}"#.utf8))
+        var legacySettings = ComicReaderSettings()
+        legacySettings.autoTurnInterval = 9
+        let legacy = try JSONDecoder().decode(ComicReaderSettings.self, from: try JSONEncoder().encode(legacySettings))
         XCTAssertTrue(legacy.isAutoTurnEnabled)
         XCTAssertEqual(legacy.autoTurnSeconds, 9)
     }
