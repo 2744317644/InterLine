@@ -18,6 +18,7 @@ struct RootTabView: View {
     @AppStorage("app.tint") private var tint = "默认"
     @State private var selectedTab: RootTab = .library
     @StateObject private var shelf = ShelfModel()
+    @StateObject private var cloud = CloudDriveStore()
 
     var body: some View {
         TabView(selection: $selectedTab) {
@@ -37,6 +38,7 @@ struct RootTabView: View {
         .preferredColorScheme(theme == "auto" ? nil : (theme == "dark" ? .dark : .light))
         .tint(AppAppearance.color(tint))
         .environmentObject(shelf)
+        .environmentObject(cloud)
         .overlay {
             if let progress = shelf.progress {
                 VStack(spacing: 12) {

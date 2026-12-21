@@ -344,10 +344,24 @@ struct LibraryView: View {
                  ? "点右上角加号可一次导入多本 EPUB，或在其他 App 中选择「用行间打开」。"
                  : "点右上角加号批量导入 EPUB、PDF 或 MOBI，点多选按钮可批量移入\(section.folderLabel)。")
         } actions: {
-            Button("导入\(section.rawValue)") {
-                shelf.picker = .init(section: section, asCopy: true)
+            VStack(spacing: 10) {
+                Button("导入\(section.rawValue)") {
+                    shelf.picker = .init(section: section, asCopy: true)
+                }
+                .buttonStyle(.borderedProminent)
+                Menu {
+                    ForEach(CloudProvider.allCases) { provider in
+                        Button {
+                            shelf.cloudBrowser = CloudBrowserRequest(section: section, provider: provider)
+                        } label: {
+                            Label(provider.displayName, systemImage: provider.symbolName)
+                        }
+                    }
+                } label: {
+                    Label("从网盘导入", systemImage: "icloud.and.arrow.down")
+                }
+                .buttonStyle(.bordered)
             }
-            .buttonStyle(.borderedProminent)
         }
         .shelfDynamicType()
     }

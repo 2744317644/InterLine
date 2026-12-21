@@ -12,11 +12,22 @@ enum ShelfSection: String, Identifiable {
     var contentTypes: [UTType] { self == .books ? [.epub, .data] : [.epub, .pdf, .mobiComic, .data] }
 }
 
-/// 文档选择器和外部打开共用一个队列。每个文件入队时固定目标，切换视图不会改投。
+/// 同一次导入任务内复用的网盘客户端缓存，避免每个文件都重新创建客户端。
+private final class CloudClientCache {
+    private var clients: [CloudProvider: CloudDriveClient] = [:]
+
+    subscript(provider: CloudProvider) -> CloudDriveClient? {
+        get { clients[provider] }
+        set { clients[provider] = newValue }
+    }
+}
+
+/// 文档选择器、外部打开和网盘下载共用一个队列。每个文件入队时固定目标，切换视图不会改投。
 @MainActor
 final class ShelfModel: ObservableObject {
     @Published var section: ShelfSection = .books
     @Published var picker: EpubDocumentPicker.Request?
+    @Published var cloudBrowser: CloudBrowserRequest?
     struct ImportProgress {
         let completed: Int
         let total: Int
@@ -29,17 +40,42 @@ final class ShelfModel: ObservableObject {
     @Published var toast: String?
     @Published var failureReport: String?
 
-    private var queue: [(url: URL, section: ShelfSection)] = []
+    private struct QueuedItem {
+        enum Source {
+            case local(URL)
+            case cloud(CloudDownloadItem)
+        }
+        let source: Source
+        let section: ShelfSection
+    }
+
+    private var queue: [QueuedItem] = []
     private var importTask: Task<Void, Never>?
 
     func enqueue(_ urls: [URL], in section: ShelfSection, context: ModelContext) {
         guard !urls.isEmpty else { return }
-        let start = queue.isEmpty
-        queue.append(contentsOf: urls.map { ($0, section) })
-        guard start else { return }
+        start(urls.map { QueuedItem(source: .local($0), section: section) }, context: context)
+    }
+
+    func enqueueCloud(_ downloads: [CloudDownloadItem], in section: ShelfSection, context: ModelContext) {
+        guard !downloads.isEmpty else { return }
+        start(downloads.map { QueuedItem(source: .cloud($0), section: section) }, context: context)
+    }
+
+    private func displayName(of item: QueuedItem) -> String {
+        switch item.source {
+        case .local(let url): return url.lastPathComponent
+        case .cloud(let download): return download.entry.name
+        }
+    }
+
+    private func start(_ items: [QueuedItem], context: ModelContext) {
+        let begin = queue.isEmpty
+        queue.append(contentsOf: items)
+        guard begin else { return }
 
         toast = nil
-        progress = ImportProgress(completed: 0, total: queue.count, filename: urls[0].lastPathComponent, stage: "准备导入")
+        progress = ImportProgress(completed: 0, total: queue.count, filename: displayName(of: items[0]), stage: "准备导入")
         importTask = Task {
             while maintenance && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
             var imported = 0
@@ -47,14 +83,31 @@ final class ShelfModel: ObservableObject {
             var duplicates = 0
             var failures: [String] = []
             var index = 0
+            var clients = CloudClientCache()
             while index < queue.count {
                 if Task.isCancelled { break }
                 let item = queue[index]
+                let name = displayName(of: item)
                 progress = ImportProgress(completed: index, total: queue.count,
-                                          filename: item.url.lastPathComponent, stage: "读取文件")
+                                          filename: name, stage: "读取文件")
+                var cleanup: URL?
+                defer { if let cleanup { try? FileManager.default.removeItem(at: cleanup) } }
                 do {
-                    let local = try await BookStorage.stageImport(item.url)
-                    defer { try? FileManager.default.removeItem(at: local.deletingLastPathComponent()) }
+                    let local: URL
+                    switch item.source {
+                    case .local(let url):
+                        progress?.stage = "读取文件"
+                        local = try await BookStorage.stageImport(url)
+                        cleanup = local.deletingLastPathComponent()
+                    case .cloud(let download):
+                        local = try await downloadCloudFile(
+                            download,
+                            section: item.section,
+                            name: name,
+                            clients: clients
+                        )
+                        cleanup = local.deletingLastPathComponent()
+                    }
                     progress?.stage = "解析并入库"
                     let writer = ModelContext(context.container)
                     writer.autosaveEnabled = false
@@ -72,7 +125,7 @@ final class ShelfModel: ObservableObject {
                     }
                 } catch {
                     if Task.isCancelled { break }
-                    failures.append("\(item.url.lastPathComponent)\n\(error.localizedDescription)")
+                    failures.append("\(name)\n\(error.localizedDescription)")
                 }
                 index += 1
             }
@@ -98,6 +151,56 @@ final class ShelfModel: ObservableObject {
         }
     }
 
+    /// 下载到临时目录后返回本地文件 URL；调用方负责清理所在临时目录。
+    private func downloadCloudFile(
+        _ download: CloudDownloadItem,
+        section: ShelfSection,
+        name: String,
+        clients: CloudClientCache
+    ) async throws -> URL {
+        guard section.supportsCloudFile(named: download.entry.name) else {
+            throw CloudDriveError.unsupportedFormat("「\(download.entry.name)」不能导入到\(section.rawValue)。\(section.cloudImportFormatHint)。")
+        }
+        let client: CloudDriveClient
+        if let existing = clients[download.provider] {
+            client = existing
+        } else {
+            guard let made = CloudClientFactory.make(
+                provider: download.provider,
+                credentialStore: CloudCredentialStore()
+            ) else {
+                throw CloudDriveError.notConfigured
+            }
+            clients[download.provider] = made
+            client = made
+        }
+        progress?.stage = "准备下载"
+        let request = try await client.downloadRequest(for: download.entry)
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("InterLineCloud-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let destination = directory.appendingPathComponent(CloudFileNaming.safeFilename(download.entry.name))
+        do {
+            try await CloudFileDownloader.download(request, to: destination) { [weak self] written, total in
+                let stage: String
+                if let total, total > 0 {
+                    let percent = min(100, Int((Double(written) / Double(total) * 100).rounded()))
+                    stage = "下载中 \(percent)%"
+                } else {
+                    stage = "下载中 \(ByteCountFormatter.string(fromByteCount: written, countStyle: .file))"
+                }
+                Task { @MainActor [weak self] in
+                    guard let self, self.progress?.filename == name else { return }
+                    self.progress?.stage = stage
+                }
+            }
+        } catch {
+            try? FileManager.default.removeItem(at: directory)
+            throw error
+        }
+        return destination
+    }
+
     /// 停止处理队列中剩余的文件；已经入库的书籍保留。
     func cancelImport() {
         importTask?.cancel()
@@ -115,6 +218,9 @@ struct ShelfView: View {
                     shelf.enqueue(urls, in: section, context: context)
                 }
                 .frame(width: 0, height: 0)
+            }
+            .sheet(item: $shelf.cloudBrowser) { request in
+                CloudBrowserView(section: request.section, initialProvider: request.provider)
             }
             .safeAreaInset(edge: .bottom) {
                 if let toast = shelf.toast {
@@ -146,15 +252,24 @@ struct ShelfImportButton: View {
     @EnvironmentObject private var shelf: ShelfModel
 
     var body: some View {
-        Button {
-            shelf.picker = .init(section: shelf.section, asCopy: true)
-        } label: {
-            Image(systemName: "plus").frame(width: 44, height: 44).contentShape(Rectangle())
-        }
-        .contextMenu {
+        Menu {
+            Button("从文件导入", systemImage: "folder") {
+                shelf.picker = .init(section: shelf.section, asCopy: true)
+            }
             Button("原位导入（适合本机大文件）", systemImage: "doc.on.doc") {
                 shelf.picker = .init(section: shelf.section, asCopy: false)
             }
+            Section("从网盘导入") {
+                ForEach(CloudProvider.allCases) { provider in
+                    Button {
+                        shelf.cloudBrowser = CloudBrowserRequest(section: shelf.section, provider: provider)
+                    } label: {
+                        Label(provider.displayName, systemImage: provider.symbolName)
+                    }
+                }
+            }
+        } label: {
+            Image(systemName: "plus").frame(width: 44, height: 44).contentShape(Rectangle())
         }
         .disabled(shelf.progress != nil || shelf.maintenance)
         .accessibilityLabel("导入到\(shelf.section.rawValue)")

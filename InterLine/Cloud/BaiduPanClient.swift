@@ -1,0 +1,547 @@
+import Foundation
+
+struct BaiduDeviceCode: Equatable, Sendable {
+    let deviceCode: String
+    let userCode: String
+    let verificationURL: URL
+    let qrcodeURL: URL?
+    let expiresIn: TimeInterval
+    let interval: TimeInterval
+}
+
+enum BaiduTokenPoll: Equatable, Sendable {
+    case pending
+    case slowDown
+    case authorized(CloudSession)
+}
+
+struct BaiduFileDTO: Decodable, Equatable, Sendable {
+    let fsId: Int64?
+    let path: String?
+    let serverFilename: String?
+    let size: Int64?
+    let isDir: Int?
+    let serverMtime: Int64?
+    let dlink: String?
+
+    enum CodingKeys: String, CodingKey {
+        case fsId = "fs_id"
+        case path
+        case serverFilename = "server_filename"
+        case size
+        case isDir = "isdir"
+        case serverMtime = "server_mtime"
+        case dlink
+    }
+}
+
+/// 百度网盘各接口的错误/成功字段都摊平在顶层，用一个宽松的结构统一解析。
+struct BaiduRaw: Decodable, Sendable {
+    let error: String?
+    let errorDescription: String?
+    let errno: Int?
+    let errmsg: String?
+    let deviceCode: String?
+    let userCode: String?
+    let verificationURL: String?
+    let qrcodeURL: String?
+    let expiresIn: Int?
+    let interval: Int?
+    let accessToken: String?
+    let refreshToken: String?
+    let scope: String?
+    let list: [BaiduFileDTO]?
+    let baiduName: String?
+    let netdiskName: String?
+
+    enum CodingKeys: String, CodingKey {
+        case error
+        case errorDescription = "error_description"
+        case errno
+        case errmsg
+        case deviceCode = "device_code"
+        case userCode = "user_code"
+        case verificationURL = "verification_url"
+        case qrcodeURL = "qrcode_url"
+        case expiresIn = "expires_in"
+        case interval
+        case accessToken = "access_token"
+        case refreshToken = "refresh_token"
+        case scope
+        case list
+        case baiduName = "baidu_name"
+        case netdiskName = "netdisk_name"
+    }
+}
+
+/// 百度网盘开放平台客户端（设备码授权 + xpan 目录/下载接口）。
+actor BaiduPanClient: CloudDriveClient {
+    nonisolated let provider: CloudProvider = .baidu
+    nonisolated let rootFolder: CloudFolder
+
+    static let userAgent = "pan.baidu.com"
+    static let scope = "basic,netdisk"
+    static let pageSize = 100
+    static let invalidTokenErrnos: Set<Int> = [110, 111, -6, 31045, 31066]
+
+    private static let deviceCodeEndpoint = "https://openapi.baidu.com/oauth/2.0/device/code"
+    private static let tokenEndpoint = "https://openapi.baidu.com/oauth/2.0/token"
+    private static let listEndpoint = "https://pan.baidu.com/rest/2.0/xpan/file"
+    private static let mediaEndpoint = "https://pan.baidu.com/rest/2.0/xpan/multimedia"
+    private static let nasEndpoint = "https://pan.baidu.com/rest/2.0/xpan/nas"
+
+    private let credentials: CloudCredentials
+    private let store: CloudCredentialStore
+    private let transport: CloudHTTPTransport
+    private let now: @Sendable () -> Date
+    private var refreshTask: Task<String, Error>?
+
+    init(
+        credentials: CloudCredentials,
+        store: CloudCredentialStore,
+        transport: CloudHTTPTransport = URLSessionCloudTransport(),
+        now: @escaping @Sendable () -> Date = { Date() }
+    ) {
+        self.credentials = credentials
+        self.store = store
+        self.transport = transport
+        self.now = now
+        let rootPath = credentials.normalizedRootPath()
+        let name = rootPath == "/" ? "百度网盘" : (rootPath as NSString).lastPathComponent
+        self.rootFolder = CloudFolder(id: rootPath, name: name.isEmpty ? "百度网盘" : name, path: rootPath)
+    }
+
+    // MARK: - 请求构造（纯函数，便于测试）
+
+    private static func makeRequest(url: URL, method: String = "GET") -> URLRequest {
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        return request
+    }
+
+    private static func endpoint(_ base: String, queryItems: [URLQueryItem]) throws -> URL {
+        guard var components = URLComponents(string: base) else { throw CloudDriveError.invalidResponse }
+        components.queryItems = queryItems
+        guard let url = components.url else { throw CloudDriveError.invalidResponse }
+        return url
+    }
+
+    static func deviceCodeRequest(credentials: CloudCredentials) throws -> URLRequest {
+        let trimmed = credentials.trimmed
+        guard !trimmed.clientId.isEmpty else { throw CloudDriveError.notConfigured }
+        let url = try endpoint(deviceCodeEndpoint, queryItems: [
+            URLQueryItem(name: "response_type", value: "device_code"),
+            URLQueryItem(name: "client_id", value: trimmed.clientId),
+            URLQueryItem(name: "scope", value: scope)
+        ])
+        return makeRequest(url: url)
+    }
+
+    static func deviceTokenRequest(credentials: CloudCredentials, deviceCode: String) throws -> URLRequest {
+        let trimmed = credentials.trimmed
+        guard trimmed.isComplete(for: .baidu) else { throw CloudDriveError.notConfigured }
+        let url = try endpoint(tokenEndpoint, queryItems: [
+            URLQueryItem(name: "grant_type", value: "device_token"),
+            URLQueryItem(name: "code", value: deviceCode),
+            URLQueryItem(name: "client_id", value: trimmed.clientId),
+            URLQueryItem(name: "client_secret", value: trimmed.clientSecret)
+        ])
+        return makeRequest(url: url)
+    }
+
+    static func refreshRequest(credentials: CloudCredentials, refreshToken: String) throws -> URLRequest {
+        let trimmed = credentials.trimmed
+        guard trimmed.isComplete(for: .baidu) else { throw CloudDriveError.notConfigured }
+        let url = try endpoint(tokenEndpoint, queryItems: [
+            URLQueryItem(name: "grant_type", value: "refresh_token"),
+            URLQueryItem(name: "refresh_token", value: refreshToken),
+            URLQueryItem(name: "client_id", value: trimmed.clientId),
+            URLQueryItem(name: "client_secret", value: trimmed.clientSecret)
+        ])
+        return makeRequest(url: url)
+    }
+
+    static func listRequest(accessToken: String, dir: String, start: Int, limit: Int = pageSize) throws -> URLRequest {
+        let url = try endpoint(listEndpoint, queryItems: [
+            URLQueryItem(name: "method", value: "list"),
+            URLQueryItem(name: "access_token", value: accessToken),
+            URLQueryItem(name: "dir", value: dir),
+            URLQueryItem(name: "start", value: String(start)),
+            URLQueryItem(name: "limit", value: String(limit)),
+            URLQueryItem(name: "order", value: "name"),
+            URLQueryItem(name: "desc", value: "0"),
+            URLQueryItem(name: "web", value: "0")
+        ])
+        return makeRequest(url: url)
+    }
+
+    static func fileMetaRequest(accessToken: String, fsId: String) throws -> URLRequest {
+        let url = try endpoint(mediaEndpoint, queryItems: [
+            URLQueryItem(name: "method", value: "filemetas"),
+            URLQueryItem(name: "access_token", value: accessToken),
+            URLQueryItem(name: "fsids", value: "[\(fsId)]"),
+            URLQueryItem(name: "dlink", value: "1")
+        ])
+        return makeRequest(url: url)
+    }
+
+    /// 把 dlink 追加（并替换旧的）access_token，统一升级为 https。
+    static func authorizedDownloadURL(dlink: String, accessToken: String) throws -> URL {
+        var link = dlink
+        if link.hasPrefix("http://") {
+            link = "https://" + link.dropFirst("http://".count)
+        }
+        guard var components = URLComponents(string: link) else { throw CloudDriveError.invalidResponse }
+        var items = (components.queryItems ?? []).filter { $0.name != "access_token" }
+        items.append(URLQueryItem(name: "access_token", value: accessToken))
+        components.queryItems = items
+        guard let url = components.url else { throw CloudDriveError.invalidResponse }
+        return url
+    }
+
+    // MARK: - 解析与错误映射（纯函数，便于测试）
+
+    static func decodeRaw(_ data: Data) throws -> BaiduRaw {
+        do {
+            return try JSONDecoder().decode(BaiduRaw.self, from: data)
+        } catch {
+            throw CloudDriveError.invalidResponse
+        }
+    }
+
+    static func mapOAuthError(_ code: String, description: String?) -> CloudDriveError {
+        switch code {
+        case "access_denied":
+            return .authorizationDenied(description ?? "用户拒绝授权。")
+        case "expired_token":
+            return .authorizationExpired("授权已过期，请重新获取。")
+        case "invalid_grant":
+            return .authorizationExpired("授权已失效，请重新登录百度网盘。")
+        case "invalid_client", "unauthorized_client":
+            return .invalidCredentials(description ?? "AppKey 或 SecretKey 不正确。")
+        default:
+            return .server(code: code, message: description ?? code)
+        }
+    }
+
+    static func apiError(errno: Int, errmsg: String?) -> CloudDriveError {
+        let message = (errmsg?.isEmpty == false) ? (errmsg ?? "") : "错误码 \(errno)"
+        switch errno {
+        case -7:
+            return .permissionDenied("百度网盘未授权访问该目录（\(message)）。2026 年起创建的应用默认只能访问 /apps/应用名称 目录，请把书籍放到该目录，并在「网盘导入」设置中把起始目录设为 /apps/应用名称。")
+        case -9:
+            return .notFound("目录或文件不存在（\(message)）。请检查起始目录是否正确。")
+        case 20012:
+            return .rateLimited(message)
+        default:
+            return .server(code: String(errno), message: message)
+        }
+    }
+
+    static func parseDeviceCode(_ data: Data) throws -> BaiduDeviceCode {
+        let raw = try decodeRaw(data)
+        if let error = raw.error, !error.isEmpty {
+            throw mapOAuthError(error, description: raw.errorDescription)
+        }
+        guard let deviceCode = raw.deviceCode, !deviceCode.isEmpty,
+              let userCode = raw.userCode, !userCode.isEmpty,
+              let verification = raw.verificationURL,
+              let verifyURL = URL(string: verification) else {
+            throw CloudDriveError.invalidResponse
+        }
+        return BaiduDeviceCode(
+            deviceCode: deviceCode,
+            userCode: userCode,
+            verificationURL: verifyURL,
+            qrcodeURL: raw.qrcodeURL.flatMap(URL.init(string:)),
+            expiresIn: TimeInterval(raw.expiresIn ?? 300),
+            interval: TimeInterval(raw.interval ?? 5)
+        )
+    }
+
+    static func parseTokenPoll(_ data: Data, now: Date = Date()) throws -> BaiduTokenPoll {
+        let raw = try decodeRaw(data)
+        if let error = raw.error, !error.isEmpty {
+            switch error {
+            case "authorization_pending":
+                return .pending
+            case "slow_down":
+                return .slowDown
+            default:
+                throw mapOAuthError(error, description: raw.errorDescription)
+            }
+        }
+        guard let token = raw.accessToken, !token.isEmpty else {
+            throw CloudDriveError.invalidResponse
+        }
+        let expiresIn = TimeInterval(raw.expiresIn ?? 2592000)
+        let session = CloudSession(
+            accessToken: token,
+            refreshToken: raw.refreshToken,
+            expiresAt: now.addingTimeInterval(expiresIn),
+            accountName: raw.netdiskName ?? raw.baiduName,
+            scope: raw.scope
+        )
+        return .authorized(session)
+    }
+
+    static func parseList(_ data: Data, start: Int, limit: Int = pageSize) throws -> CloudPage {
+        let raw = try decodeRaw(data)
+        if let error = raw.error, !error.isEmpty {
+            throw mapOAuthError(error, description: raw.errorDescription)
+        }
+        if let errno = raw.errno, errno != 0 {
+            throw apiError(errno: errno, errmsg: raw.errmsg)
+        }
+        let items = raw.list ?? []
+        let entries: [CloudEntry] = items.compactMap { item in
+            let fallbackName = item.path.map { ($0 as NSString).lastPathComponent }
+            guard let name = item.serverFilename ?? fallbackName, !name.isEmpty else { return nil }
+            let id = item.fsId.map(String.init) ?? item.path ?? name
+            let modified = item.serverMtime.map { Date(timeIntervalSince1970: TimeInterval($0)) }
+            return CloudEntry(
+                id: id,
+                name: name,
+                isDirectory: (item.isDir ?? 0) == 1,
+                size: item.size ?? 0,
+                modifiedAt: modified,
+                path: item.path
+            )
+        }
+        let next = items.count >= limit ? String(start + items.count) : nil
+        return CloudPage(entries: entries, nextMarker: next)
+    }
+
+    static func parseDlink(_ data: Data, fsId: String) throws -> String {
+        let raw = try decodeRaw(data)
+        if let error = raw.error, !error.isEmpty {
+            throw mapOAuthError(error, description: raw.errorDescription)
+        }
+        if let errno = raw.errno, errno != 0 {
+            throw apiError(errno: errno, errmsg: raw.errmsg)
+        }
+        let item = raw.list?.first(where: { $0.fsId.map(String.init) == fsId }) ?? raw.list?.first
+        guard let dlink = item?.dlink, !dlink.isEmpty else {
+            throw CloudDriveError.invalidResponse
+        }
+        return dlink
+    }
+
+    // MARK: - 授权
+
+    func requestDeviceCode() async throws -> BaiduDeviceCode {
+        let request = try Self.deviceCodeRequest(credentials: credentials)
+        let (data, response) = try await transport.send(request)
+        if let error = Self.httpFailure(data: data, response: response) {
+            throw error
+        }
+        return try Self.parseDeviceCode(data)
+    }
+
+    func pollDeviceToken(_ deviceCode: String) async throws -> BaiduTokenPoll {
+        let request = try Self.deviceTokenRequest(credentials: credentials, deviceCode: deviceCode)
+        let (data, response) = try await transport.send(request)
+        let poll = try Self.parseTokenPoll(data, now: now())
+        if case .authorized(var session) = poll {
+            if session.accountName == nil {
+                session.accountName = store.session(for: .baidu)?.accountName
+            }
+            store.saveSession(session, for: .baidu)
+            return .authorized(session)
+        }
+        if !(200..<300).contains(response.statusCode) {
+            throw CloudDriveError.server(
+                code: String(response.statusCode),
+                message: HTTPURLResponse.localizedString(forStatusCode: response.statusCode)
+            )
+        }
+        return poll
+    }
+
+    /// 获取当前账号昵称，失败不影响主流程。
+    func refreshAccountName() async -> String? {
+        guard let token = try? await validAccessToken() else { return nil }
+        guard let url = try? Self.endpoint(Self.nasEndpoint, queryItems: [
+            URLQueryItem(name: "method", value: "uinfo"),
+            URLQueryItem(name: "access_token", value: token),
+            URLQueryItem(name: "vip_version", value: "2")
+        ]) else { return nil }
+        let request = Self.makeRequest(url: url)
+        guard let (data, response) = try? await transport.send(request),
+              (200..<300).contains(response.statusCode),
+              let raw = try? Self.decodeRaw(data),
+              (raw.errno ?? 0) == 0 else { return nil }
+        let name = [raw.netdiskName, raw.baiduName]
+            .compactMap { $0 }
+            .first { !$0.isEmpty }
+        if let name, var session = store.session(for: .baidu) {
+            session.accountName = name
+            store.saveSession(session, for: .baidu)
+        }
+        return name
+    }
+
+    // MARK: - 目录与下载
+
+    func list(folder: CloudFolder, marker: String?) async throws -> CloudPage {
+        let start = Int(marker ?? "0") ?? 0
+        let dir = folder.path ?? folder.id
+        do {
+            return try await fetchList(dir: dir, start: start)
+        } catch is BaiduTokenExpired {
+            do {
+                let token = try await accessToken(forceRefresh: true)
+                return try await fetchList(dir: dir, start: start, overrideToken: token)
+            } catch is BaiduTokenExpired {
+                store.clearSession(for: .baidu)
+                throw CloudDriveError.authorizationExpired("登录已过期，请重新授权百度网盘。")
+            }
+        }
+    }
+
+    private func fetchList(dir: String, start: Int, overrideToken: String? = nil) async throws -> CloudPage {
+        let token: String
+        if let overrideToken {
+            token = overrideToken
+        } else {
+            token = try await validAccessToken()
+        }
+        let request = try Self.listRequest(accessToken: token, dir: dir, start: start)
+        let (data, response) = try await transport.send(request)
+        if let raw = try? Self.decodeRaw(data) {
+            try Self.throwIfTokenExpired(raw)
+        }
+        if let error = Self.httpFailure(data: data, response: response) {
+            throw error
+        }
+        return try Self.parseList(data, start: start)
+    }
+
+    func downloadRequest(for entry: CloudEntry) async throws -> URLRequest {
+        do {
+            return try await buildDownloadRequest(for: entry)
+        } catch is BaiduTokenExpired {
+            do {
+                _ = try await accessToken(forceRefresh: true)
+                return try await buildDownloadRequest(for: entry)
+            } catch is BaiduTokenExpired {
+                store.clearSession(for: .baidu)
+                throw CloudDriveError.authorizationExpired("登录已过期，请重新授权百度网盘。")
+            }
+        }
+    }
+
+    private func buildDownloadRequest(for entry: CloudEntry) async throws -> URLRequest {
+        let token = try await validAccessToken()
+        let metaRequest = try Self.fileMetaRequest(accessToken: token, fsId: entry.id)
+        let (data, response) = try await transport.send(metaRequest)
+        if let raw = try? Self.decodeRaw(data) {
+            try Self.throwIfTokenExpired(raw)
+        }
+        if let error = Self.httpFailure(data: data, response: response) {
+            throw error
+        }
+        let dlink = try Self.parseDlink(data, fsId: entry.id)
+        let fileURL = try Self.authorizedDownloadURL(dlink: dlink, accessToken: token)
+        var request = URLRequest(url: fileURL)
+        request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
+        return request
+    }
+
+    private static func throwIfTokenExpired(_ raw: BaiduRaw) throws {
+        if let errno = raw.errno, invalidTokenErrnos.contains(errno) {
+            throw BaiduTokenExpired()
+        }
+        if let error = raw.error, error == "invalid_token" || error == "expired_token" {
+            throw BaiduTokenExpired()
+        }
+    }
+
+    // MARK: - 令牌管理
+
+    private func validAccessToken() async throws -> String {
+        guard let session = store.session(for: .baidu), !session.accessToken.isEmpty else {
+            throw CloudDriveError.authorizationRequired
+        }
+        if session.isExpired(at: now()) {
+            return try await accessToken(forceRefresh: true)
+        }
+        return session.accessToken
+    }
+
+    private func accessToken(forceRefresh: Bool) async throws -> String {
+        if !forceRefresh, let session = store.session(for: .baidu), !session.accessToken.isEmpty, !session.isExpired(at: now()) {
+            return session.accessToken
+        }
+        if let refreshTask {
+            return try await refreshTask.value
+        }
+        guard let session = store.session(for: .baidu), session.canRefresh else {
+            store.clearSession(for: .baidu)
+            throw CloudDriveError.authorizationRequired
+        }
+        let task = Task<String, Error> {
+            try await self.performRefresh(session: session)
+        }
+        refreshTask = task
+        defer { refreshTask = nil }
+        return try await task.value
+    }
+
+    private func performRefresh(session: CloudSession) async throws -> String {
+        guard let refreshToken = session.refreshToken, !refreshToken.isEmpty else {
+            store.clearSession(for: .baidu)
+            throw CloudDriveError.authorizationRequired
+        }
+        let request = try Self.refreshRequest(credentials: credentials, refreshToken: refreshToken)
+        let (data, response) = try await transport.send(request)
+        if let raw = try? Self.decodeRaw(data), let error = raw.error, !error.isEmpty {
+            let mapped = Self.mapOAuthError(error, description: raw.errorDescription)
+            switch mapped {
+            case .authorizationExpired, .authorizationDenied:
+                store.clearSession(for: .baidu)
+            default:
+                break
+            }
+            throw mapped
+        }
+        if let error = Self.httpFailure(data: data, response: response) {
+            throw error
+        }
+        let raw = try Self.decodeRaw(data)
+        guard let token = raw.accessToken, !token.isEmpty else {
+            throw CloudDriveError.invalidResponse
+        }
+        let expiresIn = TimeInterval(raw.expiresIn ?? 2592000)
+        var updated = session
+        updated.accessToken = token
+        if let newRefresh = raw.refreshToken, !newRefresh.isEmpty {
+            updated.refreshToken = newRefresh
+        }
+        updated.expiresAt = now().addingTimeInterval(expiresIn)
+        if let scope = raw.scope {
+            updated.scope = scope
+        }
+        store.saveSession(updated, for: .baidu)
+        return token
+    }
+
+    // MARK: - HTTP 错误
+
+    private static func httpFailure(data: Data, response: HTTPURLResponse) -> CloudDriveError? {
+        if let raw = try? decodeRaw(data), let error = raw.error, !error.isEmpty {
+            return mapOAuthError(error, description: raw.errorDescription)
+        }
+        if !(200..<300).contains(response.statusCode) {
+            return .server(
+                code: String(response.statusCode),
+                message: HTTPURLResponse.localizedString(forStatusCode: response.statusCode)
+            )
+        }
+        return nil
+    }
+}
+
+struct BaiduTokenExpired: Error {}

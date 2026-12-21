@@ -1,0 +1,588 @@
+import CryptoKit
+import Foundation
+import Security
+
+struct AliyunQRLogin: Equatable, Sendable {
+    let qrCodeURL: URL
+    let sid: String
+    let codeVerifier: String
+}
+
+enum AliyunQRLoginStatus: Equatable, Sendable {
+    case waitLogin
+    case scanSuccess
+    case loginSuccess(authCode: String)
+    case expired
+    case unknown(String)
+}
+
+struct AliyunErrorBody: Decodable, Sendable {
+    let code: String?
+    let message: String?
+    let requestId: String?
+
+    enum CodingKeys: String, CodingKey {
+        case code
+        case message
+        case requestId = "request_id"
+    }
+}
+
+struct AliyunTokenResponse: Decodable, Sendable {
+    let tokenType: String?
+    let accessToken: String
+    let refreshToken: String?
+    let expiresIn: TimeInterval?
+    let scope: String?
+
+    enum CodingKeys: String, CodingKey {
+        case tokenType = "token_type"
+        case accessToken = "access_token"
+        case refreshToken = "refresh_token"
+        case expiresIn = "expires_in"
+        case scope
+    }
+}
+
+struct AliyunQRCodeResponse: Decodable, Sendable {
+    let qrCodeUrl: String
+    let sid: String
+}
+
+struct AliyunQRStatusResponse: Decodable, Sendable {
+    let status: String
+    let authCode: String?
+}
+
+struct AliyunDriveInfoResponse: Decodable, Sendable {
+    let userId: String?
+    let name: String?
+    let avatar: String?
+    let defaultDriveId: String?
+    let resourceDriveId: String?
+    let backupDriveId: String?
+
+    enum CodingKeys: String, CodingKey {
+        case userId = "user_id"
+        case name
+        case avatar
+        case defaultDriveId = "default_drive_id"
+        case resourceDriveId = "resource_drive_id"
+        case backupDriveId = "backup_drive_id"
+    }
+}
+
+struct AliyunFileDTO: Decodable, Equatable, Sendable {
+    let fileId: String
+    let name: String
+    let type: String?
+    let size: Int64?
+    let updatedAt: String?
+    let fileExtension: String?
+
+    enum CodingKeys: String, CodingKey {
+        case fileId = "file_id"
+        case name
+        case type
+        case size
+        case updatedAt = "updated_at"
+        case fileExtension = "file_extension"
+    }
+}
+
+struct AliyunListResponse: Decodable, Sendable {
+    let items: [AliyunFileDTO]?
+    let nextMarker: String?
+
+    enum CodingKeys: String, CodingKey {
+        case items
+        case nextMarker = "next_marker"
+    }
+}
+
+struct AliyunDownloadURLResponse: Decodable, Sendable {
+    let url: URL
+    let expiration: String?
+    let method: String?
+}
+
+struct AliyunTokenExpired: Error {}
+
+/// 阿里云盘开放平台客户端（扫码 PKCE 授权 + openFile 目录/下载接口）。
+/// 官方 iOS SDK 没有令牌刷新逻辑且把令牌存在 UserDefaults，因此这里直接实现 REST 层。
+actor AliyunPanClient: CloudDriveClient {
+    nonisolated let provider: CloudProvider = .aliyun
+    nonisolated let rootFolder = CloudFolder(id: "root", name: "阿里云盘", path: nil)
+
+    static let baseURL = "https://openapi.alipan.com"
+    static let scopes = ["user:base", "file:all:read"]
+    static let pageSize = 100
+
+    private static let fractionFormatter: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
+
+    private static let plainFormatter: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter
+    }()
+
+    private let credentials: CloudCredentials
+    private let store: CloudCredentialStore
+    private let transport: CloudHTTPTransport
+    private let now: @Sendable () -> Date
+    private var refreshTask: Task<String, Error>?
+
+    init(
+        credentials: CloudCredentials,
+        store: CloudCredentialStore,
+        transport: CloudHTTPTransport = URLSessionCloudTransport(),
+        now: @escaping @Sendable () -> Date = { Date() }
+    ) {
+        self.credentials = credentials
+        self.store = store
+        self.transport = transport
+        self.now = now
+    }
+
+    // MARK: - PKCE（纯函数，便于测试）
+
+    static func base64URL(_ data: Data) -> String {
+        data.base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+
+    /// RFC 7636：32 字节随机数做 base64url，得到 43 字符 verifier。
+    static func makeCodeVerifier() -> String {
+        var bytes = [UInt8](repeating: 0, count: 32)
+        let status = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        if status != errSecSuccess {
+            bytes = (0..<32).map { _ in UInt8.random(in: 0...255) }
+        }
+        return base64URL(Data(bytes))
+    }
+
+    static func codeChallenge(for verifier: String) -> String {
+        let digest = SHA256.hash(data: Data(verifier.utf8))
+        return base64URL(Data(digest))
+    }
+
+    // MARK: - 请求构造（纯函数，便于测试）
+
+    static func url(path: String, query: [URLQueryItem] = []) -> URL {
+        var components = URLComponents(string: baseURL + path)!
+        if !query.isEmpty {
+            components.queryItems = query
+        }
+        return components.url!
+    }
+
+    static func request(path: String, method: String = "POST", query: [URLQueryItem] = [], token: String? = nil, json: [String: Any]? = nil) -> URLRequest {
+        var request = URLRequest(url: url(path: path, query: query))
+        request.httpMethod = method
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let token {
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+        if let json {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try? JSONSerialization.data(withJSONObject: json, options: [.sortedKeys])
+        }
+        return request
+    }
+
+    static func qrCodeRequest(clientId: String, codeChallenge: String) -> URLRequest {
+        request(path: "/oauth/authorize/qrcode", json: [
+            "client_id": clientId,
+            "scopes": scopes,
+            "code_challenge": codeChallenge,
+            "code_challenge_method": "S256"
+        ])
+    }
+
+    static func tokenExchangeBody(clientId: String, clientSecret: String, authCode: String, codeVerifier: String) -> [String: Any] {
+        var body: [String: Any] = [
+            "client_id": clientId,
+            "grant_type": "authorization_code",
+            "code": authCode,
+            "code_verifier": codeVerifier
+        ]
+        if !clientSecret.isEmpty {
+            body["client_secret"] = clientSecret
+        }
+        return body
+    }
+
+    static func refreshBody(clientId: String, clientSecret: String, refreshToken: String) -> [String: Any] {
+        var body: [String: Any] = [
+            "client_id": clientId,
+            "grant_type": "refresh_token",
+            "refresh_token": refreshToken
+        ]
+        if !clientSecret.isEmpty {
+            body["client_secret"] = clientSecret
+        }
+        return body
+    }
+
+    // MARK: - 解析与错误映射（纯函数，便于测试）
+
+    static func parseDate(_ raw: String?) -> Date? {
+        guard let raw, !raw.isEmpty else { return nil }
+        if let date = fractionFormatter.date(from: raw) { return date }
+        return plainFormatter.date(from: raw)
+    }
+
+    static func mapError(code: String, message: String) -> CloudDriveError {
+        switch code {
+        case "RefreshTokenExpired", "RefreshTokenInvalid", "InvalidParameter.RefreshToken":
+            return .authorizationExpired("登录已过期，请重新授权阿里云盘。")
+        case "InvalidCode", "InvalidGrantType", "InvalidParameter.Code":
+            return .authorizationDenied("授权码无效或已过期，请重新授权。")
+        case "AppNotExists", "InvalidClientId", "InvalidClientSecret", "InvalidParameter.ClientId", "InvalidParameter.ClientSecret":
+            return .invalidCredentials("AppID 或 AppSecret 不正确，请检查开放平台凭证。")
+        case "PermissionDenied", "ForbiddenDriveLocked":
+            return .permissionDenied("阿里云盘没有访问权限：\(message)")
+        case "ForbiddenDriveNotValid":
+            return .permissionDenied("当前存储盘不可用，请在「网盘导入」设置中切换存储盘。")
+        case "ForbiddenFileInTheRecycleBin", "NotFound.FileId":
+            return .notFound("文件不存在或已被删除。")
+        case "TooManyRequests":
+            return .rateLimited(message)
+        case "QRCodeExpired":
+            return .authorizationExpired("二维码已过期，请重新获取。")
+        default:
+            return .server(code: code, message: message)
+        }
+    }
+
+    static func error(forBody data: Data) -> CloudDriveError? {
+        guard let body = try? JSONDecoder().decode(AliyunErrorBody.self, from: data),
+              let code = body.code, !code.isEmpty else { return nil }
+        return mapError(code: code, message: body.message ?? code)
+    }
+
+    static func parseQRCode(_ data: Data, codeVerifier: String) throws -> AliyunQRLogin {
+        guard let decoded = try? JSONDecoder().decode(AliyunQRCodeResponse.self, from: data),
+              let url = URL(string: decoded.qrCodeUrl) else {
+            throw CloudDriveError.invalidResponse
+        }
+        return AliyunQRLogin(qrCodeURL: url, sid: decoded.sid, codeVerifier: codeVerifier)
+    }
+
+    static func parseQRStatus(_ data: Data) throws -> AliyunQRLoginStatus {
+        guard let response = try? JSONDecoder().decode(AliyunQRStatusResponse.self, from: data) else {
+            throw CloudDriveError.invalidResponse
+        }
+        switch response.status {
+        case "WaitLogin":
+            return .waitLogin
+        case "ScanSuccess":
+            return .scanSuccess
+        case "LoginSuccess":
+            guard let code = response.authCode, !code.isEmpty else {
+                throw CloudDriveError.invalidResponse
+            }
+            return .loginSuccess(authCode: code)
+        case "QRCodeExpired":
+            return .expired
+        default:
+            return .unknown(response.status)
+        }
+    }
+
+    static func driveOptions(from info: AliyunDriveInfoResponse) -> [CloudDriveOption] {
+        var options: [CloudDriveOption] = []
+        if let id = info.defaultDriveId, !id.isEmpty {
+            options.append(CloudDriveOption(key: "default", name: "默认空间", driveId: id))
+        }
+        if let id = info.resourceDriveId, !id.isEmpty {
+            options.append(CloudDriveOption(key: "resource", name: "资源库", driveId: id))
+        }
+        if let id = info.backupDriveId, !id.isEmpty {
+            options.append(CloudDriveOption(key: "backup", name: "备份盘", driveId: id))
+        }
+        return options
+    }
+
+    static func parseList(_ data: Data) throws -> CloudPage {
+        guard let response = try? JSONDecoder().decode(AliyunListResponse.self, from: data) else {
+            throw CloudDriveError.invalidResponse
+        }
+        let entries: [CloudEntry] = (response.items ?? []).map { item in
+            CloudEntry(
+                id: item.fileId,
+                name: item.name,
+                isDirectory: item.type == "folder",
+                size: item.size ?? 0,
+                modifiedAt: parseDate(item.updatedAt),
+                path: nil
+            )
+        }
+        let next: String? = {
+            guard let marker = response.nextMarker, !marker.isEmpty else { return nil }
+            return marker
+        }()
+        return CloudPage(entries: entries, nextMarker: next)
+    }
+
+    // MARK: - 授权
+
+    func requestQRLogin() async throws -> AliyunQRLogin {
+        let trimmed = credentials.trimmed
+        guard !trimmed.clientId.isEmpty else { throw CloudDriveError.notConfigured }
+        let verifier = Self.makeCodeVerifier()
+        let challenge = Self.codeChallenge(for: verifier)
+        let request = Self.qrCodeRequest(clientId: trimmed.clientId, codeChallenge: challenge)
+        let (data, response) = try await transport.send(request)
+        if let error = Self.error(forBody: data) { throw error }
+        guard (200..<300).contains(response.statusCode) else {
+            throw CloudDriveError.server(
+                code: String(response.statusCode),
+                message: HTTPURLResponse.localizedString(forStatusCode: response.statusCode)
+            )
+        }
+        return try Self.parseQRCode(data, codeVerifier: verifier)
+    }
+
+    func pollQRCodeStatus(sid: String) async throws -> AliyunQRLoginStatus {
+        let request = Self.request(path: "/oauth/qrcode/\(sid)/status", method: "GET")
+        let (data, response) = try await transport.send(request)
+        if let body = try? JSONDecoder().decode(AliyunErrorBody.self, from: data),
+           let code = body.code, !code.isEmpty {
+            if code == "QRCodeExpired" { return .expired }
+            throw Self.mapError(code: code, message: body.message ?? code)
+        }
+        guard (200..<300).contains(response.statusCode) else {
+            throw CloudDriveError.server(
+                code: String(response.statusCode),
+                message: HTTPURLResponse.localizedString(forStatusCode: response.statusCode)
+            )
+        }
+        return try Self.parseQRStatus(data)
+    }
+
+    /// 用授权码换取令牌，保存会话后再读取账号与可用存储盘。
+    func completeLogin(authCode: String, codeVerifier: String) async throws {
+        let trimmed = credentials.trimmed
+        guard !trimmed.clientId.isEmpty else { throw CloudDriveError.notConfigured }
+        do {
+            let token = try await sendTokenRequest(body: Self.tokenExchangeBody(
+                clientId: trimmed.clientId,
+                clientSecret: trimmed.clientSecret,
+                authCode: authCode,
+                codeVerifier: codeVerifier
+            ))
+            let expiresIn = token.expiresIn ?? 7200
+            let session = CloudSession(
+                accessToken: token.accessToken,
+                refreshToken: token.refreshToken,
+                expiresAt: now().addingTimeInterval(expiresIn),
+                accountName: nil,
+                scope: token.scope
+            )
+            store.saveSession(session, for: .aliyun)
+        } catch let error as CloudDriveError {
+            switch error {
+            case .authorizationExpired, .authorizationDenied:
+                store.clearSession(for: .aliyun)
+            default:
+                break
+            }
+            throw error
+        }
+        await refreshAccountInfo()
+    }
+
+    func refreshAccountInfo() async {
+        _ = try? await loadDriveInfo()
+    }
+
+    @discardableResult
+    private func loadDriveInfo() async throws -> CloudSession {
+        let data = try await authorizedRequest(path: "/adrive/v1.0/user/getDriveInfo", json: [:])
+        guard let info = try? JSONDecoder().decode(AliyunDriveInfoResponse.self, from: data),
+              var session = store.session(for: .aliyun) else {
+            throw CloudDriveError.invalidResponse
+        }
+        let options = Self.driveOptions(from: info)
+        if let name = info.name, !name.isEmpty {
+            session.accountName = name
+        }
+        session.driveOptions = options
+        if let current = session.driveId,
+           let match = options.first(where: { $0.driveId == current }) {
+            session.driveKey = match.key
+        } else if let first = options.first {
+            session.driveId = first.driveId
+            session.driveKey = first.key
+        }
+        store.saveSession(session, for: .aliyun)
+        return session
+    }
+
+    private func currentDriveId() async throws -> String {
+        if let driveId = store.session(for: .aliyun)?.driveId, !driveId.isEmpty {
+            return driveId
+        }
+        let session = try await loadDriveInfo()
+        guard let driveId = session.driveId, !driveId.isEmpty else {
+            throw CloudDriveError.invalidResponse
+        }
+        return driveId
+    }
+
+    // MARK: - 目录与下载
+
+    func list(folder: CloudFolder, marker: String?) async throws -> CloudPage {
+        let driveId = try await currentDriveId()
+        let parent = (folder.id.isEmpty || folder.id == "root") ? "root" : folder.id
+        var body: [String: Any] = [
+            "drive_id": driveId,
+            "parent_file_id": parent,
+            "limit": Self.pageSize,
+            "order_by": "name",
+            "order_direction": "ASC",
+            "fields": "*"
+        ]
+        if let marker, !marker.isEmpty {
+            body["marker"] = marker
+        }
+        let data = try await authorizedRequest(path: "/adrive/v1.0/openFile/list", json: body)
+        return try Self.parseList(data)
+    }
+
+    func downloadRequest(for entry: CloudEntry) async throws -> URLRequest {
+        let driveId = try await currentDriveId()
+        let data = try await authorizedRequest(path: "/adrive/v1.0/openFile/getDownloadUrl", json: [
+            "drive_id": driveId,
+            "file_id": entry.id,
+            "expire_sec": 900
+        ])
+        guard let response = try? JSONDecoder().decode(AliyunDownloadURLResponse.self, from: data) else {
+            throw CloudDriveError.invalidResponse
+        }
+        return URLRequest(url: response.url)
+    }
+
+    // MARK: - 令牌管理
+
+    private func validAccessToken() async throws -> String {
+        guard let session = store.session(for: .aliyun), !session.accessToken.isEmpty else {
+            throw CloudDriveError.authorizationRequired
+        }
+        if session.isExpired(at: now()) {
+            return try await accessToken(forceRefresh: true)
+        }
+        return session.accessToken
+    }
+
+    private func accessToken(forceRefresh: Bool) async throws -> String {
+        if !forceRefresh, let session = store.session(for: .aliyun), !session.accessToken.isEmpty, !session.isExpired(at: now()) {
+            return session.accessToken
+        }
+        if let refreshTask {
+            return try await refreshTask.value
+        }
+        guard let session = store.session(for: .aliyun),
+              let refreshToken = session.refreshToken, !refreshToken.isEmpty else {
+            store.clearSession(for: .aliyun)
+            throw CloudDriveError.authorizationRequired
+        }
+        let task = Task<String, Error> {
+            try await self.performRefresh(session: session, refreshToken: refreshToken)
+        }
+        refreshTask = task
+        defer { refreshTask = nil }
+        return try await task.value
+    }
+
+    private func performRefresh(session: CloudSession, refreshToken: String) async throws -> String {
+        let trimmed = credentials.trimmed
+        guard !trimmed.clientId.isEmpty else { throw CloudDriveError.notConfigured }
+        do {
+            let token = try await sendTokenRequest(body: Self.refreshBody(
+                clientId: trimmed.clientId,
+                clientSecret: trimmed.clientSecret,
+                refreshToken: refreshToken
+            ))
+            let expiresIn = token.expiresIn ?? 7200
+            var updated = session
+            updated.accessToken = token.accessToken
+            if let rotated = token.refreshToken, !rotated.isEmpty {
+                updated.refreshToken = rotated
+            }
+            updated.expiresAt = now().addingTimeInterval(expiresIn)
+            if let scope = token.scope {
+                updated.scope = scope
+            }
+            store.saveSession(updated, for: .aliyun)
+            return token.accessToken
+        } catch let error as CloudDriveError {
+            switch error {
+            case .authorizationExpired, .authorizationDenied:
+                store.clearSession(for: .aliyun)
+            default:
+                break
+            }
+            throw error
+        }
+    }
+
+    private func sendTokenRequest(body: [String: Any]) async throws -> AliyunTokenResponse {
+        let request = Self.request(path: "/oauth/access_token", method: "POST", json: body)
+        let (data, response) = try await transport.send(request)
+        if let error = Self.error(forBody: data) { throw error }
+        guard (200..<300).contains(response.statusCode) else {
+            throw CloudDriveError.server(
+                code: String(response.statusCode),
+                message: HTTPURLResponse.localizedString(forStatusCode: response.statusCode)
+            )
+        }
+        do {
+            return try JSONDecoder().decode(AliyunTokenResponse.self, from: data)
+        } catch {
+            throw CloudDriveError.invalidResponse
+        }
+    }
+
+    /// 带 Bearer 令牌的调用；遇到 AccessToken 失效时强制刷新并重试一次。
+    private func authorizedRequest(path: String, json: [String: Any]) async throws -> Data {
+        let token = try await validAccessToken()
+        do {
+            return try await sendAuthorized(path: path, json: json, token: token)
+        } catch is AliyunTokenExpired {
+            let refreshed = try await accessToken(forceRefresh: true)
+            do {
+                return try await sendAuthorized(path: path, json: json, token: refreshed)
+            } catch is AliyunTokenExpired {
+                store.clearSession(for: .aliyun)
+                throw CloudDriveError.authorizationExpired("登录已过期，请重新授权阿里云盘。")
+            }
+        }
+    }
+
+    private func sendAuthorized(path: String, json: [String: Any], token: String) async throws -> Data {
+        let request = Self.request(path: path, method: "POST", token: token, json: json)
+        let (data, response) = try await transport.send(request)
+        if let body = try? JSONDecoder().decode(AliyunErrorBody.self, from: data),
+           let code = body.code, !code.isEmpty {
+            if code == "AccessTokenExpired" || code == "AccessTokenInvalid" {
+                throw AliyunTokenExpired()
+            }
+            throw Self.mapError(code: code, message: body.message ?? code)
+        }
+        guard (200..<300).contains(response.statusCode) else {
+            throw CloudDriveError.server(
+                code: String(response.statusCode),
+                message: HTTPURLResponse.localizedString(forStatusCode: response.statusCode)
+            )
+        }
+        return data
+    }
+}

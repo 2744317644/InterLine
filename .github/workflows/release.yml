@@ -91,6 +91,7 @@ jobs:
           - 在「书架」左上角切换书库和漫画。书库支持 EPUB，漫画支持 EPUB 图片包、PDF 和 MOBI
           - PDF 使用原生 PDFKit 离屏渲染并缓存预取；MOBI 纯 Swift 解析 PDB/MOBI/EXTH 元数据并检测 DRM；EPUB 图片包纯 Swift 解压
           - 漫画阅读默认连续纵向滚动，另支持单页横滑、双页对开（封面单独一页）、RTL/LTR 切换、单页 1×–4× 缩放与双击放大
+          - 可选「从网盘导入」：使用自备的开放平台凭证，直连百度网盘 / 阿里云盘官方接口浏览目录并下载书籍到本机，凭证与令牌仅存本机钥匙串
           EOF
           if [ -f ".github/release-notes/${GITHUB_REF_NAME}.md" ]; then
             cp ".github/release-notes/${GITHUB_REF_NAME}.md" build/release-notes.md

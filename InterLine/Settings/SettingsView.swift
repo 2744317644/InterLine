@@ -3,7 +3,12 @@ import SwiftUI
 struct SettingsView: View {
     @EnvironmentObject private var reader: ReaderSettingsStore
     @EnvironmentObject private var comics: ComicSettingsStore
+    @EnvironmentObject private var cloud: CloudDriveStore
     @AppStorage("shelf.style") private var shelf = "标准"
+
+    private var signedInProviders: String {
+        CloudProvider.allCases.filter { cloud.isSignedIn($0) }.map(\.displayName).joined(separator: "、")
+    }
 
     var body: some View {
         NavigationStack {
@@ -26,6 +31,13 @@ struct SettingsView: View {
                     NavigationLink { ComicPreferencesForm(settingsStore: comics).navigationTitle("漫画阅读") } label: {
                         row("漫画阅读", "rectangle.split.2x1.fill", .orange, comics.settings.layout.displayName)
                     }
+                }
+                Section {
+                    NavigationLink { CloudAccountsView() } label: {
+                        row("网盘导入", "icloud.and.arrow.down.fill", .cyan, signedInProviders)
+                    }
+                } footer: {
+                    Text("使用自己的开放平台凭证登录百度网盘或阿里云盘，把网盘里的书籍下载到本机。")
                 }
                 Section {
                     NavigationLink { StorageSettings() } label: {
@@ -315,6 +327,9 @@ private struct AboutView: View {
                 }
                 DisclosureGroup("如何添加书签？") {
                     Text("点电子书正文中央，再点右上角书签。打开左下角的目录，切到书签即可跳转或左滑删除。")
+                }
+                DisclosureGroup("如何从网盘导入？") {
+                    Text("在「设置 → 网盘导入」填写你在百度网盘开放平台或阿里云盘开放平台创建的应用凭证，然后登录授权。回到书架点右上角加号，选择「百度网盘」或「阿里云盘」，勾选 EPUB、PDF 或 MOBI 文件并点底部「导入」即可。行间不内置任何开发者凭证，凭证与登录状态仅保存在本机钥匙串，下载通过官方接口直连各网盘，不经过第三方服务器。")
                 }
             }
             Section("外部链接") {

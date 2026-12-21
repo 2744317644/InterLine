@@ -1,0 +1,512 @@
+import SwiftData
+import SwiftUI
+
+struct CloudBrowserRequest: Identifiable, Equatable {
+    let id = UUID()
+    let section: ShelfSection
+    let provider: CloudProvider
+}
+
+/// 「从网盘导入」浏览器：选平台 → 浏览目录 → 勾选可导入文件 → 下载到本机并走现有导入管线。
+struct CloudBrowserView: View {
+    @EnvironmentObject private var cloud: CloudDriveStore
+    @EnvironmentObject private var shelf: ShelfModel
+    @Environment(\.modelContext) private var context
+    @Environment(\.dismiss) private var dismiss
+
+    let section: ShelfSection
+    @State private var provider: CloudProvider
+    @State private var path: [CloudFolder] = []
+    @State private var selection: [CloudSelectionKey: CloudDownloadItem] = [:]
+    @State private var showAccount = false
+    @State private var showAuth = false
+    @State private var showSelectionSummary = false
+
+    init(section: ShelfSection, initialProvider: CloudProvider) {
+        self.section = section
+        _provider = State(initialValue: initialProvider)
+    }
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            VStack(spacing: 0) {
+                Picker("网盘", selection: $provider) {
+                    ForEach(CloudProvider.allCases) { item in
+                        Text(item.displayName).tag(item)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 4)
+                content
+            }
+            .navigationTitle("从网盘导入")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        showAccount = true
+                    } label: {
+                        Image(systemName: "gearshape")
+                    }
+                    .accessibilityLabel("网盘设置")
+                }
+            }
+            .navigationDestination(isPresented: $showAccount) {
+                CloudProviderAccountView(provider: provider)
+            }
+            .navigationDestination(for: CloudFolder.self) { folder in
+                CloudFolderListView(
+                    provider: provider,
+                    folder: folder,
+                    title: folder.name,
+                    section: section,
+                    selection: $selection
+                )
+            }
+            .safeAreaInset(edge: .bottom) {
+                selectionBar
+            }
+        }
+        .sheet(isPresented: $showAuth) {
+            CloudAuthSheet(provider: provider)
+        }
+        .sheet(isPresented: $showSelectionSummary) {
+            CloudSelectionSummaryView(selection: selection, onClear: { selection.removeAll() })
+        }
+        .onChange(of: provider) { _, _ in
+            path.removeAll()
+        }
+        .onChange(of: cloud.sessions) { _, newValue in
+            path.removeAll()
+            selection = selection.filter { key, _ in newValue[key.provider] != nil }
+        }
+        .onChange(of: cloud.credentials) { _, _ in
+            path.removeAll()
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if !cloud.isConfigured(provider) {
+            CloudSetupView(provider: provider, section: section) {
+                showAuth = true
+            }
+        } else if !cloud.isSignedIn(provider) {
+            ContentUnavailableView {
+                Label("尚未登录\(provider.displayName)", systemImage: provider.symbolName)
+            } description: {
+                Text("使用你在开放平台创建的应用凭证登录并授权后，即可浏览\(provider.displayName)中的书籍并导入到本机「\(section.rawValue)」。")
+            } actions: {
+                Button("登录并授权") {
+                    showAuth = true
+                }
+                .buttonStyle(.borderedProminent)
+            }
+        } else {
+            let root = cloud.rootFolder(for: provider)
+            CloudFolderListView(
+                provider: provider,
+                folder: root,
+                title: "\(provider.displayName) · \(root.name)",
+                section: section,
+                selection: $selection
+            )
+        }
+    }
+
+    @ViewBuilder
+    private var selectionBar: some View {
+        if !selection.isEmpty {
+            GlassToolbar {
+                HStack(spacing: 10) {
+                    Button {
+                        showSelectionSummary = true
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "checkmark.circle.fill")
+                            Text("已选 \(selection.count) 项")
+                                .lineLimit(1)
+                        }
+                        .font(.subheadline.weight(.medium))
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .toolbarGlass(in: Capsule(), interactive: true)
+
+                    Spacer(minLength: 0)
+
+                    Button("清空") {
+                        selection.removeAll()
+                    }
+                    .font(.subheadline.weight(.medium))
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                    .buttonStyle(.plain)
+                    .toolbarGlass(in: Capsule(), interactive: true)
+
+                    Button {
+                        importSelection()
+                    } label: {
+                        Text("导入")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 20)
+                            .frame(minHeight: 44)
+                            .background(Color.accentColor, in: Capsule())
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 6)
+            }
+        }
+    }
+
+    private func importSelection() {
+        let items = selection.values.sorted { lhs, rhs in
+            if lhs.provider != rhs.provider { return lhs.provider.rawValue < rhs.provider.rawValue }
+            let order = lhs.entry.name.localizedStandardCompare(rhs.entry.name)
+            if order != .orderedSame { return order == .orderedAscending }
+            return lhs.entry.id < rhs.entry.id
+        }
+        guard !items.isEmpty else { return }
+        selection.removeAll()
+        shelf.enqueueCloud(items, in: section, context: context)
+        dismiss()
+    }
+}
+
+/// 网盘目录列表，支持分页加载更多、下拉刷新与勾选文件。
+struct CloudFolderListView: View {
+    @EnvironmentObject private var cloud: CloudDriveStore
+    let provider: CloudProvider
+    let folder: CloudFolder
+    let title: String
+    let section: ShelfSection
+    @Binding var selection: [CloudSelectionKey: CloudDownloadItem]
+
+    @State private var entries: [CloudEntry] = []
+    @State private var nextMarker: String?
+    @State private var isLoading = false
+    @State private var isLoadingMore = false
+    @State private var loadError: String?
+    @State private var loadMoreError: String?
+    @State private var reloadToken = 0
+
+    private var refreshKey: String {
+        let session = cloud.sessions[provider]
+        let credentials = cloud.credentials[provider]
+        return [
+            provider.rawValue,
+            folder.id,
+            session?.accessToken ?? "",
+            session?.driveId ?? "",
+            credentials?.clientId ?? "",
+            credentials?.rootPath ?? "",
+            String(reloadToken)
+        ].joined(separator: "|")
+    }
+
+    var body: some View {
+        Group {
+            if isLoading && entries.isEmpty {
+                ProgressView("正在读取目录…")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let loadError, entries.isEmpty {
+                ContentUnavailableView {
+                    Label("无法读取目录", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(loadError)
+                } actions: {
+                    Button("重试") { reloadToken += 1 }
+                        .buttonStyle(.borderedProminent)
+                }
+            } else if entries.isEmpty {
+                ContentUnavailableView {
+                    Label("此文件夹为空", systemImage: "folder")
+                } description: {
+                    Text("\(section.cloudImportFormatHint)。")
+                }
+            } else {
+                List {
+                    Section {
+                        ForEach(entries) { entry in
+                            row(for: entry)
+                        }
+                    } footer: {
+                        footer
+                    }
+                }
+                .listStyle(.insetGrouped)
+                .refreshable { await load() }
+            }
+        }
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .task(id: refreshKey) { await load() }
+    }
+
+    @ViewBuilder
+    private var footer: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let loadMoreError {
+                HStack(spacing: 8) {
+                    Text(loadMoreError)
+                        .foregroundStyle(.red)
+                    Button("重试") {
+                        Task { await loadMore() }
+                    }
+                }
+            } else if isLoadingMore {
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("正在加载更多…")
+                }
+            } else if nextMarker != nil {
+                Color.clear
+                    .frame(height: 1)
+                    .task { await loadMore() }
+            } else {
+                Text("\(section.cloudImportFormatHint)。选择文件后点底部「导入」，书会下载到本机并加入「\(section.rawValue)」。")
+                if provider == .baidu {
+                    Text("百度网盘应用默认只能访问 /apps/应用名称 目录；如提示无权限，请点右上角齿轮把起始目录设为该目录。")
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func row(for entry: CloudEntry) -> some View {
+        if entry.isDirectory {
+            NavigationLink(value: entry.childFolder(from: folder)) {
+                HStack(spacing: 12) {
+                    Image(systemName: "folder.fill")
+                        .foregroundStyle(provider.accentColor)
+                        .font(.system(size: 20))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(entry.name)
+                            .lineLimit(2)
+                        if let date = entry.modifiedAt {
+                            Text(date.formatted(date: .abbreviated, time: .omitted))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+        } else {
+            fileRow(entry)
+        }
+    }
+
+    @ViewBuilder
+    private func fileRow(_ entry: CloudEntry) -> some View {
+        let supported = section.supportsCloudFile(named: entry.name)
+        let key = CloudSelectionKey(provider: provider, entryID: entry.id)
+        let selected = selection[key] != nil
+        Button {
+            toggle(entry)
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: fileSymbol(for: entry.name))
+                    .foregroundStyle(supported ? provider.accentColor : Color.secondary)
+                    .font(.system(size: 20))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(entry.name)
+                        .lineLimit(2)
+                        .foregroundStyle(supported ? Color.primary : Color.secondary)
+                    HStack(spacing: 6) {
+                        Text(subtitle(for: entry))
+                        if !supported {
+                            Text("不支持")
+                                .font(.caption2)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1)
+                                .background(Color.secondary.opacity(0.15), in: Capsule())
+                        }
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                if supported {
+                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 22))
+                        .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                }
+            }
+            .padding(.vertical, 2)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!supported)
+        .accessibilityLabel("\(entry.name)，\(supported ? subtitle(for: entry) : "不支持的格式")")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func fileSymbol(for name: String) -> String {
+        switch (name as NSString).pathExtension.lowercased() {
+        case "epub": return "book.closed.fill"
+        case "pdf": return "doc.richtext.fill"
+        case "mobi": return "book.fill"
+        default: return "doc.fill"
+        }
+    }
+
+    private func subtitle(for entry: CloudEntry) -> String {
+        var parts: [String] = []
+        if entry.size > 0 {
+            parts.append(ByteCountFormatter.string(fromByteCount: entry.size, countStyle: .file))
+        }
+        if let date = entry.modifiedAt {
+            parts.append(date.formatted(date: .abbreviated, time: .omitted))
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private func toggle(_ entry: CloudEntry) {
+        let key = CloudSelectionKey(provider: provider, entryID: entry.id)
+        if selection[key] != nil {
+            selection.removeValue(forKey: key)
+        } else {
+            selection[key] = CloudDownloadItem(provider: provider, entry: entry)
+        }
+    }
+
+    private func sortEntries() {
+        entries.sort { lhs, rhs in
+            if lhs.isDirectory != rhs.isDirectory { return lhs.isDirectory }
+            let order = lhs.name.localizedStandardCompare(rhs.name)
+            if order != .orderedSame { return order == .orderedAscending }
+            return lhs.id < rhs.id
+        }
+    }
+
+    private static func mapError(_ error: Error) -> CloudDriveError {
+        if let cloudError = error as? CloudDriveError { return cloudError }
+        if error is CancellationError { return .cancelled }
+        return .network(error.localizedDescription)
+    }
+
+    @MainActor
+    private func load() async {
+        isLoading = true
+        loadError = nil
+        loadMoreError = nil
+        defer { isLoading = false }
+        do {
+            guard let client = cloud.makeClient(for: provider) else { throw CloudDriveError.notConfigured }
+            let page = try await client.list(folder: folder, marker: nil)
+            entries = page.entries
+            nextMarker = page.nextMarker
+            sortEntries()
+        } catch {
+            if Task.isCancelled { return }
+            let mapped = Self.mapError(error)
+            if mapped == .cancelled { return }
+            entries = []
+            nextMarker = nil
+            if mapped.requiresReauthorization {
+                cloud.reload()
+            }
+            loadError = mapped.localizedDescription
+        }
+    }
+
+    @MainActor
+    private func loadMore() async {
+        guard !isLoadingMore, !isLoading, loadError == nil, let marker = nextMarker else { return }
+        isLoadingMore = true
+        loadMoreError = nil
+        defer { isLoadingMore = false }
+        do {
+            guard let client = cloud.makeClient(for: provider) else { throw CloudDriveError.notConfigured }
+            let page = try await client.list(folder: folder, marker: marker)
+            let existingIDs = Set(entries.map(\.id))
+            let fresh = page.entries.filter { !existingIDs.contains($0.id) }
+            entries.append(contentsOf: fresh)
+            if fresh.isEmpty || page.nextMarker == marker {
+                nextMarker = nil
+            } else {
+                nextMarker = page.nextMarker
+            }
+            sortEntries()
+        } catch {
+            if Task.isCancelled { return }
+            let mapped = Self.mapError(error)
+            if mapped == .cancelled { return }
+            if mapped.requiresReauthorization {
+                cloud.reload()
+            }
+            loadMoreError = mapped.localizedDescription
+        }
+    }
+}
+
+/// 已选文件清单（可移除、清空）。
+struct CloudSelectionSummaryView: View {
+    @Environment(\.dismiss) private var dismiss
+    let selection: [CloudSelectionKey: CloudDownloadItem]
+    let onClear: () -> Void
+
+    private var items: [CloudDownloadItem] {
+        selection.values.sorted { lhs, rhs in
+            if lhs.provider != rhs.provider { return lhs.provider.rawValue < rhs.provider.rawValue }
+            let order = lhs.entry.name.localizedStandardCompare(rhs.entry.name)
+            if order != .orderedSame { return order == .orderedAscending }
+            return lhs.entry.id < rhs.entry.id
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if items.isEmpty {
+                    ContentUnavailableView("尚未选择文件", systemImage: "checkmark.circle")
+                } else {
+                    List {
+                        ForEach(items, id: \.self) { item in
+                            HStack(spacing: 10) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(item.entry.name)
+                                        .lineLimit(2)
+                                    Text("\(item.provider.displayName) · \(ByteCountFormatter.string(fromByteCount: item.entry.size, countStyle: .file))")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer(minLength: 0)
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("已选 \(selection.count) 项")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("关闭") { dismiss() }
+                }
+                ToolbarItem(placement: .cancellationAction) {
+                    if !items.isEmpty {
+                        Button("清空", role: .destructive) {
+                            onClear()
+                            dismiss()
+                        }
+                    }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+    }
+}
