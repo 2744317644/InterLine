@@ -47,28 +47,36 @@ struct RootTabView: View {
         }
         .overlay {
             if let progress = shelf.progress {
-                VStack(spacing: 12) {
-                    HStack {
-                        ProgressView().controlSize(.small)
-                        Text(progress.stage).font(.headline)
-                        Spacer()
-                        Text("\(progress.completed + 1) / \(progress.total)")
-                            .monospacedDigit().foregroundStyle(.secondary)
+                // 导入期间挡住书架与标签栏，避免重复导入或中途切换造成的状态错乱。
+                ZStack {
+                    Color.black.opacity(0.28)
+                        .ignoresSafeArea()
+                        .accessibilityHidden(true)
+                    VStack(spacing: 12) {
+                        HStack {
+                            ProgressView().controlSize(.small)
+                            Text(progress.stage).font(.headline)
+                            Spacer()
+                            Text("\(progress.completed + 1) / \(progress.total)")
+                                .monospacedDigit().foregroundStyle(.secondary)
+                        }
+                        ProgressView(value: Double(progress.completed + 1), total: Double(progress.total))
+                            .progressViewStyle(.linear)
+                        Text(progress.filename).lineLimit(1).truncationMode(.middle)
+                            .font(.subheadline).foregroundStyle(.secondary)
+                        Button("取消导入") { shelf.cancelImport() }
+                            .font(.subheadline)
                     }
-                    ProgressView(value: Double(progress.completed + 1), total: Double(progress.total))
-                        .progressViewStyle(.linear)
-                    Text(progress.filename).lineLimit(1).truncationMode(.middle)
-                        .font(.subheadline).foregroundStyle(.secondary)
-                    Button("取消导入") { shelf.cancelImport() }
-                        .font(.subheadline)
+                    .padding(22)
+                    .frame(maxWidth: 320)
+                    .adaptiveGlass(in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+                    .padding()
+                    .accessibilityElement(children: .contain)
                 }
-                .padding(22)
-                .frame(maxWidth: 320)
-                .adaptiveGlass(in: RoundedRectangle(cornerRadius: 26, style: .continuous))
-                .padding()
-                .accessibilityElement(children: .combine)
+                .transition(.opacity)
             }
         }
+        .animation(.easeInOut(duration: 0.2), value: shelf.progress != nil)
         .onAppear { LibraryChanges.collect(in: context.container) }
         .onOpenURL { url in
             selectedTab = .library
