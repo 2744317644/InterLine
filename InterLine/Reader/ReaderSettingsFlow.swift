@@ -15,44 +15,31 @@ enum ReaderSettingsCategory: String, CaseIterable, Hashable {
     }
 }
 
-/// 阅读设置两级流程：一级快捷菜单 → 二级分类设置，均展示在底部悬浮小窗内。
+/// 阅读设置流程：右下角一级快捷小窗 → 二级分类大面板。
 struct ReaderSettingsFlow: View {
     @Binding var isPresented: Bool
     @State private var openedTab: ReaderSettingsCategory?
+    @State private var showSheet = false
 
     var body: some View {
-        ReadingFloatingWindow(
-            height: openedTab == nil ? 440 : 580,
-            onDismiss: { isPresented = false }
-        ) {
-            Group {
-                if let tab = openedTab {
-                    ReaderTabbedSettings(
-                        initialTab: tab,
-                        onBack: {
-                            withAnimation(.easeInOut(duration: 0.2)) {
-                                openedTab = nil
-                            }
-                        },
-                        onDone: { isPresented = false }
-                    )
-                    .transition(.asymmetric(
-                        insertion: .move(edge: .trailing).combined(with: .opacity),
-                        removal: .move(edge: .trailing).combined(with: .opacity)
-                    ))
-                } else {
-                    ReaderSettingsMenu { tab in
-                        withAnimation(.easeInOut(duration: 0.2)) {
-                            openedTab = tab
-                        }
-                    }
-                    .transition(.asymmetric(
-                        insertion: .move(edge: .leading).combined(with: .opacity),
-                        removal: .move(edge: .leading).combined(with: .opacity)
-                    ))
-                }
+        ReadingMenuPopup(width: 264, height: 360, onDismiss: { isPresented = false }) {
+            ReaderSettingsMenu { tab in
+                openedTab = tab
+                showSheet = true
             }
-            .animation(.easeInOut(duration: 0.2), value: openedTab)
+        }
+        .opacity(showSheet ? 0 : 1)
+        .sheet(isPresented: $showSheet, onDismiss: { isPresented = false }) {
+            ReaderTabbedSettings(
+                initialTab: openedTab ?? .appearance,
+                onClose: { showSheet = false }
+            )
+            .environment(\.readingPanelRow, Color(uiColor: .tertiarySystemBackground))
+            .environment(\.readingPanel, true)
+            .presentationDetents([.fraction(0.8)])
+            .presentationDragIndicator(.hidden)
+            .presentationCornerRadius(28)
+            .presentationBackground(Color(uiColor: .secondarySystemBackground))
         }
         .onAppear { openedTab = nil }
     }
@@ -62,62 +49,118 @@ private struct ReaderSettingsMenu: View {
     @EnvironmentObject private var store: ReaderSettingsStore
     @AppStorage("reading.lockPortrait") private var lockPortrait = false
     @AppStorage("reading.awake") private var awake = false
+    @State private var themeExpanded = false
     let onOpen: (ReaderSettingsCategory) -> Void
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 14) {
-                ReadingBrightnessRow()
-                    .padding(.horizontal, 20)
-                    .padding(.top, 4)
-                ReadingMenuGroup {
-                    Button {
+        ZStack(alignment: .bottom) {
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(spacing: 0) {
+                    ReadingBrightnessRow()
+                        .padding(.horizontal, 18)
+                        .padding(.top, 10)
+                        .padding(.bottom, 8)
+                    row(icon: "arrow.triangle.2.circlepath", title: "跟随系统", isMarked: store.settings.theme == .auto) {
                         store.settings.theme = .auto
-                    } label: {
-                        ReadingMenuRow(icon: "circle.lefthalf.filled", title: "跟随系统", isMarked: store.settings.theme == .auto)
                     }
-                    .buttonStyle(.plain)
-                    Divider().padding(.leading, 54)
-                    Button {
+                    menuDivider
+                    row(icon: "circle.righthalf.filled", title: "主题模式", showsChevron: true) {
+                        withAnimation(.easeInOut(duration: 0.18)) { themeExpanded = true }
+                    }
+                    menuDivider
+                    row(icon: "paintbrush.fill", title: "阅读设置", showsChevron: true) {
                         onOpen(.appearance)
-                    } label: {
-                        ReadingMenuRow(icon: "circle.righthalf.filled", title: "主题模式", detail: store.settings.theme.displayName, showsChevron: true)
                     }
-                    .buttonStyle(.plain)
-                    Divider().padding(.leading, 54)
-                    Button {
-                        onOpen(.appearance)
-                    } label: {
-                        ReadingMenuRow(icon: "paintbrush.fill", title: "阅读设置", showsChevron: true)
-                    }
-                    .buttonStyle(.plain)
-                    Divider().padding(.leading, 54)
-                    Button {
+                    menuDivider
+                    row(icon: "timer", title: "自动翻页", isMarked: store.settings.isAutoTurnEnabled) {
                         store.settings.autoTurnInterval = store.settings.isAutoTurnEnabled ? nil : 8
-                    } label: {
-                        ReadingMenuRow(icon: "timer", title: "自动翻页", isMarked: store.settings.isAutoTurnEnabled)
                     }
-                    .buttonStyle(.plain)
-                    Divider().padding(.leading, 54)
-                    Button {
+                    menuDivider
+                    row(icon: "lock.rotation", title: "锁定竖屏", isMarked: lockPortrait) {
                         lockPortrait.toggle()
-                    } label: {
-                        ReadingMenuRow(icon: "lock.rotation", title: "锁定竖屏", isMarked: lockPortrait)
                     }
-                    .buttonStyle(.plain)
-                    Divider().padding(.leading, 54)
-                    Button {
+                    menuDivider
+                    row(icon: "sun.max.fill", title: "保持屏幕常亮", isMarked: awake) {
                         awake.toggle()
-                    } label: {
-                        ReadingMenuRow(icon: "sun.max.fill", title: "保持屏幕常亮", isMarked: awake)
                     }
-                    .buttonStyle(.plain)
                 }
+                .padding(.bottom, 8)
             }
-            .padding(.horizontal, 12)
-            .padding(.top, 8)
-            .padding(.bottom, 24)
+            .opacity(themeExpanded ? 0.22 : 1)
+            .allowsHitTesting(!themeExpanded)
+            .accessibilityHidden(themeExpanded)
+
+            if themeExpanded {
+                themeSubmenu
+                    .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottom)))
+            }
         }
+        .animation(.easeInOut(duration: 0.18), value: themeExpanded)
+    }
+
+    private func row(
+        icon: String,
+        title: String,
+        showsChevron: Bool = false,
+        isMarked: Bool? = nil,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            ReadingMenuRow(icon: icon, title: title, showsChevron: showsChevron, isMarked: isMarked)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var menuDivider: some View {
+        Divider().padding(.leading, 56)
+    }
+
+    private var themeSubmenu: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 14) {
+                Image(systemName: "circle.righthalf.filled")
+                    .font(.system(size: 18, weight: .medium))
+                    .frame(width: 24)
+                Text("主题模式")
+                    .font(.system(size: 17))
+                Spacer()
+                Image(systemName: "chevron.down")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 18)
+            .frame(height: 48)
+            Divider().padding(.leading, 56)
+            ForEach(ReaderTheme.allCases) { theme in
+                Button {
+                    store.settings.theme = theme
+                    withAnimation(.easeInOut(duration: 0.18)) { themeExpanded = false }
+                } label: {
+                    HStack {
+                        Text(theme == .auto ? "跟随系统" : theme.displayName)
+                            .font(.system(size: 17))
+                        Spacer()
+                        if store.settings.theme == theme {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 15, weight: .semibold))
+                        }
+                    }
+                    .padding(.horizontal, 18)
+                    .frame(height: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(store.settings.theme == theme ? .isSelected : [])
+            }
+        }
+        .padding(.vertical, 4)
+        .background(.thickMaterial, in: RoundedRectangle(cornerRadius: 30, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 30, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5)
+        }
+        .shadow(color: .black.opacity(0.2), radius: 16, y: 6)
+        .padding(.bottom, 30)
     }
 }
 
@@ -134,18 +177,16 @@ private struct ReaderTabbedSettings: View {
     @State private var pickingFont = false
     @State private var fontFailed = false
     @State private var managingFonts = false
-    let onBack: () -> Void
-    let onDone: () -> Void
+    let onClose: () -> Void
 
-    init(initialTab: ReaderSettingsCategory, onBack: @escaping () -> Void, onDone: @escaping () -> Void) {
-        self.onBack = onBack
-        self.onDone = onDone
+    init(initialTab: ReaderSettingsCategory, onClose: @escaping () -> Void) {
+        self.onClose = onClose
         _selected = State(initialValue: initialTab)
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            ReadingSecondaryHeader(title: "阅读设置", onBack: onBack, onDone: onDone)
+            ReadingSecondaryHeader(title: "阅读设置", onClose: onClose)
             ReadingSegmentedTabs(items: ReaderSettingsCategory.allCases, selection: $selected) { $0.displayName }
                 .padding(.horizontal, 16)
                 .padding(.bottom, 8)

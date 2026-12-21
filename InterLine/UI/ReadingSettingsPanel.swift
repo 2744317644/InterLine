@@ -34,8 +34,9 @@ struct ReadingSettingsPanel<Content: View>: View {
     }
 }
 
-/// 阅读器设置悬浮小窗：固定尺寸、圆角卡片、底部居中，点击外部关闭。
-struct ReadingFloatingWindow<Content: View>: View {
+/// 阅读器一级设置小窗：贴着右下角的玻璃浮窗，不遮挡整页。
+struct ReadingMenuPopup<Content: View>: View {
+    let width: CGFloat
     let height: CGFloat
     let onDismiss: () -> Void
     @ViewBuilder let content: () -> Content
@@ -43,28 +44,32 @@ struct ReadingFloatingWindow<Content: View>: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let cardHeight = min(height, max(280, proxy.size.height - 24))
-            let shape = RoundedRectangle(cornerRadius: 28, style: .continuous)
-            ZStack(alignment: .bottom) {
-                Color.black.opacity(0.22)
-                    .ignoresSafeArea()
+            let panelWidth = min(width, max(230, proxy.size.width * 0.64))
+            let panelHeight = min(height, max(240, proxy.size.height - 112))
+            let shape = RoundedRectangle(cornerRadius: 34, style: .continuous)
+            ZStack(alignment: .bottomTrailing) {
+                Color.clear
                     .contentShape(Rectangle())
                     .onTapGesture(perform: onDismiss)
+                    .ignoresSafeArea()
                     .accessibilityLabel("关闭设置")
                     .accessibilityAddTraits(.isButton)
                 content()
-                    .environment(\.readingPanelRow, reduceTransparency ? nil : Color.primary.opacity(0.07))
-                    .environment(\.readingPanel, true)
-                    .frame(height: cardHeight)
-                    .frame(maxWidth: 520)
-                    .background(Color(uiColor: .systemBackground).opacity(reduceTransparency ? 1 : 0.97), in: shape)
+                    .frame(width: panelWidth, height: panelHeight)
+                    .background {
+                        if reduceTransparency {
+                            shape.fill(Color(uiColor: .secondarySystemBackground))
+                        } else {
+                            shape.fill(.regularMaterial)
+                        }
+                    }
                     .clipShape(shape)
                     .overlay {
-                        shape.strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+                        shape.strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5)
                     }
-                    .shadow(color: .black.opacity(0.22), radius: 28, y: 10)
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 10)
+                    .shadow(color: .black.opacity(0.24), radius: 26, y: 10)
+                    .padding(.trailing, 18)
+                    .padding(.bottom, 24)
             }
         }
         .accessibilityAddTraits(.isModal)
@@ -78,30 +83,26 @@ private struct ReadingPanelBackground: View {
     }
 }
 
-/// 二级设置顶栏：返回、标题、完成。
+/// 二级设置顶栏：居中标题 + 右上角关闭。
 struct ReadingSecondaryHeader: View {
     let title: String
-    let onBack: () -> Void
-    let onDone: () -> Void
+    let onClose: () -> Void
 
     var body: some View {
         ZStack {
             Text(title)
-                .font(.headline)
+                .font(.system(size: 19, weight: .semibold))
             HStack {
-                Button(action: onBack) {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 15, weight: .semibold))
+                Spacer()
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 14, weight: .semibold))
                         .frame(width: 36, height: 36)
                         .background(Color.primary.opacity(0.08), in: Circle())
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("返回")
-                Spacer()
-                Button("完成", action: onDone)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(Color.accentColor)
+                .accessibilityLabel("关闭")
             }
         }
         .padding(.horizontal, 16)
@@ -126,14 +127,13 @@ struct ReadingSegmentedTabs<Item: Hashable>: View {
                 } label: {
                     Text(title(item))
                         .font(.subheadline.weight(selection == item ? .semibold : .regular))
-                        .foregroundStyle(selection == item ? Color.primary : Color.secondary)
+                        .foregroundStyle(selection == item ? Color.accentColor : Color.secondary)
                         .frame(maxWidth: .infinity)
                         .frame(height: 36)
                         .background {
                             if selection == item {
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .fill(Color.primary.opacity(0.12))
-                                    .shadow(color: .black.opacity(0.08), radius: 3, y: 1)
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .fill(Color.accentColor.opacity(0.16))
                             }
                         }
                         .contentShape(Rectangle())
@@ -143,27 +143,7 @@ struct ReadingSegmentedTabs<Item: Hashable>: View {
             }
         }
         .padding(4)
-        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-    }
-}
-
-/// 一级菜单的分组圆角卡片。
-struct ReadingMenuGroup<Content: View>: View {
-    @Environment(\.readingPanelRow) private var panelRow
-    @ViewBuilder let content: () -> Content
-
-    var body: some View {
-        VStack(spacing: 0) {
-            content()
-        }
-        .background(
-            panelRow ?? Color.primary.opacity(0.06),
-            in: RoundedRectangle(cornerRadius: 22, style: .continuous)
-        )
-        .overlay {
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
-        }
+        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 }
 
@@ -178,10 +158,10 @@ struct ReadingMenuRow: View {
     var body: some View {
         HStack(spacing: 14) {
             Image(systemName: icon)
-                .font(.system(size: 17, weight: .medium))
+                .font(.system(size: 18, weight: .medium))
                 .frame(width: 24)
             Text(title)
-                .font(.body)
+                .font(.system(size: 17))
             Spacer(minLength: 8)
             if let detail, !detail.isEmpty {
                 Text(detail)
@@ -199,8 +179,8 @@ struct ReadingMenuRow: View {
                     .foregroundStyle(.tertiary)
             }
         }
-        .padding(.horizontal, 16)
-        .frame(minHeight: 52)
+        .padding(.horizontal, 18)
+        .frame(minHeight: 48)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityValue(accessibilityValue)
