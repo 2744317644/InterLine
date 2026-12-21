@@ -65,11 +65,10 @@ struct CloudBrowserView: View {
                     folder: folder,
                     title: folder.name,
                     section: section,
-                    selection: $selection
+                    selection: $selection,
+                    onShowSummary: { showSelectionSummary = true },
+                    onImport: { importSelection() }
                 )
-            }
-            .safeAreaInset(edge: .bottom) {
-                selectionBar
             }
         }
         .sheet(isPresented: $showAuth) {
@@ -116,60 +115,10 @@ struct CloudBrowserView: View {
                 folder: root,
                 title: root.name == provider.displayName ? provider.displayName : "\(provider.displayName) · \(root.name)",
                 section: section,
-                selection: $selection
+                selection: $selection,
+                onShowSummary: { showSelectionSummary = true },
+                onImport: { importSelection() }
             )
-        }
-    }
-
-    @ViewBuilder
-    private var selectionBar: some View {
-        if !selection.isEmpty {
-            GlassToolbar {
-                HStack(spacing: 10) {
-                    Button {
-                        showSelectionSummary = true
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "checkmark.circle.fill")
-                            Text("已选 \(selection.count) 项")
-                                .lineLimit(1)
-                        }
-                        .font(.subheadline.weight(.medium))
-                        .padding(.horizontal, 14)
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .toolbarGlass(in: Capsule(), interactive: true)
-
-                    Spacer(minLength: 0)
-
-                    Button("清空") {
-                        selection.removeAll()
-                    }
-                    .font(.subheadline.weight(.medium))
-                    .padding(.horizontal, 14)
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
-                    .buttonStyle(.plain)
-                    .toolbarGlass(in: Capsule(), interactive: true)
-
-                    Button {
-                        importSelection()
-                    } label: {
-                        Text("导入")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 20)
-                            .frame(minHeight: 44)
-                            .background(Color.accentColor, in: Capsule())
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 6)
-            }
         }
     }
 
@@ -187,6 +136,64 @@ struct CloudBrowserView: View {
     }
 }
 
+/// 已选文件操作条（已选 N 项 / 清空 / 导入），挂在每个目录列表底部，
+/// 这样进入子文件夹后依然可见可操作。
+private struct CloudSelectionBar: View {
+    let count: Int
+    let onShowSummary: () -> Void
+    let onClear: () -> Void
+    let onImport: () -> Void
+
+    var body: some View {
+        GlassToolbar {
+            HStack(spacing: 10) {
+                Button {
+                    onShowSummary()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "checkmark.circle.fill")
+                        Text("已选 \(count) 项")
+                            .lineLimit(1)
+                    }
+                    .font(.subheadline.weight(.medium))
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .toolbarGlass(in: Capsule(), interactive: true)
+
+                Spacer(minLength: 0)
+
+                Button("清空") {
+                    onClear()
+                }
+                .font(.subheadline.weight(.medium))
+                .padding(.horizontal, 14)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .toolbarGlass(in: Capsule(), interactive: true)
+
+                Button {
+                    onImport()
+                } label: {
+                    Text("导入")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 20)
+                        .frame(minHeight: 44)
+                        .background(Color.accentColor, in: Capsule())
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 6)
+        }
+    }
+}
+
 /// 网盘目录列表，支持分页加载更多、下拉刷新与勾选文件。
 struct CloudFolderListView: View {
     @EnvironmentObject private var cloud: CloudDriveStore
@@ -195,6 +202,8 @@ struct CloudFolderListView: View {
     let title: String
     let section: ShelfSection
     @Binding var selection: [CloudSelectionKey: CloudDownloadItem]
+    let onShowSummary: () -> Void
+    let onImport: () -> Void
 
     @State private var entries: [CloudEntry] = []
     @State private var nextMarker: String?
@@ -254,6 +263,16 @@ struct CloudFolderListView: View {
         }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
+        .safeAreaInset(edge: .bottom) {
+            if !selection.isEmpty {
+                CloudSelectionBar(
+                    count: selection.count,
+                    onShowSummary: onShowSummary,
+                    onClear: { selection.removeAll() },
+                    onImport: onImport
+                )
+            }
+        }
         .task(id: refreshKey) { await load() }
     }
 
