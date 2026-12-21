@@ -96,6 +96,7 @@ struct FolderBooksView: View {
         }
         .navigationBarBackButtonHidden(true)
         .toolbar(.hidden, for: .navigationBar)
+        .toolbar(.hidden, for: .tabBar)
         .safeAreaInset(edge: .bottom) {
             if isSelecting {
                 selectionBar
