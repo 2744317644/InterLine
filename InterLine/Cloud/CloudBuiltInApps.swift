@@ -45,7 +45,7 @@ enum CloudBuiltInApps {
         let trimmedStored = stored?.trimmed
         if let trimmedStored, trimmedStored.isComplete(for: provider) { return trimmedStored }
         guard var fallback = builtIn[provider] else { return nil }
-        if let rootPath = trimmedStored?.rootPath, !rootPath.isEmpty, fallback.rootPath.isEmpty {
+        if let rootPath = trimmedStored?.rootPath, !rootPath.isEmpty {
             fallback.rootPath = rootPath
         }
         return fallback.trimmed
