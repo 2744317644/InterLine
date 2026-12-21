@@ -94,10 +94,10 @@ struct ReaderFontSizeControl: View {
         } label: {
             Text("A")
                 .font(.system(size: size, weight: .medium))
-                .frame(width: 34, height: 34)
-                .background(Color.primary.opacity(0.1), in: Circle())
+                .frame(width: 30, height: 30)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.circle)
         .disabled(delta < 0 ? value <= range.lowerBound : value >= range.upperBound)
         .accessibilityLabel(label)
     }
@@ -126,24 +126,26 @@ struct ReaderFontChips: View {
         }
     }
 
+    @ViewBuilder
     private func chip(_ title: String, font: Font, isSelected: Bool, action: @escaping () -> Void) -> some View {
+        if isSelected {
+            chipButton(title: title, font: font, action: action)
+                .buttonStyle(.borderedProminent)
+                .buttonBorderShape(.capsule)
+                .accessibilityAddTraits(.isSelected)
+        } else {
+            chipButton(title: title, font: font, action: action)
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+        }
+    }
+
+    private func chipButton(title: String, font: Font, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
                 .font(font)
-                .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
                 .lineLimit(1)
-                .padding(.horizontal, 14)
-                .frame(height: 34)
-                .background(
-                    isSelected ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.1),
-                    in: Capsule()
-                )
-                .overlay {
-                    Capsule().strokeBorder(isSelected ? Color.accentColor.opacity(0.55) : .clear, lineWidth: 1)
-                }
         }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private func previewFont(_ font: ReaderFont) -> Font {

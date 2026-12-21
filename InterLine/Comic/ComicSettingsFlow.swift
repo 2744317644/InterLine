@@ -58,21 +58,13 @@ struct ComicSettingsMenu: View {
                     onOpen(.appearance)
                 }
                 menuDivider
-                row(icon: "arrow.left.arrow.right", title: "从右到左（日漫）", isMarked: settings.rightToLeft) {
-                    settingsStore.settings.rightToLeft.toggle()
-                }
+                toggleRow(icon: "arrow.left.arrow.right", title: "从右到左（日漫）", isOn: rightToLeftBinding)
                 menuDivider
-                row(icon: "timer", title: "自动翻页", isMarked: settings.isAutoTurnEnabled) {
-                    settingsStore.settings.autoTurnInterval = settings.isAutoTurnEnabled ? nil : 8
-                }
+                toggleRow(icon: "timer", title: "自动翻页", isOn: autoTurnBinding)
                 menuDivider
-                row(icon: "lock.rotation", title: "锁定竖屏", isMarked: lockPortrait) {
-                    lockPortrait.toggle()
-                }
+                toggleRow(icon: "lock.rotation", title: "锁定竖屏", isOn: $lockPortrait)
                 menuDivider
-                row(icon: "sun.max.fill", title: "保持屏幕常亮", isMarked: awake) {
-                    awake.toggle()
-                }
+                toggleRow(icon: "sun.max.fill", title: "保持屏幕常亮", isOn: $awake)
             }
             .padding(.bottom, 8)
         }
@@ -82,13 +74,37 @@ struct ComicSettingsMenu: View {
         icon: String,
         title: String,
         showsChevron: Bool = false,
-        isMarked: Bool? = nil,
+        isSelected: Bool = false,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            ReadingMenuRow(icon: icon, title: title, showsChevron: showsChevron, isMarked: isMarked)
+            ReadingMenuRow(icon: icon, title: title, showsChevron: showsChevron, isSelected: isSelected)
         }
         .buttonStyle(.plain)
+    }
+
+    private func toggleRow(icon: String, title: String, isOn: Binding<Bool>) -> some View {
+        Toggle(isOn: isOn) {
+            Label(title, systemImage: icon)
+                .font(.system(size: 17))
+        }
+        .toggleStyle(.switch)
+        .padding(.horizontal, 18)
+        .frame(minHeight: 48)
+    }
+
+    private var rightToLeftBinding: Binding<Bool> {
+        Binding(
+            get: { settingsStore.settings.rightToLeft },
+            set: { settingsStore.settings.rightToLeft = $0 }
+        )
+    }
+
+    private var autoTurnBinding: Binding<Bool> {
+        Binding(
+            get: { settingsStore.settings.isAutoTurnEnabled },
+            set: { settingsStore.settings.autoTurnInterval = $0 ? 8 : nil }
+        )
     }
 
     private var menuDivider: some View {
@@ -166,23 +182,41 @@ struct ComicTabbedSettings: View {
     private var settings: ComicReaderSettings { settingsStore.settings }
 
     var body: some View {
-        VStack(spacing: 0) {
-            ReadingSecondaryHeader(title: "阅读设置", onClose: onClose)
-            ReadingSegmentedTabs(items: ComicSettingsCategory.allCases, selection: $selected) { $0.displayName }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 8)
-            ScrollView {
-                VStack(spacing: 12) {
-                    switch selected {
-                    case .appearance: appearanceTab
-                    case .page: pageTab
-                    case .image: imageTab
-                    case .gesture: gestureTab
+        NavigationStack {
+            VStack(spacing: 0) {
+                Picker("设置分类", selection: $selected) {
+                    ForEach(ComicSettingsCategory.allCases) { category in
+                        Text(category.displayName).tag(category)
                     }
                 }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .accessibilityLabel("设置分类")
                 .padding(.horizontal, 16)
-                .padding(.top, 4)
-                .padding(.bottom, 28)
+                .padding(.bottom, 8)
+                ScrollView {
+                    VStack(spacing: 12) {
+                        switch selected {
+                        case .appearance: appearanceTab
+                        case .page: pageTab
+                        case .image: imageTab
+                        case .gesture: gestureTab
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 4)
+                    .padding(.bottom, 28)
+                }
+            }
+            .navigationTitle("阅读设置")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(action: onClose) {
+                        Image(systemName: "xmark")
+                    }
+                    .accessibilityLabel("关闭")
+                }
             }
         }
     }

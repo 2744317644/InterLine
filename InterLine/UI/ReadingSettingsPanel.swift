@@ -54,77 +54,13 @@ private struct ReadingPanelBackground: View {
     }
 }
 
-/// 二级设置顶栏：居中标题 + 右上角关闭。
-struct ReadingSecondaryHeader: View {
-    let title: String
-    let onClose: () -> Void
-
-    var body: some View {
-        ZStack {
-            Text(title)
-                .font(.system(size: 19, weight: .semibold))
-            HStack {
-                Spacer()
-                Button(action: onClose) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 14, weight: .semibold))
-                        .frame(width: 36, height: 36)
-                        .background(Color.primary.opacity(0.08), in: Circle())
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("关闭")
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.top, 12)
-        .padding(.bottom, 8)
-    }
-}
-
-/// 顶部胶囊分段标签（外观 / 排版 / 页面 / 手势）。
-struct ReadingSegmentedTabs<Item: Hashable>: View {
-    let items: [Item]
-    @Binding var selection: Item
-    let title: (Item) -> String
-
-    var body: some View {
-        HStack(spacing: 4) {
-            ForEach(items, id: \.self) { item in
-                Button {
-                    withAnimation(.easeInOut(duration: 0.18)) {
-                        selection = item
-                    }
-                } label: {
-                    Text(title(item))
-                        .font(.subheadline.weight(selection == item ? .semibold : .regular))
-                        .foregroundStyle(selection == item ? Color.accentColor : Color.secondary)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 36)
-                        .background {
-                            if selection == item {
-                                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .fill(Color.accentColor.opacity(0.16))
-                            }
-                        }
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(selection == item ? .isSelected : [])
-            }
-        }
-        .padding(4)
-        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-    }
-}
-
-/// 一级菜单行：图标、标题，可选详情/勾选/右侧箭头。
+/// 一级菜单行：图标、标题，可选详情/选中标记/右侧箭头。
 struct ReadingMenuRow: View {
     let icon: String
     let title: String
     var detail: String? = nil
     var showsChevron = false
-    var isMarked: Bool? = nil
+    var isSelected = false
 
     var body: some View {
         HStack(spacing: 14) {
@@ -139,10 +75,10 @@ struct ReadingMenuRow: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
-            if let isMarked {
-                Image(systemName: isMarked ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 18, weight: .medium))
-                    .foregroundStyle(isMarked ? Color.accentColor : Color.secondary.opacity(0.55))
+            if isSelected {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
             }
             if showsChevron {
                 Image(systemName: "chevron.right")
@@ -158,8 +94,8 @@ struct ReadingMenuRow: View {
     }
 
     private var accessibilityValue: String {
-        if let isMarked { return isMarked ? "已开启" : "未开启" }
-        return detail ?? ""
+        if let detail, !detail.isEmpty { return detail }
+        return isSelected ? "已选择" : ""
     }
 }
 
