@@ -10,6 +10,7 @@ struct ReaderScreen: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     @EnvironmentObject private var settingsStore: ReaderSettingsStore
+    @EnvironmentObject private var interaction: ReaderInteractionStore
 
     @State private var viewModel: ReaderViewModel?
     @State private var errorMessage: String?
@@ -48,7 +49,8 @@ struct ReaderScreen: View {
                     publication: publication,
                     context: context,
                     settingsStore: ReaderSettingsStore(book: book, shared: settingsStore),
-                    systemIsDark: colorScheme == .dark
+                    systemIsDark: colorScheme == .dark,
+                    interaction: interaction
                 )
             } catch {
                 errorMessage = error.localizedDescription
@@ -63,6 +65,7 @@ struct ReaderScreen: View {
 private struct ReaderContent: View {
     @ObservedObject var viewModel: ReaderViewModel
     @EnvironmentObject private var settingsStore: ReaderSettingsStore
+    @EnvironmentObject private var interaction: ReaderInteractionStore
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.colorScheme) private var colorScheme
@@ -124,6 +127,9 @@ private struct ReaderContent: View {
             } else {
                 viewModel.applyPreferences()
             }
+        }
+        .onChange(of: interaction.layout) { _, _ in
+            viewModel.applyInteractionSettings()
         }
         .onChange(of: colorScheme) { _, scheme in
             viewModel.updateSystemAppearance(isDark: scheme == .dark)

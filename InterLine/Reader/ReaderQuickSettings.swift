@@ -4,6 +4,7 @@ import UIKit
 /// 阅读器内的快捷设置：实时预览、主题色卡、字号与字体、翻页方式，以及完整排版设置的入口。
 struct ReaderQuickSettings: View {
     @EnvironmentObject private var store: ReaderSettingsStore
+    @EnvironmentObject private var interaction: ReaderInteractionStore
     @Environment(\.readingPanelRow) private var panelRow
     @State private var useDefaults = false
 
@@ -18,6 +19,7 @@ struct ReaderQuickSettings: View {
                         note("书内原始排版已开启，字号与字体不会生效。")
                     }
                     modeCard
+                    tapZoneCard
                     screenCard
                     moreLink
                     if store.supportsOverride {
@@ -84,6 +86,24 @@ struct ReaderQuickSettings: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
+            }
+        }
+    }
+
+    private var tapZoneCard: some View {
+        DeckCard {
+            VStack(alignment: .leading, spacing: 12) {
+                ReaderTapZonePickerRow(preset: $interaction.layout.preset)
+                if interaction.layout.preset == .custom {
+                    ReaderTapZoneGridEditor(layout: $interaction.layout)
+                    Text(store.settings.scroll ? "当前为连续滚动，点击仍只切换工具栏。" : "点击对应区域执行所选操作，分页阅读时生效。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("默认：左右边缘翻页，中间切换工具栏。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
             }
         }
     }

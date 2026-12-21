@@ -331,6 +331,7 @@ private struct ComicPagedView: View {
     let onToggleChrome: () -> Void
 
     @Environment(\.displayScale) private var displayScale
+    @EnvironmentObject private var interaction: ReaderInteractionStore
     @State private var zoomScale: CGFloat = 1
     @State private var baseZoom: CGFloat = 1
     @State private var panOffset: CGSize = .zero
@@ -547,6 +548,20 @@ private struct ComicPagedView: View {
     private func handleTap(at location: CGPoint) {
         if canZoom && zoomScale > 1 {
             onToggleChrome()
+            return
+        }
+        let zones = interaction.layout
+        if zones.preset == .custom {
+            switch zones.action(at: location, in: size) {
+            case .previousPage:
+                goPrev()
+            case .nextPage:
+                goNext()
+            case .toggleMenu:
+                onToggleChrome()
+            case .none:
+                break
+            }
             return
         }
         let width = max(size.width, 1)

@@ -9,6 +9,7 @@ struct InterLineApp: App {
 
     @StateObject private var comics = ComicSettingsStore()
     @StateObject private var highRefresh = HighRefreshManager()
+    @StateObject private var interaction = ReaderInteractionStore()
 
     var body: some Scene {
         WindowGroup {
@@ -16,6 +17,7 @@ struct InterLineApp: App {
                 .environmentObject(settingsStore)
                 .environmentObject(comics)
                 .environmentObject(highRefresh)
+                .environmentObject(interaction)
         }
         .modelContainer(for: [Book.self, ReadingRecord.self, BookFolder.self])
     }

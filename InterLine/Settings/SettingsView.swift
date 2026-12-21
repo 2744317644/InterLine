@@ -166,6 +166,7 @@ private struct AppearanceSettings: View {
 }
 
 private struct InteractionSettings: View {
+    @EnvironmentObject private var interaction: ReaderInteractionStore
     @AppStorage("reading.awake") private var awake = false
     @AppStorage("reading.edge") private var edge = 0.3
     @AppStorage("reading.volumeKeys") private var volumeKeys = false
@@ -179,18 +180,36 @@ private struct InteractionSettings: View {
             } footer: {
                 Text("音量减为下一页，音量加为上一页；电子书与漫画阅读时生效，停止阅读后恢复系统音量。")
             }
-            Section("左右翻页区域") {
-                GeometryReader { g in
-                    HStack(spacing: 0) {
-                        Text("翻页").frame(width: g.size.width * CGFloat(edge))
-                        Text("工具栏").frame(maxWidth: .infinity).background(.background)
-                        Text("翻页").frame(width: g.size.width * CGFloat(edge))
+            Section {
+                Picker("点击区域", selection: $interaction.layout.preset) {
+                    ForEach(ReaderTapZonePreset.allCases) { option in
+                        Text(option.displayName).tag(option)
                     }
-                    .font(.caption).padding(.vertical, 16)
-                    .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 12))
-                }.frame(height: 50)
-                Slider(value: $edge, in: 0.15...0.4, step: 0.05)
-                Text("左右各 \(Int((edge * 100).rounded()))%，电子书与漫画分页阅读时生效。").foregroundStyle(.secondary).font(.footnote)
+                }
+                if interaction.layout.preset == .standard {
+                    GeometryReader { g in
+                        HStack(spacing: 0) {
+                            Text("翻页").frame(width: g.size.width * CGFloat(edge))
+                            Text("工具栏").frame(maxWidth: .infinity).background(.background)
+                            Text("翻页").frame(width: g.size.width * CGFloat(edge))
+                        }
+                        .font(.caption).padding(.vertical, 16)
+                        .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 12))
+                    }.frame(height: 50)
+                    Slider(value: $edge, in: 0.15...0.4, step: 0.05)
+                    Text("左右各 \(Int((edge * 100).rounded()))%，电子书与漫画分页阅读时生效。").foregroundStyle(.secondary).font(.footnote)
+                } else {
+                    ReaderTapZoneGridEditor(layout: $interaction.layout)
+                        .padding(.vertical, 4)
+                        .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
+                    Text("点击对应区域执行所选操作；连续滚动或纵向阅读时点击仍只切换工具栏。")
+                        .foregroundStyle(.secondary)
+                        .font(.footnote)
+                }
+            } header: {
+                Text("点击区域")
+            } footer: {
+                Text("分页阅读时生效；默认使用左右边缘翻页，自定义可配置 3×3 网格。")
             }
         }.navigationTitle("翻页与操作")
     }
@@ -215,6 +234,7 @@ extension View {
 struct ComicPreferencesForm: View {
     @Environment(\.readingPanelRow) private var panelRow
     @Environment(\.readingPanel) private var isReaderPanel
+    @EnvironmentObject private var interaction: ReaderInteractionStore
     @ObservedObject var settingsStore: ComicSettingsStore
     @AppStorage("comic.autoDouble") private var autoDouble = false
     @AppStorage("comic.zoom") private var zoom = 2.0
@@ -265,7 +285,24 @@ struct ComicPreferencesForm: View {
             } header: {
                 Text("翻页方向")
             } footer: {
-                Text("单页/双页的左右翻转方向；音量键与左右点击热区跟随「翻页与操作」设置。")
+                Text("单页/双页的左右翻转方向；音量键跟随「翻页与操作」设置，点击区域可在「手势」中设置。")
+            }
+            .listRowBackground(panelRow)
+            Section {
+                Picker("点击区域", selection: $interaction.layout.preset) {
+                    ForEach(ReaderTapZonePreset.allCases) { option in
+                        Text(option.displayName).tag(option)
+                    }
+                }
+                if interaction.layout.preset == .custom {
+                    ReaderTapZoneGridEditor(layout: $interaction.layout)
+                        .padding(.vertical, 4)
+                        .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
+                }
+            } header: {
+                Text("手势")
+            } footer: {
+                Text("自定义点击区域在单页/双页阅读时生效；连续纵向滚动时点击仍只切换工具栏。")
             }
             .listRowBackground(panelRow)
             Section {

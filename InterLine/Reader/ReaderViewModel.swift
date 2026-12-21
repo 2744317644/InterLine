@@ -42,6 +42,7 @@ final class ReaderViewModel: ObservableObject {
 
     private let context: ModelContext
     let settingsStore: ReaderSettingsStore
+    private let interaction: ReaderInteractionStore
     private let navigationAdapter = DirectionalNavigationAdapter(
         pointerPolicy: .init(minimumHorizontalEdgeSize: 0, horizontalEdgeThresholdPercent: UserDefaults.standard.object(forKey: "reading.edge") as? Double ?? 0.3),
         animatedTransition: true
@@ -67,13 +68,15 @@ final class ReaderViewModel: ObservableObject {
         publication: Publication,
         context: ModelContext,
         settingsStore: ReaderSettingsStore,
-        systemIsDark: Bool
+        systemIsDark: Bool,
+        interaction: ReaderInteractionStore = ReaderInteractionStore()
     ) throws {
         self.book = book
         self.publication = publication
         self.context = context
         self.settingsStore = settingsStore
         self.systemIsDark = systemIsDark
+        self.interaction = interaction
         currentLocator = book.locator
         totalProgression = book.totalProgression
         chapterTitle = book.locator?.title
@@ -105,17 +108,39 @@ final class ReaderViewModel: ObservableObject {
         persist()
     }
 
-    /// 挂 delegate、翻页适配器与中央点击手势。
+    /// 挂 delegate、翻页适配器与自定义点击手势。
     private func bind(_ navigator: EPUBNavigatorViewController) {
         navigator.delegate = self
+        applyInteractionSettings()
         // 边缘点击 / 键盘方向键翻页，优先于自定义 tap 处理。
         navigationAdapter.bind(to: navigator)
-        // 点击正文中央切换工具栏。
-        tapToken = navigator.addObserver(.tap { [weak self, weak navigator] _ in
-            guard let self, self.navigator === navigator else { return false }
-            self.isChromeVisible.toggle()
-            return true
+        tapToken = navigator.addObserver(.tap { [weak self, weak navigator] event in
+            guard let self, let navigator, self.navigator === navigator else { return false }
+            return await self.handleTap(at: event.location, in: navigator.view.bounds)
         })
+    }
+
+    func applyInteractionSettings() {
+        navigationAdapter.pointerPolicy.edges = interaction.layout.preset == .custom ? [] : .horizontal
+    }
+
+    private func handleTap(at point: CGPoint, in bounds: CGRect) async -> Bool {
+        let zones = interaction.layout
+        if zones.preset == .custom, !settingsStore.settings.scroll {
+            switch zones.action(at: point, in: bounds.size) {
+            case .previousPage:
+                _ = await turnPage(forward: false)
+            case .nextPage:
+                _ = await turnPage(forward: true)
+            case .toggleMenu:
+                isChromeVisible.toggle()
+            case .none:
+                break
+            }
+            return true
+        }
+        isChromeVisible.toggle()
+        return true
     }
 
     // MARK: - 设置
