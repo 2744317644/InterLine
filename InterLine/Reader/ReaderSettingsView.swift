@@ -9,26 +9,20 @@ struct ReaderSettingsForm: View {
     @State private var useDefaults = false
     @State private var pickingFont = false
     @State private var fontFailed = false
-    var quick = false
 
     var body: some View {
         Form {
-            if !quick { ReadingSample(settings: store.settings).listRowInsets(EdgeInsets()) }
+            ReadingSample(settings: store.settings).listRowInsets(EdgeInsets())
             if store.supportsOverride { overrideSection }
             themeSection
-            if quick {
-                NavigationLink("更多排版设置") { ReaderSettingsForm().navigationTitle("排版") }
-                    .listRowBackground(panelRow)
-            } else {
-                pageSection
-                typographySection
-                importedFontsSection
-                colorsSection
-                turnSection
-                hudSection
-                Button("恢复默认排版") { reset = true }
-                    .listRowBackground(panelRow)
-            }
+            pageSection
+            typographySection
+            importedFontsSection
+            colorsSection
+            turnSection
+            hudSection
+            Button("恢复默认排版") { reset = true }
+                .listRowBackground(panelRow)
         }
         .scrollContentBackground(panelRow == nil ? .automatic : .hidden)
         .toolbarBackground(panelRow == nil ? .automatic : .hidden, for: .navigationBar)
@@ -64,16 +58,17 @@ struct ReaderSettingsForm: View {
 
     private var themeSection: some View {
         Section {
-            Picker("主题", selection: $store.settings.theme) {
-                ForEach(ReaderTheme.allCases) { theme in Text(theme.displayName).tag(theme) }
-            }.pickerStyle(.segmented)
-            HStack {
+            ReaderThemeSwatches(selection: $store.settings.theme)
+            HStack(spacing: 10) {
                 Text("字号")
-                Slider(value: $store.settings.fontSize, in: 0.6...2.4, step: 0.1)
-                Text(store.settings.fontSize.formatted(.percent.precision(.fractionLength(0))))
-                    .monospacedDigit().font(.subheadline)
-            }.disabled(store.settings.usePublisherStyles)
-            Toggle("连续滚动", isOn: $store.settings.scroll)
+                ReaderFontSizeControl(value: $store.settings.fontSize)
+            }
+            .disabled(store.settings.usePublisherStyles)
+            Picker("翻页方式", selection: $store.settings.scroll) {
+                Text("分页").tag(false)
+                Text("连续滚动").tag(true)
+            }
+            .pickerStyle(.segmented)
         }
         .listRowBackground(panelRow)
     }
@@ -429,8 +424,10 @@ private extension Color {
     }
 }
 
-private struct ReadingSample: View {
+struct ReadingSample: View {
     let settings: ReaderSettings
+    /// 紧凑版用于阅读器内的快捷面板：去掉标题、跟随面板高度伸缩。
+    var compact = false
     @Environment(\.colorScheme) private var scheme
 
     private var font: Font {
@@ -476,18 +473,20 @@ private struct ReadingSample: View {
         let height = settings.usePublisherStyles ? 1.5 : settings.lineHeight ?? 1.5
         let spacing = settings.usePublisherStyles ? 0 : (settings.paragraphSpacing ?? 0)
         VStack(alignment: .leading, spacing: 10) {
-            Text("排版预览").font(.caption).opacity(0.6)
-            Text(indentPrefix + "风从半开的窗子吹进来，书页轻轻翻过一页。远处传来一声清脆的车铃。")
+            if !compact {
+                Text("排版预览").font(.caption).opacity(0.6)
+            }
+            Text(indentPrefix + "风从半开的窗子吹进来，书页轻轻翻过一页。远处传来一声清脆的车铃，行人慢慢走过长长的街。")
                 .font(font)
                 .fontWeight(weight)
                 .lineSpacing(CGFloat(height - 1.2) * 17)
                 .multilineTextAlignment(.leading)
-                .lineLimit(4)
+                .lineLimit(compact ? 6 : 4)
                 .padding(.top, spacing * 10)
         }
-        .padding(.vertical, 18)
-        .padding(.horizontal, 20 * CGFloat(settings.pageMargins))
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, compact ? 14 : 18)
+        .padding(.horizontal, compact ? 16 : 20 * CGFloat(settings.pageMargins))
+        .frame(maxWidth: .infinity, maxHeight: compact ? .infinity : nil, alignment: .topLeading)
         .foregroundStyle(ink)
         .background(paper)
         .onAppear { settings.importedFont?.registerPreview() }

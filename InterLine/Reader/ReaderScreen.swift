@@ -158,7 +158,7 @@ private struct ReaderContent: View {
         }
         .sheet(isPresented: $isSettingsPresented) {
             ReadingSettingsPanel(title: "阅读设置") {
-                ReaderSettingsForm(quick: true)
+                ReaderQuickSettings()
             }
             .preferredColorScheme(controlsScheme)
         }
