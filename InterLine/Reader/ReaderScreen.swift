@@ -72,6 +72,9 @@ private struct ReaderContent: View {
 
     @State private var isTOCPresented = false
     @State private var isSettingsPresented = false
+    @State private var pendingSettingsTab: ReaderSettingsCategory?
+    @State private var openedSettingsTab: ReaderSettingsCategory?
+    @State private var showSettingsSheet = false
     @State private var clock = Date()
     @AppStorage("reader.statusBarMode") private var statusBarMode: ReaderStatusBarMode = .immersive
     @AppStorage("reading.volumeKeys") private var volumeKeys = false
@@ -173,14 +176,34 @@ private struct ReaderContent: View {
                 viewModel.go(to: footnote.link)
             }
         }
-        .overlay {
-            if isSettingsPresented {
-                ReaderSettingsFlow(isPresented: $isSettingsPresented)
-                    .environment(\.colorScheme, controlsScheme)
-                    .transition(.opacity)
-            }
+        .sheet(isPresented: $showSettingsSheet, onDismiss: { isSettingsPresented = false }) {
+            ReaderTabbedSettings(
+                initialTab: openedSettingsTab ?? .appearance,
+                onClose: { showSettingsSheet = false }
+            )
+            .environment(\.readingPanelRow, Color(uiColor: .tertiarySystemBackground))
+            .environment(\.readingPanel, true)
+            .preferredColorScheme(controlsScheme)
+            .presentationDetents([.fraction(0.8)])
+            .presentationDragIndicator(.hidden)
+            .presentationCornerRadius(28)
+            .presentationBackground(Color(uiColor: .secondarySystemBackground))
         }
-        .animation(.easeInOut(duration: 0.2), value: isSettingsPresented)
+        .onChange(of: isSettingsPresented) { _, presented in
+            guard !presented else { return }
+            scheduleSettingsSheet()
+        }
+    }
+
+    private func scheduleSettingsSheet() {
+        guard pendingSettingsTab != nil else { return }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(300))
+            guard let tab = pendingSettingsTab else { return }
+            pendingSettingsTab = nil
+            openedSettingsTab = tab
+            showSettingsSheet = true
+        }
     }
 
     private var controlsScheme: ColorScheme {
@@ -242,7 +265,11 @@ private struct ReaderContent: View {
             ReadingBar(
                 viewModel: viewModel,
                 onContents: { isTOCPresented = true },
-                onSettings: { isSettingsPresented = true }
+                isSettingsPresented: $isSettingsPresented,
+                onOpenSettings: { tab in
+                    pendingSettingsTab = tab
+                    isSettingsPresented = false
+                }
             )
         }
         .sensoryFeedback(.impact(weight: .light), trigger: marked)
@@ -252,7 +279,8 @@ private struct ReaderContent: View {
 private struct ReadingBar: View {
     @ObservedObject var viewModel: ReaderViewModel
     let onContents: () -> Void
-    let onSettings: () -> Void
+    @Binding var isSettingsPresented: Bool
+    let onOpenSettings: (ReaderSettingsCategory) -> Void
 
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
@@ -266,7 +294,14 @@ private struct ReadingBar: View {
             scrubber
             sectionButton(1)
                 .padding(.trailing, verticalSizeClass == .compact ? 8 : 12)
-            ReadingCircleButton(label: "阅读设置", icon: "ellipsis", action: onSettings)
+            ReadingCircleButton(label: "阅读设置", icon: "ellipsis") {
+                isSettingsPresented = true
+            }
+            .readingSettingsPopover(isPresented: $isSettingsPresented) {
+                ReaderSettingsMenu { tab in
+                    onOpenSettings(tab)
+                }
+            }
         }
         .padding(.horizontal, 4)
         .background { ReadingBarBackground() }

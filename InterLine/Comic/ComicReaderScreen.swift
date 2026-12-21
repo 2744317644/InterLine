@@ -75,6 +75,9 @@ private struct ComicReaderContent: View {
 
     @EnvironmentObject private var settingsStore: ComicSettingsStore
     @State private var isSettingsPresented = false
+    @State private var pendingSettingsTab: ComicSettingsCategory?
+    @State private var openedSettingsTab: ComicSettingsCategory?
+    @State private var showSettingsSheet = false
     @State private var isBookmarksPresented = false
     @State private var isChromeVisible = true
     @AppStorage("reader.statusBarMode") private var statusBarMode: ReaderStatusBarMode = .immersive
@@ -101,14 +104,35 @@ private struct ComicReaderContent: View {
             ComicBookmarksView(viewModel: viewModel)
                 .preferredColorScheme(settings.resolvedBackground.isDark ? .dark : .light)
         }
-        .overlay {
-            if isSettingsPresented {
-                ComicSettingsFlow(settingsStore: settingsStore, isPresented: $isSettingsPresented)
-                    .environment(\.colorScheme, settings.resolvedBackground.isDark ? .dark : .light)
-                    .transition(.opacity)
-            }
+        .sheet(isPresented: $showSettingsSheet, onDismiss: { isSettingsPresented = false }) {
+            ComicTabbedSettings(
+                settingsStore: settingsStore,
+                initialTab: openedSettingsTab ?? .appearance,
+                onClose: { showSettingsSheet = false }
+            )
+            .environment(\.readingPanelRow, Color(uiColor: .tertiarySystemBackground))
+            .environment(\.readingPanel, true)
+            .preferredColorScheme(settings.resolvedBackground.isDark ? .dark : .light)
+            .presentationDetents([.fraction(0.8)])
+            .presentationDragIndicator(.hidden)
+            .presentationCornerRadius(28)
+            .presentationBackground(Color(uiColor: .secondarySystemBackground))
         }
-        .animation(.easeInOut(duration: 0.2), value: isSettingsPresented)
+        .onChange(of: isSettingsPresented) { _, presented in
+            guard !presented else { return }
+            scheduleSettingsSheet()
+        }
+    }
+
+    private func scheduleSettingsSheet() {
+        guard pendingSettingsTab != nil else { return }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(300))
+            guard let tab = pendingSettingsTab else { return }
+            pendingSettingsTab = nil
+            openedSettingsTab = tab
+            showSettingsSheet = true
+        }
     }
 
     private var canvas: some View {
@@ -213,11 +237,17 @@ private struct ComicReaderContent: View {
             trailingEnabled: viewModel.pageCount > 0,
             onTrailing: viewModel.toggleBookmark
         ) {
-            ComicReadingBar(viewModel: viewModel, settings: settings) {
-                isBookmarksPresented = true
-            } onSettings: {
-                isSettingsPresented = true
-            }
+            ComicReadingBar(
+                viewModel: viewModel,
+                settingsStore: settingsStore,
+                settings: settings,
+                onBookmarks: { isBookmarksPresented = true },
+                isSettingsPresented: $isSettingsPresented,
+                onOpenSettings: { tab in
+                    pendingSettingsTab = tab
+                    isSettingsPresented = false
+                }
+            )
         }
         .sensoryFeedback(.impact(weight: .light), trigger: marked)
     }
@@ -243,9 +273,11 @@ private struct ComicReaderHUD: View {
 
 private struct ComicReadingBar: View {
     @ObservedObject var viewModel: ComicReaderViewModel
+    let settingsStore: ComicSettingsStore
     let settings: ComicReaderSettings
     let onBookmarks: () -> Void
-    let onSettings: () -> Void
+    @Binding var isSettingsPresented: Bool
+    let onOpenSettings: (ComicSettingsCategory) -> Void
 
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
@@ -270,7 +302,14 @@ private struct ComicReadingBar: View {
             scrubber
             sectionButton(1)
                 .padding(.trailing, verticalSizeClass == .compact ? 8 : 12)
-            ReadingCircleButton(label: "阅读设置", icon: "ellipsis", action: onSettings)
+            ReadingCircleButton(label: "阅读设置", icon: "ellipsis") {
+                isSettingsPresented = true
+            }
+            .readingSettingsPopover(isPresented: $isSettingsPresented) {
+                ComicSettingsMenu(settingsStore: settingsStore) { tab in
+                    onOpenSettings(tab)
+                }
+            }
         }
         .padding(.horizontal, 4)
         .background { ReadingBarBackground() }

@@ -34,45 +34,16 @@ struct ReadingSettingsPanel<Content: View>: View {
     }
 }
 
-/// 阅读器一级设置小窗：贴着右下角的玻璃浮窗，不遮挡整页。
-struct ReadingMenuPopup<Content: View>: View {
-    let width: CGFloat
-    let height: CGFloat
-    let onDismiss: () -> Void
-    @ViewBuilder let content: () -> Content
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-
-    var body: some View {
-        GeometryReader { proxy in
-            let panelWidth = min(width, max(230, proxy.size.width * 0.64))
-            let panelHeight = min(height, max(240, proxy.size.height - 112))
-            let shape = RoundedRectangle(cornerRadius: 34, style: .continuous)
-            ZStack(alignment: .bottomTrailing) {
-                Color.clear
-                    .contentShape(Rectangle())
-                    .onTapGesture(perform: onDismiss)
-                    .ignoresSafeArea()
-                    .accessibilityLabel("关闭设置")
-                    .accessibilityAddTraits(.isButton)
-                content()
-                    .frame(width: panelWidth, height: panelHeight)
-                    .background {
-                        if reduceTransparency {
-                            shape.fill(Color(uiColor: .secondarySystemBackground))
-                        } else {
-                            shape.fill(.regularMaterial)
-                        }
-                    }
-                    .clipShape(shape)
-                    .overlay {
-                        shape.strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5)
-                    }
-                    .shadow(color: .black.opacity(0.24), radius: 26, y: 10)
-                    .padding(.trailing, 18)
-                    .padding(.bottom, 24)
-            }
+extension View {
+    /// 原生 popover：iPhone 紧凑宽度下也保持系统悬浮小窗（iOS 26 使用系统玻璃材质）。
+    func readingSettingsPopover<Content: View>(
+        isPresented: Binding<Bool>,
+        @ViewBuilder content: @escaping () -> Content
+    ) -> some View {
+        popover(isPresented: isPresented, attachmentAnchor: .rect(.bounds), arrowEdge: nil) {
+            content()
+                .presentationCompactAdaptation(.popover)
         }
-        .accessibilityAddTraits(.isModal)
     }
 }
 
