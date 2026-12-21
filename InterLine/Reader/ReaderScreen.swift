@@ -72,7 +72,6 @@ private struct ReaderContent: View {
 
     @State private var isTOCPresented = false
     @State private var isSettingsPresented = false
-    @State private var settingsDetent: PresentationDetent = .medium
     @State private var clock = Date()
     @AppStorage("reader.statusBarMode") private var statusBarMode: ReaderStatusBarMode = .immersive
     @AppStorage("reading.volumeKeys") private var volumeKeys = false
@@ -169,20 +168,19 @@ private struct ReaderContent: View {
             TableOfContentsView(viewModel: viewModel)
                 .preferredColorScheme(controlsScheme)
         }
-        .sheet(isPresented: $isSettingsPresented) {
-            ReadingMenuPanel(detent: $settingsDetent) {
-                ReaderSettingsFlow(detent: $settingsDetent)
-            }
-            .preferredColorScheme(controlsScheme)
-        }
-        .onChange(of: isSettingsPresented) { _, presented in
-            if presented { settingsDetent = .medium }
-        }
         .sheet(item: $viewModel.footnote) { footnote in
             FootnotePopupView(footnote: footnote) {
                 viewModel.go(to: footnote.link)
             }
         }
+        .overlay {
+            if isSettingsPresented {
+                ReaderSettingsFlow(isPresented: $isSettingsPresented)
+                    .environment(\.colorScheme, controlsScheme)
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeInOut(duration: 0.2), value: isSettingsPresented)
     }
 
     private var controlsScheme: ColorScheme {

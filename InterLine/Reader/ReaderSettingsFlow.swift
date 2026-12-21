@@ -15,47 +15,46 @@ enum ReaderSettingsCategory: String, CaseIterable, Hashable {
     }
 }
 
-/// 阅读设置两级流程：一级快捷菜单 → 二级分类设置。
+/// 阅读设置两级流程：一级快捷菜单 → 二级分类设置，均展示在底部悬浮小窗内。
 struct ReaderSettingsFlow: View {
-    @Binding var detent: PresentationDetent
-    @Environment(\.dismiss) private var dismiss
+    @Binding var isPresented: Bool
     @State private var openedTab: ReaderSettingsCategory?
 
     var body: some View {
-        Group {
-            if let tab = openedTab {
-                ReaderTabbedSettings(
-                    initialTab: tab,
-                    onBack: {
-                        withAnimation(.easeInOut(duration: 0.18)) {
-                            detent = .medium
-                            openedTab = nil
+        ReadingFloatingWindow(
+            height: openedTab == nil ? 440 : 580,
+            onDismiss: { isPresented = false }
+        ) {
+            Group {
+                if let tab = openedTab {
+                    ReaderTabbedSettings(
+                        initialTab: tab,
+                        onBack: {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                openedTab = nil
+                            }
+                        },
+                        onDone: { isPresented = false }
+                    )
+                    .transition(.asymmetric(
+                        insertion: .move(edge: .trailing).combined(with: .opacity),
+                        removal: .move(edge: .trailing).combined(with: .opacity)
+                    ))
+                } else {
+                    ReaderSettingsMenu { tab in
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            openedTab = tab
                         }
-                    },
-                    onDone: { dismiss() }
-                )
-                .transition(.asymmetric(
-                    insertion: .move(edge: .trailing).combined(with: .opacity),
-                    removal: .move(edge: .trailing).combined(with: .opacity)
-                ))
-            } else {
-                ReaderSettingsMenu { tab in
-                    withAnimation(.easeInOut(duration: 0.18)) {
-                        detent = .large
-                        openedTab = tab
                     }
+                    .transition(.asymmetric(
+                        insertion: .move(edge: .leading).combined(with: .opacity),
+                        removal: .move(edge: .leading).combined(with: .opacity)
+                    ))
                 }
-                .transition(.asymmetric(
-                    insertion: .move(edge: .leading).combined(with: .opacity),
-                    removal: .move(edge: .leading).combined(with: .opacity)
-                ))
             }
+            .animation(.easeInOut(duration: 0.2), value: openedTab)
         }
-        .animation(.easeInOut(duration: 0.18), value: openedTab)
-        .onAppear {
-            openedTab = nil
-            detent = .medium
-        }
+        .onAppear { openedTab = nil }
     }
 }
 

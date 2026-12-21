@@ -34,35 +34,47 @@ struct ReadingSettingsPanel<Content: View>: View {
     }
 }
 
-/// 阅读器一级设置菜单面板：无导航栏，贴合底部玻璃卡片，二级设置由内部切换。
-struct ReadingMenuPanel<Content: View>: View {
-    @Binding var detent: PresentationDetent
+/// 阅读器设置悬浮小窗：固定尺寸、圆角卡片、底部居中，点击外部关闭。
+struct ReadingFloatingWindow<Content: View>: View {
+    let height: CGFloat
+    let onDismiss: () -> Void
     @ViewBuilder let content: () -> Content
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
-        content()
-            .environment(\.readingPanelRow, reduceTransparency ? nil : Color.primary.opacity(0.07))
-            .environment(\.readingPanel, true)
-            .presentationDetents([.medium, .large], selection: $detent)
-            .presentationDragIndicator(.visible)
-            .presentationBackground {
-                ReadingPanelBackground()
+        GeometryReader { proxy in
+            let cardHeight = min(height, max(280, proxy.size.height - 24))
+            let shape = RoundedRectangle(cornerRadius: 28, style: .continuous)
+            ZStack(alignment: .bottom) {
+                Color.black.opacity(0.22)
+                    .ignoresSafeArea()
+                    .contentShape(Rectangle())
+                    .onTapGesture(perform: onDismiss)
+                    .accessibilityLabel("关闭设置")
+                    .accessibilityAddTraits(.isButton)
+                content()
+                    .environment(\.readingPanelRow, reduceTransparency ? nil : Color.primary.opacity(0.07))
+                    .environment(\.readingPanel, true)
+                    .frame(height: cardHeight)
+                    .frame(maxWidth: 520)
+                    .background(Color(uiColor: .systemBackground).opacity(reduceTransparency ? 1 : 0.97), in: shape)
+                    .clipShape(shape)
+                    .overlay {
+                        shape.strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+                    }
+                    .shadow(color: .black.opacity(0.22), radius: 28, y: 10)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 10)
             }
+        }
+        .accessibilityAddTraits(.isModal)
     }
 }
 
 private struct ReadingPanelBackground: View {
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-
     var body: some View {
-        if reduceTransparency {
-            Color(uiColor: .systemGroupedBackground)
-        } else if #available(iOS 26.0, *) {
-            Color.clear.glassEffect(.regular, in: ContainerRelativeShape())
-        } else {
-            Rectangle().fill(.thinMaterial)
-        }
+        // 中性不透明底色：避免玻璃材质采样阅读内容后出现偏色。
+        Color(uiColor: .systemBackground)
     }
 }
 

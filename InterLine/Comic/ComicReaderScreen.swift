@@ -76,7 +76,6 @@ private struct ComicReaderContent: View {
     @EnvironmentObject private var settingsStore: ComicSettingsStore
     @State private var isSettingsPresented = false
     @State private var isBookmarksPresented = false
-    @State private var settingsDetent: PresentationDetent = .medium
     @State private var isChromeVisible = true
     @AppStorage("reader.statusBarMode") private var statusBarMode: ReaderStatusBarMode = .immersive
     @AppStorage("reading.volumeKeys") private var volumeKeys = false
@@ -98,19 +97,18 @@ private struct ComicReaderContent: View {
         .onDisappear {
             _ = viewModel.flush()
         }
-        .sheet(isPresented: $isSettingsPresented) {
-            ReadingMenuPanel(detent: $settingsDetent) {
-                ComicSettingsFlow(settingsStore: settingsStore, detent: $settingsDetent)
-            }
-            .preferredColorScheme(settings.resolvedBackground.isDark ? .dark : .light)
-        }
-        .onChange(of: isSettingsPresented) { _, presented in
-            if presented { settingsDetent = .medium }
-        }
         .sheet(isPresented: $isBookmarksPresented) {
             ComicBookmarksView(viewModel: viewModel)
                 .preferredColorScheme(settings.resolvedBackground.isDark ? .dark : .light)
         }
+        .overlay {
+            if isSettingsPresented {
+                ComicSettingsFlow(settingsStore: settingsStore, isPresented: $isSettingsPresented)
+                    .environment(\.colorScheme, settings.resolvedBackground.isDark ? .dark : .light)
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeInOut(duration: 0.2), value: isSettingsPresented)
     }
 
     private var canvas: some View {
