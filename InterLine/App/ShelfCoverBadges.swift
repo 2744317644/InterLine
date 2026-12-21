@@ -1,11 +1,11 @@
 import SwiftUI
 
-/// 书架封面角标：左上格式，阅读进度或已读标记（默认右下，避开多选角标）。
+/// 书架封面角标：左上格式，读完勾选；百分比角标可选（默认关闭，进度由卡片细进度条展示）。
 struct ShelfCoverBadges: View {
     let book: Book
     var progressAlignment: Alignment = .bottomTrailing
     @AppStorage("shelf.showFormatBadge") private var showFormatBadge = true
-    @AppStorage("shelf.showProgressBadge") private var showProgressBadge = true
+    @AppStorage("shelf.showProgressBadge") private var showProgressBadge = false
 
     var body: some View {
         ZStack {
@@ -13,8 +13,15 @@ struct ShelfCoverBadges: View {
                 badge(book.fileFormat.uppercased(), emphasized: false)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
-            if showProgressBadge, let status = statusText {
-                badge(status, emphasized: status == "已读")
+            if book.readingStatus == .finished {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 16, weight: .bold))
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(.white, Color.accentColor)
+                    .shadow(color: .black.opacity(0.3), radius: 2, y: 1)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: progressAlignment)
+            } else if showProgressBadge, let percent = percentText {
+                badge(percent, emphasized: false)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: progressAlignment)
             }
         }
@@ -23,8 +30,7 @@ struct ShelfCoverBadges: View {
         .accessibilityHidden(true)
     }
 
-    private var statusText: String? {
-        if book.readingStatus == .finished { return "已读" }
+    private var percentText: String? {
         let progress = min(1, max(0, book.totalProgression))
         guard progress > 0.005 else { return nil }
         return "\(Int((progress * 100).rounded()))%"

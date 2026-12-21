@@ -102,7 +102,7 @@ private struct AppearanceSettings: View {
     @AppStorage("shelf.style") private var style = "标准"
     @AppStorage("shelf.lastReadCard") private var lastReadCard = true
     @AppStorage("shelf.showFormatBadge") private var showFormatBadge = true
-    @AppStorage("shelf.showProgressBadge") private var showProgressBadge = true
+    @AppStorage("shelf.showProgressBadge") private var showProgressBadge = false
 
     var body: some View {
         Form {
@@ -155,11 +155,11 @@ private struct AppearanceSettings: View {
             Section {
                 Toggle("显示上次阅读卡片", isOn: $lastReadCard)
                 Toggle("封面格式角标", isOn: $showFormatBadge)
-                Toggle("封面进度角标", isOn: $showProgressBadge)
+                Toggle("封面百分比角标", isOn: $showProgressBadge)
             } header: {
                 Text("书架显示")
             } footer: {
-                Text("关闭对应开关后，书架、系列与漫画卡片会收起相应内容。")
+                Text("阅读进度默认以卡片细进度条展示，读完显示勾选标记；开启后封面额外显示百分比角标。")
             }
         }.navigationTitle("外观与书架")
     }

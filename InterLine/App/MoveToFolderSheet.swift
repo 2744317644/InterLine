@@ -23,7 +23,7 @@ struct MoveToFolderSheet: View {
                         onMove(nil)
                         dismiss()
                     } label: {
-                        Label("移出\(folderLabel)（放回书架）", systemImage: "tray.and.arrow.up")
+                        Label("移回书架（移出\(folderLabel)）", systemImage: "tray.and.arrow.up")
                     }
                 }
 
@@ -65,7 +65,7 @@ struct MoveToFolderSheet: View {
                     }
                 }
             }
-            .navigationTitle("移入\(folderLabel)")
+            .navigationTitle(showsRemoveOption ? "移动至" : "移入\(folderLabel)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

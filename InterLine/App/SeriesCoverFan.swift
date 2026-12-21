@@ -5,6 +5,7 @@ struct SeriesCoverFan: View {
     let books: [Book]
     let placeholderIcon: String
     @Binding var currentIndex: Int
+    var onTapCenter: (() -> Void)? = nil
     @State private var settledPosition: CGFloat = 0
     @State private var dragOffset: CGFloat = 0
     @State private var dragAxis: DragAxis = .undecided
@@ -29,13 +30,29 @@ struct SeriesCoverFan: View {
             .frame(width: geo.size.width, height: geo.size.height)
             .contentShape(Rectangle())
             .simultaneousGesture(dragGesture(step: step))
+            .simultaneousGesture(centerTapGesture(in: geo.size, coverWidth: coverWidth, coverHeight: coverHeight))
         }
         .frame(height: 232)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("系列封面")
+        .accessibilityValue(accessibilityValue)
+        .accessibilityAdjustableAction { direction in
+            adjustIndex(direction == .increment ? 1 : -1)
+        }
         .sensoryFeedback(.selection, trigger: currentIndex)
         .onAppear {
             settledPosition = CGFloat(safeIndex)
+        }
+        .onChange(of: currentIndex) { _, newValue in
+            // 外部定位（如默认定位到上次阅读卷）时同步舞台；拖动落位自身已同步则跳过。
+            guard dragAxis == .undecided, !books.isEmpty else { return }
+            let settled = Int(settledPosition.rounded())
+            let count = books.count
+            let normalized = ((settled % count) + count) % count
+            if normalized != newValue {
+                settledPosition = CGFloat(newValue)
+                dragOffset = 0
+            }
         }
         .onChange(of: books.map(\.id)) { _, _ in
             dragOffset = 0
@@ -43,6 +60,32 @@ struct SeriesCoverFan: View {
             let index = (currentIndex >= 0 && currentIndex < books.count) ? currentIndex : 0
             if index != currentIndex { currentIndex = index }
             settledPosition = CGFloat(index)
+        }
+    }
+
+    private var accessibilityValue: String {
+        guard !books.isEmpty else { return "" }
+        return "\(books[safeIndex].title)，第 \(safeIndex + 1) 卷，共 \(books.count) 卷"
+    }
+
+    private func adjustIndex(_ delta: Int) {
+        let count = books.count
+        guard count > 1 else { return }
+        let next = (safeIndex + delta + count) % count
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) {
+            currentIndex = next
+            settledPosition = CGFloat(next)
+            dragOffset = 0
+        }
+    }
+
+    /// 只有点在中央封面范围内才触发阅读，避免误点两侧封面。
+    private func centerTapGesture(in size: CGSize, coverWidth: CGFloat, coverHeight: CGFloat) -> some Gesture {
+        SpatialTapGesture().onEnded { event in
+            guard let onTapCenter else { return }
+            let inCenter = abs(event.location.x - size.width / 2) <= coverWidth / 2
+                && abs(event.location.y - size.height / 2) <= coverHeight / 2
+            if inCenter { onTapCenter() }
         }
     }
 
@@ -261,10 +304,25 @@ struct SeriesBookTile: View {
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
                         .padding(.horizontal, 7)
-                        .padding(.bottom, 7)
+                        .padding(.bottom, 12)
                         .shadow(color: .black.opacity(0.55), radius: 2, y: 1)
                 }
                 .overlay { ShelfCoverBadges(book: book, progressAlignment: .topTrailing) }
+                .overlay(alignment: .bottom) {
+                    let progress = min(1, max(0, book.totalProgression))
+                    if progress > 0.005, book.readingStatus != .finished {
+                        GeometryReader { geo in
+                            Capsule()
+                                .fill(.white.opacity(0.85))
+                                .frame(width: max(3, (geo.size.width - 14) * progress), height: 3)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                                .padding(.horizontal, 7)
+                                .padding(.bottom, 5)
+                        }
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                    }
+                }
             }
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .shadow(color: .black.opacity(0.12), radius: 4, y: 2)

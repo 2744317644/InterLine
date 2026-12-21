@@ -58,15 +58,18 @@ struct FolderBooksView: View {
     private var gridColumns: [GridItem] {
         [GridItem(.adaptive(minimum: 104, maximum: 132), spacing: 12, alignment: .top)]
     }
-    private var startBook: Book? {
+    /// 默认阅读目标：上次阅读的卷，没有记录时按书名排序第一卷。
+    static func defaultStartBook(in books: [Book]) -> Book? {
         if let recent = books.filter({ $0.lastOpenedAt != nil })
             .max(by: { ($0.lastOpenedAt ?? .distantPast) < ($1.lastOpenedAt ?? .distantPast) }) {
             return recent
         }
         return ShelfSort.title.ordered(books).first
     }
-    private var startLabel: String {
-        books.contains { $0.lastOpenedAt != nil } ? "继续阅读" : "开始阅读"
+    private var startBook: Book? { Self.defaultStartBook(in: books) }
+    private var fanPosition: Int {
+        guard !fanBooks.isEmpty else { return 0 }
+        return min(max(fanIndex, 0), fanBooks.count - 1)
     }
     private var allSelected: Bool { !books.isEmpty && selectedBookIDs.count == books.count }
     private var singleSelectedBook: Book? {
@@ -146,11 +149,11 @@ struct FolderBooksView: View {
         .sheet(isPresented: $isMoveSheetPresented, onDismiss: { movingBookIDs.removeAll() }) {
             MoveToFolderSheet(
                 folders: otherFolders,
-                showsRemoveOption: false,
+                showsRemoveOption: true,
                 folderLabel: folderLabel,
                 onMove: { folder in
                     guard let folder else {
-                        finishMove()
+                        removeBooksFromFolder(movingBookIDs)
                         return
                     }
                     moveBooks(movingBookIDs, to: folder)
@@ -197,8 +200,15 @@ struct FolderBooksView: View {
     private var hero: some View {
         VStack(spacing: 0) {
             Color.clear.frame(height: 112)
-            SeriesCoverFan(books: fanBooks, placeholderIcon: placeholderIcon, currentIndex: $fanIndex)
-                .padding(.horizontal, 12)
+            SeriesCoverFan(
+                books: fanBooks,
+                placeholderIcon: placeholderIcon,
+                currentIndex: $fanIndex,
+                onTapCenter: isSelecting ? nil : {
+                    if let book = fanCenterBook { open(book) }
+                }
+            )
+            .padding(.horizontal, 12)
             Text(displayName)
                 .font(.system(size: 26, weight: .bold, design: .rounded))
                 .foregroundStyle(.primary)
@@ -207,42 +217,66 @@ struct FolderBooksView: View {
                 .minimumScaleFactor(0.78)
                 .padding(.horizontal, 28)
                 .padding(.top, 10)
-            Text("\(books.count) 本")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .padding(.top, 4)
-            if let book = startBook {
-                Text(startHint(for: book))
-                    .font(.caption)
+            if let current = fanCenterBook {
+                Text(current.title)
+                    .font(.subheadline.weight(.medium))
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
                     .padding(.horizontal, 28)
-                    .padding(.top, 14)
-                Button {
-                    open(book)
-                } label: {
-                    Label(startLabel, systemImage: "book.fill")
-                        .font(.headline.weight(.semibold))
-                        .foregroundStyle(.primary)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 52)
-                        .contentShape(Capsule())
+                    .padding(.top, 6)
+                Text("\(fanPosition + 1) / \(fanBooks.count)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 2)
+                if !isSelecting {
+                    Button {
+                        open(current)
+                    } label: {
+                        Label(current.lastOpenedAt != nil ? "继续阅读本卷" : "阅读本卷",
+                              systemImage: "book.fill")
+                            .font(.headline.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 52)
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .toolbarGlass(in: Capsule(), interactive: true)
+                    .padding(.horizontal, 44)
+                    .padding(.top, 12)
+                    .accessibilityLabel("\(current.lastOpenedAt != nil ? "继续阅读" : "阅读")《\(current.title)》")
+                    if let last = startBook, last.id != current.id, last.lastOpenedAt != nil {
+                        Button {
+                            open(last)
+                        } label: {
+                            Text("继续上次阅读 · 《\(last.title)》")
+                                .font(.footnote.weight(.medium))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                                .multilineTextAlignment(.center)
+                                .padding(.horizontal, 28)
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .padding(.top, 2)
+                        .accessibilityLabel("继续上次阅读《\(last.title)》")
+                    }
                 }
-                .buttonStyle(.plain)
-                .toolbarGlass(in: Capsule(), interactive: true)
-                .padding(.horizontal, 44)
-                .padding(.top, 8)
-                .accessibilityLabel(startLabel + "《\(book.title)》")
             }
         }
         .padding(.bottom, 18)
         .frame(maxWidth: .infinity)
         .background { heroBackground }
+        .onAppear { positionFanAtLastRead() }
+        .onChange(of: books.map(\.id)) { _, _ in positionFanAtLastRead() }
     }
 
-    private func startHint(for book: Book) -> String {
-        book.lastOpenedAt != nil ? "上次读到《\(book.title)》" : "从《\(book.title)》开始"
+    /// 默认把封面轮播定位到上次阅读的卷；没有阅读记录时停在书名排序第一卷。
+    private func positionFanAtLastRead() {
+        guard let start = startBook,
+              let index = fanBooks.firstIndex(where: { $0.id == start.id }) else { return }
+        fanIndex = index
     }
 
     private var heroBackground: some View {
@@ -301,16 +335,18 @@ struct FolderBooksView: View {
     private var topBar: some View {
         GlassToolbar {
             HStack(spacing: 8) {
-                Button {
-                    if isSelecting { exitSelection() } else { dismiss() }
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 15, weight: .semibold))
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
+                if !isSelecting {
+                    Button {
+                        dismiss()
+                    } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 17, weight: .semibold))
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("返回")
+                    .toolbarGlass(in: Circle(), interactive: true)
                 }
-                .accessibilityLabel(isSelecting ? "退出多选" : "关闭")
-                .toolbarGlass(in: Circle(), interactive: true)
 
                 Spacer(minLength: 0)
 
@@ -405,14 +441,9 @@ struct FolderBooksView: View {
             Label("编辑元数据…", systemImage: "pencil")
         }
         Button {
-            removeBookFromFolder(book)
-        } label: {
-            Label("移出\(folderLabel)", systemImage: "tray.and.arrow.up")
-        }
-        Button {
             beginMove([book.id])
         } label: {
-            Label("移入\(folderLabel)…", systemImage: "rectangle.stack.badge.plus")
+            Label("移动至…", systemImage: "arrow.turn.up.right")
         }
         Divider()
         Button(role: .destructive) {
@@ -437,19 +468,9 @@ struct FolderBooksView: View {
                 }
                 Button {
                     guard enabled else { return }
-                    removeFromFolder()
-                } label: {
-                    selectionLabel("移出\(folderLabel)", systemImage: "tray.and.arrow.up", color: enabled ? .primary : .secondary)
-                }
-                .buttonStyle(.plain)
-                .allowsHitTesting(enabled)
-                .toolbarGlass(in: Capsule(), interactive: true)
-
-                Button {
-                    guard enabled else { return }
                     beginMove(selectedBookIDs)
                 } label: {
-                    selectionLabel("移入\(folderLabel)", systemImage: "rectangle.stack.badge.plus", color: enabled ? .primary : .secondary)
+                    selectionLabel("移动至…", systemImage: "arrow.turn.up.right", color: enabled ? .primary : .secondary)
                 }
                 .buttonStyle(.plain)
                 .allowsHitTesting(enabled)
@@ -541,16 +562,11 @@ struct FolderBooksView: View {
 
     // MARK: - 数据操作
 
-    private func removeFromFolder() {
+    private func removeBooksFromFolder(_ ids: Set<UUID>) {
+        guard !ids.isEmpty else { return }
         do {
-            try FolderChanges.move(selectedBookIDs, into: nil, in: context.container)
-            exitSelection()
-        } catch { deletionError = error.localizedDescription }
-    }
-
-    private func removeBookFromFolder(_ book: Book) {
-        do {
-            try FolderChanges.move([book.id], into: nil, in: context.container)
+            try FolderChanges.move(ids, into: nil, in: context.container)
+            finishMove()
         } catch { deletionError = error.localizedDescription }
     }
 

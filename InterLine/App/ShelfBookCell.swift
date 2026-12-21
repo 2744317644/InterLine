@@ -3,6 +3,7 @@ import SwiftUI
 /// 书架网格中的书籍与漫画卡片：版式、封面裁切与投影统一，差异只在占位图标与副标题。
 struct ShelfBookCell: View {
     let book: Book
+    var seriesName: String? = nil
     @AppStorage("shelf.style") private var style = "标准"
 
     private var width: CGFloat { AppAppearance.width(style) }
@@ -23,7 +24,13 @@ struct ShelfBookCell: View {
     }
 
     private var subtitle: String {
-        guard isComic else { return book.author }
-        return book.pageCount > 0 ? "\(book.pageCount) 页" : ""
+        var parts: [String] = []
+        if isComic {
+            if book.pageCount > 0 { parts.append("\(book.pageCount) 页") }
+        } else if !book.author.isEmpty {
+            parts.append(book.author)
+        }
+        if let seriesName, !seriesName.isEmpty { parts.append(seriesName) }
+        return parts.joined(separator: " · ")
     }
 }

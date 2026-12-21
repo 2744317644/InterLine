@@ -90,7 +90,8 @@ struct LibraryView: View {
                     selectionCount: selectionCount,
                     allSelected: allSelected,
                     onToggleSelectAll: toggleSelectAll,
-                    onDoneSelecting: exitSelection
+                    onDoneSelecting: exitSelection,
+                    resultCount: rootBooks.count
                 )
                 if isSelecting {
                     // 多选期间锁定分区横滑，避免切换分区清空已选项目。
@@ -224,8 +225,13 @@ struct LibraryView: View {
             if !query.isEmpty {
                 ContentUnavailableView.search(text: query)
             } else if filter != .all {
-                ContentUnavailableView("没有\(filter.rawValue)的\(section == .comics ? "漫画" : "书")",
-                                       systemImage: "books.vertical")
+                ContentUnavailableView {
+                    Label("没有\(filter.rawValue)的\(section == .comics ? "漫画" : "书")",
+                          systemImage: "books.vertical")
+                } actions: {
+                    Button("清除筛选") { filter = .all }
+                        .buttonStyle(.borderedProminent)
+                }
             } else {
                 emptyState(section)
             }
@@ -325,7 +331,7 @@ struct LibraryView: View {
         Button {
             tapBook(book)
         } label: {
-            ShelfBookCell(book: book)
+            ShelfBookCell(book: book, seriesName: query.isEmpty ? nil : seriesName(for: book))
                 .overlay(alignment: .topTrailing) {
                     if isSelecting {
                         SelectionBadge(isSelected: selectedBookIDs.contains(book.id))
@@ -351,7 +357,7 @@ struct LibraryView: View {
         Button {
             beginMove([book.id])
         } label: {
-            Label("移入\(shelf.section.folderLabel)…", systemImage: "rectangle.stack.badge.plus")
+            Label("移动至…", systemImage: "arrow.turn.up.right")
         }
         Divider()
         Button(role: .destructive) {
@@ -374,6 +380,11 @@ struct LibraryView: View {
         } label: {
             Label("删除\(shelf.section.folderLabel)…", systemImage: "trash")
         }
+    }
+
+    private func seriesName(for book: Book) -> String? {
+        guard let folderID = book.folderID else { return nil }
+        return allFolders.first { $0.id == folderID }?.name
     }
 
     private func emptyState(_ section: ShelfSection) -> some View {
@@ -423,7 +434,7 @@ struct LibraryView: View {
                     Button {
                         beginMove(selectedBookIDs)
                     } label: {
-                        selectionLabel("移入\(shelf.section.folderLabel)", systemImage: "rectangle.stack.badge.plus", color: .primary)
+                        selectionLabel("移动至…", systemImage: "arrow.turn.up.right", color: .primary)
                     }
                     .buttonStyle(.plain)
                     .toolbarGlass(in: Capsule(), interactive: true)
