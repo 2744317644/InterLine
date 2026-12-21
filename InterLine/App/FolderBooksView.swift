@@ -12,6 +12,7 @@ struct FolderBooksView: View {
 
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var pendingDeletion: PendingDeletion
     @Query(sort: \Book.addedAt, order: .reverse) private var allBooks: [Book]
     @Query(sort: \BookFolder.createdAt) private var folders: [BookFolder]
 
@@ -34,7 +35,13 @@ struct FolderBooksView: View {
     @State private var deleteFeedback = 0
 
     @AppStorage("shelf.sort") private var sort: ShelfSort = .title
-    private var books: [Book] { allBooks.filter { $0.folderID == folderID && $0.contentKind == section.contentKind } }
+    private var books: [Book] {
+        allBooks.filter {
+            $0.folderID == folderID
+                && $0.contentKind == section.contentKind
+                && !pendingDeletion.hiddenBookIDs.contains($0.id)
+        }
+    }
     private var orderedBooks: [Book] { sort.ordered(books) }
     private var fanBooks: [Book] { ShelfSort.title.ordered(books) }
     private var fanCenterBook: Book? {
@@ -574,28 +581,37 @@ struct FolderBooksView: View {
     }
 
     private func deleteSelectedBooks() {
-        do {
-            try LibraryChanges.delete(books: selectedBookIDs, in: context.container)
-            deleteFeedback += 1
-            exitSelection()
-        } catch { deletionError = error.localizedDescription }
+        let ids = selectedBookIDs
+        let container = context.container
+        let message = "已删除 \(ids.count) 本书"
+        deleteFeedback += 1
+        exitSelection()
+        pendingDeletion.schedule(message: message, bookIDs: ids) {
+            try LibraryChanges.delete(books: ids, in: container)
+        }
     }
 
     private func deletePendingBook() {
         guard let book = pendingDeleteBook else { return }
         pendingDeleteBook = nil
-        do {
-            try LibraryChanges.delete(books: [book.id], in: context.container)
-            deleteFeedback += 1
-        } catch { deletionError = error.localizedDescription }
+        let container = context.container
+        let id = book.id
+        deleteFeedback += 1
+        pendingDeletion.schedule(message: "已删除《\(book.title)》", bookIDs: [id]) {
+            try LibraryChanges.delete(books: [id], in: container)
+        }
     }
 
     private func deleteFolder() {
-        do {
-            try LibraryChanges.delete(books: [], folders: [folderID], in: context.container)
-            deleteFeedback += 1
-            dismiss()
-        } catch { deletionError = error.localizedDescription }
+        let container = context.container
+        let id = folderID
+        let label = folderLabel
+        let name = displayName
+        deleteFeedback += 1
+        dismiss()
+        pendingDeletion.schedule(message: "已删除\(label)「\(name)」", folderIDs: [id]) {
+            try LibraryChanges.delete(books: [], folders: [id], in: container)
+        }
     }
 
     private func renameFolder() {

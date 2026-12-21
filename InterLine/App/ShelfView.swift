@@ -209,6 +209,7 @@ final class ShelfModel: ObservableObject {
 
 struct ShelfView: View {
     @EnvironmentObject private var shelf: ShelfModel
+    @EnvironmentObject private var pendingDeletion: PendingDeletion
     @Environment(\.modelContext) private var context
 
     var body: some View {
@@ -223,19 +224,26 @@ struct ShelfView: View {
                 CloudBrowserView(section: request.section, initialProvider: request.provider)
             }
             .safeAreaInset(edge: .bottom) {
-                if let toast = shelf.toast {
-                    Text(toast)
-                        .font(.subheadline)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                        .adaptiveGlass(in: Capsule())
-                        .padding(.bottom, 12)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                        .task(id: toast) {
-                            try? await Task.sleep(for: .seconds(2))
-                            if !Task.isCancelled { withAnimation { shelf.toast = nil } }
+                VStack(spacing: 8) {
+                    if let toast = shelf.toast {
+                        Text(toast)
+                            .font(.subheadline)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
+                            .adaptiveGlass(in: Capsule())
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                            .task(id: toast) {
+                                try? await Task.sleep(for: .seconds(2))
+                                if !Task.isCancelled { withAnimation { shelf.toast = nil } }
+                            }
+                    }
+                    if let message = pendingDeletion.message {
+                        DeletionUndoToast(message: message) {
+                            withAnimation { pendingDeletion.undo() }
                         }
+                    }
                 }
+                .padding(.bottom, 12)
             }
             .alert("部分文件未能导入", isPresented: Binding(
                 get: { shelf.failureReport != nil },
@@ -244,6 +252,14 @@ struct ShelfView: View {
                 Button("好", role: .cancel) {}
             } message: {
                 Text(shelf.failureReport ?? "")
+            }
+            .alert("删除未能完成", isPresented: Binding(
+                get: { pendingDeletion.failure != nil },
+                set: { if !$0 { pendingDeletion.failure = nil } }
+            )) {
+                Button("好", role: .cancel) {}
+            } message: {
+                Text(pendingDeletion.failure ?? "")
             }
     }
 }

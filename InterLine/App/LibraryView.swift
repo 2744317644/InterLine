@@ -14,6 +14,7 @@ struct LibraryView: View {
     @Query(sort: \BookFolder.createdAt) private var allFolders: [BookFolder]
 
     @EnvironmentObject private var shelf: ShelfModel
+    @EnvironmentObject private var pendingDeletion: PendingDeletion
     @State private var path: [FolderRoute] = []
     @State private var deletionError: String?
     @State private var selectedBook: Book?
@@ -38,8 +39,16 @@ struct LibraryView: View {
     @AppStorage("shelf.sort") private var sort: ShelfSort = .title
     @State private var search = ""
     private var query: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var bookItems: [Book] { allBooks.filter { $0.contentKind == shelf.section.contentKind } }
-    private var folders: [BookFolder] { allFolders.filter { $0.contentKind == shelf.section.contentKind } }
+    private var bookItems: [Book] {
+        allBooks.filter {
+            $0.contentKind == shelf.section.contentKind && !pendingDeletion.hiddenBookIDs.contains($0.id)
+        }
+    }
+    private var folders: [BookFolder] {
+        allFolders.filter {
+            $0.contentKind == shelf.section.contentKind && !pendingDeletion.hiddenFolderIDs.contains($0.id)
+        }
+    }
     private var visibleFolders: [BookFolder] { folders.filter { $0.matchesShelfSearch(query) } }
     private var rootBooks: [Book] {
         let term = query
@@ -49,7 +58,7 @@ struct LibraryView: View {
     private var hasSelection: Bool { selectionCount > 0 }
     private var singleSelectedBook: Book? {
         guard selectedBookIDs.count == 1, selectedFolderIDs.isEmpty, let id = selectedBookIDs.first else { return nil }
-        return allBooks.first { $0.id == id }
+        return bookItems.first { $0.id == id }
     }
     private var allSelected: Bool {
         !(rootBooks.isEmpty && visibleFolders.isEmpty)
@@ -184,9 +193,13 @@ struct LibraryView: View {
 
     @ViewBuilder
     private func shelfPage(_ section: ShelfSection) -> some View {
-        let sectionBooks = allBooks.filter { $0.contentKind == section.contentKind }
+        let sectionBooks = allBooks.filter {
+            $0.contentKind == section.contentKind && !pendingDeletion.hiddenBookIDs.contains($0.id)
+        }
         let sectionFolders = allFolders.filter {
-            $0.contentKind == section.contentKind && $0.matchesShelfSearch(query)
+            $0.contentKind == section.contentKind
+                && !pendingDeletion.hiddenFolderIDs.contains($0.id)
+                && $0.matchesShelfSearch(query)
         }
         let items = sectionBooks.filter { query.isEmpty ? $0.folderID == nil : $0.matchesShelfSearch(query) }
         if items.isEmpty && sectionFolders.isEmpty {
@@ -505,29 +518,45 @@ struct LibraryView: View {
     }
 
     private func deleteSelection() {
-        do {
-            try LibraryChanges.delete(books: selectedBookIDs, folders: selectedFolderIDs, in: context.container)
-            deleteFeedback += 1
-            exitSelection()
-        } catch { deletionError = error.localizedDescription }
+        let bookIDs = selectedBookIDs
+        let folderIDs = selectedFolderIDs
+        let container = context.container
+        let message = deletionMessage(books: bookIDs.count, folders: folderIDs.count)
+        deleteFeedback += 1
+        exitSelection()
+        pendingDeletion.schedule(message: message, bookIDs: bookIDs, folderIDs: folderIDs) {
+            try LibraryChanges.delete(books: bookIDs, folders: folderIDs, in: container)
+        }
+    }
+
+    private func deletionMessage(books: Int, folders: Int) -> String {
+        var parts: [String] = []
+        if books > 0 { parts.append("\(books) 本书") }
+        if folders > 0 { parts.append("\(folders) 个\(shelf.section.folderLabel)") }
+        return "已删除 " + parts.joined(separator: "、")
     }
 
     private func deletePendingBook() {
         guard let book = pendingDeleteBook else { return }
         pendingDeleteBook = nil
-        do {
-            try LibraryChanges.delete(books: [book.id], in: context.container)
-            deleteFeedback += 1
-        } catch { deletionError = error.localizedDescription }
+        let container = context.container
+        let id = book.id
+        deleteFeedback += 1
+        pendingDeletion.schedule(message: "已删除《\(book.title)》", bookIDs: [id]) {
+            try LibraryChanges.delete(books: [id], in: container)
+        }
     }
 
     private func deletePendingFolder() {
         guard let folder = pendingDeleteFolder else { return }
         pendingDeleteFolder = nil
-        do {
-            try LibraryChanges.delete(books: [], folders: [folder.id], in: context.container)
-            deleteFeedback += 1
-        } catch { deletionError = error.localizedDescription }
+        let container = context.container
+        let id = folder.id
+        let label = shelf.section.folderLabel
+        deleteFeedback += 1
+        pendingDeletion.schedule(message: "已删除\(label)「\(folder.name)」", folderIDs: [id]) {
+            try LibraryChanges.delete(books: [], folders: [id], in: container)
+        }
     }
 
     private func renameFolder() {

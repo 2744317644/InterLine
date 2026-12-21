@@ -14,11 +14,13 @@ enum RootTab: Hashable {
 /// iOS 26+ 原生 TabView 自动呈现液态玻璃悬浮胶囊底栏；旧版本使用系统传统底栏。
 struct RootTabView: View {
     @Environment(\.modelContext) private var context
+    @Environment(\.scenePhase) private var scenePhase
     @AppStorage("app.theme") private var theme = "auto"
     @AppStorage("app.tint") private var tint = "默认"
     @State private var selectedTab: RootTab = .library
     @StateObject private var shelf = ShelfModel()
     @StateObject private var cloud = CloudDriveStore()
+    @StateObject private var pendingDeletion = PendingDeletion()
 
     var body: some View {
         TabView(selection: $selectedTab) {
@@ -39,6 +41,10 @@ struct RootTabView: View {
         .tint(AppAppearance.color(tint))
         .environmentObject(shelf)
         .environmentObject(cloud)
+        .environmentObject(pendingDeletion)
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { pendingDeletion.flush() }
+        }
         .overlay {
             if let progress = shelf.progress {
                 VStack(spacing: 12) {
