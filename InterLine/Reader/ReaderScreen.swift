@@ -72,9 +72,11 @@ private struct ReaderContent: View {
 
     @State private var isTOCPresented = false
     @State private var isSettingsPresented = false
+    @State private var settingsDetent: PresentationDetent = .medium
     @State private var clock = Date()
     @AppStorage("reader.statusBarMode") private var statusBarMode: ReaderStatusBarMode = .immersive
     @AppStorage("reading.volumeKeys") private var volumeKeys = false
+    @AppStorage("reading.edge") private var edgeWidth = 0.3
 
     private var canvas: some View {
         ZStack {
@@ -131,6 +133,9 @@ private struct ReaderContent: View {
         .onChange(of: interaction.layout) { _, _ in
             viewModel.applyInteractionSettings()
         }
+        .onChange(of: edgeWidth) { _, _ in
+            viewModel.applyInteractionSettings()
+        }
         .onChange(of: colorScheme) { _, scheme in
             viewModel.updateSystemAppearance(isDark: scheme == .dark)
         }
@@ -165,10 +170,13 @@ private struct ReaderContent: View {
                 .preferredColorScheme(controlsScheme)
         }
         .sheet(isPresented: $isSettingsPresented) {
-            ReadingSettingsPanel(title: "阅读设置") {
-                ReaderQuickSettings()
+            ReadingMenuPanel(detent: $settingsDetent) {
+                ReaderSettingsFlow(detent: $settingsDetent)
             }
             .preferredColorScheme(controlsScheme)
+        }
+        .onChange(of: isSettingsPresented) { _, presented in
+            if presented { settingsDetent = .medium }
         }
         .sheet(item: $viewModel.footnote) { footnote in
             FootnotePopupView(footnote: footnote) {

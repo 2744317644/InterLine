@@ -121,7 +121,9 @@ final class ReaderViewModel: ObservableObject {
     }
 
     func applyInteractionSettings() {
-        navigationAdapter.pointerPolicy.edges = interaction.layout.preset == .custom ? [] : .horizontal
+        let zones = interaction.layout
+        navigationAdapter.pointerPolicy.edges = zones.preset == .custom ? [] : .horizontal
+        navigationAdapter.pointerPolicy.horizontalEdgeThresholdPercent = UserDefaults.standard.object(forKey: "reading.edge") as? Double ?? 0.3
     }
 
     private func handleTap(at point: CGPoint, in bounds: CGRect) async -> Bool {

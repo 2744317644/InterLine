@@ -389,7 +389,7 @@ struct ImportedFontsView: View {
     }
 }
 
-private extension Color {
+extension Color {
     init(readerHex hex: String) {
         let cleaned = hex.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
         var value: UInt64 = 0
