@@ -44,10 +44,9 @@ struct TableOfContentsView: View {
 
     private var header: some View {
         HStack(alignment: .top, spacing: 12) {
-            Image(systemName: "book.closed.fill")
-                .font(.title2).foregroundStyle(Color.accentColor)
-                .frame(width: 48, height: 56)
-                .background(Color.accentColor.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
+            ShelfCover(book: viewModel.book, width: 52, icon: "book.closed.fill")
+                .frame(width: 52, height: 75)
+                .shelfCoverStyle()
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 5) {
                 Text(viewModel.book.title).font(.headline).lineLimit(2)
