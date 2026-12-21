@@ -128,7 +128,7 @@ struct LibraryView: View {
                 .frame(width: 0, height: 0)
         }
         .onChange(of: path.isEmpty) { _, isEmpty in
-            if isEmpty { TabBarVisibility.setHidden(false, animated: true) }
+            if isEmpty { TabBarVisibility.reveal() }
         }
         .onChange(of: shelf.section) { _, _ in
             path.removeAll()

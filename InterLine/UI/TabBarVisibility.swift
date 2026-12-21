@@ -17,6 +17,20 @@ enum TabBarVisibility {
         } else {
             controller.tabBar.isHidden = hidden
         }
+        if hidden { controller.tabBar.transform = .identity }
+    }
+
+    /// 返回书架时让底栏在转场尾段自底部升回：布局先由系统让出，底栏延后滑入，
+    /// 避免它和正在滑出的系列页同时出现。
+    static func reveal(after delay: TimeInterval = 0.22) {
+        guard let controller = resolve() else { return }
+        setHidden(false, animated: true)
+        guard !UIAccessibility.isReduceMotionEnabled else { return }
+        let bar = controller.tabBar
+        bar.transform = CGAffineTransform(translationX: 0, y: max(bar.bounds.height, 60) + 20)
+        UIView.animate(withDuration: 0.32, delay: delay, options: [.curveEaseOut, .allowUserInteraction]) {
+            bar.transform = .identity
+        }
     }
 
     private static func resolve() -> UITabBarController? {
