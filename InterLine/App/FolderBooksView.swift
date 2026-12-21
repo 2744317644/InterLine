@@ -121,7 +121,7 @@ struct FolderBooksView: View {
             Button("删除", role: .destructive) { deleteSelectedBooks() }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("将删除所选 \(selectedBookIDs.count) 本书及其阅读记录，此操作不可撤销。")
+            Text("将删除所选 \(selectedBookIDs.count) 本书及其阅读记录，删除后 6 秒内可撤销；连续删除或切出应用会立即生效。")
         }
         .alert("删除书籍？", isPresented: Binding(
             get: { pendingDeleteBook != nil },
@@ -130,13 +130,13 @@ struct FolderBooksView: View {
             Button("删除", role: .destructive) { deletePendingBook() }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("将删除《\(pendingDeleteBook?.title ?? "")》及其阅读记录，此操作不可撤销。")
+            Text("将删除《\(pendingDeleteBook?.title ?? "")》及其阅读记录，删除后 6 秒内可撤销。")
         }
         .alert("删除\(folderLabel)？", isPresented: $isDeleteFolderConfirmPresented) {
             Button("删除\(folderLabel)", role: .destructive) { deleteFolder() }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("\(folderLabel)「\(displayName)」中的书籍会保留并移回\(section.rawValue)。")
+            Text("\(folderLabel)「\(displayName)」中的书籍会保留并移回\(section.rawValue)，删除后 6 秒内可撤销。")
         }
         .alert("重命名\(folderLabel)", isPresented: $isRenamePresented) {
             TextField("\(folderLabel)名称", text: $renameText)

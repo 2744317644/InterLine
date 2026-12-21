@@ -15,6 +15,30 @@ enum ReaderSettingsCategory: String, CaseIterable, Hashable {
     }
 }
 
+/// 恢复默认的三个范围：排版 / 外观 / 全部。
+enum ReaderSettingsResetKind {
+    case typography, appearance, all
+
+    var actionTitle: String {
+        switch self {
+        case .typography: return "恢复排版"
+        case .appearance: return "恢复外观"
+        case .all: return "恢复全部阅读设置"
+        }
+    }
+
+    var affectedItems: String {
+        switch self {
+        case .typography:
+            return "将重置字体、字号、行距、页边距、上下边距、段落缩进与间距、对齐、字重、东亚排版与原始排版。主题、配色、自动夜间、翻页方式与自动翻页保持不变。"
+        case .appearance:
+            return "将重置主题、自定义配色与自动夜间时间。排版与翻页设置保持不变。"
+        case .all:
+            return "将重置全部阅读设置，包括主题、配色、自动夜间、排版、翻页方式、翻页动画与自动翻页间隔。"
+        }
+    }
+}
+
 /// 阅读设置一级菜单内容，由底栏设置按钮通过原生 popover 呈现。
 struct ReaderSettingsMenu: View {
     @EnvironmentObject private var store: ReaderSettingsStore
@@ -61,7 +85,13 @@ struct ReaderSettingsMenu: View {
                     onOpen(.appearance)
                 }
                 menuDivider
-                toggleRow(icon: "timer", title: "自动翻页", isOn: autoTurnBinding)
+                toggleRow(
+                    icon: "timer",
+                    title: store.settings.isAutoTurnEnabled
+                        ? "自动翻页 · \(Int(store.settings.autoTurnSeconds.rounded())) 秒"
+                        : "自动翻页",
+                    isOn: autoTurnBinding
+                )
                 menuDivider
                 toggleRow(icon: "lock.rotation", title: "锁定竖屏", isOn: $lockPortrait)
                 menuDivider
@@ -97,7 +127,12 @@ struct ReaderSettingsMenu: View {
     private var autoTurnBinding: Binding<Bool> {
         Binding(
             get: { store.settings.isAutoTurnEnabled },
-            set: { store.settings.autoTurnInterval = $0 ? 8 : nil }
+            set: { enabled in
+                store.settings.autoTurnEnabled = enabled
+                if enabled, store.settings.autoTurnInterval == nil {
+                    store.settings.autoTurnInterval = 8
+                }
+            }
         )
     }
 
@@ -162,7 +197,7 @@ struct ReaderTabbedSettings: View {
     @AppStorage("reading.lockPortrait") private var lockPortrait = false
     @AppStorage("reading.awake") private var awake = false
     @State private var selected: ReaderSettingsCategory
-    @State private var reset = false
+    @State private var resetKind: ReaderSettingsResetKind?
     @State private var useDefaults = false
     @State private var pickingFont = false
     @State private var fontFailed = false
@@ -226,8 +261,22 @@ struct ReaderTabbedSettings: View {
         .alert("无法读取字体，请选择有效的 TTF 或 OTF 文件。", isPresented: $fontFailed) {
             Button("好", role: .cancel) {}
         }
-        .confirmationDialog("恢复初始排版？", isPresented: $reset, titleVisibility: .visible) {
-            Button("恢复默认排版", role: .destructive) { store.settings = ReaderSettings() }
+        .confirmationDialog(
+            "恢复默认设置",
+            isPresented: Binding(get: { resetKind != nil }, set: { if !$0 { resetKind = nil } }),
+            titleVisibility: .visible,
+            presenting: resetKind
+        ) { kind in
+            Button(kind.actionTitle, role: .destructive) {
+                switch kind {
+                case .typography: store.settings.resetTypography()
+                case .appearance: store.settings.resetAppearance()
+                case .all: store.settings = ReaderSettings()
+                }
+            }
+            Button("取消", role: .cancel) {}
+        } message: { kind in
+            Text("\(resetScopeText)。\(kind.affectedItems)")
         }
         .confirmationDialog("清除本书的独立排版并使用全局设置？", isPresented: $useDefaults, titleVisibility: .visible) {
             Button("使用全局设置", role: .destructive) { store.setIndependent(false) }
@@ -416,10 +465,25 @@ struct ReaderTabbedSettings: View {
         }
         ReadingSettingsNote("原始排版使用书内样式，停用自定义字体、字号、行距、段落与东亚排版。横屏双栏仅在分页阅读时生效。自动翻页在隐藏工具栏后开始，页末停止；连续滚动模式下每次前进一屏。")
         DeckCard {
-            ReadingCardButtonRow(icon: "arrow.counterclockwise", title: "恢复默认排版") {
-                reset = true
+            ReadingCardButtonRow(icon: "textformat", title: "恢复排版") {
+                resetKind = .typography
+            }
+            Divider()
+            ReadingCardButtonRow(icon: "paintbrush", title: "恢复外观") {
+                resetKind = .appearance
+            }
+            Divider()
+            ReadingCardButtonRow(icon: "arrow.counterclockwise", title: "恢复全部阅读设置") {
+                resetKind = .all
             }
         }
+    }
+
+    private var resetScopeText: String {
+        if store.supportsOverride {
+            return store.isIndependent ? "仅作用于本书" : "作用于全局默认设置，影响所有使用默认设置的电子书"
+        }
+        return "作用于全局阅读设置"
     }
 
     @ViewBuilder
@@ -555,7 +619,12 @@ struct ReaderTabbedSettings: View {
     private var autoTurnBinding: Binding<Bool> {
         Binding(
             get: { store.settings.isAutoTurnEnabled },
-            set: { store.settings.autoTurnInterval = $0 ? 8 : nil }
+            set: { enabled in
+                store.settings.autoTurnEnabled = enabled
+                if enabled, store.settings.autoTurnInterval == nil {
+                    store.settings.autoTurnInterval = 8
+                }
+            }
         )
     }
 

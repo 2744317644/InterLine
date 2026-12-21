@@ -147,8 +147,10 @@ struct ReaderSettings: Codable, Equatable {
     var landscapeTwoColumns: Bool?
     /// 翻页/滚动动画；nil = 开启。
     var animatePageTurn: Bool?
-    /// 自动翻页间隔（秒）；nil = 关闭。
+    /// 自动翻页间隔（秒）；nil = 未设置过，首次开启默认 8 秒。
     var autoTurnInterval: Double?
+    /// 自动翻页开关；nil = 旧数据，按 autoTurnInterval 是否存在推断。关闭时保留间隔。
+    var autoTurnEnabled: Bool?
     /// 自定义阅读配色（十六进制字符串）；两者同时存在时生效。
     var customBackgroundHex: String?
     var customTextColorHex: String?
@@ -190,11 +192,37 @@ struct ReaderSettings: Codable, Equatable {
     }
 
     var isAutoTurnEnabled: Bool {
-        (autoTurnInterval ?? 0) > 0
+        autoTurnEnabled ?? (autoTurnInterval != nil)
     }
 
     var autoTurnSeconds: Double {
         max(2, autoTurnInterval ?? 8)
+    }
+
+    /// 恢复排版默认：字体、字号、行距、边距、段落与原始排版；不影响外观、翻页与自动翻页。
+    mutating func resetTypography() {
+        fontSize = 1.0
+        font = .serif
+        importedFont = nil
+        lineHeight = nil
+        pageMargins = 1.0
+        verticalMargins = nil
+        usePublisherStyles = false
+        cjkEnhancement = true
+        paragraphIndent = nil
+        paragraphSpacing = nil
+        textAlign = nil
+        fontWeight = nil
+    }
+
+    /// 恢复外观默认：主题、自定义配色与自动夜间；不影响排版与翻页行为。
+    mutating func resetAppearance() {
+        theme = .auto
+        customBackgroundHex = nil
+        customTextColorHex = nil
+        autoNight = nil
+        nightStartMinutes = nil
+        nightEndMinutes = nil
     }
 
     var customColorsEnabled: Bool {

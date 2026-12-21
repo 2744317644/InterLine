@@ -337,7 +337,12 @@ struct ComicPreferencesForm: View {
             Section {
                 Toggle("自动翻页", isOn: Binding(
                     get: { settingsStore.settings.isAutoTurnEnabled },
-                    set: { settingsStore.settings.autoTurnInterval = $0 ? 8 : nil }
+                    set: { enabled in
+                        settingsStore.settings.autoTurnEnabled = enabled
+                        if enabled, settingsStore.settings.autoTurnInterval == nil {
+                            settingsStore.settings.autoTurnInterval = 8
+                        }
+                    }
                 ))
                 if settingsStore.settings.isAutoTurnEnabled {
                     HStack {

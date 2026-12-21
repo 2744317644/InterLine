@@ -33,7 +33,7 @@ enum ShelfSort: String, CaseIterable, Identifiable {
     }
 }
 
-/// 书架的阅读状态筛选：按是否打开过、是否读完划分。
+/// 书架的阅读状态筛选，口径与角标、继续阅读卡片和统计一致。
 enum ShelfReadingFilter: String, CaseIterable, Identifiable {
     case all = "全部"
     case reading = "在读"
@@ -45,9 +45,9 @@ enum ShelfReadingFilter: String, CaseIterable, Identifiable {
     func matches(_ book: Book) -> Bool {
         switch self {
         case .all: return true
-        case .unread: return book.lastOpenedAt == nil
-        case .reading: return book.lastOpenedAt != nil && book.finishedAt == nil
-        case .finished: return book.finishedAt != nil
+        case .unread: return book.readingStatus == .unread
+        case .reading: return book.readingStatus == .reading
+        case .finished: return book.readingStatus == .finished
         }
     }
 }

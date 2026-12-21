@@ -57,10 +57,10 @@ struct RootTabView: View {
                             ProgressView().controlSize(.small)
                             Text(progress.stage).font(.headline)
                             Spacer()
-                            Text("\(progress.completed + 1) / \(progress.total)")
+                            Text("第 \(progress.completed + 1) / \(progress.total) 本")
                                 .monospacedDigit().foregroundStyle(.secondary)
                         }
-                        ProgressView(value: Double(progress.completed + 1), total: Double(progress.total))
+                        ProgressView(value: Double(progress.completed), total: Double(progress.total))
                             .progressViewStyle(.linear)
                         Text(progress.filename).lineLimit(1).truncationMode(.middle)
                             .font(.subheadline).foregroundStyle(.secondary)

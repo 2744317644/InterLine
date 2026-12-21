@@ -94,7 +94,7 @@ private struct ReaderContent: View {
 
             if volumeKeys {
                 VolumeKeyControl(enabled: true) { forward in
-                    Task { await viewModel.turnPage(forward: forward) }
+                    Task { await viewModel.advance(forward: forward) }
                 }
                 .frame(width: 1, height: 1)
                 .opacity(0.01)
@@ -211,29 +211,35 @@ private struct ReaderContent: View {
     }
 
     private struct AutoTurnKey: Hashable {
-        let interval: Double?
+        let enabled: Bool
+        let seconds: Double
         let hidden: Bool
         let active: Bool
+        let blocked: Bool
     }
 
     private var autoTurnKey: AutoTurnKey {
         AutoTurnKey(
-            interval: settingsStore.settings.autoTurnInterval,
+            enabled: settingsStore.settings.isAutoTurnEnabled,
+            seconds: settingsStore.settings.autoTurnSeconds,
             hidden: !viewModel.isChromeVisible,
-            active: scenePhase == .active
+            active: scenePhase == .active,
+            blocked: isTOCPresented || isSettingsPresented || showSettingsSheet || viewModel.footnote != nil
         )
     }
 
     @MainActor
     private func runAutoTurn() async {
-        guard let interval = settingsStore.settings.autoTurnInterval,
-              interval > 0,
+        guard settingsStore.settings.isAutoTurnEnabled,
               !viewModel.isChromeVisible,
-              scenePhase == .active else { return }
+              scenePhase == .active,
+              !isTOCPresented, !isSettingsPresented, !showSettingsSheet,
+              viewModel.footnote == nil else { return }
+        let interval = settingsStore.settings.autoTurnSeconds
         while !Task.isCancelled {
-            do { try await Task.sleep(for: .seconds(max(2, interval))) } catch { return }
+            do { try await Task.sleep(for: .seconds(interval)) } catch { return }
             guard !Task.isCancelled else { return }
-            let moved = await viewModel.turnPage(forward: true)
+            let moved = await viewModel.advance(forward: true)
             if !moved { return }
         }
     }

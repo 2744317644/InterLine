@@ -28,11 +28,11 @@ struct StatsView: View {
     )
 
     private var readingBookCount: Int {
-        books.filter { $0.finishedAt == nil && $0.totalProgression > 0.005 }.count
+        books.filter { $0.readingStatus == .reading }.count
     }
 
     private var finishedBookCount: Int {
-        books.filter { $0.finishedAt != nil }.count
+        books.filter { $0.readingStatus == .finished }.count
     }
 
     var body: some View {

@@ -129,12 +129,17 @@ final class ShelfModel: ObservableObject {
                 }
                 index += 1
             }
+            let total = queue.count
             queue.removeAll()
             importTask = nil
             progress = nil
 
             guard !Task.isCancelled else {
-                toast = "已取消导入，剩余文件未处理"
+                let kept = imported + repaired + duplicates
+                let remaining = total - index
+                toast = kept > 0
+                    ? "已取消导入：已保留 \(kept) 本，剩余 \(remaining) 个未处理"
+                    : "已取消导入，剩余 \(remaining) 个未处理"
                 return
             }
 
@@ -238,7 +243,7 @@ struct ShelfView: View {
                             }
                     }
                     if let message = pendingDeletion.message {
-                        DeletionUndoToast(message: message) {
+                        DeletionUndoToast(message: message, seconds: pendingDeletion.remainingSeconds) {
                             withAnimation { pendingDeletion.undo() }
                         }
                     }
@@ -269,11 +274,8 @@ struct ShelfImportButton: View {
 
     var body: some View {
         Menu {
-            Button("从文件导入", systemImage: "folder") {
+            Button("从文件导入（保存到本机）", systemImage: "folder") {
                 shelf.picker = .init(section: shelf.section, asCopy: true)
-            }
-            Button("引用原文件（不复制，适合大文件）", systemImage: "doc.on.doc") {
-                shelf.picker = .init(section: shelf.section, asCopy: false)
             }
             Section("从网盘导入") {
                 ForEach(CloudProvider.allCases) { provider in

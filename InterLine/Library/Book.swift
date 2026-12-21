@@ -100,3 +100,16 @@ extension Book {
         return try? Locator(jsonData: data)
     }
 }
+
+/// 统一的阅读状态口径：筛选、角标、继续阅读卡片与统计共用。
+/// 读完以 finishedAt 为准（99% 标记、回翻到 95% 以下清除，容差见 ReadingSession）。
+enum BookReadingStatus {
+    case unread, reading, finished
+}
+
+extension Book {
+    var readingStatus: BookReadingStatus {
+        if finishedAt != nil { return .finished }
+        return lastOpenedAt == nil ? .unread : .reading
+    }
+}

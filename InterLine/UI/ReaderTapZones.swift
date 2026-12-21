@@ -60,6 +60,10 @@ struct ReaderTapZoneLayout: Codable, Equatable {
         if result.count < 9 {
             result.append(contentsOf: defaultCells[result.count..<9])
         }
+        // 旧配置可能没有任何菜单入口，恢复中央格保证工具栏始终可以唤出。
+        if !result.contains(.toggleMenu) {
+            result[4] = .toggleMenu
+        }
         return result
     }
 
@@ -150,11 +154,15 @@ struct ReaderTapZoneGridEditor: View {
                     cell(index)
                 }
             }
+            Text("至少保留一个「菜单」格，用于唤出工具栏。")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
         }
     }
 
     private func cell(_ index: Int) -> some View {
         let action = layout.cells[index]
+        let isLastMenu = action == .toggleMenu && layout.cells.filter { $0 == .toggleMenu }.count == 1
         return Menu {
             ForEach(ReaderTapAction.allCases) { option in
                 Button {
@@ -168,6 +176,10 @@ struct ReaderTapZoneGridEditor: View {
                         Text(option.displayName)
                     }
                 }
+                .disabled(isLastMenu && option != .toggleMenu)
+            }
+            if isLastMenu {
+                Text("请先在其他格子设置「菜单」")
             }
         } label: {
             HStack(spacing: 5) {

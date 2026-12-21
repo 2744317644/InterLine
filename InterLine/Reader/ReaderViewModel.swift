@@ -190,6 +190,43 @@ final class ReaderViewModel: ObservableObject {
             : await navigator.goBackward(options: options)
     }
 
+    /// 自动翻页与音量键共用：分页模式翻一页；连续滚动按可见屏高前进约一屏
+    /// （保留 10% 重叠），到达资源边界后再切换资源，书末返回 false 停止。
+    @discardableResult
+    func advance(forward: Bool) async -> Bool {
+        guard settingsStore.settings.scroll else { return await turnPage(forward: forward) }
+        return await scrollByScreen(forward: forward)
+    }
+
+    private func scrollByScreen(forward: Bool) async -> Bool {
+        guard let resource = navigator.viewport?.resources.first,
+              let current = navigator.currentLocation ?? currentLocator,
+              current.href == resource.href else {
+            return await turnPage(forward: forward)
+        }
+        let range = resource.progression
+        let screen = range.upperBound - range.lowerBound
+        guard screen > 0 else { return await turnPage(forward: forward) }
+        let step = screen * 0.9
+        let target: Double
+        if forward {
+            if range.upperBound >= 0.999 { return await turnPage(forward: true) }
+            target = min(1, range.lowerBound + step)
+        } else {
+            if range.lowerBound <= 0.001 { return await turnPage(forward: false) }
+            target = max(0, range.lowerBound - step)
+        }
+        let destination = current.copy(locations: {
+            $0.progression = target
+            $0.position = nil
+            $0.fragments = []
+        }, text: {
+            $0.highlight = nil
+        })
+        navigationTask?.cancel()
+        return await navigator.go(to: destination)
+    }
+
     /// Readium 仅在安全区变化时重算正文内边距；上下边距设置变化时通过
     /// additionalSafeAreaInsets 触发一次刷新，避免重建整个 navigator。
     private func syncContentInsets() {

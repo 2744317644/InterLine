@@ -172,29 +172,35 @@ private struct ComicReaderContent: View {
     }
 
     private struct AutoTurnKey: Hashable {
-        let interval: Double?
+        let enabled: Bool
+        let seconds: Double
         let hidden: Bool
         let active: Bool
+        let blocked: Bool
     }
 
     private var autoTurnKey: AutoTurnKey {
         AutoTurnKey(
-            interval: settings.autoTurnInterval,
+            enabled: settings.isAutoTurnEnabled,
+            seconds: settings.autoTurnSeconds,
             hidden: !isChromeVisible,
-            active: scenePhase == .active
+            active: scenePhase == .active,
+            blocked: isBookmarksPresented || isSettingsPresented || showSettingsSheet
         )
     }
 
     @MainActor
     private func runAutoTurn() async {
-        guard let interval = settings.autoTurnInterval,
-              interval > 0,
+        guard settings.isAutoTurnEnabled,
               !isChromeVisible,
-              scenePhase == .active else { return }
+              scenePhase == .active,
+              !isBookmarksPresented, !isSettingsPresented, !showSettingsSheet else { return }
+        let interval = settings.autoTurnSeconds
         while !Task.isCancelled {
-            do { try await Task.sleep(for: .seconds(max(2, interval))) } catch { return }
+            do { try await Task.sleep(for: .seconds(interval)) } catch { return }
             guard !Task.isCancelled else { return }
-            guard !isChromeVisible, scenePhase == .active else { return }
+            guard !isChromeVisible, scenePhase == .active,
+                  !isBookmarksPresented, !isSettingsPresented, !showSettingsSheet else { return }
             if !viewModel.turnPage(forward: true) { return }
         }
     }
@@ -224,11 +230,10 @@ private struct ComicReaderContent: View {
     }
 
     private var chrome: some View {
-        let remaining = max(viewModel.pageCount - viewModel.lastVisible, 0)
         let marked = viewModel.visibleBookmark != nil
         return ReaderControls(
             isVisible: isChromeVisible,
-            centerText: "还剩 \(remaining) 页",
+            centerText: viewModel.remainingLabel,
             onBack: {
                 if viewModel.flush() { dismiss() }
             },
@@ -261,12 +266,12 @@ private struct ComicReaderHUD: View {
         let progress = viewModel.pageCount > 1
             ? min(1, max(0, Double(viewModel.lastVisible) / Double(viewModel.pageCount - 1)))
             : 1
-        let remaining = max(viewModel.pageCount - viewModel.lastVisible, 0)
+        let remaining = viewModel.remainingLabel
         ReadingHUD(content: ReadingHUDContent(
             title: viewModel.book.title,
             pageLabel: "\(viewModel.rangeLabel) / \(count)",
             percent: progress,
-            remainingLabel: "还剩 \(remaining) 页"
+            remainingLabel: remaining
         ))
     }
 }

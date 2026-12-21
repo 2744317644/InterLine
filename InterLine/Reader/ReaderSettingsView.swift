@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 struct ReaderSettingsForm: View {
     @EnvironmentObject private var store: ReaderSettingsStore
     @Environment(\.readingPanelRow) private var panelRow
-    @State private var reset = false
+    @State private var resetKind: ReaderSettingsResetKind?
     @State private var useDefaults = false
     @State private var pickingFont = false
     @State private var fontFailed = false
@@ -20,7 +20,11 @@ struct ReaderSettingsForm: View {
             importedFontsSection
             colorsSection
             turnSection
-            Button("恢复默认排版") { reset = true }
+            Button("恢复排版") { resetKind = .typography }
+                .listRowBackground(panelRow)
+            Button("恢复外观") { resetKind = .appearance }
+                .listRowBackground(panelRow)
+            Button("恢复全部阅读设置", role: .destructive) { resetKind = .all }
                 .listRowBackground(panelRow)
         }
         .scrollContentBackground(panelRow == nil ? .automatic : .hidden)
@@ -35,8 +39,22 @@ struct ReaderSettingsForm: View {
             }
         }
         .alert("无法读取字体，请选择有效的 TTF 或 OTF 文件。", isPresented: $fontFailed) { Button("好", role: .cancel) {} }
-        .confirmationDialog("恢复初始排版？", isPresented: $reset, titleVisibility: .visible) {
-            Button("恢复默认排版", role: .destructive) { store.settings = ReaderSettings() }
+        .confirmationDialog(
+            "恢复默认设置",
+            isPresented: Binding(get: { resetKind != nil }, set: { if !$0 { resetKind = nil } }),
+            titleVisibility: .visible,
+            presenting: resetKind
+        ) { kind in
+            Button(kind.actionTitle, role: .destructive) {
+                switch kind {
+                case .typography: store.settings.resetTypography()
+                case .appearance: store.settings.resetAppearance()
+                case .all: store.settings = ReaderSettings()
+                }
+            }
+            Button("取消", role: .cancel) {}
+        } message: { kind in
+            Text("\(resetScopeText)。\(kind.affectedItems)")
         }
         .confirmationDialog("清除本书的独立排版并使用全局设置？", isPresented: $useDefaults, titleVisibility: .visible) {
             Button("使用全局设置", role: .destructive) { store.setIndependent(false) }
@@ -290,10 +308,22 @@ struct ReaderSettingsForm: View {
         )
     }
 
+    private var resetScopeText: String {
+        if store.supportsOverride {
+            return store.isIndependent ? "仅作用于本书" : "作用于全局默认设置，影响所有使用默认设置的电子书"
+        }
+        return "作用于全局阅读设置"
+    }
+
     private var autoTurnBinding: Binding<Bool> {
         Binding(
             get: { store.settings.isAutoTurnEnabled },
-            set: { store.settings.autoTurnInterval = $0 ? 8 : nil }
+            set: { enabled in
+                store.settings.autoTurnEnabled = enabled
+                if enabled, store.settings.autoTurnInterval == nil {
+                    store.settings.autoTurnInterval = 8
+                }
+            }
         )
     }
 

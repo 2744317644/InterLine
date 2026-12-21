@@ -46,6 +46,12 @@ final class ComicReaderViewModel: ObservableObject {
         let start = currentPageIndex + 1
         return lastVisible == currentPageIndex ? "\(start)" : "\(start)–\(lastVisible + 1)"
     }
+    /// 剩余页数不含当前已显示的末页；末页为「已读完」。
+    var remainingPages: Int { max(pageCount - lastVisible - 1, 0) }
+    var remainingLabel: String {
+        if pageCount == 0 { return "加载中…" }
+        return remainingPages == 0 ? "已读完" : "还剩 \(remainingPages) 页"
+    }
 
     init(book: Book, source: ComicPageSource, context: ModelContext) {
         self.book = book

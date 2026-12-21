@@ -24,9 +24,8 @@ struct ShelfCoverBadges: View {
     }
 
     private var statusText: String? {
-        if book.finishedAt != nil { return "已读" }
+        if book.readingStatus == .finished { return "已读" }
         let progress = min(1, max(0, book.totalProgression))
-        if progress >= 0.995 { return "已读" }
         guard progress > 0.005 else { return nil }
         return "\(Int((progress * 100).rounded()))%"
     }

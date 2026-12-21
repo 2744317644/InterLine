@@ -75,9 +75,9 @@ struct LibraryView: View {
     }
     private var deleteMessage: String {
         if !selectedFolderIDs.isEmpty {
-            return "将删除选中的书籍与\(shelf.section.folderLabel)。系列内的书籍会保留并移回\(shelf.section.rawValue)。此操作不可撤销。"
+            return "将删除选中的 \(selectedBookIDs.count) 本书与 \(selectedFolderIDs.count) 个\(shelf.section.folderLabel)。\(shelf.section.folderLabel)中未选中的书籍会保留并移回\(shelf.section.rawValue)。删除后 6 秒内可撤销；连续删除或切出应用会立即生效。"
         }
-        return "将删除所选 \(selectedBookIDs.count) 本书及其阅读记录，此操作不可撤销。"
+        return "将删除所选 \(selectedBookIDs.count) 本书及其阅读记录。删除后 6 秒内可撤销；连续删除或切出应用会立即生效。"
     }
 
     var body: some View {
@@ -92,11 +92,16 @@ struct LibraryView: View {
                     onToggleSelectAll: toggleSelectAll,
                     onDoneSelecting: exitSelection
                 )
-                TabView(selection: $shelf.section) {
-                    shelfPage(.books).tag(ShelfSection.books)
-                    shelfPage(.comics).tag(ShelfSection.comics)
+                if isSelecting {
+                    // 多选期间锁定分区横滑，避免切换分区清空已选项目。
+                    shelfPage(shelf.section)
+                } else {
+                    TabView(selection: $shelf.section) {
+                        shelfPage(.books).tag(ShelfSection.books)
+                        shelfPage(.comics).tag(ShelfSection.comics)
+                    }
+                    .tabViewStyle(.page(indexDisplayMode: .never))
                 }
-                .tabViewStyle(.page(indexDisplayMode: .never))
             }
             .toolbar(.hidden, for: .navigationBar)
             .safeAreaInset(edge: .bottom) {
@@ -117,7 +122,7 @@ struct LibraryView: View {
                 Button("删除", role: .destructive) { deletePendingBook() }
                 Button("取消", role: .cancel) {}
             } message: {
-                Text("将删除《\(pendingDeleteBook?.title ?? "")》及其阅读记录，此操作不可撤销。")
+                Text("将删除《\(pendingDeleteBook?.title ?? "")》及其阅读记录，删除后 6 秒内可撤销。")
             }
             .alert("删除\(shelf.section.folderLabel)？", isPresented: Binding(
                 get: { pendingDeleteFolder != nil },
@@ -126,7 +131,7 @@ struct LibraryView: View {
                 Button("删除\(shelf.section.folderLabel)", role: .destructive) { deletePendingFolder() }
                 Button("取消", role: .cancel) {}
             } message: {
-                Text("\(shelf.section.folderLabel)「\(pendingDeleteFolder?.name ?? "")」中的书籍会保留并移回\(shelf.section.rawValue)。")
+                Text("\(shelf.section.folderLabel)「\(pendingDeleteFolder?.name ?? "")」中的书籍会保留并移回\(shelf.section.rawValue)，删除后 6 秒内可撤销。")
             }
             .alert("重命名\(shelf.section.folderLabel)", isPresented: Binding(
                 get: { renamingFolder != nil },
@@ -260,7 +265,7 @@ struct LibraryView: View {
     private func lastReadCard(_ book: Book) -> some View {
         let progress = min(1, max(0, book.totalProgression))
         let author = book.author.trimmingCharacters(in: .whitespacesAndNewlines)
-        let status = progress >= 0.995 ? "已读完" : "已读 \(Int((progress * 100).rounded()))%"
+        let status = book.readingStatus == .finished ? "已读完" : "已读 \(Int((progress * 100).rounded()))%"
         let subtitle = author.isEmpty ? status : "\(author) · \(status)"
 
         return Button {

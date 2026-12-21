@@ -60,7 +60,13 @@ struct ComicSettingsMenu: View {
                 menuDivider
                 toggleRow(icon: "arrow.left.arrow.right", title: "从右到左（日漫）", isOn: rightToLeftBinding)
                 menuDivider
-                toggleRow(icon: "timer", title: "自动翻页", isOn: autoTurnBinding)
+                toggleRow(
+                    icon: "timer",
+                    title: settings.isAutoTurnEnabled
+                        ? "自动翻页 · \(Int(settings.autoTurnSeconds.rounded())) 秒"
+                        : "自动翻页",
+                    isOn: autoTurnBinding
+                )
                 menuDivider
                 toggleRow(icon: "lock.rotation", title: "锁定竖屏", isOn: $lockPortrait)
                 menuDivider
@@ -103,7 +109,12 @@ struct ComicSettingsMenu: View {
     private var autoTurnBinding: Binding<Bool> {
         Binding(
             get: { settingsStore.settings.isAutoTurnEnabled },
-            set: { settingsStore.settings.autoTurnInterval = $0 ? 8 : nil }
+            set: { enabled in
+                settingsStore.settings.autoTurnEnabled = enabled
+                if enabled, settingsStore.settings.autoTurnInterval == nil {
+                    settingsStore.settings.autoTurnInterval = 8
+                }
+            }
         )
     }
 
@@ -374,7 +385,12 @@ struct ComicTabbedSettings: View {
     private var autoTurnBinding: Binding<Bool> {
         Binding(
             get: { settingsStore.settings.isAutoTurnEnabled },
-            set: { settingsStore.settings.autoTurnInterval = $0 ? 8 : nil }
+            set: { enabled in
+                settingsStore.settings.autoTurnEnabled = enabled
+                if enabled, settingsStore.settings.autoTurnInterval == nil {
+                    settingsStore.settings.autoTurnInterval = 8
+                }
+            }
         )
     }
 

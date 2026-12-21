@@ -14,6 +14,7 @@ final class PendingDeletion: ObservableObject {
     @Published private(set) var hiddenBookIDs: Set<UUID> = []
     @Published private(set) var hiddenFolderIDs: Set<UUID> = []
     @Published private(set) var message: String?
+    @Published private(set) var remainingSeconds = 0
     @Published var failure: String?
 
     private var pending: Batch?
@@ -35,10 +36,17 @@ final class PendingDeletion: ObservableObject {
         hiddenFolderIDs.formUnion(folderIDs)
         self.message = message
         countdown = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: delay)
-            guard !Task.isCancelled, let self, self.pending?.id == batch.id else { return }
+            let total = max(1, Int(delay.components.seconds))
+            for second in stride(from: total, through: 1, by: -1) {
+                guard let self, self.pending?.id == batch.id else { return }
+                self.remainingSeconds = second
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled else { return }
+            }
+            guard let self, self.pending?.id == batch.id else { return }
             self.pending = nil
             self.message = nil
+            self.remainingSeconds = 0
             self.settle(batch)
         }
     }
@@ -50,6 +58,7 @@ final class PendingDeletion: ObservableObject {
         countdown?.cancel()
         countdown = nil
         message = nil
+        remainingSeconds = 0
         hiddenBookIDs.subtract(batch.bookIDs)
         hiddenFolderIDs.subtract(batch.folderIDs)
     }
@@ -61,6 +70,7 @@ final class PendingDeletion: ObservableObject {
         countdown?.cancel()
         countdown = nil
         message = nil
+        remainingSeconds = 0
         settle(batch)
     }
 
@@ -88,6 +98,7 @@ final class PendingDeletion: ObservableObject {
 
 struct DeletionUndoToast: View {
     let message: String
+    var seconds: Int = 0
     let onUndo: () -> Void
 
     var body: some View {
@@ -95,9 +106,12 @@ struct DeletionUndoToast: View {
             Text(message)
                 .font(.subheadline)
                 .lineLimit(2)
-            Button("撤销", action: onUndo)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(Color.accentColor)
+            Button(action: onUndo) {
+                Text(seconds > 0 ? "撤销 \(seconds)s" : "撤销")
+                    .font(.subheadline.weight(.semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(Color.accentColor)
+            }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)

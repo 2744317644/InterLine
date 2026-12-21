@@ -69,8 +69,10 @@ struct ComicReaderSettings: Codable, Equatable {
     var imageQuality: ComicImageQuality?
     /// 自动裁掉页面四周接近纯白的边缘；nil = 关闭。
     var trimWhiteBorders: Bool?
-    /// 自动翻页间隔（秒）；nil = 关闭。
+    /// 自动翻页间隔（秒）；nil = 未设置过，首次开启默认 8 秒。
     var autoTurnInterval: Double?
+    /// 自动翻页开关；nil = 旧数据，按 autoTurnInterval 是否存在推断。关闭时保留间隔。
+    var autoTurnEnabled: Bool?
 
     var verticalSpacingPoints: CGFloat {
         CGFloat(min(24, max(0, verticalSpacing ?? 0)))
@@ -93,7 +95,7 @@ struct ComicReaderSettings: Codable, Equatable {
     }
 
     var isAutoTurnEnabled: Bool {
-        (autoTurnInterval ?? 0) > 0
+        autoTurnEnabled ?? (autoTurnInterval != nil)
     }
 
     var autoTurnSeconds: Double {
