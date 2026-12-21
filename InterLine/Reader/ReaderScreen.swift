@@ -283,6 +283,7 @@ private struct ReadingBar: View {
     let onOpenSettings: (ReaderSettingsCategory) -> Void
 
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.colorScheme) private var colorScheme
 
     private var progress: Double { min(1, max(0, viewModel.totalProgression)) }
 
@@ -301,6 +302,7 @@ private struct ReadingBar: View {
                 ReaderSettingsMenu { tab in
                     onOpenSettings(tab)
                 }
+                .preferredColorScheme(colorScheme)
             }
         }
         .padding(.horizontal, 4)
