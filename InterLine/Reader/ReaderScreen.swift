@@ -99,6 +99,9 @@ private struct ReaderContent: View {
                         viewModel.viewportChanged(size)
                     }
             }
+            EdgeSwipeBack(enabled: !isTOCPresented && !isSettingsPresented && viewModel.footnote == nil) {
+                if viewModel.flushProgress() { dismiss() }
+            }
         }
         .statusBarHidden(statusBarMode.isHidden(chromeVisible: viewModel.isChromeVisible))
         .task { await viewModel.loadPositionCount() }

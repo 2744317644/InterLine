@@ -79,6 +79,9 @@ struct FolderBooksView: View {
                 .padding(.horizontal, 12)
                 .padding(.top, 6)
         }
+        .background {
+            NavigationSwipeBackEnabler()
+        }
         .navigationBarBackButtonHidden(true)
         .toolbar(.hidden, for: .navigationBar)
         .safeAreaInset(edge: .bottom) {
