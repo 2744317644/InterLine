@@ -7,6 +7,8 @@ struct StatsView: View {
     @Query(sort: \ReadingRecord.day, order: .reverse) private var records: [ReadingRecord]
 
     @State private var displayedMonth: Date = StatsView.monthStart(for: .now)
+    @State private var selectedDay: ReadingDay?
+    @State private var selectedBook: Book?
 
     private var calendar: Calendar {
         var c = Calendar.current
@@ -52,6 +54,24 @@ struct StatsView: View {
             }
             .background(statsBackground.ignoresSafeArea())
             .navigationTitle("统计")
+            .sheet(item: $selectedDay) { day in
+                ReadingDayDetailView(date: day.date, records: day.records, books: books) { book in
+                    selectedBook = book
+                }
+            }
+            .fullScreenCover(item: $selectedBook) { book in
+                readerDestination(for: book)
+            }
+        }
+    }
+
+    /// 与书架一致：EPUB 走文字阅读器，PDF / MOBI 等走漫画阅读器。
+    @ViewBuilder
+    private func readerDestination(for book: Book) -> some View {
+        if book.contentKind == "book" && book.fileFormat.lowercased() == "epub" {
+            ReaderScreen(book: book)
+        } else {
+            ComicReaderScreen(book: book)
         }
     }
 
@@ -99,7 +119,7 @@ struct StatsView: View {
             LazyVGrid(columns: dayColumns, spacing: 6) {
                 ForEach(cells) { cell in
                     if let date = cell.date {
-                        dayCell(date, entries: summary.days[date] ?? [])
+                        dayCellButton(date, entries: summary.days[date] ?? [])
                     } else {
                         Color.clear.frame(height: 66)
                     }
@@ -122,6 +142,23 @@ struct StatsView: View {
         .buttonStyle(.plain)
         .disabled(disabled)
         .opacity(disabled ? 0.35 : 1)
+    }
+
+    @ViewBuilder
+    private func dayCellButton(_ date: Date, entries: [ReadingRecord]) -> some View {
+        if entries.isEmpty {
+            dayCell(date, entries: entries)
+        } else {
+            let total = entries.reduce(0) { $0 + $1.duration }
+            Button {
+                selectedDay = ReadingDay(date: date, records: entries)
+            } label: {
+                dayCell(date, entries: entries)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(date.formatted(date: .long, time: .omitted))，阅读 \(ReadingTimeFormat.string(from: total))")
+            .accessibilityHint("查看当天阅读的书籍")
+        }
     }
 
     private func dayCell(_ date: Date, entries: [ReadingRecord]) -> some View {
@@ -157,6 +194,7 @@ struct StatsView: View {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(isToday ? Color.accentColor.opacity(0.08) : Color.clear)
         )
+        .contentShape(Rectangle())
     }
 
     private func bookChip(_ record: ReadingRecord) -> some View {
@@ -264,6 +302,92 @@ struct ReadingSummary {
 private struct CalendarCell: Identifiable {
     let id: String
     let date: Date?
+}
+
+private struct ReadingDay: Identifiable {
+    let date: Date
+    let records: [ReadingRecord]
+    var id: Date { date }
+}
+
+/// 某一天的阅读明细：每本书的时长，点按可直接回到阅读器。
+private struct ReadingDayDetailView: View {
+    let date: Date
+    let records: [ReadingRecord]
+    let books: [Book]
+    let onOpen: (Book) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+
+    private var total: Double { records.reduce(0) { $0 + $1.duration } }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(records) { record in
+                        row(record)
+                    }
+                } header: {
+                    Text("共 \(ReadingTimeFormat.string(from: total)) · \(records.count) 本")
+                }
+            }
+            .navigationTitle(date.formatted(date: .abbreviated, time: .omitted))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+    }
+
+    @ViewBuilder
+    private func row(_ record: ReadingRecord) -> some View {
+        let book = books.first { $0.id == record.bookID }
+        Button {
+            if let book { onOpen(book) }
+        } label: {
+            HStack(spacing: 12) {
+                if let book {
+                    ShelfCover(book: book, width: 34, icon: book.contentKind == "comic" ? "photo" : "book.closed")
+                        .frame(width: 34, height: 49)
+                        .shelfCoverStyle()
+                } else {
+                    Image(systemName: "book.closed")
+                        .font(.title3)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 34, height: 49)
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(record.bookTitle)
+                        .lineLimit(2)
+                    if !record.bookAuthor.isEmpty {
+                        Text(record.bookAuthor)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Text(ReadingTimeFormat.string(from: record.duration))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                if book != nil {
+                    Image(systemName: "chevron.right")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(book == nil)
+        .accessibilityHint(book == nil ? "该书已不在书架" : "继续阅读")
+    }
 }
 
 private struct StatCard: View {
