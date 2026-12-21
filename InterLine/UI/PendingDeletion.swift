@@ -22,7 +22,7 @@ final class PendingDeletion: ObservableObject {
 
     func schedule(
         message: String,
-        bookIDs: Set<UUID>,
+        bookIDs: Set<UUID> = [],
         folderIDs: Set<UUID> = [],
         delay: Duration = .seconds(6),
         commit: @escaping @MainActor () throws -> Void
