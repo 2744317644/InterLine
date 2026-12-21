@@ -81,9 +81,36 @@ final class ReaderInteractionStore: ObservableObject {
     }
 
     private let defaultsKey = "reader.tapZones.v1"
+    private let comicKey = "reader.tapZones.comic.v1"
+    private let defaults: UserDefaults
+    @Published private var comicOverride: ReaderTapZoneLayout?
+    var hasComicOverride: Bool { comicOverride != nil }
 
-    init() {
-        if let data = UserDefaults.standard.data(forKey: defaultsKey),
+    var comicLayout: ReaderTapZoneLayout {
+        get { comicOverride ?? layout }
+        set {
+            if hasComicOverride {
+                comicOverride = newValue
+                defaults.set(try? JSONEncoder().encode(newValue), forKey: comicKey)
+            } else {
+                layout = newValue
+            }
+        }
+    }
+
+    func setComicOverride(_ enabled: Bool) {
+        guard enabled != hasComicOverride else { return }
+        comicOverride = enabled ? layout : nil
+        if enabled { defaults.set(try? JSONEncoder().encode(layout), forKey: comicKey) }
+        else { defaults.removeObject(forKey: comicKey) }
+    }
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        if let data = defaults.data(forKey: comicKey) {
+            comicOverride = try? JSONDecoder().decode(ReaderTapZoneLayout.self, from: data)
+        }
+        if let data = defaults.data(forKey: defaultsKey),
            let stored = try? JSONDecoder().decode(ReaderTapZoneLayout.self, from: data) {
             layout = stored
         } else {
@@ -93,7 +120,7 @@ final class ReaderInteractionStore: ObservableObject {
 
     private func persist() {
         if let data = try? JSONEncoder().encode(layout) {
-            UserDefaults.standard.set(data, forKey: defaultsKey)
+            defaults.set(data, forKey: defaultsKey)
         }
     }
 }
@@ -202,5 +229,36 @@ struct ReaderTapZoneGridEditor: View {
         .buttonStyle(.plain)
         .accessibilityLabel("第 \(index / 3 + 1) 行第 \(index % 3 + 1) 列")
         .accessibilityValue(action.displayName)
+    }
+}
+
+struct ComicTapZoneSettings: View {
+    @EnvironmentObject private var interaction: ReaderInteractionStore
+    @AppStorage("reading.edge") private var edge = 0.3
+    @State private var confirmMerge = false
+
+    var body: some View {
+        Toggle("为漫画单独设置点击区域", isOn: Binding(
+            get: { interaction.hasComicOverride },
+            set: { if $0 { interaction.setComicOverride(true) } else { confirmMerge = true } }
+        ))
+        .confirmationDialog("恢复共用点击区域？", isPresented: $confirmMerge, titleVisibility: .visible) {
+            Button("恢复共用", role: .destructive) { interaction.setComicOverride(false) }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("将丢弃漫画独立的九宫格和点击模式，改用电子书设置。电子书设置不会改变。")
+        }
+        ReaderTapZonePickerRow(preset: $interaction.comicLayout.preset)
+        if interaction.comicLayout.preset == .custom {
+            ReaderTapZoneGridEditor(layout: $interaction.comicLayout)
+            Text(interaction.hasComicOverride ? "仅漫画生效。自定义动作不随日漫方向反转。" : "与电子书共用。自定义动作不随日漫方向反转。")
+                .font(.footnote).foregroundStyle(.secondary)
+        } else {
+            VStack(alignment: .leading) {
+                Text("左右边缘各 \(Int((edge * 100).rounded()))% · 宽度与电子书共用").font(.footnote)
+                Slider(value: $edge, in: 0.15...0.4, step: 0.05)
+                    .accessibilityLabel("左右翻页区域")
+            }
+        }
     }
 }

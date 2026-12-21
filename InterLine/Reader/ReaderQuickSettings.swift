@@ -4,6 +4,7 @@ import UIKit
 /// 主题色卡：用纸色与墨色直接呈现效果，系统主题用明暗对半表示跟随外观。
 struct ReaderThemeSwatches: View {
     @Binding var selection: ReaderTheme
+    var overridden = false
 
     var body: some View {
         HStack(spacing: 10) {
@@ -15,12 +16,12 @@ struct ReaderThemeSwatches: View {
                         tile(theme)
                         Text(theme.displayName)
                             .font(.caption)
-                            .foregroundStyle(selection == theme ? Color.primary : Color.secondary)
+                            .foregroundStyle(!overridden && selection == theme ? Color.primary : Color.secondary)
                     }
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(theme.displayName)
-                .accessibilityAddTraits(selection == theme ? .isSelected : [])
+                .accessibilityAddTraits(!overridden && selection == theme ? .isSelected : [])
             }
         }
     }
@@ -46,8 +47,8 @@ struct ReaderThemeSwatches: View {
         .overlay {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .strokeBorder(
-                    selection == theme ? Color.accentColor : Color.primary.opacity(0.14),
-                    lineWidth: selection == theme ? 2.5 : 1
+                    !overridden && selection == theme ? Color.accentColor : Color.primary.opacity(0.14),
+                    lineWidth: !overridden && selection == theme ? 2.5 : 1
                 )
         }
     }
@@ -94,10 +95,10 @@ struct ReaderFontSizeControl: View {
         } label: {
             Text("A")
                 .font(.system(size: size, weight: .medium))
-                .frame(width: 30, height: 30)
+                .frame(width: 42, height: 44)
+                .contentShape(Rectangle())
         }
-        .buttonStyle(.bordered)
-        .buttonBorderShape(.circle)
+        .buttonStyle(.plain)
         .disabled(delta < 0 ? value <= range.lowerBound : value >= range.upperBound)
         .accessibilityLabel(label)
     }

@@ -16,6 +16,11 @@ struct ComicSpread: Equatable {
         return first + 1 < count ? [first, first + 1] : [first]
     }
 
+    func progress(at index: Int) -> Double {
+        guard let last = pages(at: index).last else { return 0 }
+        return count > 1 ? Double(last) / Double(count - 1) : 1
+    }
+
     func target(from index: Int, forward: Bool) -> Int {
         let current = pages(at: index)
         guard let first = current.first, let last = current.last else { return index }
@@ -40,8 +45,10 @@ final class ComicReaderViewModel: ObservableObject {
     private let context: ModelContext
     private var saveTask: Task<Void, Never>?
     private var active = false
+    private var focusedPage: Int?
     var pageCount: Int { source.pageCount }
     var lastVisible: Int { atBottom ? pageCount - 1 : spread.pages(at: currentPageIndex).last ?? currentPageIndex }
+    var visibleProgress: Double { spread.progress(at: lastVisible) }
     var rangeLabel: String {
         let start = currentPageIndex + 1
         return lastVisible == currentPageIndex ? "\(start)" : "\(start)–\(lastVisible + 1)"
@@ -74,9 +81,11 @@ final class ComicReaderViewModel: ObservableObject {
 
     func configure(_ layout: ComicSpread) {
         guard layout != spread || atBottom else { return }
+        let target = atBottom ? lastVisible : (focusedPage ?? currentPageIndex)
+        focusedPage = target
         spread = layout
         atBottom = false
-        currentPageIndex = layout.pages(at: currentPageIndex).first ?? 0
+        currentPageIndex = layout.pages(at: target).first ?? 0
         scheduleSave()
     }
 
@@ -87,7 +96,9 @@ final class ComicReaderViewModel: ObservableObject {
     }
 
     func setPage(_ index: Int, animated: Bool = false) {
-        guard let page = spread.pages(at: index).first, page != currentPageIndex else { return }
+        guard let page = spread.pages(at: index).first else { return }
+        focusedPage = min(pageCount - 1, max(0, index))
+        guard page != currentPageIndex else { return }
         withAnimation(animated ? .easeInOut(duration: 0.22) : nil) { currentPageIndex = page }
         scheduleSave()
     }
@@ -174,9 +185,9 @@ final class ComicReaderViewModel: ObservableObject {
     }
 
     func persist() {
-        let progress = pageCount > 1 ? Double(lastVisible) / Double(pageCount - 1) : 1
+        let progress = visibleProgress
         do {
-            try session.save(book: book, context: context, progress: progress, page: currentPageIndex, count: pageCount)
+            try session.save(book: book, context: context, progress: progress, page: lastVisible, count: pageCount)
             saveFailed = false
         } catch { saveFailed = true }
     }

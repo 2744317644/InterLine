@@ -39,212 +39,76 @@ enum ReaderSettingsResetKind {
     }
 }
 
-/// 阅读设置一级菜单内容，由底栏设置按钮通过原生 popover 呈现。
-struct ReaderSettingsMenu: View {
-    @EnvironmentObject private var store: ReaderSettingsStore
-    @AppStorage("reading.lockPortrait") private var lockPortrait = false
-    @AppStorage("reading.awake") private var awake = false
-    @Environment(\.verticalSizeClass) private var verticalSizeClass
-    @State private var themeExpanded = false
-    let onOpen: (ReaderSettingsCategory) -> Void
-
-    init(onOpen: @escaping (ReaderSettingsCategory) -> Void) {
-        self.onOpen = onOpen
-    }
-
-    var body: some View {
-        ZStack(alignment: .top) {
-            if themeExpanded {
-                themeSubmenu
-                    .transition(.opacity)
-            } else {
-                mainMenu
-                    .transition(.opacity)
-            }
-        }
-        .frame(width: 264, height: verticalSizeClass == .compact ? 280 : 360)
-        .animation(.easeInOut(duration: 0.18), value: themeExpanded)
-    }
-
-    private var mainMenu: some View {
-        ScrollView(.vertical, showsIndicators: false) {
-            VStack(spacing: 0) {
-                ReadingBrightnessRow()
-                    .padding(.horizontal, 18)
-                    .padding(.top, 10)
-                    .padding(.bottom, 8)
-                row(icon: "arrow.triangle.2.circlepath", title: "跟随系统", isSelected: store.settings.theme == .auto) {
-                    store.settings.theme = .auto
-                }
-                menuDivider
-                row(icon: "circle.righthalf.filled", title: "主题模式", showsChevron: true) {
-                    withAnimation(.easeInOut(duration: 0.18)) { themeExpanded = true }
-                }
-                menuDivider
-                row(icon: "paintbrush.fill", title: "阅读设置", showsChevron: true) {
-                    onOpen(.appearance)
-                }
-                menuDivider
-                toggleRow(
-                    icon: "timer",
-                    title: store.settings.isAutoTurnEnabled
-                        ? "自动翻页 · \(Int(store.settings.autoTurnSeconds.rounded())) 秒"
-                        : "自动翻页",
-                    isOn: autoTurnBinding
-                )
-                menuDivider
-                toggleRow(icon: "lock.rotation", title: "锁定竖屏", isOn: $lockPortrait)
-                menuDivider
-                toggleRow(icon: "sun.max.fill", title: "保持屏幕常亮", isOn: $awake)
-            }
-            .padding(.bottom, 8)
-        }
-    }
-
-    private func row(
-        icon: String,
-        title: String,
-        showsChevron: Bool = false,
-        isSelected: Bool = false,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            ReadingMenuRow(icon: icon, title: title, showsChevron: showsChevron, isSelected: isSelected)
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func toggleRow(icon: String, title: String, isOn: Binding<Bool>) -> some View {
-        Toggle(isOn: isOn) {
-            Label(title, systemImage: icon)
-                .font(.system(size: 17))
-        }
-        .toggleStyle(.switch)
-        .padding(.horizontal, 18)
-        .frame(minHeight: 48)
-    }
-
-    private var autoTurnBinding: Binding<Bool> {
-        Binding(
-            get: { store.settings.isAutoTurnEnabled },
-            set: { enabled in
-                store.settings.autoTurnEnabled = enabled
-                if enabled, store.settings.autoTurnInterval == nil {
-                    store.settings.autoTurnInterval = 8
-                }
-            }
-        )
-    }
-
-    private var menuDivider: some View {
-        Divider().padding(.leading, 56)
-    }
-
-    private var themeSubmenu: some View {
-        VStack(spacing: 0) {
-            Button {
-                withAnimation(.easeInOut(duration: 0.18)) { themeExpanded = false }
-            } label: {
-                HStack(spacing: 14) {
-                    Image(systemName: "circle.righthalf.filled")
-                        .font(.system(size: 18, weight: .medium))
-                        .frame(width: 24)
-                    Text("主题模式")
-                        .font(.system(size: 17))
-                    Spacer()
-                    Image(systemName: "chevron.down")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.tertiary)
-                }
-                .padding(.horizontal, 18)
-                .frame(height: 48)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("返回")
-            menuDivider
-            ForEach(ReaderTheme.allCases) { theme in
-                Button {
-                    store.settings.theme = theme
-                    withAnimation(.easeInOut(duration: 0.18)) { themeExpanded = false }
-                } label: {
-                    HStack {
-                        Text(theme == .auto ? "跟随系统" : theme.displayName)
-                            .font(.system(size: 17))
-                        Spacer()
-                        if store.settings.theme == theme {
-                            Image(systemName: "checkmark")
-                                .font(.system(size: 15, weight: .semibold))
-                        }
-                    }
-                    .padding(.horizontal, 18)
-                    .frame(height: 44)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(store.settings.theme == theme ? .isSelected : [])
-            }
-        }
-        .padding(.vertical, 4)
-    }
-}
-
-struct ReaderTabbedSettings: View {
+struct ReaderSettingsFlow: View {
     @EnvironmentObject private var store: ReaderSettingsStore
     @EnvironmentObject private var interaction: ReaderInteractionStore
     @AppStorage("reading.edge") private var edge = 0.3
+    @Environment(\.dismiss) private var dismiss
     @AppStorage("reading.volumeKeys") private var volumeKeys = false
     @AppStorage("reading.lockPortrait") private var lockPortrait = false
     @AppStorage("reading.awake") private var awake = false
-    @State private var selected: ReaderSettingsCategory
+    @Environment(\.colorScheme) private var scheme
     @State private var resetKind: ReaderSettingsResetKind?
     @State private var useDefaults = false
     @State private var pickingFont = false
     @State private var fontFailed = false
     @State private var managingFonts = false
-    let onClose: () -> Void
-
-    init(initialTab: ReaderSettingsCategory, onClose: @escaping () -> Void) {
-        self.onClose = onClose
-        _selected = State(initialValue: initialTab)
-    }
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                Picker("设置分类", selection: $selected) {
-                    ForEach(ReaderSettingsCategory.allCases, id: \.self) { category in
-                        Text(category.displayName).tag(category)
+            Form {
+                Section {
+                    ReadingBrightnessRow()
+                    if store.settings.usePublisherStyles {
+                        NavigationLink("原始排版已开启", value: ReaderSettingsCategory.page)
+                    } else {
+                        ReaderFontSizeControl(value: $store.settings.fontSize)
+                    }
+                    ReaderThemeSwatches(selection: themeBinding, overridden: store.settings.customColorsEnabled)
+                        .padding(.vertical, 3)
+                } footer: {
+                    Text("\(store.settings.themeDescription(systemIsDark: scheme == .dark)) · \(store.isIndependent ? "仅本书" : "所有使用默认设置的电子书")")
+                }
+                Section {
+                    NavigationLink(value: ReaderSettingsCategory.typography) {
+                        Label("字体与排版", systemImage: "textformat")
+                    }
+                    NavigationLink(value: ReaderSettingsCategory.appearance) {
+                        Label("配色与本书设置", systemImage: "paintpalette")
+                    }
+                    NavigationLink(value: ReaderSettingsCategory.page) {
+                        Label("翻页与进度", systemImage: "book")
+                    }
+                    NavigationLink(value: ReaderSettingsCategory.gesture) {
+                        Label("手势与屏幕", systemImage: "hand.tap")
                     }
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .accessibilityLabel("设置分类")
-                .padding(.horizontal, 16)
-                .padding(.bottom, 8)
-                ScrollView {
-                    VStack(spacing: 12) {
-                        switch selected {
-                        case .appearance: appearanceTab
-                        case .typography: typographyTab
-                        case .page: pageTab
-                        case .gesture: gestureTab
-                        }
+                Section {
+                    Toggle("自动翻页 · \(Int(store.settings.autoTurnSeconds.rounded())) 秒", isOn: autoTurnBinding)
+                    if store.settings.isAutoTurnEnabled {
+                        Slider(value: autoTurnBindingValue, in: 2...30, step: 1)
+                            .accessibilityLabel("自动翻页间隔")
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 4)
-                    .padding(.bottom, 28)
                 }
             }
             .navigationTitle("阅读设置")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(action: onClose) {
-                        Image(systemName: "xmark")
+            .toolbar { ReaderSettingsDone { dismiss() } }
+            .navigationDestination(for: ReaderSettingsCategory.self) { category in
+                Form {
+                    if category != .gesture {
+                        ReadingSettingsNote(store.isIndependent ? "仅本书 · 外观、排版与翻页" : "所有使用默认设置的电子书")
                     }
-                    .accessibilityLabel("关闭")
+                    switch category {
+                    case .appearance: appearanceTab
+                    case .typography: typographyTab
+                    case .page: pageTab
+                    case .gesture: gestureTab
+                    }
                 }
+                .navigationTitle(category.displayName)
+                .toolbar { ReaderSettingsDone { dismiss() } }
+                .navigationBarTitleDisplayMode(.inline)
             }
         }
         .fileImporter(isPresented: $pickingFont, allowedContentTypes: [.font]) { result in
@@ -278,7 +142,7 @@ struct ReaderTabbedSettings: View {
         } message: { kind in
             Text("\(resetScopeText)。\(kind.affectedItems)")
         }
-        .confirmationDialog("清除本书的独立排版并使用全局设置？", isPresented: $useDefaults, titleVisibility: .visible) {
+        .confirmationDialog("清除本书的外观、排版和翻页偏好，改用全局设置？", isPresented: $useDefaults, titleVisibility: .visible) {
             Button("使用全局设置", role: .destructive) { store.setIndependent(false) }
         }
         .sheet(isPresented: $managingFonts) {
@@ -286,6 +150,15 @@ struct ReaderTabbedSettings: View {
                 ImportedFontsView()
             }
         }
+    }
+
+    private var themeBinding: Binding<ReaderTheme> {
+        Binding(get: { store.settings.theme }, set: { theme in
+            var next = store.settings
+            next.customColorsEnabled = false
+            next.theme = theme
+            store.settings = next
+        })
     }
 
     private var previewCard: some View {
@@ -300,10 +173,7 @@ struct ReaderTabbedSettings: View {
     @ViewBuilder
     private var appearanceTab: some View {
         previewCard
-        DeckCard {
-            ReaderThemeSwatches(selection: $store.settings.theme)
-        }
-        DeckCard {
+        Section {
             VStack(alignment: .leading, spacing: 12) {
                 if store.supportsOverride {
                     Toggle("仅对本书生效", isOn: Binding(
@@ -312,12 +182,12 @@ struct ReaderTabbedSettings: View {
                             if enabled { store.setIndependent(true) } else { useDefaults = true }
                         }
                     ))
-                    Text(store.isIndependent ? "本书的排版单独保存。" : "当前修改会影响使用默认排版的书籍。")
+                    Text(store.isIndependent ? "本书的外观、排版和翻页设置单独保存。" : "影响所有使用默认设置的电子书。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                     Divider()
                 }
-                Toggle("自定义配色", isOn: customColorsBinding)
+                Toggle("自定义配色", isOn: $store.settings.customColorsEnabled)
                 if store.settings.customColorsEnabled {
                     ColorPicker("背景颜色", selection: hexBinding(\.customBackgroundHex, fallback: "#FBF6EA"))
                     ColorPicker("文字颜色", selection: hexBinding(\.customTextColorHex, fallback: "#2B2B2B"))
@@ -335,7 +205,7 @@ struct ReaderTabbedSettings: View {
     @ViewBuilder
     private var typographyTab: some View {
         previewCard
-        DeckCard {
+        Section {
             VStack(spacing: 12) {
                 HStack(spacing: 10) {
                     Text("字号").font(.subheadline)
@@ -351,10 +221,10 @@ struct ReaderTabbedSettings: View {
         if store.settings.usePublisherStyles {
             ReadingSettingsNote("书内原始排版已开启，字号与字体不会生效。")
         }
-        DeckCard {
+        Section {
             VStack(alignment: .leading, spacing: 12) {
-                Toggle("自定义行距", isOn: lineHeightEnabledBinding)
-                if let height = store.settings.lineHeight {
+                Toggle("自定义行距", isOn: $store.settings.isLineHeightEnabled)
+                if let height = store.settings.activeLineHeight {
                     HStack {
                         Slider(value: lineHeightBinding, in: 1.2...2.2, step: 0.05)
                         Text("\(height.formatted()) 倍")
@@ -362,14 +232,9 @@ struct ReaderTabbedSettings: View {
                             .font(.subheadline)
                     }
                 }
-                Picker("首行缩进", selection: indentBinding) {
-                    ForEach(ReaderParagraphIndent.allCases) { option in
-                        Text(option.displayName).tag(option)
-                    }
-                }
-                .pickerStyle(.segmented)
-                Toggle("自定义段落间距", isOn: paragraphSpacingEnabledBinding)
-                if let spacing = store.settings.paragraphSpacing {
+                ReadingOptionPicker(title: "首行缩进", selection: indentBinding)
+                Toggle("自定义段落间距", isOn: $store.settings.isParagraphSpacingEnabled)
+                if let spacing = store.settings.resolvedParagraphSpacing {
                     HStack {
                         Slider(value: paragraphSpacingBinding, in: 0...1.5, step: 0.05)
                         Text(spacing.formatted(.number.precision(.fractionLength(2))))
@@ -377,23 +242,13 @@ struct ReaderTabbedSettings: View {
                             .font(.subheadline)
                     }
                 }
-                Picker("对齐方式", selection: textAlignBinding) {
-                    ForEach(ReaderTextAlign.allCases) { option in
-                        Text(option.displayName).tag(option)
-                    }
-                }
-                .pickerStyle(.segmented)
-                Picker("字重", selection: fontWeightBinding) {
-                    ForEach(ReaderFontWeight.allCases) { weight in
-                        Text(weight.displayName).tag(weight)
-                    }
-                }
-                .pickerStyle(.segmented)
+                ReadingOptionPicker(title: "对齐方式", selection: textAlignBinding)
+                ReadingOptionPicker(title: "字重", selection: fontWeightBinding)
                 Toggle("东亚排版优化", isOn: $store.settings.cjkEnhancement)
             }
             .disabled(store.settings.usePublisherStyles)
         }
-        DeckCard {
+        Section {
             VStack(alignment: .leading, spacing: 10) {
                 if let custom = store.settings.importedFont {
                     HStack(spacing: 8) {
@@ -425,7 +280,7 @@ struct ReaderTabbedSettings: View {
 
     @ViewBuilder
     private var pageTab: some View {
-        DeckCard {
+        Section {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 10) {
                     Text("翻页方式").font(.subheadline)
@@ -449,30 +304,21 @@ struct ReaderTabbedSettings: View {
                 Toggle("原始排版", isOn: $store.settings.usePublisherStyles)
             }
         }
-        DeckCard {
+        Section {
             VStack(alignment: .leading, spacing: 12) {
                 Toggle("翻页动画", isOn: animateBinding)
-                Toggle("自动翻页", isOn: autoTurnBinding)
-                if store.settings.isAutoTurnEnabled {
-                    HStack {
-                        Slider(value: autoTurnBindingValue, in: 2...30, step: 1)
-                        Text("每 \(Int(store.settings.autoTurnSeconds.rounded())) 秒")
-                            .monospacedDigit()
-                            .font(.subheadline)
-                    }
-                }
+                ReadingOptionPicker(title: "进度单位", selection: progressUnitBinding)
             }
         }
+        ReadingSettingsNote("位置编号与字号无关。本章页码按当前版式计算，横屏双栏按一屏计。滚动、重排或无法分页时显示位置或百分比。")
         ReadingSettingsNote("原始排版使用书内样式，停用自定义字体、字号、行距、段落与东亚排版。横屏双栏仅在分页阅读时生效。自动翻页在隐藏工具栏后开始，页末停止；连续滚动模式下每次前进一屏。")
-        DeckCard {
+        Section {
             ReadingCardButtonRow(icon: "textformat", title: "恢复排版") {
                 resetKind = .typography
             }
-            Divider()
             ReadingCardButtonRow(icon: "paintbrush", title: "恢复外观") {
                 resetKind = .appearance
             }
-            Divider()
             ReadingCardButtonRow(icon: "arrow.counterclockwise", title: "恢复全部阅读设置") {
                 resetKind = .all
             }
@@ -488,7 +334,8 @@ struct ReaderTabbedSettings: View {
 
     @ViewBuilder
     private var gestureTab: some View {
-        DeckCard {
+        ReadingSettingsNote(interaction.hasComicOverride ? "点击区域仅用于电子书。边缘宽度、音量键和屏幕设置与漫画共用。" : "电子书与漫画共用点击区域、音量键和屏幕设置。")
+        Section {
             VStack(alignment: .leading, spacing: 12) {
                 ReaderTapZonePickerRow(preset: $interaction.layout.preset)
                 if interaction.layout.preset == .standard {
@@ -508,7 +355,7 @@ struct ReaderTabbedSettings: View {
                 }
             }
         }
-        DeckCard {
+        Section {
             VStack(alignment: .leading, spacing: 12) {
                 Toggle("音量键翻页", isOn: $volumeKeys)
                 Toggle("阅读时锁定竖屏", isOn: $lockPortrait)
@@ -534,13 +381,6 @@ struct ReaderTabbedSettings: View {
         )
     }
 
-    private var lineHeightEnabledBinding: Binding<Bool> {
-        Binding(
-            get: { store.settings.lineHeight != nil },
-            set: { store.settings.lineHeight = $0 ? 1.6 : nil }
-        )
-    }
-
     private var lineHeightBinding: Binding<Double> {
         Binding(
             get: { store.settings.lineHeight ?? 1.6 },
@@ -552,13 +392,6 @@ struct ReaderTabbedSettings: View {
         Binding(
             get: { store.settings.paragraphIndent ?? .automatic },
             set: { store.settings.paragraphIndent = $0 == .automatic ? nil : $0 }
-        )
-    }
-
-    private var paragraphSpacingEnabledBinding: Binding<Bool> {
-        Binding(
-            get: { store.settings.paragraphSpacing != nil },
-            set: { store.settings.paragraphSpacing = $0 ? 0.35 : nil }
         )
     }
 
@@ -580,25 +413,6 @@ struct ReaderTabbedSettings: View {
         Binding(
             get: { store.settings.fontWeight ?? .regular },
             set: { store.settings.fontWeight = $0 }
-        )
-    }
-
-    private var customColorsBinding: Binding<Bool> {
-        Binding(
-            get: { store.settings.customColorsEnabled },
-            set: { enabled in
-                if enabled {
-                    if store.settings.customBackgroundHex == nil {
-                        store.settings.customBackgroundHex = "#FBF6EA"
-                    }
-                    if store.settings.customTextColorHex == nil {
-                        store.settings.customTextColorHex = "#2B2B2B"
-                    }
-                } else {
-                    store.settings.customBackgroundHex = nil
-                    store.settings.customTextColorHex = nil
-                }
-            }
         )
     }
 
@@ -632,6 +446,13 @@ struct ReaderTabbedSettings: View {
         Binding(
             get: { max(2, store.settings.autoTurnInterval ?? 8) },
             set: { store.settings.autoTurnInterval = $0 }
+        )
+    }
+
+    private var progressUnitBinding: Binding<ReaderProgressUnit> {
+        Binding(
+            get: { store.settings.resolvedProgressUnit },
+            set: { store.settings.progressUnit = $0 }
         )
     }
 

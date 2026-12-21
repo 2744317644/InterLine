@@ -38,9 +38,27 @@ final class ShelfModel: ObservableObject {
     @Published private(set) var progress: ImportProgress?
     @Published var maintenance = false
     @Published var toast: String?
-    @Published var failureReport: String?
+    struct ImportFailure: Identifiable {
+        let id = UUID()
+        let name: String
+        let reason: String
+        let item: QueuedItem
+        let needsReselection: Bool
+    }
 
-    private struct QueuedItem {
+    struct ImportReport: Identifiable {
+        let id = UUID()
+        let summary: String
+        let failures: [ImportFailure]
+
+        var retryItems: [QueuedItem] {
+            failures.filter { !$0.needsReselection }.map(\.item)
+        }
+    }
+
+    @Published var report: ImportReport?
+
+    struct QueuedItem {
         enum Source {
             case local(URL)
             case cloud(CloudDownloadItem)
@@ -62,6 +80,21 @@ final class ShelfModel: ObservableObject {
         start(downloads.map { QueuedItem(source: .cloud($0), section: section) }, context: context)
     }
 
+    func replaceFailure(_ failure: ImportFailure, with url: URL, context: ModelContext) {
+        guard let result = report, progress == nil,
+              result.failures.contains(where: { $0.id == failure.id }) else { return }
+        report = nil
+        let replacement = QueuedItem(source: .local(url), section: failure.item.section)
+        start([replacement], context: context, unresolved: result.failures.filter { $0.id != failure.id })
+    }
+
+    func retryFailures(context: ModelContext) {
+        guard let result = report, !result.retryItems.isEmpty, progress == nil else { return }
+        let unavailable = result.failures.filter(\.needsReselection)
+        report = nil
+        start(result.retryItems, context: context, unresolved: unavailable)
+    }
+
     private func displayName(of item: QueuedItem) -> String {
         switch item.source {
         case .local(let url): return url.lastPathComponent
@@ -69,7 +102,7 @@ final class ShelfModel: ObservableObject {
         }
     }
 
-    private func start(_ items: [QueuedItem], context: ModelContext) {
+    private func start(_ items: [QueuedItem], context: ModelContext, unresolved: [ImportFailure] = []) {
         let begin = queue.isEmpty
         queue.append(contentsOf: items)
         guard begin else { return }
@@ -81,9 +114,9 @@ final class ShelfModel: ObservableObject {
             var imported = 0
             var repaired = 0
             var duplicates = 0
-            var failures: [String] = []
+            var failures = unresolved
             var index = 0
-            var clients = CloudClientCache()
+            let clients = CloudClientCache()
             while index < queue.count {
                 if Task.isCancelled { break }
                 let item = queue[index]
@@ -91,13 +124,16 @@ final class ShelfModel: ObservableObject {
                 progress = ImportProgress(completed: index, total: queue.count,
                                           filename: name, stage: "读取文件")
                 var cleanup: URL?
+                var readingLocalSource = false
                 defer { if let cleanup { try? FileManager.default.removeItem(at: cleanup) } }
                 do {
                     let local: URL
                     switch item.source {
                     case .local(let url):
                         progress?.stage = "读取文件"
+                        readingLocalSource = true
                         local = try await BookStorage.stageImport(url)
+                        readingLocalSource = false
                         cleanup = local.deletingLastPathComponent()
                     case .cloud(let download):
                         local = try await downloadCloudFile(
@@ -108,6 +144,7 @@ final class ShelfModel: ObservableObject {
                         )
                         cleanup = local.deletingLastPathComponent()
                     }
+                    try Task.checkCancellation()
                     progress?.stage = "解析并入库"
                     let writer = ModelContext(context.container)
                     writer.autosaveEnabled = false
@@ -125,7 +162,11 @@ final class ShelfModel: ObservableObject {
                     }
                 } catch {
                     if Task.isCancelled { break }
-                    failures.append("\(name)\n\(error.localizedDescription)")
+                    let code = (error as NSError).code
+                    let unavailable = readingLocalSource && (error as NSError).domain == NSCocoaErrorDomain &&
+                        [NSFileReadNoPermissionError, NSFileReadNoSuchFileError, NSFileNoSuchFileError].contains(code)
+                    failures.append(ImportFailure(name: name, reason: error.localizedDescription,
+                                                  item: item, needsReselection: unavailable))
                 }
                 index += 1
             }
@@ -134,24 +175,16 @@ final class ShelfModel: ObservableObject {
             importTask = nil
             progress = nil
 
-            guard !Task.isCancelled else {
-                let kept = imported + repaired + duplicates
-                let remaining = total - index
-                toast = kept > 0
-                    ? "已取消导入：已保留 \(kept) 本，剩余 \(remaining) 个未处理"
-                    : "已取消导入，剩余 \(remaining) 个未处理"
-                return
-            }
-
             var summary = "已导入 \(imported) 本"
             if repaired > 0 { summary += "，修复 \(repaired) 本" }
             if duplicates > 0 { summary += "，跳过 \(duplicates) 本重复书籍" }
+            if Task.isCancelled {
+                summary = "已取消，\(summary)，\(total - index) 个未处理"
+            }
             if failures.isEmpty {
                 toast = summary
             } else {
-                let details = failures.prefix(5).joined(separator: "\n\n")
-                let more = failures.count > 5 ? "\n\n另有 \(failures.count - 5) 个文件未导入" : ""
-                failureReport = "\(summary)，\(failures.count) 本失败\n\n\(details)\(more)"
+                report = ImportReport(summary: "\(summary)，\(failures.count) 本失败", failures: failures)
             }
         }
     }
@@ -250,13 +283,8 @@ struct ShelfView: View {
                 }
                 .padding(.bottom, 12)
             }
-            .alert("部分文件未能导入", isPresented: Binding(
-                get: { shelf.failureReport != nil },
-                set: { if !$0 { shelf.failureReport = nil } }
-            )) {
-                Button("好", role: .cancel) {}
-            } message: {
-                Text(shelf.failureReport ?? "")
+            .sheet(item: $shelf.report) { report in
+                ImportReportView(report: report)
             }
             .alert("删除未能完成", isPresented: Binding(
                 get: { pendingDeletion.failure != nil },
@@ -291,5 +319,65 @@ struct ShelfImportButton: View {
         }
         .disabled(shelf.progress != nil || shelf.maintenance)
         .accessibilityLabel("导入到\(shelf.section.rawValue)")
+    }
+}
+
+/// 失败项保留原始来源与目标分区。重新授权只替换用户点选的那一项。
+private struct ImportReportView: View {
+    let report: ShelfModel.ImportReport
+    @EnvironmentObject private var shelf: ShelfModel
+    @Environment(\.modelContext) private var context
+    @Environment(\.dismiss) private var dismiss
+    @State private var picking = false
+    @State private var replacing: ShelfModel.ImportFailure?
+    @State private var pickerError: String?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Text(report.summary)
+                    Button("仅重试失败项") { shelf.retryFailures(context: context) }
+                        .disabled(report.retryItems.isEmpty || shelf.progress != nil)
+                } footer: {
+                    if report.failures.contains(where: \.needsReselection) {
+                        Text("原文件已移动或无权访问。请重新选择这些文件，其余失败项可以直接重试。")
+                    }
+                }
+                Section("失败明细") {
+                    ForEach(report.failures) { failure in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(failure.name).font(.headline)
+                            Text(failure.reason).font(.subheadline).foregroundStyle(.secondary)
+                            if case .local = failure.item.source {
+                                Button("重新选择文件") {
+                                    replacing = failure
+                                    picking = true
+                                }
+                                .buttonStyle(.borderless)
+                            } else if case .cloud(let source) = failure.item.source {
+                                Text(source.provider.displayName).font(.caption)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
+            }
+            .navigationTitle("导入结果")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
+            }
+            .fileImporter(isPresented: $picking, allowedContentTypes: replacing?.item.section.contentTypes ?? [.data]) { result in
+                guard let failure = replacing else { return }
+                do {
+                    let url = try result.get()
+                    shelf.replaceFailure(failure, with: url, context: context)
+                } catch { pickerError = error.localizedDescription }
+            }
+            .alert("无法读取文件", isPresented: Binding(
+                get: { pickerError != nil }, set: { if !$0 { pickerError = nil } }
+            )) { Button("好", role: .cancel) {} } message: { Text(pickerError ?? "") }
+        }
     }
 }

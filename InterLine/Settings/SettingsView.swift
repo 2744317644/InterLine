@@ -209,7 +209,7 @@ private struct InteractionSettings: View {
             } header: {
                 Text("点击区域")
             } footer: {
-                Text("分页阅读时生效；默认使用左右边缘翻页，自定义可配置 3×3 网格。")
+                Text(interaction.hasComicOverride ? "九宫格仅用于电子书，边缘宽度与漫画共用。" : "电子书与漫画分页阅读时共用，可在漫画设置中单独配置。")
             }
         }.navigationTitle("翻页与操作")
     }
@@ -280,29 +280,14 @@ struct ComicPreferencesForm: View {
                 }
             }
             .listRowBackground(panelRow)
-            Section {
-                Toggle("从右到左（日漫）", isOn: $settingsStore.settings.rightToLeft)
-            } header: {
-                Text("翻页方向")
-            } footer: {
-                Text("单页/双页的左右翻转方向；音量键跟随「翻页与操作」设置，点击区域可在「手势」中设置。")
-            }
-            .listRowBackground(panelRow)
-            Section {
-                Picker("点击区域", selection: $interaction.layout.preset) {
-                    ForEach(ReaderTapZonePreset.allCases) { option in
-                        Text(option.displayName).tag(option)
-                    }
+            Section("翻页与手势") {
+                if settingsStore.settings.layout == .vertical {
+                    Text("连续纵向模式点击只切换工具栏。切回分页后可设置翻页方向与点击区域。")
+                        .foregroundStyle(.secondary)
+                } else {
+                    Toggle("从右到左（日漫）", isOn: $settingsStore.settings.rightToLeft)
+                    ComicTapZoneSettings()
                 }
-                if interaction.layout.preset == .custom {
-                    ReaderTapZoneGridEditor(layout: $interaction.layout)
-                        .padding(.vertical, 4)
-                        .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
-                }
-            } header: {
-                Text("手势")
-            } footer: {
-                Text("自定义点击区域在单页/双页阅读时生效；连续纵向滚动时点击仍只切换工具栏。")
             }
             .listRowBackground(panelRow)
             Section {

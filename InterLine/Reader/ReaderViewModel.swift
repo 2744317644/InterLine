@@ -21,6 +21,27 @@ struct Footnote: Identifiable {
     let referrer: String?
 }
 
+/// 横向分页时用实际可见宽度核对页数。中间滚动帧、未完成的重排不显示页码。
+struct ChapterPagination: Equatable {
+    let page: Int
+    let count: Int
+
+    init?(width: Double, content: Double, offset: Double) {
+        guard width.isFinite, content.isFinite, offset.isFinite,
+              width > 0, content >= width, content / width < 1_000_000 else { return nil }
+        let pages = (content / width).rounded()
+        let index = (abs(offset) / width).rounded()
+        guard index < pages, abs(pages * width - content) <= 1,
+              abs(index * width - abs(offset)) <= 1 else { return nil }
+        page = Int(index) + 1
+        count = Int(pages)
+    }
+
+    func progression(for number: Int) -> Double {
+        (Double(number - 1) + 0.01) / Double(count)
+    }
+}
+
 @MainActor
 final class ReaderViewModel: ObservableObject {
     let book: Book
@@ -35,7 +56,15 @@ final class ReaderViewModel: ObservableObject {
     @Published var footnote: Footnote?
     @Published private(set) var positionCount = 0
     @Published private(set) var chapterRemainingPages = 0
+    @Published private(set) var pagination: ChapterPagination?
+    private var paginationTask: Task<Void, Never>?
+    private var advancing = false
+    /// 大幅跳转后短暂提供的「返回原位置」目标。
+    @Published private(set) var jumpBackLocator: Locator?
+    private var jumpBackTask: Task<Void, Never>?
     private var publicationPositions: [Locator] = []
+    /// 目录缓存，供拖动预览按位置匹配章节名。
+    private var tocEntries: [TOCEntry] = []
     @Published private(set) var bookmarks: [Locator] = []
     @Published var bookmarkError: String?
     private var canSaveBookmarks = true
@@ -122,7 +151,7 @@ final class ReaderViewModel: ObservableObject {
 
     func applyInteractionSettings() {
         let zones = interaction.layout
-        navigationAdapter.pointerPolicy.edges = zones.preset == .custom ? [] : .horizontal
+        navigationAdapter.pointerPolicy.edges = zones.preset == .custom || settingsStore.settings.scroll ? [] : .horizontal
         navigationAdapter.pointerPolicy.horizontalEdgeThresholdPercent = UserDefaults.standard.object(forKey: "reading.edge") as? Double ?? 0.3
     }
 
@@ -157,8 +186,10 @@ final class ReaderViewModel: ObservableObject {
     }
 
     func applyPreferences() {
+        applyInteractionSettings()
         navigationAdapter.animatedTransition = settingsStore.settings.isPageTurnAnimated
         navigator.submitPreferences(currentPreferences())
+        refreshPagination()
         syncContentInsets()
         lastAutoNight = settingsStore.settings.isNight(at: .now)
     }
@@ -167,6 +198,7 @@ final class ReaderViewModel: ObservableObject {
     func viewportChanged(_ size: CGSize) {
         guard size.width > 0, size.height > 0 else { return }
         let landscape = size.width > size.height
+        refreshPagination()
         guard landscape != isLandscape else { return }
         isLandscape = landscape
         if settingsStore.settings.landscapeTwoColumnsEnabled {
@@ -194,26 +226,30 @@ final class ReaderViewModel: ObservableObject {
     /// （保留 10% 重叠），到达资源边界后再切换资源，书末返回 false 停止。
     @discardableResult
     func advance(forward: Bool) async -> Bool {
-        guard settingsStore.settings.scroll else { return await turnPage(forward: forward) }
+        guard !advancing else { return false }
+        advancing = true
+        defer { advancing = false }
+        guard settingsStore.settings.scroll, publication.metadata.layout != .fixed else { return await turnPage(forward: forward) }
         return await scrollByScreen(forward: forward)
     }
 
     private func scrollByScreen(forward: Bool) async -> Bool {
         guard let resource = navigator.viewport?.resources.first,
               let current = navigator.currentLocation ?? currentLocator,
-              current.href == resource.href else {
-            return await turnPage(forward: forward)
-        }
+              current.href == resource.href else { return false }
         let range = resource.progression
         let screen = range.upperBound - range.lowerBound
-        guard screen > 0 else { return await turnPage(forward: forward) }
-        let step = screen * 0.9
+        // 章节切换、重排期间可能尚未收到有效视口。此时调用 goForward 会跳过整章。
+        guard screen > 0 else { return false }
+        let height = max(1, navigator.view.bounds.height)
+        let inset = navigatorContentInset(navigator) ?? .zero
+        let step = screen * 0.9 * Double(max(0.2, 1 - (inset.top + inset.bottom) / height))
         let target: Double
         if forward {
-            if range.upperBound >= 0.999 { return await turnPage(forward: true) }
-            target = min(1, range.lowerBound + step)
+            if range.upperBound >= 1 - screen * 0.001 { return await turnPage(forward: true) }
+            target = range.upperBound + step >= 1 ? 1 : range.lowerBound + step
         } else {
-            if range.lowerBound <= 0.001 { return await turnPage(forward: false) }
+            if range.lowerBound <= screen * 0.001 { return await turnPage(forward: false) }
             target = max(0, range.lowerBound - step)
         }
         let destination = current.copy(locations: {
@@ -234,7 +270,8 @@ final class ReaderViewModel: ObservableObject {
         let inset = UIEdgeInsets(
             top: 32 + CGFloat(settingsStore.settings.verticalMarginPoints),
             left: 0,
-            bottom: 32 + CGFloat(settingsStore.settings.verticalMarginPoints),
+            // 底栏改为滑轨 + 按钮两行（约 110pt），下内边距同步加大，避免遮住最后一行正文。
+            bottom: 110 + CGFloat(settingsStore.settings.verticalMarginPoints),
             right: 0
         )
         if navigator.additionalSafeAreaInsets != inset {
@@ -294,6 +331,8 @@ final class ReaderViewModel: ObservableObject {
         navigationTask?.cancel()
         navigator.delegate = nil
         tapToken = nil
+        paginationTask?.cancel()
+        pagination = nil
         navigator = rebuilt
         bind(rebuilt)
         syncContentInsets()
@@ -305,41 +344,121 @@ final class ReaderViewModel: ObservableObject {
         guard positionCount == 0, let positions = try? await publication.positions().get() else { return }
         publicationPositions = positions
         positionCount = positions.count
+        if tocEntries.isEmpty {
+            tocEntries = await tableOfContents()
+        }
         updateChapterRemaining()
     }
 
-    /// 当前章节（按 spine 资源划分）从当前页起还剩多少页。
+    private func refreshPagination() {
+        paginationTask?.cancel()
+        if pagination != nil { pagination = nil }
+        guard settingsStore.settings.resolvedProgressUnit == .chapterPage,
+              !settingsStore.settings.scroll, publication.metadata.layout != .fixed,
+              let current = currentLocator else { return }
+        paginationTask = Task { [weak self, navigator] in
+            do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
+            let script = """
+            (() => {
+              const root = document.scrollingElement;
+              if (!root || getComputedStyle(document.documentElement)
+                  .getPropertyValue('--USER__view').trim() === 'readium-scroll-on') return [];
+              return [window.innerWidth, root.scrollWidth, Math.abs(window.scrollX)];
+            })()
+            """
+            guard case let .success(result) = await navigator.evaluateJavaScript(script),
+                  let values = result as? [NSNumber],
+                  values.count == 3, !Task.isCancelled, let self, self.navigator === navigator,
+                  navigator.viewport?.resources.first?.href == current.href else { return }
+            self.pagination = ChapterPagination(width: values[0].doubleValue, content: values[1].doubleValue,
+                                                offset: values[2].doubleValue)
+        }
+    }
+
     private func updateChapterRemaining() {
-        guard let current = currentLocator, !publicationPositions.isEmpty else {
-            chapterRemainingPages = 0
-            return
-        }
-        let href = current.href
-        let chapter = publicationPositions.filter { $0.href == href }
-        guard !chapter.isEmpty else {
-            chapterRemainingPages = 0
-            return
-        }
-        if let position = current.locations.position {
-            chapterRemainingPages = chapter.filter { ($0.locations.position ?? 0) >= position }.count
-        } else {
-            let progression = current.locations.progression ?? 0
-            chapterRemainingPages = chapter.filter { ($0.locations.progression ?? 0) >= progression }.count
-        }
+        guard let current = currentLocator else { chapterRemainingPages = 0; return }
+        chapterRemainingPages = publicationPositions.lazy.filter {
+            guard $0.href == current.href else { return false }
+            if let position = current.locations.position { return ($0.locations.position ?? 0) > position }
+            return ($0.locations.progression ?? 0) > (current.locations.progression ?? 0)
+        }.count
     }
 
     var chapterRemainingLabel: String {
-        chapterRemainingPages > 0 ? "本章还剩 \(chapterRemainingPages) 页" : ""
+        if let pagination { return "本章还剩 \(pagination.count - pagination.page) 页" }
+        return chapterRemainingPages > 0 ? "本章还剩 \(chapterRemainingPages) 个位置" : ""
     }
 
-    func progressLabel(preview: Double? = nil) -> String {
-        let value = min(1, max(0, preview ?? totalProgression))
-        guard positionCount > 0 else {
-            return value.formatted(.percent.precision(.fractionLength(1)))
+    var progressUnit: ReaderProgressUnit {
+        let preferred = settingsStore.settings.resolvedProgressUnit
+        if preferred == .chapterPage, pagination != nil { return .chapterPage }
+        return preferred != .percent && positionCount > 0 ? .position : .percent
+    }
+
+    func progressLabel() -> String {
+        if progressUnit == .chapterPage, let pagination {
+            return "本章 \(pagination.page)/\(pagination.count) 页"
         }
-        let estimated = min(positionCount, Int(value * Double(positionCount)) + 1)
-        let current = preview == nil ? currentLocator?.locations.position ?? estimated : estimated
-        return "\(current)/\(positionCount)"
+        if progressUnit == .position {
+            let estimate = min(positionCount, Int(min(1, max(0, totalProgression)) * Double(positionCount)) + 1)
+            return "位置 \(currentLocator?.locations.position ?? estimate)/\(positionCount)"
+        }
+        return totalProgression.formatted(.percent.precision(.fractionLength(1)))
+    }
+
+    func seek(number: Int, unit: ReaderProgressUnit) {
+        switch unit {
+        case .position:
+            guard (1...max(1, positionCount)).contains(number), number <= publicationPositions.count else { return }
+            seek(to: publicationPositions[number - 1])
+        case .chapterPage:
+            guard let pagination, (1...pagination.count).contains(number), let current = currentLocator else { return }
+            let target = current.copy(locations: {
+                $0.progression = pagination.progression(for: number)
+                $0.position = nil
+                $0.fragments = []
+                $0.totalProgression = nil
+            }, text: { $0.highlight = nil })
+            seek(to: target, forceReturn: abs(number - pagination.page) > 1)
+        case .percent: break
+        }
+    }
+
+    private func seek(to target: Locator, forceReturn: Bool = false) {
+        let origin = currentLocator
+        clearJumpBack()
+        navigationTask?.cancel()
+        navigationTask = Task { [navigator] in
+            guard !Task.isCancelled, await navigator.go(to: target), !Task.isCancelled, let origin else { return }
+            if forceReturn || origin.href != target.href ||
+                abs((origin.locations.totalProgression ?? 0) - (target.locations.totalProgression ?? totalProgression)) > 0.02 {
+                offerJumpBack(to: origin)
+            }
+        }
+    }
+
+    /// 拖动预览：目标章节名 + 百分比，章节名按阅读位置表就近匹配。
+    func scrubPreviewLabel(_ progression: Double) -> String {
+        let value = min(1, max(0, progression))
+        let percent = value.formatted(.percent.precision(.fractionLength(1)))
+        if let title = chapterTitle(atProgression: value), !title.isEmpty {
+            return "\(title) · \(percent)"
+        }
+        return percent
+    }
+
+    private func chapterTitle(atProgression progression: Double) -> String? {
+        guard !publicationPositions.isEmpty else { return nil }
+        var match: Locator?
+        for position in publicationPositions {
+            guard let total = position.locations.totalProgression else { continue }
+            if total <= progression { match = position } else { break }
+        }
+        guard let locator = match ?? publicationPositions.first else { return nil }
+        let title = locator.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !title.isEmpty { return title }
+        // 位置本身常不带标题，回退到同一资源下的目录条目。
+        return ReaderContentsIndex.currentEntry(in: tocEntries, locator: locator)?.title
     }
 
     /// 按 EPUB 阅读顺序定位相邻章节，也能到达目录未列出的插图和番外。
@@ -431,22 +550,54 @@ final class ReaderViewModel: ObservableObject {
     }
 
     func go(to link: Link) {
+        clearJumpBack()
         navigationTask?.cancel()
         navigationTask = Task { [navigator] in _ = await navigator.go(to: link) }
     }
 
     func go(to locator: Locator) {
+        clearJumpBack()
         navigationTask?.cancel()
         navigationTask = Task { [navigator] in _ = await navigator.go(to: locator) }
     }
 
     func seek(toProgression progression: Double) {
+        clearJumpBack()
+        let origin = currentLocator
+        let target = min(1, max(0, progression))
         navigationTask?.cancel()
         navigationTask = Task { [navigator, publication] in
-            if let locator = await publication.locate(progression: progression), !Task.isCancelled {
-                await navigator.go(to: locator)
+            if let locator = await publication.locate(progression: target), !Task.isCancelled {
+                let moved = await navigator.go(to: locator)
+                if moved, !Task.isCancelled, let origin,
+                   abs((origin.locations.totalProgression ?? 0) - target) > 0.02 {
+                    offerJumpBack(to: origin)
+                }
             }
         }
+    }
+
+    /// 大幅跳转后 6 秒内可一键回到原章节原位置。
+    func offerJumpBack(to locator: Locator) {
+        jumpBackTask?.cancel()
+        jumpBackLocator = locator
+        jumpBackTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(6))
+            guard !Task.isCancelled else { return }
+            self?.jumpBackLocator = nil
+        }
+    }
+
+    func jumpBack() {
+        guard let locator = jumpBackLocator else { return }
+        clearJumpBack()
+        navigationTask?.cancel()
+        navigationTask = Task { [navigator] in _ = await navigator.go(to: locator) }
+    }
+
+    private func clearJumpBack() {
+        jumpBackTask?.cancel()
+        jumpBackLocator = nil
     }
 
     // MARK: - 防抖进度持久化
@@ -483,9 +634,15 @@ final class ReaderViewModel: ObservableObject {
 // MARK: - EPUBNavigatorDelegate
 
 extension ReaderViewModel: EPUBNavigatorDelegate {
+    func navigator(_ navigator: any ViewportObservingNavigator, viewportDidChange viewport: NavigatorViewport?) {
+        guard (navigator as? EPUBNavigatorViewController) === self.navigator else { return }
+        refreshPagination()
+    }
+
     func navigator(_ navigator: Navigator, locationDidChange locator: Locator) {
         guard (navigator as? EPUBNavigatorViewController) === self.navigator else { return }
         currentLocator = locator
+        refreshPagination()
         chapterTitle = locator.title
         if let progression = locator.locations.totalProgression {
             totalProgression = progression
@@ -522,7 +679,7 @@ extension ReaderViewModel: EPUBNavigatorDelegate {
         // HUD 顶部章节名与底部状态行各占约 32pt，再留出正文间距。
         let gap = CGFloat(settingsStore.settings.verticalMarginPoints)
         insets.top = max(insets.top, 0) + 32 + gap
-        insets.bottom = max(insets.bottom, 0) + 32 + gap
+        insets.bottom = max(insets.bottom, 0) + 110 + gap
         return insets
     }
 

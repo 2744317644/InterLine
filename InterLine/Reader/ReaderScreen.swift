@@ -72,9 +72,6 @@ private struct ReaderContent: View {
 
     @State private var isTOCPresented = false
     @State private var isSettingsPresented = false
-    @State private var pendingSettingsTab: ReaderSettingsCategory?
-    @State private var openedSettingsTab: ReaderSettingsCategory?
-    @State private var showSettingsSheet = false
     @State private var clock = Date()
     @AppStorage("reader.statusBarMode") private var statusBarMode: ReaderStatusBarMode = .immersive
     @AppStorage("reading.volumeKeys") private var volumeKeys = false
@@ -176,33 +173,10 @@ private struct ReaderContent: View {
                 viewModel.go(to: footnote.link)
             }
         }
-        .sheet(isPresented: $showSettingsSheet, onDismiss: { isSettingsPresented = false }) {
-            ReaderTabbedSettings(
-                initialTab: openedSettingsTab ?? .appearance,
-                onClose: { showSettingsSheet = false }
-            )
-            .environment(\.readingPanelRow, Color(uiColor: .tertiarySystemBackground))
-            .environment(\.readingPanel, true)
-            .preferredColorScheme(controlsScheme)
-            .presentationDetents([.fraction(0.8)])
-            .presentationDragIndicator(.hidden)
-            .presentationCornerRadius(28)
-            .presentationBackground(Color(uiColor: .secondarySystemBackground))
-        }
-        .onChange(of: isSettingsPresented) { _, presented in
-            guard !presented else { return }
-            scheduleSettingsSheet()
-        }
-    }
-
-    private func scheduleSettingsSheet() {
-        guard pendingSettingsTab != nil else { return }
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(300))
-            guard let tab = pendingSettingsTab else { return }
-            pendingSettingsTab = nil
-            openedSettingsTab = tab
-            showSettingsSheet = true
+        .sheet(isPresented: $isSettingsPresented) {
+            ReaderSettingsFlow()
+                .modifier(ReaderSheetStyle())
+                .preferredColorScheme(controlsScheme)
         }
     }
 
@@ -224,7 +198,7 @@ private struct ReaderContent: View {
             seconds: settingsStore.settings.autoTurnSeconds,
             hidden: !viewModel.isChromeVisible,
             active: scenePhase == .active,
-            blocked: isTOCPresented || isSettingsPresented || showSettingsSheet || viewModel.footnote != nil
+            blocked: isTOCPresented || isSettingsPresented || viewModel.footnote != nil
         )
     }
 
@@ -233,7 +207,7 @@ private struct ReaderContent: View {
         guard settingsStore.settings.isAutoTurnEnabled,
               !viewModel.isChromeVisible,
               scenePhase == .active,
-              !isTOCPresented, !isSettingsPresented, !showSettingsSheet,
+              !isTOCPresented, !isSettingsPresented,
               viewModel.footnote == nil else { return }
         let interval = settingsStore.settings.autoTurnSeconds
         while !Task.isCancelled {
@@ -259,10 +233,11 @@ private struct ReaderContent: View {
 
         return ReaderControls(
             isVisible: viewModel.isChromeVisible,
-            centerText: chapter.isEmpty ? viewModel.chapterRemainingLabel : chapter,
+            centerText: chapter.isEmpty ? viewModel.book.title : chapter,
             onBack: {
                 if viewModel.flushProgress() { dismiss() }
             },
+            onCenterTap: { isTOCPresented = true },
             trailingLabel: marked ? "移除书签" : "添加书签",
             trailingIcon: marked ? "bookmark.fill" : "bookmark",
             trailingEnabled: viewModel.currentLocator != nil,
@@ -271,11 +246,7 @@ private struct ReaderContent: View {
             ReadingBar(
                 viewModel: viewModel,
                 onContents: { isTOCPresented = true },
-                isSettingsPresented: $isSettingsPresented,
-                onOpenSettings: { tab in
-                    pendingSettingsTab = tab
-                    isSettingsPresented = false
-                }
+                isSettingsPresented: $isSettingsPresented
             )
         }
         .sensoryFeedback(.impact(weight: .light), trigger: marked)
@@ -286,33 +257,100 @@ private struct ReadingBar: View {
     @ObservedObject var viewModel: ReaderViewModel
     let onContents: () -> Void
     @Binding var isSettingsPresented: Bool
-    let onOpenSettings: (ReaderSettingsCategory) -> Void
 
     @Environment(\.verticalSizeClass) private var verticalSizeClass
-    @Environment(\.colorScheme) private var colorScheme
+    @State private var jumpInputPresented = false
+    @State private var jumpText = ""
 
     private var progress: Double { min(1, max(0, viewModel.totalProgression)) }
+    @State private var inputUnit = ReaderProgressUnit.position
+    private var inputPrompt: String {
+        switch inputUnit {
+        case .position: return "位置（1–\(viewModel.positionCount)）"
+        case .chapterPage: return "本章页码（1–\(viewModel.pagination?.count ?? 0)）"
+        case .percent: return "百分比（0–100）"
+        }
+    }
+
+    private var inputValue: Double? {
+        let text = jumpText.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: ".")
+        guard let value = Double(text), value.isFinite else { return nil }
+        if inputUnit == .percent { return (0...100).contains(value) ? value : nil }
+        let limit = inputUnit == .position ? viewModel.positionCount : viewModel.pagination?.count ?? 0
+        return value >= 1 && value <= Double(limit) && value.rounded() == value ? value : nil
+    }
 
     var body: some View {
-        HStack(spacing: 0) {
-            ReadingCircleButton(label: "目录与书签", icon: "list.bullet", action: onContents)
-            sectionButton(-1)
-                .padding(.leading, verticalSizeClass == .compact ? 8 : 12)
-            scrubber
-            sectionButton(1)
-                .padding(.trailing, verticalSizeClass == .compact ? 8 : 12)
-            ReadingCircleButton(label: "阅读设置", icon: "ellipsis") {
-                isSettingsPresented = true
-            }
-            .readingSettingsPopover(isPresented: $isSettingsPresented) {
-                ReaderSettingsMenu { tab in
-                    onOpenSettings(tab)
+        VStack(spacing: 2) {
+            if viewModel.jumpBackLocator != nil {
+                Button {
+                    viewModel.jumpBack()
+                } label: {
+                    Label("返回原位置", systemImage: "arrow.uturn.backward")
+                        .font(.caption.weight(.medium))
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 30)
+                        .contentShape(Capsule())
                 }
-                .preferredColorScheme(colorScheme)
+                .buttonStyle(.plain)
+                .adaptiveGlass(in: Capsule(), interactive: true)
+                .transition(.opacity)
+            }
+            scrubber
+            HStack(spacing: 0) {
+                ReadingCircleButton(label: "目录与书签", icon: "list.bullet", action: onContents)
+                sectionButton(-1)
+                    .padding(.leading, verticalSizeClass == .compact ? 4 : 8)
+                Spacer(minLength: 0)
+                positionButton
+                Spacer(minLength: 0)
+                sectionButton(1)
+                    .padding(.trailing, verticalSizeClass == .compact ? 4 : 8)
+                ReadingCircleButton(label: "阅读设置", icon: "ellipsis") {
+                    isSettingsPresented = true
+                }
             }
         }
         .padding(.horizontal, 4)
         .background { ReadingBarBackground() }
+        .animation(.easeInOut(duration: 0.2), value: viewModel.jumpBackLocator != nil)
+        .alert("跳转阅读位置", isPresented: $jumpInputPresented) {
+            TextField(inputPrompt, text: $jumpText)
+                .keyboardType(inputUnit == .percent ? .decimalPad : .numberPad)
+            Button("跳转") { commitJumpInput() }.disabled(inputValue == nil)
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("请输入\(inputPrompt)")
+        }
+    }
+
+    private var positionButton: some View {
+        Button {
+            inputUnit = viewModel.progressUnit
+            jumpText = ""
+            jumpInputPresented = true
+        } label: {
+            Text(viewModel.progressLabel())
+                .font(.subheadline.weight(.medium))
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .frame(minWidth: 64, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.primary.opacity(0.85))
+        .accessibilityLabel("阅读进度：\(viewModel.progressLabel())")
+        .accessibilityHint("点按输入目标位置")
+    }
+
+    private func commitJumpInput() {
+        guard let value = inputValue else { return }
+        if inputUnit == .percent {
+            viewModel.seek(toProgression: value / 100)
+        } else {
+            viewModel.seek(number: Int(value), unit: inputUnit)
+        }
     }
 
     private func sectionButton(_ offset: Int) -> some View {
@@ -336,8 +374,9 @@ private struct ReadingBar: View {
             progress: progress,
             label: viewModel.progressLabel(),
             accessibilityStep: viewModel.positionCount > 0 ? 1.0 / Double(viewModel.positionCount) : 0.01,
-            previewLabel: { viewModel.progressLabel(preview: $0) },
-            onSeek: { viewModel.seek(toProgression: $0) }
+            previewLabel: { viewModel.scrubPreviewLabel($0) },
+            onSeek: { viewModel.seek(toProgression: $0) },
+            showsIdleLabel: false
         )
     }
 }

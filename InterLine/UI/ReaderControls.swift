@@ -1,10 +1,12 @@
 import SwiftUI
+import UIKit
 
 /// 仅覆盖工具栏区域，保留正文中央的点击、翻页和缩放手势。
 struct ReaderControls<BottomBar: View>: View {
     let isVisible: Bool
     let centerText: String
     let onBack: () -> Void
+    var onCenterTap: (() -> Void)? = nil
     var trailingLabel: String = ""
     var trailingIcon: String? = nil
     var trailingEnabled = true
@@ -37,12 +39,29 @@ struct ReaderControls<BottomBar: View>: View {
     private var topBar: some View {
         HStack(spacing: 10) {
             control("返回", icon: "chevron.backward", action: onBack)
-            Text(centerText)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .frame(maxWidth: .infinity, minHeight: 48)
+            if let onCenterTap {
+                Button(action: onCenterTap) {
+                    Text(centerText)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                        .padding(.horizontal, 14)
+                        .frame(maxWidth: .infinity, minHeight: 40)
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .modifier(ReaderCapsuleBackground())
+                .accessibilityLabel("章节：\(centerText)")
+                .accessibilityHint("打开目录与书签")
+            } else {
+                Text(centerText)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .frame(maxWidth: .infinity, minHeight: 48)
+            }
             if let trailingIcon {
                 control(trailingLabel, icon: trailingIcon, action: onTrailing)
                     .disabled(!trailingEnabled)
@@ -94,6 +113,19 @@ struct ReadingCircleButton: View {
     }
 }
 
+/// 章节名胶囊背景：降低透明度时使用稳定实色底，避免在浅色封面与复杂插画上对比度不足。
+private struct ReaderCapsuleBackground: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    func body(content: Content) -> some View {
+        if reduceTransparency {
+            content.background(Color(uiColor: .secondarySystemBackground), in: Capsule())
+        } else {
+            content.adaptiveGlass(in: Capsule())
+        }
+    }
+}
+
 /// 阅读器底栏渐变遮罩，电子书与漫画共用。
 struct ReadingBarBackground: View {
     var body: some View {
@@ -113,8 +145,11 @@ struct ReadingScrubber: View {
     let label: String
     let reversed: Bool
     let accessibilityStep: Double
+    let onAdjust: ((Bool) -> Void)?
     let previewLabel: (Double) -> String
     let onSeek: (Double) -> Void
+    /// 未拖动时是否常显进度文字；电子书底栏已有位置按钮，只需拖动时预览。
+    let showsIdleLabel: Bool
 
     @GestureState private var preview: Double?
 
@@ -123,15 +158,19 @@ struct ReadingScrubber: View {
         label: String,
         reversed: Bool = false,
         accessibilityStep: Double = 0.01,
+        onAdjust: ((Bool) -> Void)? = nil,
         previewLabel: @escaping (Double) -> String,
-        onSeek: @escaping (Double) -> Void
+        onSeek: @escaping (Double) -> Void,
+        showsIdleLabel: Bool = true
     ) {
         self.progress = progress
         self.label = label
         self.reversed = reversed
         self.accessibilityStep = accessibilityStep
+        self.onAdjust = onAdjust
         self.previewLabel = previewLabel
         self.onSeek = onSeek
+        self.showsIdleLabel = showsIdleLabel
     }
 
     private var clamped: Double { min(1, max(0, progress)) }
@@ -151,13 +190,26 @@ struct ReadingScrubber: View {
                     }
                     .clipShape(Capsule())
                     .frame(height: preview == nil ? 8 : 12)
-                Text(displayLabel)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.primary.opacity(0.7))
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.65)
-                    .offset(y: 18)
+                if preview != nil {
+                    Circle()
+                        .fill(Color.accentColor)
+                        .frame(width: 18, height: 18)
+                        .offset(x: (CGFloat(reversed ? 1 - displayProgress : displayProgress) - 0.5) * (width - 18))
+                }
+                if preview != nil || showsIdleLabel {
+                    Text(displayLabel)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.primary.opacity(0.7))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.65)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background {
+                            if preview != nil { Capsule().fill(.regularMaterial) }
+                        }
+                        .offset(y: preview == nil ? -16 : -38)
+                }
             }
             .frame(width: width, height: proxy.size.height)
             .contentShape(Rectangle())
@@ -176,6 +228,7 @@ struct ReadingScrubber: View {
         .accessibilityLabel("阅读进度")
         .accessibilityValue(label)
         .accessibilityAdjustableAction { direction in
+            if let onAdjust { onAdjust(direction == .increment); return }
             let step = max(0.0001, accessibilityStep)
             switch direction {
             case .increment: onSeek(min(1, clamped + step))

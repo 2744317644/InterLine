@@ -9,6 +9,7 @@ extension EnvironmentValues {
 
 struct ReadingSettingsPanel<Content: View>: View {
     let title: String
+    var selectedDetent: Binding<PresentationDetent>? = nil
     @ViewBuilder let content: () -> Content
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -26,7 +27,7 @@ struct ReadingSettingsPanel<Content: View>: View {
         }
         .environment(\.readingPanelRow, reduceTransparency ? nil : Color.primary.opacity(0.07))
         .environment(\.readingPanel, true)
-        .presentationDetents([.medium, .large])
+        .modifier(PanelDetents(selection: selectedDetent))
         .presentationDragIndicator(.visible)
         .presentationBackground {
             ReadingPanelBackground()
@@ -34,15 +35,40 @@ struct ReadingSettingsPanel<Content: View>: View {
     }
 }
 
-extension View {
-    /// 原生 popover：iPhone 紧凑宽度下也保持系统悬浮小窗（iOS 26 使用系统玻璃材质）。
-    func readingSettingsPopover<Content: View>(
-        isPresented: Binding<Bool>,
-        @ViewBuilder content: @escaping () -> Content
-    ) -> some View {
-        popover(isPresented: isPresented, attachmentAnchor: .rect(.bounds), arrowEdge: nil) {
-            content()
-                .presentationCompactAdaptation(.popover)
+private struct PanelDetents: ViewModifier {
+    let selection: Binding<PresentationDetent>?
+
+    func body(content: Content) -> some View {
+        if let selection {
+            content.presentationDetents([.medium, .large], selection: selection)
+        } else {
+            content.presentationDetents([.medium, .large])
+        }
+    }
+}
+
+/// 直接由底栏呈现，一级和二级设置共享系统导航栈、拖动手柄和面板高度。
+struct ReaderSheetStyle: ViewModifier {
+    @AppStorage("reading.settings.expanded") private var expanded = false
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.readingPanel, true)
+            .presentationDetents([.medium, .large], selection: Binding(
+                get: { expanded || verticalSizeClass == .compact ? .large : .medium },
+                set: { if verticalSizeClass != .compact { expanded = $0 == .large } }
+            ))
+            .presentationDragIndicator(.visible)
+    }
+}
+
+struct ReaderSettingsDone: ToolbarContent {
+    let close: () -> Void
+
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .confirmationAction) {
+            Button("完成", action: close)
         }
     }
 }
@@ -51,67 +77,6 @@ private struct ReadingPanelBackground: View {
     var body: some View {
         // 中性不透明底色：避免玻璃材质采样阅读内容后出现偏色。
         Color(uiColor: .systemBackground)
-    }
-}
-
-/// 一级菜单行：图标、标题，可选详情/选中标记/右侧箭头。
-struct ReadingMenuRow: View {
-    let icon: String
-    let title: String
-    var detail: String? = nil
-    var showsChevron = false
-    var isSelected = false
-
-    var body: some View {
-        HStack(spacing: 14) {
-            Image(systemName: icon)
-                .font(.system(size: 18, weight: .medium))
-                .frame(width: 24)
-            Text(title)
-                .font(.system(size: 17))
-            Spacer(minLength: 8)
-            if let detail, !detail.isEmpty {
-                Text(detail)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
-            if isSelected {
-                Image(systemName: "checkmark")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(Color.accentColor)
-            }
-            if showsChevron {
-                Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-            }
-        }
-        .padding(.horizontal, 18)
-        .frame(minHeight: 48)
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
-        .accessibilityValue(accessibilityValue)
-    }
-
-    private var accessibilityValue: String {
-        if let detail, !detail.isEmpty { return detail }
-        return isSelected ? "已选择" : ""
-    }
-}
-
-/// 二级设置内容卡片。
-struct DeckCard<Content: View>: View {
-    @Environment(\.readingPanelRow) private var panelRow
-    @ViewBuilder var content: () -> Content
-
-    var body: some View {
-        content()
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                panelRow ?? Color(uiColor: .secondarySystemGroupedBackground),
-                in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-            )
     }
 }
 
@@ -138,7 +103,7 @@ struct ReadingCardButtonRow: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            .frame(minHeight: 36)
+            .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -158,6 +123,6 @@ struct ReadingSettingsNote: View {
             .font(.footnote)
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 4)
+            .listRowBackground(Color.clear)
     }
 }

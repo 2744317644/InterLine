@@ -133,13 +133,13 @@ struct FolderBooksView: View {
             Button("删除", role: .destructive) { deletePendingBook() }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("将删除《\(pendingDeleteBook?.title ?? "")》及其阅读记录，删除后 6 秒内可撤销。")
+            Text("将删除《\(pendingDeleteBook?.title ?? "")》及其阅读记录，删除后 6 秒内可撤销。再次删除或切出应用会提前生效。")
         }
         .alert("删除\(folderLabel)？", isPresented: $isDeleteFolderConfirmPresented) {
             Button("删除\(folderLabel)", role: .destructive) { deleteFolder() }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("\(folderLabel)「\(displayName)」中的书籍会保留并移回\(section.rawValue)，删除后 6 秒内可撤销。")
+            Text("\(folderLabel)「\(displayName)」中的书籍会保留并移回\(section.rawValue)，删除后 6 秒内可撤销。再次删除或切出应用会提前生效。")
         }
         .alert("重命名\(folderLabel)", isPresented: $isRenamePresented) {
             TextField("\(folderLabel)名称", text: $renameText)

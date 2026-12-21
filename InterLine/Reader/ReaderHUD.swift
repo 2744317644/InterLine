@@ -62,7 +62,8 @@ struct ReadingHUD: View {
         case .chapter:
             return content.remainingLabel.isEmpty ? "\(percent)%" : content.remainingLabel
         case .combined:
-            return "\(content.pageLabel) - \(percent)%"
+            if content.pageLabel.contains("%") { return "\(percent)%" }
+            return "\(content.pageLabel) · \(percent)%"
         }
     }
 }

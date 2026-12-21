@@ -115,6 +115,22 @@ enum ReaderFontWeight: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+/// 阅读进度显示单位。位置编号来自 EPUB 阅读顺序，不等于当前版式的实际页数。
+enum ReaderProgressUnit: String, Codable, CaseIterable, Identifiable {
+    case position
+    case percent
+    case chapterPage
+
+    var id: Self { self }
+    var label: String {
+        switch self {
+        case .position: return "位置"
+        case .percent: return "百分比"
+        case .chapterPage: return "本章页码"
+        }
+    }
+}
+
 /// 全局阅读设置（Codable，持久化到 UserDefaults）。
 /// 新增字段保持可选，确保旧设置与按书偏好可继续解码。
 struct ReaderSettings: Codable, Equatable {
@@ -123,6 +139,10 @@ struct ReaderSettings: Codable, Equatable {
     var fontSize: Double = 1.0
     /// 行距倍数；nil = 跟随 Readium 默认。
     var lineHeight: Double?
+    // 未写入开关的旧配置由存量数值推断开关状态。
+    var lineHeightOn: Bool?
+    var paragraphSpacingOn: Bool?
+    var customColorsOn: Bool?
     /// 页边距因子，1.0 = 默认。
     var pageMargins: Double = 1.0
     /// 正文与 HUD 之间的上下边距（pt）；nil = 默认 24pt。
@@ -160,6 +180,12 @@ struct ReaderSettings: Codable, Equatable {
     var nightStartMinutes: Int?
     /// 自动夜间结束时间（当天分钟数）；nil = 07:00。
     var nightEndMinutes: Int?
+    /// 进度显示单位；nil = 位置。
+    var progressUnit: ReaderProgressUnit?
+
+    var resolvedProgressUnit: ReaderProgressUnit {
+        progressUnit ?? .position
+    }
 
     /// 实际上下边距（pt）。
     var verticalMarginPoints: Double {
@@ -172,7 +198,21 @@ struct ReaderSettings: Codable, Equatable {
     }
 
     var resolvedParagraphSpacing: Double? {
-        paragraphSpacing.map { min(1.5, max(0, $0)) }
+        isParagraphSpacingEnabled ? min(1.5, max(0, paragraphSpacing ?? 0.35)) : nil
+    }
+
+    var isParagraphSpacingEnabled: Bool {
+        get { paragraphSpacingOn ?? (paragraphSpacing != nil) }
+        set { paragraphSpacingOn = newValue }
+    }
+
+    var isLineHeightEnabled: Bool {
+        get { lineHeightOn ?? (lineHeight != nil) }
+        set { lineHeightOn = newValue }
+    }
+
+    var activeLineHeight: Double? {
+        isLineHeightEnabled ? min(2.2, max(1.2, lineHeight ?? 1.6)) : nil
     }
 
     var resolvedFontWeight: Double? {
@@ -205,6 +245,8 @@ struct ReaderSettings: Codable, Equatable {
         font = .serif
         importedFont = nil
         lineHeight = nil
+        lineHeightOn = nil
+        paragraphSpacingOn = nil
         pageMargins = 1.0
         verticalMargins = nil
         usePublisherStyles = false
@@ -218,6 +260,7 @@ struct ReaderSettings: Codable, Equatable {
     /// 恢复外观默认：主题、自定义配色与自动夜间；不影响排版与翻页行为。
     mutating func resetAppearance() {
         theme = .auto
+        customColorsOn = nil
         customBackgroundHex = nil
         customTextColorHex = nil
         autoNight = nil
@@ -226,7 +269,21 @@ struct ReaderSettings: Codable, Equatable {
     }
 
     var customColorsEnabled: Bool {
-        customBackgroundHex != nil && customTextColorHex != nil
+        get { customColorsOn != false && customBackgroundHex != nil && customTextColorHex != nil }
+        set {
+            customColorsOn = newValue
+            if newValue {
+                if customBackgroundHex == nil { customBackgroundHex = "#FBF6EA" }
+                if customTextColorHex == nil { customTextColorHex = "#2B2B2B" }
+            }
+        }
+    }
+
+    func themeDescription(systemIsDark: Bool, at date: Date = .now) -> String {
+        if customColorsEnabled { return "自定义配色" }
+        if isNight(at: date) { return "自动夜间 · 深色" }
+        if theme == .auto { return systemIsDark ? "系统 · 深色" : "系统 · 浅色" }
+        return theme.displayName
     }
 
     var isAutoNightEnabled: Bool {
@@ -371,7 +428,7 @@ final class ReaderSettingsStore: ObservableObject {
             fontFamily: settings.importedFont?.url == nil ? settings.font.fontFamily : "InterLineLocal",
             fontSize: settings.fontSize,
             fontWeight: settings.resolvedFontWeight,
-            lineHeight: settings.lineHeight,
+            lineHeight: settings.activeLineHeight,
             pageMargins: settings.pageMargins,
             paragraphIndent: settings.paragraphIndent?.rem,
             paragraphSpacing: settings.resolvedParagraphSpacing,

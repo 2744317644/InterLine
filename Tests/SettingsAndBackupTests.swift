@@ -64,7 +64,16 @@ final class SettingsAndBackupTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(50))
         }
         XCTAssertNil(model.progress)
-        XCTAssertTrue(model.failureReport?.contains("2 本失败") == true)
+        XCTAssertTrue(model.report?.summary.contains("2 本失败") == true)
+        XCTAssertEqual(model.report?.retryItems.count, 2)
+        model.retryFailures(context: context)
+        XCTAssertEqual(model.progress?.completed, 0)
+        XCTAssertEqual(model.progress?.total, 2)
+        for _ in 0..<200 {
+            if model.progress == nil { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertEqual(model.report?.failures.count, 2)
         XCTAssertTrue(files.allSatisfy { FileManager.default.fileExists(atPath: $0.path) })
         XCTAssertEqual(try context.fetch(FetchDescriptor<Book>()).count, 0)
     }

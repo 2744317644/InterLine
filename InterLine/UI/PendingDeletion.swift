@@ -28,22 +28,24 @@ final class PendingDeletion: ObservableObject {
         delay: Duration = .seconds(6),
         commit: @escaping @MainActor () throws -> Void
     ) {
-        if let previous = pending { settle(previous) }
         guard !bookIDs.isEmpty || !folderIDs.isEmpty else { return }
+        flush()
         let batch = Batch(bookIDs: bookIDs, folderIDs: folderIDs, commit: commit)
         pending = batch
         hiddenBookIDs.formUnion(bookIDs)
         hiddenFolderIDs.formUnion(folderIDs)
         self.message = message
+        let deadline = ContinuousClock.now.advanced(by: delay)
+        remainingSeconds = max(1, Int(delay.components.seconds))
         countdown = Task { @MainActor [weak self] in
-            let total = max(1, Int(delay.components.seconds))
-            for second in stride(from: total, through: 1, by: -1) {
-                guard let self, self.pending?.id == batch.id else { return }
-                self.remainingSeconds = second
-                try? await Task.sleep(for: .seconds(1))
-                guard !Task.isCancelled else { return }
+            while !Task.isCancelled, self?.pending?.id == batch.id {
+                let remaining = ContinuousClock.now.duration(to: deadline)
+                guard remaining > .zero else { break }
+                let parts = remaining.components
+                self?.remainingSeconds = Int(parts.seconds) + (parts.attoseconds > 0 ? 1 : 0)
+                try? await Task.sleep(for: min(.seconds(1), remaining))
             }
-            guard let self, self.pending?.id == batch.id else { return }
+            guard let self, !Task.isCancelled, self.pending?.id == batch.id else { return }
             self.pending = nil
             self.message = nil
             self.remainingSeconds = 0

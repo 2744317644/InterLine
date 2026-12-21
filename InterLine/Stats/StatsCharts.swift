@@ -9,12 +9,14 @@ struct ReadingChartPoint: Identifiable {
 
 /// 统计页图表数据：按月逐日时长与累计时长（分钟）。
 struct ReadingChartData {
+    let calendar: Calendar
     let daily: [ReadingChartPoint]
     let cumulative: [ReadingChartPoint]
     /// 有阅读记录那几天的日均分钟数。
     let average: Double
 
     init(records: [ReadingRecord], month: Date, calendar: Calendar) {
+        self.calendar = calendar
         var totals: [Date: Double] = [:]
         for record in records where record.duration > 0 {
             totals[calendar.startOfDay(for: record.day), default: 0] += record.duration / 60
@@ -44,12 +46,21 @@ struct ReadingChartData {
 /// 每日阅读时长柱状图，带日均虚线。
 struct DailyDurationChartCard: View {
     let data: ReadingChartData
+    @Binding var selectedDay: Date?
+
+    private var subtitle: String {
+        let average = ReadingTimeFormat.string(from: data.average * 60)
+        guard let selectedDay, let point = data.daily.first(where: { data.calendar.isDate($0.day, inSameDayAs: selectedDay) }) else {
+            return "阅读日均 \(average)"
+        }
+        return "\(point.day.formatted(.dateTime.month().day())) · \(ReadingTimeFormat.string(from: point.minutes * 60)) · 阅读日均 \(average)"
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("每日时长").font(.headline)
-                Text(data.average > 0 ? "日均 \(Int(data.average.rounded())) 分钟" : "本月还没有记录")
+                Text(subtitle)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -62,18 +73,23 @@ struct DailyDurationChartCard: View {
                     .cornerRadius(4)
                     .foregroundStyle(Color.accentColor.gradient)
                 }
+                if let selectedDay {
+                    RuleMark(x: .value("日期", selectedDay, unit: .day))
+                        .foregroundStyle(.secondary.opacity(0.45))
+                }
                 if data.average > 0 {
-                    RuleMark(y: .value("日均", data.average))
+                    RuleMark(y: .value("阅读日均", data.average))
                         .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
                         .foregroundStyle(.secondary)
                         .annotation(position: .top, alignment: .trailing) {
-                            Text("日均")
+                            Text("阅读日均")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }
                 }
             }
             .frame(height: 160)
+            .chartXSelection(value: $selectedDay)
         }
         .padding(16)
         .adaptiveGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
@@ -83,13 +99,11 @@ struct DailyDurationChartCard: View {
 /// 累计阅读时长折线面积图，点按或拖动查看当天累计值。
 struct CumulativeDurationChartCard: View {
     let data: ReadingChartData
-    @State private var selectedDay: Date?
+    @Binding var selectedDay: Date?
 
     private var selectedPoint: ReadingChartPoint? {
         guard let selectedDay else { return nil }
-        return data.cumulative.min {
-            abs($0.day.timeIntervalSince(selectedDay)) < abs($1.day.timeIntervalSince(selectedDay))
-        }
+        return data.cumulative.first { data.calendar.isDate($0.day, inSameDayAs: selectedDay) }
     }
 
     private var totalMinutes: Double { data.cumulative.last?.minutes ?? 0 }
@@ -147,7 +161,7 @@ struct CumulativeDurationChartCard: View {
 
     private var subtitle: String {
         guard let point = selectedPoint else {
-            return "本月累计 \(ReadingTimeFormat.string(from: totalMinutes * 60))"
+            return "所选月累计 \(ReadingTimeFormat.string(from: totalMinutes * 60))"
         }
         return "\(point.day.formatted(.dateTime.month().day())) 累计 \(ReadingTimeFormat.string(from: point.minutes * 60))"
     }

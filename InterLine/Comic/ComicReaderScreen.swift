@@ -75,9 +75,6 @@ private struct ComicReaderContent: View {
 
     @EnvironmentObject private var settingsStore: ComicSettingsStore
     @State private var isSettingsPresented = false
-    @State private var pendingSettingsTab: ComicSettingsCategory?
-    @State private var openedSettingsTab: ComicSettingsCategory?
-    @State private var showSettingsSheet = false
     @State private var isBookmarksPresented = false
     @State private var isChromeVisible = true
     @AppStorage("reader.statusBarMode") private var statusBarMode: ReaderStatusBarMode = .immersive
@@ -104,34 +101,10 @@ private struct ComicReaderContent: View {
             ComicBookmarksView(viewModel: viewModel)
                 .preferredColorScheme(settings.resolvedBackground.isDark ? .dark : .light)
         }
-        .sheet(isPresented: $showSettingsSheet, onDismiss: { isSettingsPresented = false }) {
-            ComicTabbedSettings(
-                settingsStore: settingsStore,
-                initialTab: openedSettingsTab ?? .appearance,
-                onClose: { showSettingsSheet = false }
-            )
-            .environment(\.readingPanelRow, Color(uiColor: .tertiarySystemBackground))
-            .environment(\.readingPanel, true)
-            .preferredColorScheme(settings.resolvedBackground.isDark ? .dark : .light)
-            .presentationDetents([.fraction(0.8)])
-            .presentationDragIndicator(.hidden)
-            .presentationCornerRadius(28)
-            .presentationBackground(Color(uiColor: .secondarySystemBackground))
-        }
-        .onChange(of: isSettingsPresented) { _, presented in
-            guard !presented else { return }
-            scheduleSettingsSheet()
-        }
-    }
-
-    private func scheduleSettingsSheet() {
-        guard pendingSettingsTab != nil else { return }
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(300))
-            guard let tab = pendingSettingsTab else { return }
-            pendingSettingsTab = nil
-            openedSettingsTab = tab
-            showSettingsSheet = true
+        .sheet(isPresented: $isSettingsPresented) {
+            ComicSettingsFlow(settingsStore: settingsStore)
+                .modifier(ReaderSheetStyle())
+                .preferredColorScheme(settings.resolvedBackground.isDark ? .dark : .light)
         }
     }
 
@@ -185,7 +158,7 @@ private struct ComicReaderContent: View {
             seconds: settings.autoTurnSeconds,
             hidden: !isChromeVisible,
             active: scenePhase == .active,
-            blocked: isBookmarksPresented || isSettingsPresented || showSettingsSheet
+            blocked: isBookmarksPresented || isSettingsPresented
         )
     }
 
@@ -194,13 +167,13 @@ private struct ComicReaderContent: View {
         guard settings.isAutoTurnEnabled,
               !isChromeVisible,
               scenePhase == .active,
-              !isBookmarksPresented, !isSettingsPresented, !showSettingsSheet else { return }
+              !isBookmarksPresented, !isSettingsPresented else { return }
         let interval = settings.autoTurnSeconds
         while !Task.isCancelled {
             do { try await Task.sleep(for: .seconds(interval)) } catch { return }
             guard !Task.isCancelled else { return }
             guard !isChromeVisible, scenePhase == .active,
-                  !isBookmarksPresented, !isSettingsPresented, !showSettingsSheet else { return }
+                  !isBookmarksPresented, !isSettingsPresented else { return }
             if !viewModel.turnPage(forward: true) { return }
         }
     }
@@ -244,14 +217,9 @@ private struct ComicReaderContent: View {
         ) {
             ComicReadingBar(
                 viewModel: viewModel,
-                settingsStore: settingsStore,
                 settings: settings,
                 onBookmarks: { isBookmarksPresented = true },
-                isSettingsPresented: $isSettingsPresented,
-                onOpenSettings: { tab in
-                    pendingSettingsTab = tab
-                    isSettingsPresented = false
-                }
+                isSettingsPresented: $isSettingsPresented
             )
         }
         .sensoryFeedback(.impact(weight: .light), trigger: marked)
@@ -263,9 +231,7 @@ private struct ComicReaderHUD: View {
 
     var body: some View {
         let count = max(viewModel.pageCount, 1)
-        let progress = viewModel.pageCount > 1
-            ? min(1, max(0, Double(viewModel.lastVisible) / Double(viewModel.pageCount - 1)))
-            : 1
+        let progress = viewModel.visibleProgress
         let remaining = viewModel.remainingLabel
         ReadingHUD(content: ReadingHUDContent(
             title: viewModel.book.title,
@@ -278,19 +244,15 @@ private struct ComicReaderHUD: View {
 
 private struct ComicReadingBar: View {
     @ObservedObject var viewModel: ComicReaderViewModel
-    let settingsStore: ComicSettingsStore
     let settings: ComicReaderSettings
     let onBookmarks: () -> Void
     @Binding var isSettingsPresented: Bool
-    let onOpenSettings: (ComicSettingsCategory) -> Void
 
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     private var count: Int { max(viewModel.pageCount, 1) }
     private var maxIndex: Int { max(count - 1, 0) }
-    private var progress: Double {
-        maxIndex > 0 ? min(1, max(0, Double(viewModel.currentPageIndex) / Double(maxIndex))) : 0
-    }
+    private var mirrored: Bool { settings.layout != .vertical && settings.rightToLeft }
     private var canGoBack: Bool {
         (viewModel.spread.pages(at: viewModel.currentPageIndex).first ?? 0) > 0
     }
@@ -301,19 +263,14 @@ private struct ComicReadingBar: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            ReadingCircleButton(label: "书签", icon: "bookmark", action: onBookmarks)
-            sectionButton(-1)
+            ReadingCircleButton(label: "查看书签列表", icon: "list.bullet", action: onBookmarks)
+            sectionButton(mirrored ? 1 : -1)
                 .padding(.leading, verticalSizeClass == .compact ? 8 : 12)
             scrubber
-            sectionButton(1)
+            sectionButton(mirrored ? -1 : 1)
                 .padding(.trailing, verticalSizeClass == .compact ? 8 : 12)
             ReadingCircleButton(label: "阅读设置", icon: "ellipsis") {
                 isSettingsPresented = true
-            }
-            .readingSettingsPopover(isPresented: $isSettingsPresented) {
-                ComicSettingsMenu(settingsStore: settingsStore) { tab in
-                    onOpenSettings(tab)
-                }
             }
         }
         .padding(.horizontal, 4)
@@ -324,7 +281,7 @@ private struct ComicReadingBar: View {
         Button {
             _ = viewModel.turnPage(forward: offset > 0)
         } label: {
-            Image(systemName: offset < 0 ? "backward.end.fill" : "forward.end.fill")
+            Image(systemName: (offset < 0) != mirrored ? "backward.end.fill" : "forward.end.fill")
                 .font(.system(size: 16, weight: .semibold))
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
@@ -337,10 +294,11 @@ private struct ComicReadingBar: View {
 
     private var scrubber: some View {
         ReadingScrubber(
-            progress: progress,
+            progress: viewModel.visibleProgress,
             label: "\(viewModel.rangeLabel) / \(count)",
-            reversed: settings.rightToLeft,
+            reversed: mirrored,
             accessibilityStep: maxIndex > 0 ? 1.0 / Double(maxIndex) : 1,
+            onAdjust: { forward in _ = viewModel.turnPage(forward: forward) },
             previewLabel: { value in pageLabel(at: value) },
             onSeek: { value in
                 let page = pageIndex(for: value)
@@ -429,6 +387,7 @@ private struct ComicPagedView: View {
             resetZoom()
             prefetchNeighbors()
         }
+        .onChange(of: fit) { _, _ in resetZoom() }
         .onChange(of: settings.rightToLeft) { _, _ in
             resetZoom()
         }
@@ -465,13 +424,6 @@ private struct ComicPagedView: View {
                         isDarkBackground: darkBackground
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background {
-                        if index == viewModel.pageCount - 1 {
-                            GeometryReader { proxy in
-                                Color.clear.preference(key: ComicBottom.self, value: proxy.frame(in: .named("comicViewport")).maxY)
-                            }
-                        }
-                    }
                     .id(index)
                 }
             }
@@ -596,7 +548,7 @@ private struct ComicPagedView: View {
             onToggleChrome()
             return
         }
-        let zones = interaction.layout
+        let zones = interaction.comicLayout
         if zones.preset == .custom {
             switch zones.action(at: location, in: size) {
             case .previousPage:
@@ -701,6 +653,11 @@ private struct ComicVerticalView: View {
                 }
             }
             .scrollTargetLayout()
+            .background {
+                GeometryReader { proxy in
+                    Color.clear.preference(key: ComicBottom.self, value: proxy.frame(in: .named("comicViewport")).maxY)
+                }
+            }
         }
         .background(settings.resolvedBackground.color)
         .coordinateSpace(name: "comicViewport")

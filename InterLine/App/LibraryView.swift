@@ -62,6 +62,14 @@ struct LibraryView: View {
             return term.isEmpty || book.matchesShelfSearch(term)
         }
     }
+    /// 系列卡片代表其中的全部书籍，命中书名和系列名时只计一次。
+    private var resultCount: Int {
+        let ids = Set(visibleFolders.map(\.id))
+        let standalone = Set(rootBooks.map(\.id))
+        return bookItems.filter { book in
+            standalone.contains(book.id) || book.folderID.map(ids.contains) == true
+        }.count
+    }
     private var selectionCount: Int { selectedBookIDs.count + selectedFolderIDs.count }
     private var hasSelection: Bool { selectionCount > 0 }
     private var singleSelectedBook: Book? {
@@ -91,7 +99,7 @@ struct LibraryView: View {
                     allSelected: allSelected,
                     onToggleSelectAll: toggleSelectAll,
                     onDoneSelecting: exitSelection,
-                    resultCount: rootBooks.count
+                    resultCount: resultCount
                 )
                 if isSelecting {
                     // 多选期间锁定分区横滑，避免切换分区清空已选项目。
@@ -123,7 +131,7 @@ struct LibraryView: View {
                 Button("删除", role: .destructive) { deletePendingBook() }
                 Button("取消", role: .cancel) {}
             } message: {
-                Text("将删除《\(pendingDeleteBook?.title ?? "")》及其阅读记录，删除后 6 秒内可撤销。")
+                Text("将删除《\(pendingDeleteBook?.title ?? "")》及其阅读记录，删除后 6 秒内可撤销。再次删除或切出应用会提前生效。")
             }
             .alert("删除\(shelf.section.folderLabel)？", isPresented: Binding(
                 get: { pendingDeleteFolder != nil },
@@ -132,7 +140,7 @@ struct LibraryView: View {
                 Button("删除\(shelf.section.folderLabel)", role: .destructive) { deletePendingFolder() }
                 Button("取消", role: .cancel) {}
             } message: {
-                Text("\(shelf.section.folderLabel)「\(pendingDeleteFolder?.name ?? "")」中的书籍会保留并移回\(shelf.section.rawValue)，删除后 6 秒内可撤销。")
+                Text("\(shelf.section.folderLabel)「\(pendingDeleteFolder?.name ?? "")」中的书籍会保留并移回\(shelf.section.rawValue)，删除后 6 秒内可撤销。再次删除或切出应用会提前生效。")
             }
             .alert("重命名\(shelf.section.folderLabel)", isPresented: Binding(
                 get: { renamingFolder != nil },
@@ -228,6 +236,8 @@ struct LibraryView: View {
                 ContentUnavailableView {
                     Label("没有\(filter.rawValue)的\(section == .comics ? "漫画" : "书")",
                           systemImage: "books.vertical")
+                } description: {
+                    Text("试试清除阅读状态筛选。")
                 } actions: {
                     Button("清除筛选") { filter = .all }
                         .buttonStyle(.borderedProminent)

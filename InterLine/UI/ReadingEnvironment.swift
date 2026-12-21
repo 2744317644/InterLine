@@ -57,12 +57,15 @@ struct ReadingBrightnessRow: View {
             Image(systemName: "sun.min.fill")
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
-            Slider(value: $value, in: 0.05 ... 1)
-                .accessibilityLabel("屏幕亮度")
-                .onChange(of: value) { _, newValue in
-                    stored = newValue
-                    UIScreen.main.brightness = CGFloat(newValue)
+            Slider(value: Binding(
+                get: { value },
+                set: {
+                    value = $0
+                    stored = $0
+                    UIScreen.main.brightness = CGFloat($0)
                 }
+            ), in: 0.05 ... 1)
+            .accessibilityLabel("屏幕亮度")
             Image(systemName: "sun.max.fill")
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)

@@ -32,7 +32,7 @@ struct ShelfCoverBadges: View {
 
     private var percentText: String? {
         let progress = min(1, max(0, book.totalProgression))
-        guard progress > 0.005 else { return nil }
+        guard book.readingStatus == .reading, progress > 0.005 else { return nil }
         return "\(Int((progress * 100).rounded()))%"
     }
 

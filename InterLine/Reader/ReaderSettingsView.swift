@@ -12,7 +12,11 @@ struct ReaderSettingsForm: View {
 
     var body: some View {
         Form {
-            ReadingSample(settings: store.settings).listRowInsets(EdgeInsets())
+            Section {
+                ReadingSample(settings: store.settings).listRowInsets(EdgeInsets())
+            } header: {
+                Text(store.isIndependent ? "仅本书" : "所有使用默认设置的电子书")
+            }
             if store.supportsOverride { overrideSection }
             themeSection
             pageSection
@@ -56,7 +60,7 @@ struct ReaderSettingsForm: View {
         } message: { kind in
             Text("\(resetScopeText)。\(kind.affectedItems)")
         }
-        .confirmationDialog("清除本书的独立排版并使用全局设置？", isPresented: $useDefaults, titleVisibility: .visible) {
+        .confirmationDialog("清除本书的外观、排版和翻页偏好，改用全局设置？", isPresented: $useDefaults, titleVisibility: .visible) {
             Button("使用全局设置", role: .destructive) { store.setIndependent(false) }
         }
     }
@@ -68,14 +72,17 @@ struct ReaderSettingsForm: View {
                 set: { if $0 { store.setIndependent(true) } else { useDefaults = true } }
             ))
         } footer: {
-            Text(store.isIndependent ? "本书的排版单独保存。" : "当前修改会影响使用默认排版的书籍。")
+            Text(store.isIndependent ? "本书的外观、排版和翻页设置单独保存。" : "影响所有使用默认设置的电子书。")
         }
         .listRowBackground(panelRow)
     }
 
     private var themeSection: some View {
         Section {
-            ReaderThemeSwatches(selection: $store.settings.theme)
+            ReaderThemeSwatches(selection: Binding(
+                get: { store.settings.theme },
+                set: { store.settings.customColorsEnabled = false; store.settings.theme = $0 }
+            ), overridden: store.settings.customColorsEnabled)
             HStack(spacing: 10) {
                 Text("字号")
                 ReaderFontSizeControl(value: $store.settings.fontSize)
@@ -120,39 +127,24 @@ struct ReaderSettingsForm: View {
                 }
             }
             Button("从文件导入字体（TTF / OTF）") { pickingFont = true }
-            Toggle("自定义行距", isOn: lineHeightEnabledBinding)
-            if let height = store.settings.lineHeight {
+            Toggle("自定义行距", isOn: $store.settings.isLineHeightEnabled)
+            if let height = store.settings.activeLineHeight {
                 HStack {
                     Slider(value: lineHeightBinding, in: 1.2...2.2, step: 0.05)
                     Text("\(height.formatted()) 倍").monospacedDigit()
                 }
             }
-            Picker("首行缩进", selection: indentBinding) {
-                ForEach(ReaderParagraphIndent.allCases) { option in
-                    Text(option.displayName).tag(option)
-                }
-            }
-            .pickerStyle(.segmented)
-            Toggle("自定义段落间距", isOn: paragraphSpacingEnabledBinding)
-            if let spacing = store.settings.paragraphSpacing {
+            ReadingOptionPicker(title: "首行缩进", selection: indentBinding)
+            Toggle("自定义段落间距", isOn: $store.settings.isParagraphSpacingEnabled)
+            if let spacing = store.settings.resolvedParagraphSpacing {
                 HStack {
                     Slider(value: paragraphSpacingBinding, in: 0...1.5, step: 0.05)
                     Text(spacing.formatted(.number.precision(.fractionLength(2))))
                         .monospacedDigit()
                 }
             }
-            Picker("对齐方式", selection: textAlignBinding) {
-                ForEach(ReaderTextAlign.allCases) { option in
-                    Text(option.displayName).tag(option)
-                }
-            }
-            .pickerStyle(.segmented)
-            Picker("字重", selection: fontWeightBinding) {
-                ForEach(ReaderFontWeight.allCases) { weight in
-                    Text(weight.displayName).tag(weight)
-                }
-            }
-            .pickerStyle(.segmented)
+            ReadingOptionPicker(title: "对齐方式", selection: textAlignBinding)
+            ReadingOptionPicker(title: "字重", selection: fontWeightBinding)
             Toggle("东亚排版优化", isOn: $store.settings.cjkEnhancement)
         } header: {
             Text("字体与段落")
@@ -174,7 +166,7 @@ struct ReaderSettingsForm: View {
 
     private var colorsSection: some View {
         Section {
-            Toggle("自定义配色", isOn: customColorsBinding)
+            Toggle("自定义配色", isOn: $store.settings.customColorsEnabled)
             if store.settings.customColorsEnabled {
                 ColorPicker("背景颜色", selection: hexBinding(\.customBackgroundHex, fallback: "#FBF6EA"))
                 ColorPicker("文字颜色", selection: hexBinding(\.customTextColorHex, fallback: "#2B2B2B"))
@@ -204,12 +196,20 @@ struct ReaderSettingsForm: View {
                         .font(.subheadline)
                 }
             }
+            ReadingOptionPicker(title: "进度单位", selection: progressUnitBinding)
         } header: {
             Text("翻页")
         } footer: {
-            Text("自动翻页在隐藏工具栏后开始，页末停止；连续滚动模式下每次前进一屏。")
+            Text("自动翻页在隐藏工具栏后开始，页末停止；连续滚动模式下每次前进一屏。位置编号与字号无关。本章页码按当前版式计算，横屏双栏按一屏计。滚动、重排或无法分页时显示位置或百分比。")
         }
         .listRowBackground(panelRow)
+    }
+
+    private var progressUnitBinding: Binding<ReaderProgressUnit> {
+        Binding(
+            get: { store.settings.resolvedProgressUnit },
+            set: { store.settings.progressUnit = $0 }
+        )
     }
 
     private var verticalMarginsBinding: Binding<Double> {
@@ -226,13 +226,6 @@ struct ReaderSettingsForm: View {
         )
     }
 
-    private var lineHeightEnabledBinding: Binding<Bool> {
-        Binding(
-            get: { store.settings.lineHeight != nil },
-            set: { store.settings.lineHeight = $0 ? 1.6 : nil }
-        )
-    }
-
     private var lineHeightBinding: Binding<Double> {
         Binding(
             get: { store.settings.lineHeight ?? 1.6 },
@@ -244,13 +237,6 @@ struct ReaderSettingsForm: View {
         Binding(
             get: { store.settings.paragraphIndent ?? .automatic },
             set: { store.settings.paragraphIndent = $0 == .automatic ? nil : $0 }
-        )
-    }
-
-    private var paragraphSpacingEnabledBinding: Binding<Bool> {
-        Binding(
-            get: { store.settings.paragraphSpacing != nil },
-            set: { store.settings.paragraphSpacing = $0 ? 0.35 : nil }
         )
     }
 
@@ -272,25 +258,6 @@ struct ReaderSettingsForm: View {
         Binding(
             get: { store.settings.fontWeight ?? .regular },
             set: { store.settings.fontWeight = $0 }
-        )
-    }
-
-    private var customColorsBinding: Binding<Bool> {
-        Binding(
-            get: { store.settings.customColorsEnabled },
-            set: { enabled in
-                if enabled {
-                    if store.settings.customBackgroundHex == nil {
-                        store.settings.customBackgroundHex = "#FBF6EA"
-                    }
-                    if store.settings.customTextColorHex == nil {
-                        store.settings.customTextColorHex = "#2B2B2B"
-                    }
-                } else {
-                    store.settings.customBackgroundHex = nil
-                    store.settings.customTextColorHex = nil
-                }
-            }
         )
     }
 
@@ -447,65 +414,81 @@ struct ReadingSample: View {
     var compact = false
     @Environment(\.colorScheme) private var scheme
 
-    private var font: Font {
-        let size: CGFloat = settings.usePublisherStyles ? 17 : 17 * CGFloat(settings.fontSize)
-        if !settings.usePublisherStyles, let custom = settings.importedFont, custom.url != nil {
-            return .custom(custom.name, size: size)
-        }
-        switch settings.usePublisherStyles ? ReaderFont.serif : settings.font {
-        case .serif: return .system(size: size, design: .serif)
-        case .sansSerif: return .system(size: size)
-        case .pingFang: return .custom("PingFangSC-Regular", size: size)
-        case .songti: return .custom("Songti SC", size: size)
-        }
-    }
-
-    private var weight: Font.Weight {
-        guard !settings.usePublisherStyles else { return .regular }
-        switch settings.fontWeight ?? .regular {
-        case .light: return .light
-        case .regular: return .regular
-        case .medium: return .medium
-        case .bold: return .bold
-        }
-    }
-
-    private var indentPrefix: String {
-        guard settings.isCJKStyleEnabled else { return "" }
-        switch settings.paragraphIndent ?? .automatic {
-        case .automatic, .two: return "　　"
-        case .one: return "　"
-        case .none: return ""
-        }
-    }
-
     var body: some View {
-        let dark = settings.theme == .dark || (settings.theme == .auto && scheme == .dark)
-        let paper = settings.customColorsEnabled
-            ? Color(readerHex: settings.customBackgroundHex ?? "#FFFFFF")
-            : (settings.theme == .sepia ? Color(red: 0.98, green: 0.95, blue: 0.88) : (dark ? Color.black : Color.white))
-        let ink = settings.customColorsEnabled
-            ? Color(readerHex: settings.customTextColorHex ?? "#000000")
-            : (dark ? Color.white : Color.black)
-        let height = settings.usePublisherStyles ? 1.5 : settings.lineHeight ?? 1.5
-        let spacing = settings.usePublisherStyles ? 0 : (settings.paragraphSpacing ?? 0)
-        VStack(alignment: .leading, spacing: 10) {
-            if !compact {
-                Text("排版预览").font(.caption).opacity(0.6)
+        TimelineView(.everyMinute) { timeline in
+            let dark = settings.isDarkAppearance(systemIsDark: scheme == .dark, at: timeline.date)
+            let sepia = settings.resolvedTheme(systemIsDark: scheme == .dark, at: timeline.date) == .sepia
+            let paper = settings.customColorsEnabled
+                ? Color(readerHex: settings.customBackgroundHex ?? "#FFFFFF")
+                : (dark ? Color.black : (sepia ? Color(readerHex: "#FAF2E1") : Color.white))
+            let ink = settings.customColorsEnabled
+                ? Color(readerHex: settings.customTextColorHex ?? "#000000")
+                : (dark ? Color.white : Color(readerHex: "#292929"))
+            VStack(alignment: .leading, spacing: 8) {
+                if !compact { Text("排版预览").font(.caption).foregroundStyle(ink.opacity(0.7)) }
+                SampleParagraphs(settings: settings, ink: UIColor(ink))
             }
-            Text(indentPrefix + "风从半开的窗子吹进来，书页轻轻翻过一页。远处传来一声清脆的车铃，行人慢慢走过长长的街。")
-                .font(font)
-                .fontWeight(weight)
-                .lineSpacing(CGFloat(height - 1.2) * 17)
-                .multilineTextAlignment(.leading)
-                .lineLimit(compact ? 6 : 4)
-                .padding(.top, spacing * 10)
+            .padding(.vertical, 14)
+            .padding(.horizontal, 16 * CGFloat(settings.pageMargins))
+            .background(paper)
         }
-        .padding(.vertical, compact ? 14 : 18)
-        .padding(.horizontal, compact ? 16 : 20 * CGFloat(settings.pageMargins))
-        .frame(maxWidth: .infinity, maxHeight: compact ? .infinity : nil, alignment: .topLeading)
-        .foregroundStyle(ink)
-        .background(paper)
-        .onAppear { settings.importedFont?.registerPreview() }
+    }
+}
+
+/// 用原生段落属性展示对齐与真实段距。原始排版受书内 CSS 影响，这里采用默认示例。
+private struct SampleParagraphs: UIViewRepresentable {
+    let settings: ReaderSettings
+    let ink: UIColor
+
+    func makeUIView(context: Context) -> UILabel {
+        let label = UILabel()
+        label.numberOfLines = 0
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return label
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UILabel, context: Context) -> CGSize? {
+        guard let width = proposal.width, width > 0 else { return nil }
+        let height = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
+        return CGSize(width: width, height: height)
+    }
+
+    func updateUIView(_ label: UILabel, context: Context) {
+        let style = settings.usePublisherStyles ? ReaderSettings(cjkEnhancement: false) : settings
+        let size = CGFloat(17 * style.fontSize)
+        let weight: UIFont.Weight
+        switch style.fontWeight ?? .regular {
+        case .light: weight = .light
+        case .regular: weight = .regular
+        case .medium: weight = .medium
+        case .bold: weight = .bold
+        }
+        let base = UIFont.systemFont(ofSize: size, weight: weight)
+        var font = base
+        if let local = style.importedFont, local.url != nil {
+            local.registerPreview()
+            font = UIFont(name: local.name, size: size) ?? base
+        } else {
+            switch style.font {
+            case .serif:
+                if let descriptor = base.fontDescriptor.withDesign(.serif) {
+                    font = UIFont(descriptor: descriptor, size: size)
+                }
+            case .sansSerif: break
+            case .pingFang, .songti:
+                let family = style.font == .pingFang ? "PingFang SC" : "Songti SC"
+                font = UIFont(descriptor: base.fontDescriptor.withFamily(family), size: size)
+            }
+        }
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = style.textAlign == .left ? .left : .justified
+        paragraph.firstLineHeadIndent = size * CGFloat(style.paragraphIndent?.rem ?? (style.isCJKStyleEnabled ? 2 : 0))
+        paragraph.paragraphSpacing = size * CGFloat(style.resolvedParagraphSpacing ?? (style.isCJKStyleEnabled ? 0.35 : 0))
+        paragraph.minimumLineHeight = size * CGFloat(style.activeLineHeight ?? 1.5)
+        paragraph.maximumLineHeight = paragraph.minimumLineHeight
+        label.attributedText = NSAttributedString(
+            string: "风从半开的窗子吹进来，桌上的书轻轻翻过一页。\n远处传来一声车铃，街灯一盏盏亮起来。",
+            attributes: [.font: font, .paragraphStyle: paragraph, .foregroundColor: ink]
+        )
     }
 }

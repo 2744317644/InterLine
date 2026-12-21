@@ -8,6 +8,16 @@ struct StatsView: View {
 
     @State private var displayedMonth: Date = StatsView.monthStart(for: .now)
     @State private var selectedDay: ReadingDay?
+    @State private var chartDay: Date?
+
+    // 图表结束拖动时系统会写回 nil，保留最后一次选中日期供另一张图对照。
+    private var chartSelection: Binding<Date?> {
+        Binding(get: { chartDay }, set: { date in
+            if let date, calendar.isDate(date, equalTo: displayedMonth, toGranularity: .month) {
+                chartDay = calendar.startOfDay(for: date)
+            }
+        })
+    }
     @State private var selectedBook: Book?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -40,6 +50,7 @@ struct StatsView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
+                    Text("全部时间").font(.headline).frame(maxWidth: .infinity, alignment: .leading)
                     statGrid(summary)
                     if summary.activeDayCount == 0 {
                         ContentUnavailableView("还没有阅读记录", systemImage: "book.closed",
@@ -49,8 +60,19 @@ struct StatsView: View {
                         let charts = ReadingChartData(records: records, month: displayedMonth, calendar: calendar)
                         motivationCard
                         calendarCard(summary)
-                        DailyDurationChartCard(data: charts)
-                        CumulativeDurationChartCard(data: charts)
+                        if summary.days.isEmpty {
+                            Text("\(monthTitle)没有阅读记录").foregroundStyle(.secondary)
+                        } else {
+                            HStack {
+                                Text("\(monthTitle) · 阅读时长").font(.headline)
+                                Spacer()
+                                if chartDay != nil {
+                                    Button("清除选择") { chartDay = nil }.font(.subheadline)
+                                }
+                            }
+                            DailyDurationChartCard(data: charts, selectedDay: chartSelection)
+                            CumulativeDurationChartCard(data: charts, selectedDay: chartSelection)
+                        }
                     }
                 }
                 .padding(.horizontal, 16)
@@ -89,7 +111,7 @@ struct StatsView: View {
             StatCard(icon: "checkmark.seal.fill", title: "已读书籍", value: "\(finishedBookCount)", tint: .green)
             StatCard(icon: "calendar", title: "阅读天数", value: "\(summary.activeDayCount)", tint: .purple)
             StatCard(icon: "clock.fill", title: "累计时间", value: ReadingTimeFormat.string(from: summary.total), tint: .pink)
-            StatCard(icon: "chart.line.uptrend.xyaxis", title: "日均时间", value: ReadingTimeFormat.string(from: summary.average), tint: .teal)
+            StatCard(icon: "chart.line.uptrend.xyaxis", title: "阅读日均", value: ReadingTimeFormat.string(from: summary.average), tint: .teal)
         }
     }
 
@@ -189,7 +211,7 @@ struct StatsView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(monthTitle)
                         .font(.headline)
-                    Text("本月阅读 \(ReadingTimeFormat.string(from: summary.monthTotal)) · \(summary.days.count) 天")
+                    Text("阅读 \(ReadingTimeFormat.string(from: summary.monthTotal)) · \(summary.days.count) 天")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -203,7 +225,9 @@ struct StatsView: View {
             if dynamicTypeSize.isAccessibilitySize {
                 dayList(summary)
             } else {
-                HStack(spacing: 0) {
+                Text("日期下方为阅读分钟数，颜色越深表示阅读越久")
+                    .font(.caption2).foregroundStyle(.secondary)
+                LazyVGrid(columns: dayColumns) {
                     ForEach(weekdaySymbols, id: \.self) { symbol in
                         Text(symbol)
                             .font(.caption2.weight(.medium))
@@ -217,7 +241,7 @@ struct StatsView: View {
                         if let date = cell.date {
                             dayCellButton(date, entries: summary.days[date] ?? [])
                         } else {
-                            Color.clear.frame(height: 66)
+                            Color.clear.frame(height: 54)
                         }
                     }
                 }
@@ -289,6 +313,7 @@ struct StatsView: View {
         }
         .buttonStyle(.plain)
         .disabled(disabled)
+        .accessibilityLabel(delta < 0 ? "上个月" : "下个月")
         .opacity(disabled ? 0.35 : 1)
     }
 
@@ -312,7 +337,9 @@ struct StatsView: View {
     private func dayCell(_ date: Date, entries: [ReadingRecord]) -> some View {
         let isToday = calendar.isDateInToday(date)
         let isFuture = date > calendar.startOfDay(for: .now)
-        return VStack(alignment: .leading, spacing: 3) {
+        let seconds = entries.reduce(0.0) { $0 + $1.duration }
+        let intensity = seconds > 0 ? 0.10 + min(1, seconds / 5400) * 0.36 : 0
+        return VStack(spacing: 3) {
             Text("\(calendar.component(.day, from: date))")
                 .font(.caption.weight(isToday ? .bold : .regular))
                 .foregroundStyle(dayNumberColor(isToday: isToday, isFuture: isFuture))
@@ -326,43 +353,16 @@ struct StatsView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .center)
 
-            ForEach(Array(entries.prefix(2))) { record in
-                bookChip(record)
-            }
-            if entries.count > 2 {
-                Text("+\(entries.count - 2)")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .padding(.leading, 2)
+            if seconds > 0 {
+                Text(seconds < 60 ? "<1" : "\(Int(seconds / 60))")
+                    .font(.caption2.weight(.semibold)).monospacedDigit()
+                    .lineLimit(1).minimumScaleFactor(0.65)
             }
         }
-        .padding(.vertical, 4)
-        .frame(maxWidth: .infinity, minHeight: 66, alignment: .top)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(isToday ? Color.accentColor.opacity(0.08) : Color.clear)
-        )
+        .padding(.vertical, 5)
+        .frame(maxWidth: .infinity, minHeight: 54, alignment: .top)
+        .background(Color.accentColor.opacity(intensity), in: RoundedRectangle(cornerRadius: 10))
         .contentShape(Rectangle())
-    }
-
-    private func bookChip(_ record: ReadingRecord) -> some View {
-        Text(record.bookTitle)
-            .font(.system(size: 10, weight: .semibold))
-            .foregroundStyle(.white)
-            .lineLimit(1)
-            .padding(.horizontal, 3)
-            .padding(.vertical, 1.5)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 3, style: .continuous)
-                    .fill(bookColor(for: record.bookID).opacity(0.9))
-            )
-    }
-
-    private func bookColor(for id: UUID) -> Color {
-        let palette: [Color] = [.blue, .orange, .purple, .pink, .teal, .indigo, .red, .green]
-        let hash = id.uuidString.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xFFFF }
-        return palette[hash % palette.count]
     }
 
     private func dayNumberColor(isToday: Bool, isFuture: Bool) -> Color {
@@ -412,6 +412,7 @@ struct StatsView: View {
     private func shiftMonth(_ delta: Int) {
         guard let next = calendar.date(byAdding: .month, value: delta, to: displayedMonth) else { return }
         withAnimation(.snappy) {
+            chartDay = nil
             displayedMonth = next
         }
     }

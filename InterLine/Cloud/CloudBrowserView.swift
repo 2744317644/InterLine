@@ -83,7 +83,7 @@ struct CloudBrowserView: View {
             CloudAuthSheet(provider: provider)
         }
         .sheet(isPresented: $showSelectionSummary) {
-            CloudSelectionSummaryView(selection: selection, onClear: { selection.removeAll() })
+            CloudSelectionSummaryView(selection: $selection)
         }
         .onChange(of: provider) { _, _ in
             path.removeAll()
@@ -481,11 +481,27 @@ struct CloudFolderListView: View {
     }
 }
 
+struct CloudSelectionSize {
+    var known: Int64 = 0
+    var unknown = 0
+
+    init(sizes: [Int64]) {
+        for size in sizes {
+            if size > 0 { known += min(size, Int64.max - known) }
+            else { unknown += 1 }
+        }
+    }
+
+    var label: String {
+        let formatted = ByteCountFormatter.string(fromByteCount: known, countStyle: .file)
+        return unknown == 0 ? "合计 \(formatted)" : "已知 \(formatted) · \(unknown) 项大小未知"
+    }
+}
+
 /// 已选文件清单（可移除、清空）。
 struct CloudSelectionSummaryView: View {
     @Environment(\.dismiss) private var dismiss
-    let selection: [CloudSelectionKey: CloudDownloadItem]
-    let onClear: () -> Void
+    @Binding var selection: [CloudSelectionKey: CloudDownloadItem]
 
     private var items: [CloudDownloadItem] {
         selection.values.sorted { lhs, rhs in
@@ -503,16 +519,25 @@ struct CloudSelectionSummaryView: View {
                     ContentUnavailableView("尚未选择文件", systemImage: "checkmark.circle")
                 } else {
                     List {
+                        Text(CloudSelectionSize(sizes: items.map { $0.entry.size }).label)
+                            .font(.subheadline).foregroundStyle(.secondary)
                         ForEach(items, id: \.self) { item in
                             HStack(spacing: 10) {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(item.entry.name)
                                         .lineLimit(2)
-                                    Text("\(item.provider.displayName) · \(ByteCountFormatter.string(fromByteCount: item.entry.size, countStyle: .file))")
+                                    Text("\(item.provider.displayName) · \(item.entry.size > 0 ? ByteCountFormatter.string(fromByteCount: item.entry.size, countStyle: .file) : "大小未知")")
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                 }
                                 Spacer(minLength: 0)
+                                Button {
+                                    selection.removeValue(forKey: CloudSelectionKey(provider: item.provider, entryID: item.entry.id))
+                                } label: {
+                                    Image(systemName: "minus.circle").frame(width: 44, height: 44)
+                                }
+                                .buttonStyle(.borderless)
+                                .accessibilityLabel("取消选择 \(item.entry.name)")
                             }
                         }
                     }
@@ -527,7 +552,7 @@ struct CloudSelectionSummaryView: View {
                 ToolbarItem(placement: .cancellationAction) {
                     if !items.isEmpty {
                         Button("清空", role: .destructive) {
-                            onClear()
+                            selection.removeAll()
                             dismiss()
                         }
                     }

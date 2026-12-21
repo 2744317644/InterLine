@@ -6,10 +6,10 @@ enum HUDProgressStyle: String, CaseIterable, Identifiable {
 
     var displayName: String {
         switch self {
-        case .combined: return "页码 + 百分比"
-        case .page: return "仅页码"
+        case .combined: return "位置或页码 + 百分比"
+        case .page: return "位置或页码"
         case .percent: return "仅百分比"
-        case .chapter: return "本章剩余页数"
+        case .chapter: return "剩余位置或页数"
         }
     }
 }

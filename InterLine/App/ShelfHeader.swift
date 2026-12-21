@@ -109,7 +109,7 @@ struct ShelfHeader: View {
             .buttonStyle(.plain)
             .foregroundStyle(.primary)
             .font(.title3.weight(.medium))
-            if searching {
+            if searching && !isSelecting {
                 searchField
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
