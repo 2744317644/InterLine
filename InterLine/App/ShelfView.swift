@@ -272,7 +272,7 @@ struct ShelfImportButton: View {
             Button("从文件导入", systemImage: "folder") {
                 shelf.picker = .init(section: shelf.section, asCopy: true)
             }
-            Button("原位导入（适合本机大文件）", systemImage: "doc.on.doc") {
+            Button("引用原文件（不复制，适合大文件）", systemImage: "doc.on.doc") {
                 shelf.picker = .init(section: shelf.section, asCopy: false)
             }
             Section("从网盘导入") {
