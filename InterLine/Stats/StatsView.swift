@@ -9,6 +9,7 @@ struct StatsView: View {
     @State private var displayedMonth: Date = StatsView.monthStart(for: .now)
     @State private var selectedDay: ReadingDay?
     @State private var selectedBook: Book?
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var calendar: Calendar {
         var c = Calendar.current
@@ -107,27 +108,82 @@ struct StatsView: View {
                 }
             }
 
-            HStack(spacing: 0) {
-                ForEach(weekdaySymbols, id: \.self) { symbol in
-                    Text(symbol)
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity)
+            if dynamicTypeSize.isAccessibilitySize {
+                dayList(summary)
+            } else {
+                HStack(spacing: 0) {
+                    ForEach(weekdaySymbols, id: \.self) { symbol in
+                        Text(symbol)
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity)
+                    }
                 }
-            }
 
-            LazyVGrid(columns: dayColumns, spacing: 6) {
-                ForEach(cells) { cell in
-                    if let date = cell.date {
-                        dayCellButton(date, entries: summary.days[date] ?? [])
-                    } else {
-                        Color.clear.frame(height: 66)
+                LazyVGrid(columns: dayColumns, spacing: 6) {
+                    ForEach(cells) { cell in
+                        if let date = cell.date {
+                            dayCellButton(date, entries: summary.days[date] ?? [])
+                        } else {
+                            Color.clear.frame(height: 66)
+                        }
                     }
                 }
             }
         }
         .padding(16)
         .adaptiveGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+    }
+
+    /// 辅助功能字号下月历格子放不下书名，改成按日列表。
+    @ViewBuilder
+    private func dayList(_ summary: ReadingSummary) -> some View {
+        let days = summary.days.keys.sorted()
+        if days.isEmpty {
+            Text("本月没有阅读记录")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 8)
+        } else {
+            VStack(spacing: 8) {
+                ForEach(days, id: \.self) { day in
+                    dayRow(day, entries: summary.days[day] ?? [])
+                }
+            }
+        }
+    }
+
+    private func dayRow(_ date: Date, entries: [ReadingRecord]) -> some View {
+        let total = entries.reduce(0) { $0 + $1.duration }
+        return Button {
+            selectedDay = ReadingDay(date: date, records: entries)
+        } label: {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(date.formatted(.dateTime.month().day().weekday(.wide)))
+                        .font(.subheadline.weight(.medium))
+                    Text("\(entries.count) 本")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
+                Text(ReadingTimeFormat.string(from: total))
+                    .font(.subheadline.monospacedDigit())
+                Image(systemName: "chevron.right")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
+            .padding(.vertical, 10)
+            .padding(.horizontal, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(date.formatted(date: .long, time: .omitted))，阅读 \(ReadingTimeFormat.string(from: total))")
+        .accessibilityHint("查看当天阅读的书籍")
     }
 
     private func monthButton(systemName: String, delta: Int, disabled: Bool) -> some View {
