@@ -331,6 +331,12 @@ final class ReaderSettingsStore: ObservableObject {
             ? settings.customTextColorHex.flatMap { Color(hex: $0) } : nil
         let columns: ColumnCount = landscape && settings.landscapeTwoColumnsEnabled && !settings.scroll
             ? .two : .one
+        // Readium 会把未声明方向的 zh-TW / zh-Hant 推断为 RTL，继而强制竖排滚动，
+        // 导致横排小说无法使用分页和边缘点击。明确指定方向的书和固定版式保留原设置。
+        let metadata = publication.metadata
+        let language = metadata.language?.code.bcp47.lowercased()
+        let useHorizontalDefault = metadata.layout != .fixed && metadata.readingProgression == .auto
+            && (language == "zh-tw" || language == "zh-hant")
         return EPUBPreferences(
             backgroundColor: customBackground,
             columnCount: columns,
@@ -342,6 +348,7 @@ final class ReaderSettingsStore: ObservableObject {
             paragraphIndent: settings.paragraphIndent?.rem,
             paragraphSpacing: settings.resolvedParagraphSpacing,
             publisherStyles: settings.usePublisherStyles,
+            readingProgression: useHorizontalDefault ? .ltr : nil,
             scroll: settings.scroll,
             textAlign: settings.resolvedTextAlign,
             textColor: customText,

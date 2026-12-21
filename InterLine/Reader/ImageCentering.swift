@@ -44,15 +44,28 @@ enum ImageCentering {
         max-height: 100vh !important;
         margin: 0 auto !important;
     }
-    /* 单图页不受正文行宽、段落缩进和嵌套容器的固有尺寸限制。 */
-    html.\(pageClass).interline-single-art body {
-        max-width: none !important;
+    /* 竖排滚动时 Readium 给根元素设置了自动宽度和左右留白。用单个视口
+       容纳整张图，避免图片按高度撑宽文档、横滑被页内滚动抢走。 */
+    html.\(pageClass).interline-single-art {
+        width: 100vw !important;
+        height: 100vh !important;
         padding: 0 !important;
+        columns: auto !important;
+    }
+    html.\(pageClass).interline-single-art body {
+        position: relative !important;
+        max-width: none !important;
+        max-height: none !important;
+        padding: 0 !important;
+        overflow: clip !important;
     }
     html.\(pageClass) body .interline-art-wrapper {
         display: contents !important;
     }
     html.\(pageClass) body .interline-art {
+        /* 脱离原书用于居中的空白占位块，避免负边距把封面推出视口。 */
+        position: absolute !important;
+        inset: 0 !important;
         width: 100% !important;
         height: 100vh !important;
         max-width: 100% !important;
