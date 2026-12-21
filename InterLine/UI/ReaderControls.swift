@@ -4,9 +4,8 @@ import UIKit
 /// 仅覆盖工具栏区域，保留正文中央的点击、翻页和缩放手势。
 struct ReaderControls<BottomBar: View>: View {
     let isVisible: Bool
-    let centerText: String
+    var centerText: String? = nil
     let onBack: () -> Void
-    var onCenterTap: (() -> Void)? = nil
     var trailingLabel: String = ""
     var trailingIcon: String? = nil
     var trailingEnabled = true
@@ -39,28 +38,15 @@ struct ReaderControls<BottomBar: View>: View {
     private var topBar: some View {
         HStack(spacing: 10) {
             control("返回", icon: "chevron.backward", action: onBack)
-            if let onCenterTap {
-                Button(action: onCenterTap) {
-                    Text(centerText)
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                        .padding(.horizontal, 14)
-                        .frame(maxWidth: .infinity, minHeight: 40)
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .modifier(ReaderCapsuleBackground())
-                .accessibilityLabel("章节：\(centerText)")
-                .accessibilityHint("打开目录与书签")
-            } else {
+            if let centerText {
                 Text(centerText)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                     .frame(maxWidth: .infinity, minHeight: 48)
+            } else {
+                Spacer(minLength: 0)
             }
             if let trailingIcon {
                 control(trailingLabel, icon: trailingIcon, action: onTrailing)
@@ -110,19 +96,6 @@ struct ReadingCircleButton: View {
         .buttonStyle(.plain)
         .adaptiveGlass(in: Circle(), interactive: true)
         .accessibilityLabel(Text(label))
-    }
-}
-
-/// 章节名胶囊背景：降低透明度时使用稳定实色底，避免在浅色封面与复杂插画上对比度不足。
-private struct ReaderCapsuleBackground: ViewModifier {
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-
-    func body(content: Content) -> some View {
-        if reduceTransparency {
-            content.background(Color(uiColor: .secondarySystemBackground), in: Capsule())
-        } else {
-            content.adaptiveGlass(in: Capsule())
-        }
     }
 }
 

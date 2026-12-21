@@ -175,7 +175,6 @@ private struct ReaderContent: View {
         }
         .sheet(isPresented: $isSettingsPresented) {
             ReaderSettingsFlow()
-                .modifier(ReaderSheetStyle())
                 .preferredColorScheme(controlsScheme)
         }
     }
@@ -229,15 +228,12 @@ private struct ReaderContent: View {
 
     private var chrome: some View {
         let marked = viewModel.visibleBookmark != nil
-        let chapter = viewModel.chapterTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
 
         return ReaderControls(
             isVisible: viewModel.isChromeVisible,
-            centerText: chapter.isEmpty ? viewModel.book.title : chapter,
             onBack: {
                 if viewModel.flushProgress() { dismiss() }
             },
-            onCenterTap: { isTOCPresented = true },
             trailingLabel: marked ? "移除书签" : "添加书签",
             trailingIcon: marked ? "bookmark.fill" : "bookmark",
             trailingEnabled: viewModel.currentLocator != nil,

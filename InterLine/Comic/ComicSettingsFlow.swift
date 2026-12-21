@@ -14,6 +14,7 @@ enum ComicSettingsCategory: String, CaseIterable, Hashable {
 
 struct ComicSettingsFlow: View {
     @ObservedObject var settingsStore: ComicSettingsStore
+    @Environment(\.readingPanelRow) private var panelRow
     @AppStorage("comic.autoDouble") private var autoDouble = false
     @AppStorage("comic.zoom") private var zoom = 2.0
     @AppStorage("comic.fit") private var fit = "完整显示"
@@ -45,6 +46,7 @@ struct ComicSettingsFlow: View {
                 } footer: {
                     Text("阅读模式和画面设置适用于所有漫画。")
                 }
+                .listRowBackground(panelRow)
                 Section {
                     NavigationLink(value: ComicSettingsCategory.page) {
                         Label("翻页与布局", systemImage: "book")
@@ -56,6 +58,7 @@ struct ComicSettingsFlow: View {
                         Label("手势与屏幕", systemImage: "hand.tap")
                     }
                 }
+                .listRowBackground(panelRow)
                 Section {
                     Toggle("自动翻页 · \(Int(settings.autoTurnSeconds.rounded())) 秒", isOn: autoTurnBinding)
                     if settings.isAutoTurnEnabled {
@@ -63,7 +66,10 @@ struct ComicSettingsFlow: View {
                             .accessibilityLabel("自动翻页间隔")
                     }
                 }
+                .listRowBackground(panelRow)
             }
+            .scrollContentBackground(panelRow == nil ? .automatic : .hidden)
+            .toolbarBackground(.hidden, for: .navigationBar)
             .navigationTitle("漫画设置")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ReaderSettingsDone { dismiss() } }
@@ -75,6 +81,8 @@ struct ComicSettingsFlow: View {
                     case .gesture: gestureTab
                     }
                 }
+                .scrollContentBackground(panelRow == nil ? .automatic : .hidden)
+                .toolbarBackground(.hidden, for: .navigationBar)
                 .navigationTitle(category.displayName)
                 .toolbar { ReaderSettingsDone { dismiss() } }
                 .navigationBarTitleDisplayMode(.inline)
@@ -106,6 +114,7 @@ struct ComicSettingsFlow: View {
                 }
             }
         }
+        .listRowBackground(panelRow)
         ReadingSettingsNote("单页/双页的左右翻转方向由「从右到左」决定；自动翻页在隐藏工具栏后开始，到达末尾停止。")
     }
 
@@ -126,6 +135,7 @@ struct ComicSettingsFlow: View {
                 }
             }
         }
+        .listRowBackground(panelRow)
         ReadingSettingsNote("流畅模式按屏幕展示尺寸下采样以节省内存；高清模式保留原图分辨率，加载更慢、占用更高。自动裁白边会裁掉页面四周接近纯白的边缘。")
     }
 
@@ -138,6 +148,7 @@ struct ComicSettingsFlow: View {
                 ComicTapZoneSettings()
             }
         }
+        .listRowBackground(panelRow)
         ReadingSettingsNote("以下按键和屏幕设置与电子书共用。")
         Section {
             VStack(alignment: .leading, spacing: 12) {
@@ -146,6 +157,7 @@ struct ComicSettingsFlow: View {
                 Toggle("阅读时保持屏幕常亮", isOn: $awake)
             }
         }
+        .listRowBackground(panelRow)
         ReadingSettingsNote("连续纵向滚动时点击仍只切换工具栏；音量键与锁定竖屏仅阅读时生效。")
     }
 

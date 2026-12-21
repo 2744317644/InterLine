@@ -410,8 +410,9 @@ extension Color {
 
 struct ReadingSample: View {
     let settings: ReaderSettings
-    /// 紧凑版用于阅读器内的快捷面板：去掉标题、跟随面板高度伸缩。
+    /// 快捷面板使用短句，字号放大时让下面的控制项仍可触及。
     var compact = false
+    var showsHeading = true
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -425,11 +426,12 @@ struct ReadingSample: View {
                 ? Color(readerHex: settings.customTextColorHex ?? "#000000")
                 : (dark ? Color.white : Color(readerHex: "#292929"))
             VStack(alignment: .leading, spacing: 8) {
-                if !compact { Text("排版预览").font(.caption).foregroundStyle(ink.opacity(0.7)) }
-                SampleParagraphs(settings: settings, ink: UIColor(ink))
+                if showsHeading { Text("排版预览").font(.caption).foregroundStyle(ink.opacity(0.7)) }
+                SampleParagraphs(settings: settings, ink: UIColor(ink), compact: compact)
             }
-            .padding(.vertical, 14)
+            .padding(.vertical, compact ? 10 : 14)
             .padding(.horizontal, 16 * CGFloat(settings.pageMargins))
+            .frame(maxWidth: .infinity, alignment: .leading)
             .background(paper)
         }
     }
@@ -439,10 +441,11 @@ struct ReadingSample: View {
 private struct SampleParagraphs: UIViewRepresentable {
     let settings: ReaderSettings
     let ink: UIColor
+    let compact: Bool
 
     func makeUIView(context: Context) -> UILabel {
         let label = UILabel()
-        label.numberOfLines = 0
+        label.numberOfLines = compact ? 4 : 0
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         return label
     }
@@ -487,7 +490,9 @@ private struct SampleParagraphs: UIViewRepresentable {
         paragraph.minimumLineHeight = size * CGFloat(style.activeLineHeight ?? 1.5)
         paragraph.maximumLineHeight = paragraph.minimumLineHeight
         label.attributedText = NSAttributedString(
-            string: "风从半开的窗子吹进来，桌上的书轻轻翻过一页。\n远处传来一声车铃，街灯一盏盏亮起来。",
+            string: compact
+                ? "风从半开的窗子吹进来。\n远处，街灯一盏盏亮起来。"
+                : "风从半开的窗子吹进来，桌上的书轻轻翻过一页。\n远处传来一声车铃，街灯一盏盏亮起来。",
             attributes: [.font: font, .paragraphStyle: paragraph, .foregroundColor: ink]
         )
     }

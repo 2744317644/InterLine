@@ -9,13 +9,13 @@ struct ReadingBrightness: ViewModifier {
     func body(content: Content) -> some View {
         content
             .onAppear {
-                guard stored >= 0, previous == nil else { return }
+                guard previous == nil else { return }
                 previous = UIScreen.main.brightness
-                UIScreen.main.brightness = CGFloat(min(max(stored, 0.05), 1))
+                if stored >= 0 { UIScreen.main.brightness = CGFloat(min(max(stored, 0.05), 1)) }
             }
             .onDisappear {
                 guard let previous else { return }
-                UIScreen.main.brightness = previous
+                if stored >= 0 { UIScreen.main.brightness = previous }
                 self.previous = nil
             }
     }

@@ -50,16 +50,60 @@ private struct PanelDetents: ViewModifier {
 /// 直接由底栏呈现，一级和二级设置共享系统导航栈、拖动手柄和面板高度。
 struct ReaderSheetStyle: ViewModifier {
     @AppStorage("reading.settings.expanded") private var expanded = false
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     func body(content: Content) -> some View {
         content
             .environment(\.readingPanel, true)
+            .environment(\.readingPanelRow, reduceTransparency ? nil : Color.primary.opacity(0.07))
+            .presentationBackground {
+                if reduceTransparency {
+                    Color(uiColor: .systemGroupedBackground)
+                } else if #available(iOS 26.0, *) {
+                    Color.clear.glassEffect(.regular, in: ContainerRelativeShape())
+                } else {
+                    Rectangle().fill(.thinMaterial)
+                }
+            }
             .presentationDetents([.medium, .large], selection: Binding(
                 get: { expanded || verticalSizeClass == .compact ? .large : .medium },
                 set: { if verticalSizeClass != .compact { expanded = $0 == .large } }
             ))
             .presentationDragIndicator(.visible)
+    }
+}
+
+/// 卡片只叠一层低对比底色，玻璃由整个面板绘制，避免多层材质互相遮挡。
+struct ReadingSettingsCard<Content: View>: View {
+    @Environment(\.readingPanelRow) private var panelRow
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            content()
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(panelRow ?? Color(uiColor: .secondarySystemGroupedBackground),
+                    in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+}
+
+struct ReadingSettingsPage<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 12) { content() }
+                .frame(maxWidth: 600)
+                .padding(.horizontal, 16)
+                .padding(.top, 6)
+                .padding(.bottom, 24)
+                .frame(maxWidth: .infinity)
+        }
+        .toolbarBackground(.hidden, for: .navigationBar)
     }
 }
 

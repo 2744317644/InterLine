@@ -84,7 +84,9 @@ struct ReaderFontSizeControl: View {
                 .font(.subheadline)
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
-                .frame(width: 46, alignment: .trailing)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .frame(minWidth: 46, alignment: .trailing)
         }
     }
 
@@ -95,7 +97,9 @@ struct ReaderFontSizeControl: View {
         } label: {
             Text("A")
                 .font(.system(size: size, weight: .medium))
-                .frame(width: 42, height: 44)
+                .frame(width: 34, height: 34)
+                .background(Color.primary.opacity(0.09), in: Circle())
+                .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -127,26 +131,23 @@ struct ReaderFontChips: View {
         }
     }
 
-    @ViewBuilder
     private func chip(_ title: String, font: Font, isSelected: Bool, action: @escaping () -> Void) -> some View {
-        if isSelected {
-            chipButton(title: title, font: font, action: action)
-                .buttonStyle(.borderedProminent)
-                .buttonBorderShape(.capsule)
-                .accessibilityAddTraits(.isSelected)
-        } else {
-            chipButton(title: title, font: font, action: action)
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.capsule)
-        }
-    }
-
-    private func chipButton(title: String, font: Font, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
                 .font(font)
+                .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
                 .lineLimit(1)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 34)
+                .background(isSelected ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.08), in: Capsule())
+                .overlay {
+                    Capsule().strokeBorder(isSelected ? Color.accentColor.opacity(0.55) : .clear, lineWidth: 1)
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private func previewFont(_ font: ReaderFont) -> Font {
