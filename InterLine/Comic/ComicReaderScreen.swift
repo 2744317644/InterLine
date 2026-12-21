@@ -75,6 +75,7 @@ private struct ComicReaderContent: View {
 
     @EnvironmentObject private var settingsStore: ComicSettingsStore
     @State private var isSettingsPresented = false
+    @State private var isBookmarksPresented = false
     @State private var isChromeVisible = true
     @AppStorage("reader.statusBarMode") private var statusBarMode: ReaderStatusBarMode = .immersive
     @AppStorage("reading.volumeKeys") private var volumeKeys = false
@@ -82,6 +83,33 @@ private struct ComicReaderContent: View {
     private var settings: ComicReaderSettings { settingsStore.settings }
 
     var body: some View {
+        canvas
+        .preferredColorScheme(settings.resolvedBackground.isDark ? .dark : .light)
+        .statusBarHidden(statusBarMode.isHidden(chromeVisible: isChromeVisible))
+        .task(id: autoTurnKey) { await runAutoTurn() }
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            viewModel.sceneChanged(active: phase == .active)
+        }
+        .alert("未能保存阅读进度和时长", isPresented: $viewModel.saveFailed) {
+            Button("重试") { viewModel.persist() }
+            Button("继续阅读", role: .cancel) {}
+        }
+        .onDisappear {
+            _ = viewModel.flush()
+        }
+        .sheet(isPresented: $isSettingsPresented) {
+            ReadingSettingsPanel(title: "阅读设置") {
+                ComicPreferencesForm(settingsStore: settingsStore)
+            }
+            .preferredColorScheme(settings.resolvedBackground.isDark ? .dark : .light)
+        }
+        .sheet(isPresented: $isBookmarksPresented) {
+            ComicBookmarksView(viewModel: viewModel)
+                .preferredColorScheme(settings.resolvedBackground.isDark ? .dark : .light)
+        }
+    }
+
+    private var canvas: some View {
         ZStack {
             settings.resolvedBackground.color.ignoresSafeArea()
 
@@ -107,24 +135,13 @@ private struct ComicReaderContent: View {
                 .allowsHitTesting(false)
             }
         }
-        .preferredColorScheme(settings.resolvedBackground.isDark ? .dark : .light)
-        .statusBarHidden(statusBarMode.isHidden(chromeVisible: isChromeVisible))
-        .task(id: autoTurnKey) { await runAutoTurn() }
-        .onChange(of: scenePhase, initial: true) { _, phase in
-            viewModel.sceneChanged(active: phase == .active)
-        }
-        .alert("未能保存阅读进度和时长", isPresented: $viewModel.saveFailed) {
-            Button("重试") { viewModel.persist() }
-            Button("继续阅读", role: .cancel) {}
-        }
-        .onDisappear {
-            _ = viewModel.flush()
-        }
-        .sheet(isPresented: $isSettingsPresented) {
-            ReadingSettingsPanel(title: "阅读设置") {
-                ComicPreferencesForm(settingsStore: settingsStore)
-            }
-            .preferredColorScheme(settings.resolvedBackground.isDark ? .dark : .light)
+        .alert("书签", isPresented: Binding(
+            get: { viewModel.bookmarkError != nil },
+            set: { if !$0 { viewModel.bookmarkError = nil } }
+        )) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text(viewModel.bookmarkError ?? "")
         }
     }
 
@@ -182,17 +199,25 @@ private struct ComicReaderContent: View {
 
     private var chrome: some View {
         let remaining = max(viewModel.pageCount - viewModel.lastVisible, 0)
+        let marked = viewModel.visibleBookmark != nil
         return ReaderControls(
             isVisible: isChromeVisible,
             centerText: "还剩 \(remaining) 页",
             onBack: {
                 if viewModel.flush() { dismiss() }
-            }
+            },
+            trailingLabel: marked ? "移除书签" : "添加书签",
+            trailingIcon: marked ? "bookmark.fill" : "bookmark",
+            trailingEnabled: viewModel.pageCount > 0,
+            onTrailing: viewModel.toggleBookmark
         ) {
             ComicReadingBar(viewModel: viewModel, settings: settings) {
+                isBookmarksPresented = true
+            } onSettings: {
                 isSettingsPresented = true
             }
         }
+        .sensoryFeedback(.impact(weight: .light), trigger: marked)
     }
 }
 
@@ -217,6 +242,7 @@ private struct ComicReaderHUD: View {
 private struct ComicReadingBar: View {
     @ObservedObject var viewModel: ComicReaderViewModel
     let settings: ComicReaderSettings
+    let onBookmarks: () -> Void
     let onSettings: () -> Void
 
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -236,8 +262,9 @@ private struct ComicReadingBar: View {
 
     var body: some View {
         HStack(spacing: 0) {
+            ReadingCircleButton(label: "书签", icon: "bookmark", action: onBookmarks)
             sectionButton(-1)
-                .padding(.leading, verticalSizeClass == .compact ? 4 : 8)
+                .padding(.leading, verticalSizeClass == .compact ? 8 : 12)
             scrubber
             sectionButton(1)
                 .padding(.trailing, verticalSizeClass == .compact ? 8 : 12)

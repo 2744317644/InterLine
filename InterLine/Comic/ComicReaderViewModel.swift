@@ -32,6 +32,10 @@ final class ComicReaderViewModel: ObservableObject {
     @Published private(set) var spread: ComicSpread
     @Published private(set) var atBottom = false
     @Published var saveFailed = false
+    /// 已收藏的页码（升序），与电子书的 Locator 书签分开编码。
+    @Published private(set) var bookmarks: [Int] = []
+    @Published var bookmarkError: String?
+    private var canSaveBookmarks = true
     private let session = ReadingSession()
     private let context: ModelContext
     private var saveTask: Task<Void, Never>?
@@ -49,6 +53,17 @@ final class ComicReaderViewModel: ObservableObject {
         self.context = context
         spread = ComicSpread(count: source.pageCount, double: false, coverAlone: false)
         currentPageIndex = max(0, min(book.currentPageIndex, source.pageCount - 1))
+        if let data = book.bookmarkData {
+            do {
+                bookmarks = try JSONDecoder().decode([Int].self, from: data)
+                    .filter { $0 >= 0 && $0 < source.pageCount }
+                    .sorted()
+            } catch {
+                // 原有数据无法解码时暂停写入，避免覆盖掉还能恢复的书签。
+                canSaveBookmarks = false
+                bookmarkError = "无法读取这本书的书签。"
+            }
+        }
     }
 
     func configure(_ layout: ComicSpread) {
@@ -85,6 +100,45 @@ final class ComicReaderViewModel: ObservableObject {
             let target = spread.pages(at: first - 1).first ?? first - 1
             setPage(target, animated: animated)
             return true
+        }
+    }
+
+    // MARK: - 书签
+
+    /// 当前屏（单页或对开）内已有的书签。
+    var visibleBookmark: Int? {
+        let pages = spread.pages(at: currentPageIndex)
+        return bookmarks.first { pages.contains($0) }
+    }
+
+    func toggleBookmark() {
+        var updated = bookmarks
+        if let mark = visibleBookmark {
+            updated.removeAll { $0 == mark }
+        } else {
+            updated.append(currentPageIndex)
+            updated.sort()
+        }
+        saveBookmarks(updated)
+    }
+
+    func deleteBookmark(_ page: Int) {
+        saveBookmarks(bookmarks.filter { $0 != page })
+    }
+
+    private func saveBookmarks(_ updated: [Int]) {
+        guard canSaveBookmarks else {
+            bookmarkError = "原有书签无法完整读取，暂时无法修改。"
+            return
+        }
+        let previous = book.bookmarkData
+        do {
+            book.bookmarkData = try JSONEncoder().encode(updated)
+            try context.save()
+            bookmarks = updated
+        } catch {
+            book.bookmarkData = previous
+            bookmarkError = "无法保存书签，请稍后重试。"
         }
     }
 
