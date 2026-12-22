@@ -93,72 +93,69 @@ struct ComicSettingsFlow: View {
     @ViewBuilder
     private var pageTab: some View {
         Section {
-            VStack(alignment: .leading, spacing: 12) {
-                if settings.layout == .single {
-                    Toggle("横屏自动双页", isOn: $autoDouble)
-                }
-                if settings.layout == .doublePage || (settings.layout == .single && autoDouble) {
-                    Toggle("封面单独一页", isOn: $settingsStore.settings.coverAlone)
-                }
-                if settings.layout == .vertical {
-                    HStack {
-                        Text("页间距")
-                        Slider(value: verticalSpacingBinding, in: 0...24, step: 2)
-                        Text("\(Int(settings.verticalSpacingPoints.rounded())) pt")
-                            .monospacedDigit()
-                            .font(.subheadline)
-                    }
-                }
-                if settings.layout == .vertical {
-                    Text("纵向阅读无需设置翻页方向。切回分页后沿用上次方向。").font(.footnote).foregroundStyle(.secondary)
+            if settings.layout == .single {
+                Toggle("横屏自动双页", isOn: $autoDouble)
+            }
+            if settings.layout == .doublePage || (settings.layout == .single && autoDouble) {
+                Toggle("封面单独一页", isOn: $settingsStore.settings.coverAlone)
+            }
+            if settings.layout == .vertical {
+                HStack {
+                    Text("页间距")
+                    Slider(value: verticalSpacingBinding, in: 0...24, step: 2)
+                    Text("\(Int(settings.verticalSpacingPoints.rounded())) pt")
+                        .monospacedDigit()
+                        .font(.subheadline)
                 }
             }
+        } footer: {
+            Text(settings.layout == .vertical
+                 ? "纵向阅读无需设置翻页方向，切回分页后沿用上次方向；自动翻页在隐藏工具栏后开始，到达末尾停止。"
+                 : "单页/双页的左右翻转方向由「从右到左」决定；自动翻页在隐藏工具栏后开始，到达末尾停止。")
         }
         .listRowBackground(panelRow)
-        ReadingSettingsNote("单页/双页的左右翻转方向由「从右到左」决定；自动翻页在隐藏工具栏后开始，到达末尾停止。")
     }
 
     @ViewBuilder
     private var imageTab: some View {
         Section {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("图片清晰度").font(.subheadline)
-                Picker("图片清晰度", selection: imageQualityBinding) {
-                    ForEach(ComicImageQuality.allCases) { option in
-                        Text(option.displayName).tag(option)
-                    }
-                }
-                .pickerStyle(.segmented)
-                Toggle("自动裁白边", isOn: trimWhiteBordersBinding)
-                if settings.layout == .single {
-                    Stepper("双击放大 \(zoom.formatted()) 倍", value: $zoom, in: 1.5...4, step: 0.5)
+            Picker("图片清晰度", selection: imageQualityBinding) {
+                ForEach(ComicImageQuality.allCases) { option in
+                    Text(option.displayName).tag(option)
                 }
             }
+            Toggle("自动裁白边", isOn: trimWhiteBordersBinding)
+            if settings.layout == .single {
+                Stepper("双击放大 \(zoom.formatted()) 倍", value: $zoom, in: 1.5...4, step: 0.5)
+            }
+        } footer: {
+            Text("流畅模式按屏幕展示尺寸下采样以节省内存；高清模式保留原图分辨率，加载更慢、占用更高。自动裁白边会裁掉页面四周接近纯白的边缘。")
         }
         .listRowBackground(panelRow)
-        ReadingSettingsNote("流畅模式按屏幕展示尺寸下采样以节省内存；高清模式保留原图分辨率，加载更慢、占用更高。自动裁白边会裁掉页面四周接近纯白的边缘。")
     }
 
     @ViewBuilder
     private var gestureTab: some View {
-        Section("点击区域") {
+        Section {
             if settings.layout == .vertical {
                 Text("连续纵向模式点击只切换工具栏。切回单页或双页后可编辑原有配置。")
+                    .foregroundStyle(.secondary)
             } else {
                 ComicTapZoneSettings()
             }
+        } header: {
+            Text("点击区域")
         }
         .listRowBackground(panelRow)
-        ReadingSettingsNote("以下按键和屏幕设置与电子书共用。")
+
         Section {
-            VStack(alignment: .leading, spacing: 12) {
-                Toggle("音量键翻页", isOn: $volumeKeys)
-                Toggle("阅读时锁定竖屏", isOn: $lockPortrait)
-                Toggle("阅读时保持屏幕常亮", isOn: $awake)
-            }
+            Toggle("音量键翻页", isOn: $volumeKeys)
+            Toggle("阅读时锁定竖屏", isOn: $lockPortrait)
+            Toggle("阅读时保持屏幕常亮", isOn: $awake)
+        } footer: {
+            Text("音量键、锁定竖屏与屏幕常亮与电子书共用，仅在阅读时生效。")
         }
         .listRowBackground(panelRow)
-        ReadingSettingsNote("连续纵向滚动时点击仍只切换工具栏；音量键与锁定竖屏仅阅读时生效。")
     }
 
     // MARK: - 绑定

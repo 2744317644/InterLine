@@ -8,7 +8,6 @@ struct TableOfContentsView: View {
     @State private var isLoading = true
     @State private var showingBookmarks = false
     @State private var search = ""
-    @State private var searchActive = false
     @State private var detent: PresentationDetent = .medium
     @State private var infoExpanded = false
     @State private var collapsedIDs: Set<UUID> = []
@@ -39,6 +38,11 @@ struct TableOfContentsView: View {
                 navigationControls
                 contents
             }
+            .searchable(
+                text: $search,
+                placement: .navigationBarDrawer(displayMode: .automatic),
+                prompt: showingBookmarks ? "搜索书签或摘录" : "搜索章节"
+            )
             .toolbarBackground(.hidden, for: .navigationBar)
         }
         .task {
@@ -140,49 +144,11 @@ struct TableOfContentsView: View {
     // MARK: - 导航与搜索
 
     private var navigationControls: some View {
-        VStack(spacing: 10) {
-            HStack(spacing: 10) {
-                Picker("导航", selection: $showingBookmarks) {
-                    Text("目录").tag(false)
-                    Text("书签 · \(viewModel.bookmarks.count)").tag(true)
-                }
-                .pickerStyle(.segmented)
-                Button {
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        searchActive.toggle()
-                        if !searchActive { search = "" }
-                    }
-                } label: {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(searchActive ? Color.accentColor : .secondary)
-                        .frame(width: 36, height: 36)
-                        .background(searchActive ? Color.accentColor.opacity(0.15) : Color.primary.opacity(0.06),
-                                    in: Circle())
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .accessibilityLabel(searchActive ? "收起搜索" : "展开搜索")
-            }
-            if searchActive {
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField(showingBookmarks ? "搜索书签或摘录" : "搜索章节", text: $search)
-                        .textFieldStyle(.plain).submitLabel(.search)
-                    if !search.isEmpty {
-                        Button { search = "" } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .frame(width: 44, height: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .foregroundStyle(.secondary).accessibilityLabel("清除搜索")
-                    }
-                }
-                .font(.subheadline).padding(.horizontal, 12).frame(minHeight: 44)
-                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
-                .transition(.opacity)
-            }
+        Picker("导航", selection: $showingBookmarks) {
+            Text("目录").tag(false)
+            Text("书签 · \(viewModel.bookmarks.count)").tag(true)
         }
+        .pickerStyle(.segmented)
         .padding(.horizontal, 20).padding(.bottom, 12)
     }
 
@@ -217,7 +183,6 @@ struct TableOfContentsView: View {
                 if let selected {
                     Button {
                         search = ""
-                        searchActive = false
                         expandAncestors(of: selected)
                         DispatchQueue.main.async {
                             withAnimation { proxy.scrollTo(selected, anchor: .center) }
