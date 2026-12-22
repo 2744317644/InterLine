@@ -83,11 +83,11 @@ private struct ReaderContent: View {
                 .ignoresSafeArea()
 
             ReaderHUD(viewModel: viewModel)
-                .environment(\.colorScheme, controlsScheme)
+                .environment(\.colorScheme, pageScheme)
                 .opacity(viewModel.isChromeVisible ? 0 : 1)
                 .animation(.easeInOut(duration: 0.2), value: viewModel.isChromeVisible)
 
-            chrome.environment(\.colorScheme, controlsScheme)
+            chrome.environment(\.colorScheme, pageScheme)
 
             if volumeKeys {
                 VolumeKeyControl(enabled: true) { forward in
@@ -181,6 +181,13 @@ private struct ReaderContent: View {
 
     private var controlsScheme: ColorScheme {
         settingsStore.settings.isDarkAppearance(systemIsDark: colorScheme == .dark, at: clock) ? .dark : .light
+    }
+
+    private var pageScheme: ColorScheme {
+        if let background = viewModel.pageBackground {
+            return background.isDark ? .dark : .light
+        }
+        return controlsScheme
     }
 
     private struct AutoTurnKey: Hashable {

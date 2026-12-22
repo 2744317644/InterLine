@@ -1,11 +1,83 @@
+import UIKit
 import WebKit
+
+/// 书内单页声明的整页底色（如简介红底、扉页黑底），用于把底色延伸到安全区与上下 HUD 区域。
+struct PageCanvasBackground: Equatable {
+    let red: Int
+    let green: Int
+    let blue: Int
+
+    init?(red: Int, green: Int, blue: Int) {
+        guard (0...255).contains(red), (0...255).contains(green), (0...255).contains(blue) else { return nil }
+        self.red = red
+        self.green = green
+        self.blue = blue
+    }
+
+    init?(messageBody: Any) {
+        guard let dict = messageBody as? [String: Any],
+              let r = (dict["r"] as? NSNumber)?.intValue,
+              let g = (dict["g"] as? NSNumber)?.intValue,
+              let b = (dict["b"] as? NSNumber)?.intValue
+        else { return nil }
+        self.init(red: r, green: g, blue: b)
+    }
+
+    var uiColor: UIColor {
+        UIColor(red: CGFloat(red) / 255, green: CGFloat(green) / 255, blue: CGFloat(blue) / 255, alpha: 1)
+    }
+
+    var isDark: Bool {
+        (0.2126 * Double(red) + 0.7152 * Double(green) + 0.0722 * Double(blue)) / 255 < 0.5
+    }
+}
+
+/// 弱引用桥接器，避免 WKUserContentController 强持有 ReaderViewModel 造成循环引用。
+@MainActor
+final class PublisherPanelMessageBridge: NSObject, WKScriptMessageHandler {
+    private let handler: @MainActor (WKScriptMessage) -> Void
+
+    init(handler: @escaping @MainActor (WKScriptMessage) -> Void) {
+        self.handler = handler
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        handler(message)
+    }
+}
 
 /// 保留书内装帧和章节标题的层级。只在独立色块页固定画布，其余文字仍跟随阅读字号。
 enum PublisherPanel {
+    static let backgroundMessageName = "interlinePageBackground"
+
+    static func normalizedHref(_ raw: String) -> String {
+        let withoutFragment = raw.split(separator: "#", maxSplits: 1).first.map(String.init) ?? raw
+        let withoutQuery = withoutFragment.split(separator: "?", maxSplits: 1).first.map(String.init) ?? withoutFragment
+        let decoded = withoutQuery.removingPercentEncoding ?? withoutQuery
+        return decoded.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    }
+
+    /// 把本地服务路径（如 `/<id>/OEBPS/Text/introduction.xhtml`）匹配回阅读顺序里的资源路径。
+    static func matchedHref(forWebViewPath path: String, readingOrderHrefs: [String]) -> String? {
+        let normalizedPath = normalizedHref(path)
+        guard !normalizedPath.isEmpty else { return nil }
+        let candidates = readingOrderHrefs
+            .map(normalizedHref)
+            .filter { !$0.isEmpty }
+            .sorted { $0.count > $1.count }
+        for candidate in candidates {
+            if normalizedPath == candidate || normalizedPath.hasSuffix("/" + candidate) {
+                return candidate
+            }
+        }
+        return nil
+    }
+
     static let installScript = """
     (() => {
         const root = document.documentElement, body = document.body;
-        if (!body || root.classList.contains('epub-reader-image-only')) return;
+        if (!body) return;
+        const imageOnly = root.classList.contains('epub-reader-image-only');
         const heading = 'h1,h2,h3,h4,h5,h6,[role="heading"],p.chapter,p.subtitle,p.pius1,p.pius2,p.cut,p.ph4,p.biaoti1,p.biaoti2';
         const note = 'note aside p, .duokan-footnote-item p, aside[role="doc-footnote"] p, p.postil-od';
         const blocks = Array.from(body.children).filter(e => !e.matches('script,style,link,[hidden]'));
@@ -39,6 +111,46 @@ enum PublisherPanel {
                     Array.from(panel.children).some(e => getComputedStyle(e).transform !== 'none')));
         }
 
+        function parseRGB(color) {
+            const match = color && color.match(/^rgba?[(]\\s*([0-9.]+)\\s*,\\s*([0-9.]+)\\s*,\\s*([0-9.]+)(?:\\s*,\\s*([0-9.]+))?\\s*[)]$/);
+            if (!match) return null;
+            const alpha = match[4] === undefined ? 1 : parseFloat(match[4]);
+            if (!Number.isFinite(alpha) || alpha < 0.95) return null;
+            return [Math.round(parseFloat(match[1])), Math.round(parseFloat(match[2])), Math.round(parseFloat(match[3]))];
+        }
+
+        function isPaperWhite(rgb) {
+            return rgb[0] >= 245 && rgb[1] >= 245 && rgb[2] >= 245 &&
+                (Math.max(...rgb) - Math.min(...rgb)) <= 8;
+        }
+
+        // 过滤普通书全局样式里常见的纯白/极浅灰重置，仅保留书内有意设计的彩色或深色整页底色。
+        function distinctCanvas(element, allowLight) {
+            const rgb = parseRGB(getComputedStyle(element).backgroundColor);
+            if (!rgb || isPaperWhite(rgb)) return null;
+            if (!allowLight) {
+                const luma = (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255;
+                const chroma = Math.max(...rgb) - Math.min(...rgb);
+                if (luma >= 0.85 && chroma <= 24) return null;
+            }
+            return { color: 'rgb(' + rgb[0] + ', ' + rgb[1] + ', ' + rgb[2] + ')', rgb };
+        }
+
+        function isBorderlessFullBleed(element) {
+            const s = getComputedStyle(element);
+            if (['top','bottom','left','right'].some(edge => s.getPropertyValue('border-' + edge + '-style') !== 'none')) return false;
+            if (['top-left','top-right','bottom-left','bottom-right'].some(c => parseFloat(s.getPropertyValue('border-' + c + '-radius')) > 0)) return false;
+            return (parseFloat(s.marginLeft) || 0) <= 2 && (parseFloat(s.marginRight) || 0) <= 2;
+        }
+
+        function notifyCanvas(canvas) {
+            const handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.\(backgroundMessageName);
+            if (!handler) return;
+            handler.postMessage(canvas
+                ? { r: canvas.rgb[0], g: canvas.rgb[1], b: canvas.rgb[2], href: location.pathname }
+                : { href: location.pathname });
+        }
+
         // 透明画布上保留强调色的色相，按纸张明暗调整过浅或过深的字。普通文字继承阅读主题。
         const tones = new Map();
         function ink(color) {
@@ -64,7 +176,7 @@ enum PublisherPanel {
         }
 
         const painted = e => !['transparent','rgba(0, 0, 0, 0)'].includes(getComputedStyle(e).backgroundColor);
-        function capture(nodes, framed) {
+        function capture(nodes, framed, bodyPainted, preserveFontSet) {
             const base = parseFloat(getComputedStyle(root).fontSize) || 16;
             const solid = new Set();
             return nodes.map(e => {
@@ -75,17 +187,29 @@ enum PublisherPanel {
                 const values = {};
                 // 注释和单独标注字号的强调段落只恢复相对大小，正文的字体与行距仍交给读者。
                 if (!framed && !front && e.matches('p') && !e.matches(heading)) {
-                    values['font-size'] = size / base + 'rem';
-                    if (e.matches(note) && size && s.textIndent.endsWith('px') && parseFloat(s.textIndent) < 0) {
-                        values['text-indent'] = parseFloat(s.textIndent) / size + 'em';
+                    if (!bodyPainted || preserveFontSet.has(e)) {
+                        values['font-size'] = size / base + 'rem';
+                        if (e.matches(note) && size && s.textIndent.endsWith('px') && parseFloat(s.textIndent) < 0) {
+                            values['text-indent'] = parseFloat(s.textIndent) / size + 'em';
+                        }
+                    }
+                    if (bodyPainted) {
+                        if (painted(e)) values['background-color'] = s.backgroundColor;
+                        values.color = s.color;
+                        for (const edge of ['top','bottom','left','right']) {
+                            const key = 'border-' + edge;
+                            if (s.getPropertyValue(key + '-style') !== 'none')
+                                values[key + '-color'] = s.getPropertyValue(key + '-color');
+                        }
                     }
                     return [e, values];
                 }
                 if (framed || painted(e)) values['background-color'] = s.backgroundColor;
                 if (framed || s.backgroundColor.startsWith('rgb(') || solid.has(e.parentElement)) solid.add(e);
-                values.color = solid.has(e) ? s.color : ink(s.color);
-                if (s.textShadow !== 'none' && !solid.has(e)) values['text-shadow'] = 'none';
-                if (solid.has(e) && e.matches('img')) values['mix-blend-mode'] = s.mixBlendMode;
+                const onCanvas = bodyPainted || solid.has(e);
+                values.color = onCanvas ? s.color : ink(s.color);
+                if (s.textShadow !== 'none' && !onCanvas) values['text-shadow'] = 'none';
+                if (onCanvas && e.matches('img')) values['mix-blend-mode'] = s.mixBlendMode;
                 if (e.matches(heading) && !framed) {
                     values['text-wrap'] = 'balance';
                     values['break-after'] = 'avoid';
@@ -110,7 +234,7 @@ enum PublisherPanel {
                         else values['font-size'] = scaled;
                     }
                 }
-                if (framed || solid.has(e)) {
+                if (framed || onCanvas) {
                     for (const edge of ['top','bottom','left','right']) {
                         const key = 'border-' + edge;
                         if (s.getPropertyValue(key + '-style') !== 'none')
@@ -122,36 +246,55 @@ enum PublisherPanel {
         }
 
         function protect() {
-            const composed = composedPage();
-            const nodes = front || (composed && body.getElementsByTagName('*').length <= 180)
+            const composed = !imageOnly && composedPage();
+            const nodes = !imageOnly && (front || (composed && body.getElementsByTagName('*').length <= 180))
                 ? Array.from(body.querySelectorAll('*')) : [];
-            const titles = front ? [] : Array.from(body.querySelectorAll(heading));
-            const notes = front ? [] : Array.from(body.querySelectorAll(note));
-            const emphasis = front ? [] : Array.from(body.querySelectorAll('p[class],p[style*="font-size"]'))
+            const titles = imageOnly || front ? [] : Array.from(body.querySelectorAll(heading));
+            const notes = imageOnly || front ? [] : Array.from(body.querySelectorAll(note));
+            const emphasis = imageOnly || front ? [] : Array.from(body.querySelectorAll('p[class],p[style*="font-size"]'))
                 .filter(e => e.style.fontSize || Array.from(e.classList).some(c => /^(em|font)[0-9]+$/.test(c)));
-            if (!nodes.length && !titles.length && !notes.length && !emphasis.length) return;
+            const preserveFontSet = new Set([...notes, ...emphasis]);
             const original = root.getAttribute('style');
             const cjk = document.getElementById('epub-reader-cjk')?.sheet;
             const wasDisabled = cjk?.disabled;
-            let styles, framed = false;
+            let styles = [], framed = false, canvas = null, bodyColor = null;
             try {
                 if (cjk) cjk.disabled = true;
                 for (const key of ['appearance','textColor','backgroundColor','fontOverride','advancedSettings','fontSize']) {
                     root.style.removeProperty('--USER__' + key);
                 }
-                framed = composed && nodes.length <= 180 && painted(panel) && nodes.some(e => e !== panel && painted(e));
-                const selected = framed || front ? nodes :
-                    [...new Set([...titles.flatMap(e => [e, ...e.querySelectorAll('*')]), ...notes, ...emphasis])];
-                styles = capture(selected.filter(e => e instanceof HTMLElement && !e.matches('script,style,link,br')), framed);
+                const bodyExplicit = front || body.classList.length > 0 || body.hasAttribute('style');
+                const bodyCanvas = distinctCanvas(body, bodyExplicit) || distinctCanvas(root, false);
+                const bodyPainted = !!bodyCanvas;
+                framed = !imageOnly && composed && nodes.length <= 180 && painted(panel) && nodes.some(e => e !== panel && painted(e));
+                const panelCanvas = !imageOnly && !bodyCanvas && panel && (front || framed) && isBorderlessFullBleed(panel)
+                    ? distinctCanvas(panel, true) : null;
+                canvas = bodyCanvas || panelCanvas;
+                if (canvas) bodyColor = getComputedStyle(body).color;
+                if (!imageOnly) {
+                    const selected = framed || front || bodyPainted
+                        ? Array.from(body.querySelectorAll('*'))
+                        : [...new Set([...titles.flatMap(e => [e, ...e.querySelectorAll('*')]), ...notes, ...emphasis])];
+                    if (selected.length) {
+                        styles = capture(selected.filter(e => e instanceof HTMLElement && !e.matches('script,style,link,br')),
+                            framed, bodyPainted, preserveFontSet);
+                    }
+                }
             } finally {
                 if (original === null) root.removeAttribute('style');
                 else root.setAttribute('style', original);
-                if (cjk && !(framed && styles)) cjk.disabled = wasDisabled;
+                if (cjk && !(framed && styles.length)) cjk.disabled = wasDisabled;
+            }
+            if (canvas) {
+                root.style.setProperty('background-color', canvas.color, 'important');
+                body.style.setProperty('background-color', canvas.color, 'important');
+                if (bodyColor) body.style.setProperty('color', bodyColor, 'important');
             }
             installTones();
             for (const [e, values] of styles) {
                 for (const [property, value] of Object.entries(values)) e.style.setProperty(property, value, 'important');
             }
+            notifyCanvas(canvas);
         }
         // @import 的字体和样式可能晚于 HTML 解析完成。
         if (document.readyState === 'complete') protect();

@@ -57,6 +57,9 @@ final class ReaderViewModel: ObservableObject {
     @Published private(set) var positionCount = 0
     @Published private(set) var chapterRemainingPages = 0
     @Published private(set) var pagination: ChapterPagination?
+    /// 当前页面若声明了整页底色（如简介红底、扉页黑底），用于让 HUD 与工具栏自适应明暗对比度。
+    @Published private(set) var pageBackground: PageCanvasBackground?
+    private var pageBackgrounds: [String: PageCanvasBackground] = [:]
     private var paginationTask: Task<Void, Never>?
     private var advancing = false
     /// 大幅跳转后短暂提供的「返回原位置」目标。
@@ -333,6 +336,8 @@ final class ReaderViewModel: ObservableObject {
         tapToken = nil
         paginationTask?.cancel()
         pagination = nil
+        pageBackgrounds.removeAll()
+        pageBackground = nil
         navigator = rebuilt
         bind(rebuilt)
         syncContentInsets()
@@ -642,6 +647,7 @@ extension ReaderViewModel: EPUBNavigatorDelegate {
     func navigator(_ navigator: Navigator, locationDidChange locator: Locator) {
         guard (navigator as? EPUBNavigatorViewController) === self.navigator else { return }
         currentLocator = locator
+        syncCurrentPageBackground()
         refreshPagination()
         chapterTitle = locator.title
         if let progression = locator.locations.totalProgression {
@@ -649,6 +655,33 @@ extension ReaderViewModel: EPUBNavigatorDelegate {
         }
         updateChapterRemaining()
         scheduleSave()
+    }
+
+    private func handlePageBackgroundMessage(_ message: WKScriptMessage) {
+        let background = PageCanvasBackground(messageBody: message.body)
+        let color = background?.uiColor
+        if let webView = message.webView {
+            // EPUBReflowableSpreadView 会用上下 contentInset 缩进 webView；
+            // 把整页底色同步到 spreadView（webView.superview）与 scrollView，
+            // 使底色自然延伸到顶部章节栏与底部状态栏区域，且随翻页平滑滑入滑出。
+            webView.superview?.backgroundColor = color ?? .clear
+            webView.scrollView.backgroundColor = color ?? .clear
+            webView.underPageBackgroundColor = color
+        }
+        let bodyHref = (message.body as? [String: Any])?["href"] as? String
+        let rawPath = message.webView?.url?.path ?? bodyHref ?? ""
+        let orderHrefs = publication.readingOrder.map { $0.url().string }
+        if let key = PublisherPanel.matchedHref(forWebViewPath: rawPath, readingOrderHrefs: orderHrefs) {
+            pageBackgrounds[key] = background
+        }
+        syncCurrentPageBackground()
+    }
+
+    private func syncCurrentPageBackground() {
+        let next = currentLocator.flatMap { pageBackgrounds[PublisherPanel.normalizedHref($0.href.string)] }
+        if pageBackground != next {
+            pageBackground = next
+        }
     }
 
     /// 弹窗式脚注骨架：拦截 noteref 点击，用弹窗展示注释内容而不是跳转。
@@ -686,7 +719,7 @@ extension ReaderViewModel: EPUBNavigatorDelegate {
     /// 为每个 EPUB 资源 WebView 注入用户脚本（每次新 WebView 创建时调用，读取实时开关状态）。
     /// - 图片页居中：流式排版书籍始终注入；
     /// - 东亚排版 CSS：仅在开启 CJK 优化且关闭「原始排版」时注入。
-    /// - 独立装帧页：在上述脚本后恢复原书色块与文字层级。
+    /// - 独立装帧页：在上述脚本后恢复原书色块与文字层级，并同步整页底色到原生容器。
     func navigator(
         _ navigator: EPUBNavigatorViewController,
         setupUserScripts userContentController: WKUserContentController
@@ -698,6 +731,14 @@ extension ReaderViewModel: EPUBNavigatorDelegate {
             userContentController.addUserScript(EastAsianCSS.userScript())
         }
         if book.layoutType != "fixed" {
+            userContentController.removeScriptMessageHandler(forName: PublisherPanel.backgroundMessageName)
+            userContentController.add(
+                PublisherPanelMessageBridge { [weak self, weak navigator] message in
+                    guard let self, let navigator, self.navigator === navigator else { return }
+                    self.handlePageBackgroundMessage(message)
+                },
+                name: PublisherPanel.backgroundMessageName
+            )
             userContentController.addUserScript(PublisherPanel.userScript())
         }
     }

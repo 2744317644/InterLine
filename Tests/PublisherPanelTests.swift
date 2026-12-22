@@ -10,34 +10,57 @@ final class PublisherPanelTests: XCTestCase, WKNavigationDelegate {
         loaded?.fulfill()
     }
 
-    private func render(_ content: String, theme: String = "night", cjk: Bool = true) async throws -> WKWebView {
+    private func render(
+        _ content: String,
+        theme: String = "night",
+        cjk: Bool = true,
+        title: String = "",
+        bodyAttributes: String = "",
+        onCanvas: ((PageCanvasBackground?) -> Void)? = nil
+    ) async throws -> WKWebView {
         let configuration = WKWebViewConfiguration()
         let scripts = configuration.userContentController
+        var expectations: [XCTestExpectation] = []
+        if let onCanvas {
+            let canvasReady = expectation(description: "WKWebView reported page canvas background")
+            expectations.append(canvasReady)
+            scripts.add(
+                PublisherPanelMessageBridge { message in
+                    onCanvas(PageCanvasBackground(messageBody: message.body))
+                    canvasReady.fulfill()
+                },
+                name: PublisherPanel.backgroundMessageName
+            )
+        }
         if cjk { scripts.addUserScript(EastAsianCSS.userScript()) }
         scripts.addUserScript(PublisherPanel.userScript())
         let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 680), configuration: configuration)
         web.navigationDelegate = self
         let ready = expectation(description: "WKWebView finished loading the test page")
         loaded = ready
+        expectations.insert(ready, at: 0)
+        let attrs = bodyAttributes.isEmpty ? "" : " " + bodyAttributes
         web.loadHTMLString("""
         <!doctype html>
         <html lang="zh" style="--USER__appearance:readium-\(theme)-on;--USER__advancedSettings:readium-advanced-on;--USER__colCount:1">
         <head><meta name="viewport" content="width=device-width, initial-scale=1"/>
+        <title>\(title)</title>
         <style>
-        html {font-size:16px; color:#111}
+        html {font-size:16px; color:#111; background-color:#fff}
         .card {background:#303030; display:flex; font-family:monospace}
         .card > section {background:#fafafa;transform:skewY(4deg)}
         .card p {text-indent:0; margin:0; line-height:1}
         .card .heading {font-size:2em}
         .band {background:#444; color:white}
-        :root[style*="readium-night-on"] {color:white}
+        :root[style*="readium-night-on"] {color:white; background-color:#000 !important}
+        :root[style*="readium-sepia-on"] {background-color:#faf4e8 !important}
         :root[style*="readium-night-on"] *, :root[style*="readium-sepia-on"] * {
             color:inherit !important; background-color:transparent !important
         }
         :root[style*="readium-advanced-on"] p {font-size:1rem !important}
-        </style></head><body>\(content)</body></html>
+        </style></head><body\(attrs)>\(content)</body></html>
         """, baseURL: nil)
-        await fulfillment(of: [ready], timeout: 20)
+        await fulfillment(of: expectations, timeout: 20)
         loaded = nil
         return web
     }
@@ -210,5 +233,107 @@ final class PublisherPanelTests: XCTestCase, WKNavigationDelegate {
                                    theme: "sepia", cjk: false)
         let result = try await web.evaluateJavaScript("getComputedStyle(document.querySelector('p')).fontSize")
         XCTAssertEqual(result as? String, "32px")
+    }
+
+    func testBodyBackgroundPagePreservesCanvasAndTextColorAcrossThemes() async throws {
+        for theme in ["default", "sepia", "night"] {
+            var reported: PageCanvasBackground?
+            var receivedMessage = false
+            let web = try await render("""
+            <style>
+            .bodycolor { background-color: #781c1d; }
+            .colorin { color: #fff3f3; }
+            </style>
+            <div>
+                <h4 class="colorin">简介</h4>
+                <p class="colorin">「也就是说，士道你想跟我去约会罗？」</p>
+            </div>
+            """, theme: theme, title: "简介", bodyAttributes: #"class="bodycolor""#, onCanvas: {
+                receivedMessage = true
+                reported = $0
+            })
+            let result = try await web.evaluateJavaScript("""
+            (() => {
+                const css = sel => getComputedStyle(document.querySelector(sel));
+                return [
+                    getComputedStyle(document.documentElement).backgroundColor,
+                    getComputedStyle(document.body).backgroundColor,
+                    css('h4').color,
+                    css('p').color
+                ];
+            })()
+            """)
+            XCTAssertEqual(result as? [String], [
+                "rgb(120, 28, 29)",
+                "rgb(120, 28, 29)",
+                "rgb(255, 243, 243)",
+                "rgb(255, 243, 243)"
+            ])
+            XCTAssertTrue(receivedMessage)
+            XCTAssertEqual(reported, PageCanvasBackground(red: 120, green: 28, blue: 29))
+            XCTAssertEqual(reported?.isDark, true)
+        }
+    }
+
+    func testBlackFlyleafPreservesLightTextInsteadOfInheritingDarkInk() async throws {
+        var reported: PageCanvasBackground?
+        let web = try await render("""
+        <style>
+        .bodycolorf { background-color: #000000; }
+        .colorf1 { color: #eeeeee; }
+        </style>
+        <div><p class="colorf1">精灵</p></div>
+        """, theme: "default", title: "扉页", bodyAttributes: #"class="bodycolorf""#, onCanvas: {
+            reported = $0
+        })
+        let result = try await web.evaluateJavaScript("""
+        (() => [
+            getComputedStyle(document.documentElement).backgroundColor,
+            getComputedStyle(document.body).backgroundColor,
+            getComputedStyle(document.querySelector('p')).color
+        ])()
+        """)
+        XCTAssertEqual(result as? [String], ["rgb(0, 0, 0)", "rgb(0, 0, 0)", "rgb(238, 238, 238)"])
+        XCTAssertEqual(reported, PageCanvasBackground(red: 0, green: 0, blue: 0))
+    }
+
+    func testBoilerplateWhiteBodyResetStillFollowsReaderThemes() async throws {
+        var reported: PageCanvasBackground? = PageCanvasBackground(red: 1, green: 2, blue: 3)
+        let web = try await render("""
+        <style>body { background-color: #ffffff; }</style>
+        <p id="prose">正文</p>
+        """, theme: "night", onCanvas: {
+            reported = $0
+        })
+        let result = try await web.evaluateJavaScript("""
+        (() => [
+            getComputedStyle(document.documentElement).backgroundColor,
+            getComputedStyle(document.querySelector('#prose')).color
+        ])()
+        """)
+        XCTAssertEqual(result as? [String], ["rgb(0, 0, 0)", "rgb(255, 255, 255)"])
+        XCTAssertNil(reported)
+    }
+
+    func testHrefMatchingAndCanvasBackgroundParsing() {
+        let order = [
+            "OEBPS/Text/cover.xhtml",
+            "OEBPS/Text/introduction.xhtml",
+            "OEBPS/Text/简介.xhtml"
+        ]
+        XCTAssertEqual(
+            PublisherPanel.matchedHref(forWebViewPath: "/8f2a1/OEBPS/Text/introduction.xhtml", readingOrderHrefs: order),
+            "OEBPS/Text/introduction.xhtml"
+        )
+        XCTAssertEqual(
+            PublisherPanel.matchedHref(forWebViewPath: "/8f2a1/OEBPS/Text/%E7%AE%80%E4%BB%8B.xhtml#top", readingOrderHrefs: order),
+            "OEBPS/Text/简介.xhtml"
+        )
+        XCTAssertNil(PublisherPanel.matchedHref(forWebViewPath: "/other/unknown.xhtml", readingOrderHrefs: order))
+
+        XCTAssertEqual(PageCanvasBackground(messageBody: ["r": 120, "g": 28, "b": 29])?.isDark, true)
+        XCTAssertEqual(PageCanvasBackground(messageBody: ["r": 255, "g": 240, "b": 245])?.isDark, false)
+        XCTAssertNil(PageCanvasBackground(messageBody: ["href": "/OEBPS/Text/chapter01.xhtml"]))
+        XCTAssertNil(PageCanvasBackground(red: 300, green: 0, blue: 0))
     }
 }
