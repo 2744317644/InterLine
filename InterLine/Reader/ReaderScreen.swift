@@ -174,6 +174,7 @@ private struct ReaderContent: View {
             FootnotePopupView(footnote: footnote) {
                 viewModel.go(to: footnote.link)
             }
+            .preferredColorScheme(controlsScheme)
         }
         .sheet(isPresented: $isSettingsPresented) {
             ReaderSettingsFlow()

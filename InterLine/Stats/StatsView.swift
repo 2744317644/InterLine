@@ -77,7 +77,7 @@ struct StatsView: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
-                .padding(.bottom, 96)
+                .padding(.bottom, 24)
             }
             .background(statsBackground.ignoresSafeArea())
             .navigationTitle("统计")
@@ -181,7 +181,7 @@ struct StatsView: View {
                             value: ReadingTimeFormat.string(from: weekTotals.current), hint: weekComparison)
         }
         .padding(16)
-        .adaptiveGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .contentCard(cornerRadius: 22)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("连续阅读 \(streak) 天，\(streakHint)。本周 \(ReadingTimeFormat.string(from: weekTotals.current))，\(weekComparison)")
     }
@@ -192,7 +192,7 @@ struct StatsView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Text(value)
-                .font(.system(size: 26, weight: .bold, design: .rounded))
+                .font(.system(.title, design: .rounded, weight: .bold))
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)
                 .contentTransition(.numericText())
@@ -248,7 +248,7 @@ struct StatsView: View {
             }
         }
         .padding(16)
-        .adaptiveGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .contentCard(cornerRadius: 24)
     }
 
     /// 辅助功能字号下月历格子放不下书名，改成按日列表。
@@ -557,7 +557,7 @@ private struct StatCard: View {
                 Spacer(minLength: 0)
             }
             Text(value)
-                .font(.system(size: 26, weight: .bold, design: .rounded))
+                .font(.system(.title, design: .rounded, weight: .bold))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)
@@ -565,6 +565,6 @@ private struct StatCard: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
-        .adaptiveGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .contentCard(cornerRadius: 22)
     }
 }

@@ -210,7 +210,7 @@ struct FolderBooksView: View {
             )
             .padding(.horizontal, 12)
             Text(displayName)
-                .font(.system(size: 26, weight: .bold, design: .rounded))
+                .font(.system(.title, design: .rounded, weight: .bold))
                 .foregroundStyle(.primary)
                 .multilineTextAlignment(.center)
                 .lineLimit(3)
@@ -467,23 +467,21 @@ struct FolderBooksView: View {
                     .toolbarGlass(in: Capsule(), interactive: true)
                 }
                 Button {
-                    guard enabled else { return }
                     beginMove(selectedBookIDs)
                 } label: {
                     selectionLabel("移动至…", systemImage: "arrow.turn.up.right", color: enabled ? .primary : .secondary)
                 }
                 .buttonStyle(.plain)
-                .allowsHitTesting(enabled)
+                .disabled(!enabled)
                 .toolbarGlass(in: Capsule(), interactive: true)
 
                 Button {
-                    guard enabled else { return }
                     isDeleteConfirmPresented = true
                 } label: {
                     selectionLabel("删除", systemImage: "trash", color: enabled ? .red : .secondary)
                 }
                 .buttonStyle(.plain)
-                .allowsHitTesting(enabled)
+                .disabled(!enabled)
                 .toolbarGlass(in: Capsule(), interactive: true)
             }
             .padding(.horizontal, 16)

@@ -35,16 +35,29 @@ struct FootnotePopupView: View {
 private struct FootnoteWebView: UIViewRepresentable {
     let html: String
 
+    final class Coordinator {
+        var lastHTML: String?
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
     func makeUIView(context: Context) -> WKWebView {
         let webView = WKWebView()
         webView.isOpaque = false
         webView.backgroundColor = .clear
         webView.scrollView.backgroundColor = .clear
+        context.coordinator.lastHTML = html
         webView.loadHTMLString(wrappedHTML, baseURL: nil)
         return webView
     }
 
-    func updateUIView(_ uiView: WKWebView, context: Context) {}
+    func updateUIView(_ uiView: WKWebView, context: Context) {
+        guard context.coordinator.lastHTML != html else { return }
+        context.coordinator.lastHTML = html
+        uiView.loadHTMLString(wrappedHTML, baseURL: nil)
+    }
 
     private var wrappedHTML: String {
         """

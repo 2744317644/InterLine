@@ -90,7 +90,7 @@ struct TableOfContentsView: View {
                 Image(systemName: "chevron.down")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
-                    .frame(width: 32, height: 32)
+                    .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
             .accessibilityLabel("展开书籍信息")
@@ -124,7 +124,7 @@ struct TableOfContentsView: View {
                 Image(systemName: "chevron.up")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
-                    .frame(width: 32, height: 32)
+                    .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
             .accessibilityLabel("收起书籍信息")
@@ -159,7 +159,8 @@ struct TableOfContentsView: View {
                         .frame(width: 36, height: 36)
                         .background(searchActive ? Color.accentColor.opacity(0.15) : Color.primary.opacity(0.06),
                                     in: Circle())
-                        .contentShape(Circle())
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .accessibilityLabel(searchActive ? "收起搜索" : "展开搜索")
             }
@@ -169,8 +170,12 @@ struct TableOfContentsView: View {
                     TextField(showingBookmarks ? "搜索书签或摘录" : "搜索章节", text: $search)
                         .textFieldStyle(.plain).submitLabel(.search)
                     if !search.isEmpty {
-                        Button { search = "" } label: { Image(systemName: "xmark.circle.fill") }
-                            .foregroundStyle(.secondary).accessibilityLabel("清除搜索")
+                        Button { search = "" } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .foregroundStyle(.secondary).accessibilityLabel("清除搜索")
                     }
                 }
                 .font(.subheadline).padding(.horizontal, 12).frame(minHeight: 44)

@@ -79,4 +79,11 @@ extension View {
         clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .shadow(color: .black.opacity(0.14), radius: 3, y: 1)
     }
+
+    /// 滚动内容区的语义卡片底色：按 iOS 26 Liquid Glass HIG，玻璃仅用于悬浮导航与控制层，内容卡片保持清晰实底。
+    func contentCard(cornerRadius: CGFloat = 20) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        return background(Color(uiColor: .secondarySystemGroupedBackground), in: shape)
+            .overlay(shape.strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.5))
+    }
 }

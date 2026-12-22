@@ -191,7 +191,7 @@ struct ShelfHeader: View {
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(.secondary)
-                        .frame(width: 30, height: 30).contentShape(Rectangle())
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
                 }
                 .accessibilityLabel("清空搜索")
             }
@@ -203,8 +203,10 @@ struct ShelfHeader: View {
                 focused = false
             }
             .font(.subheadline.weight(.medium))
+            .frame(minHeight: 44)
         }
-        .padding(.horizontal, 16)
+        .padding(.leading, 16)
+        .padding(.trailing, 12)
         .frame(minHeight: 44)
         .toolbarGlass(in: Capsule())
     }
@@ -227,7 +229,8 @@ struct ShelfHeader: View {
                     .padding(.horizontal, 10)
                     .frame(minHeight: 28)
                     .background(Color.accentColor.opacity(0.14), in: Capsule())
-                    .contentShape(Capsule())
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
                 .accessibilityLabel("清除筛选：\(filter.rawValue)")
             }

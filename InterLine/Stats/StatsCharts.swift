@@ -92,7 +92,7 @@ struct DailyDurationChartCard: View {
             .chartXSelection(value: $selectedDay)
         }
         .padding(16)
-        .adaptiveGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .contentCard(cornerRadius: 24)
     }
 }
 
@@ -156,7 +156,7 @@ struct CumulativeDurationChartCard: View {
             .chartXSelection(value: $selectedDay)
         }
         .padding(16)
-        .adaptiveGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .contentCard(cornerRadius: 24)
     }
 
     private var subtitle: String {

@@ -101,16 +101,12 @@ struct LibraryView: View {
                     onDoneSelecting: exitSelection,
                     resultCount: resultCount
                 )
-                if isSelecting {
-                    // 多选期间锁定分区横滑，避免切换分区清空已选项目。
-                    shelfPage(shelf.section)
-                } else {
-                    TabView(selection: $shelf.section) {
-                        shelfPage(.books).tag(ShelfSection.books)
-                        shelfPage(.comics).tag(ShelfSection.comics)
-                    }
-                    .tabViewStyle(.page(indexDisplayMode: .never))
+                TabView(selection: $shelf.section) {
+                    shelfPage(.books).tag(ShelfSection.books)
+                    shelfPage(.comics).tag(ShelfSection.comics)
                 }
+                .tabViewStyle(.page(indexDisplayMode: .never))
+                .scrollDisabled(isSelecting)
             }
             .toolbar(.hidden, for: .navigationBar)
             .safeAreaInset(edge: .bottom) {
@@ -274,6 +270,7 @@ struct LibraryView: View {
                 .padding()
             }
         }
+        .scrollDisabled(false)
         .scrollDismissesKeyboard(.interactively)
         .shelfDynamicType()
     }
@@ -307,7 +304,7 @@ struct LibraryView: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .adaptiveGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .contentCard(cornerRadius: 18)
             .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
         .buttonStyle(ShelfPressStyle())
@@ -450,13 +447,12 @@ struct LibraryView: View {
                     .toolbarGlass(in: Capsule(), interactive: true)
                 }
                 Button {
-                    guard enabled else { return }
                     isDeleteConfirmPresented = true
                 } label: {
                     selectionLabel("删除", systemImage: "trash", color: enabled ? .red : .secondary)
                 }
                 .buttonStyle(.plain)
-                .allowsHitTesting(enabled)
+                .disabled(!enabled)
                 .toolbarGlass(in: Capsule(), interactive: true)
             }
             .padding(.horizontal, 16)
