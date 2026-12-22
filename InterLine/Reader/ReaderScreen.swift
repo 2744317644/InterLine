@@ -79,8 +79,10 @@ private struct ReaderContent: View {
 
     private var canvas: some View {
         ZStack {
-            NavigatorContainer(navigator: viewModel.navigator)
-                .ignoresSafeArea()
+            NavigatorContainer(navigator: viewModel.navigator) {
+                viewModel.hideChrome()
+            }
+            .ignoresSafeArea()
 
             ReaderHUD(viewModel: viewModel)
                 .environment(\.colorScheme, pageScheme)
@@ -315,7 +317,6 @@ private struct ReadingBar: View {
             }
         }
         .padding(.horizontal, 4)
-        .background { ReadingBarBackground() }
         .animation(.easeInOut(duration: 0.2), value: viewModel.jumpBackLocator != nil)
         .alert("跳转阅读位置", isPresented: $jumpInputPresented) {
             TextField(inputPrompt, text: $jumpText)

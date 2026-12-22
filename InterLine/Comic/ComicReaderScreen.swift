@@ -126,6 +126,7 @@ private struct ComicReaderContent: View {
             if volumeKeys {
                 VolumeKeyControl(enabled: true) { forward in
                     Task { @MainActor in
+                        hideChrome()
                         _ = viewModel.turnPage(forward: forward)
                     }
                 }
@@ -186,20 +187,28 @@ private struct ComicReaderContent: View {
                 viewModel: viewModel,
                 settings: settings,
                 size: size,
-                onToggleChrome: toggleChrome
+                onToggleChrome: toggleChrome,
+                onHideChrome: hideChrome
             )
         case .vertical:
             ComicVerticalView(
                 viewModel: viewModel,
                 settings: settings,
                 size: size,
-                onToggleChrome: toggleChrome
+                onToggleChrome: toggleChrome,
+                onHideChrome: hideChrome
             )
         }
     }
 
     private func toggleChrome() {
         isChromeVisible.toggle()
+    }
+
+    private func hideChrome() {
+        if isChromeVisible {
+            isChromeVisible = false
+        }
     }
 
     private var chrome: some View {
@@ -274,7 +283,6 @@ private struct ComicReadingBar: View {
             }
         }
         .padding(.horizontal, 4)
-        .background { ReadingBarBackground() }
     }
 
     private func sectionButton(_ offset: Int) -> some View {
@@ -333,6 +341,7 @@ private struct ComicPagedView: View {
     let settings: ComicReaderSettings
     let size: CGSize
     let onToggleChrome: () -> Void
+    let onHideChrome: () -> Void
 
     @Environment(\.displayScale) private var displayScale
     @EnvironmentObject private var interaction: ReaderInteractionStore
@@ -463,6 +472,9 @@ private struct ComicPagedView: View {
     private var dragGesture: some Gesture {
         DragGesture(minimumDistance: 8)
             .onChanged { value in
+                if hypot(value.translation.width, value.translation.height) > 10 {
+                    onHideChrome()
+                }
                 if pansHorizontally { return }
                 if canZoom && zoomScale > 1 {
                     dragTranslation = value.translation
@@ -576,12 +588,14 @@ private struct ComicPagedView: View {
     // MARK: 翻页与预取
 
     private func goNext() {
+        onHideChrome()
         let target = layout.target(from: viewModel.currentPageIndex, forward: true)
         guard target != viewModel.currentPageIndex else { return }
         viewModel.setPage(target, animated: true)
     }
 
     private func goPrev() {
+        onHideChrome()
         let target = layout.target(from: viewModel.currentPageIndex, forward: false)
         guard target != viewModel.currentPageIndex else { return }
         viewModel.setPage(target, animated: true)
@@ -631,6 +645,7 @@ private struct ComicVerticalView: View {
     let settings: ComicReaderSettings
     let size: CGSize
     let onToggleChrome: () -> Void
+    let onHideChrome: () -> Void
 
     @Environment(\.displayScale) private var displayScale
     @State private var scrolledID: Int?
@@ -665,6 +680,11 @@ private struct ComicVerticalView: View {
             viewModel.setBottom(bottom <= size.height + 1)
         }
         .scrollPosition(id: $scrolledID, anchor: .top)
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 12).onChanged { _ in
+                onHideChrome()
+            }
+        )
         .simultaneousGesture(
             SpatialTapGesture().onEnded { _ in
                 onToggleChrome()

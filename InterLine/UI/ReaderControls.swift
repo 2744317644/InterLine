@@ -99,19 +99,6 @@ struct ReadingCircleButton: View {
     }
 }
 
-/// 阅读器底栏渐变遮罩，电子书与漫画共用。
-struct ReadingBarBackground: View {
-    var body: some View {
-        Rectangle()
-            .fill(.regularMaterial)
-            .mask(LinearGradient(colors: [.clear, .black, .black], startPoint: .top, endPoint: .bottom))
-            .padding(.horizontal, -600)
-            .padding(.top, -42)
-            .padding(.bottom, -54)
-            .allowsHitTesting(false)
-    }
-}
-
 /// 阅读进度滑轨，电子书与漫画共用。
 struct ReadingScrubber: View {
     let progress: Double

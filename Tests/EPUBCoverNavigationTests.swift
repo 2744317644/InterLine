@@ -54,8 +54,15 @@ final class EPUBCoverNavigationTests: XCTestCase {
         XCTAssertEqual(try metrics.get() as? Bool, true)
         guard await navigator.goRight(options: .none) else { return XCTFail("封面无法向右翻页") }
         try await waitForPage("chapter.xhtml")
-        guard await navigator.goLeft(options: .none) else { return XCTFail("无法向左翻回封面") }
+        XCTAssertTrue(reader.isChromeVisible)
+        let movedBack = await reader.advance(forward: false)
+        XCTAssertTrue(movedBack)
+        XCTAssertFalse(reader.isChromeVisible)
         try await waitForPage("cover.xhtml")
+
+        reader.isChromeVisible = true
+        reader.hideChrome()
+        XCTAssertFalse(reader.isChromeVisible)
 
         settings.settings.scroll = true
         reader.applyPreferences()

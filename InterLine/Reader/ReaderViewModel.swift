@@ -75,9 +75,12 @@ final class ReaderViewModel: ObservableObject {
     private let context: ModelContext
     let settingsStore: ReaderSettingsStore
     private let interaction: ReaderInteractionStore
-    private let navigationAdapter = DirectionalNavigationAdapter(
+    private lazy var navigationAdapter = DirectionalNavigationAdapter(
         pointerPolicy: .init(minimumHorizontalEdgeSize: 0, horizontalEdgeThresholdPercent: UserDefaults.standard.object(forKey: "reading.edge") as? Double ?? 0.3),
-        animatedTransition: true
+        animatedTransition: true,
+        onNavigation: { [weak self] in
+            self?.hideChrome()
+        }
     )
     private var saveTask: Task<Void, Never>?
     private var tapToken: InputObservableToken?
@@ -158,13 +161,21 @@ final class ReaderViewModel: ObservableObject {
         navigationAdapter.pointerPolicy.horizontalEdgeThresholdPercent = UserDefaults.standard.object(forKey: "reading.edge") as? Double ?? 0.3
     }
 
+    func hideChrome() {
+        if isChromeVisible {
+            isChromeVisible = false
+        }
+    }
+
     private func handleTap(at point: CGPoint, in bounds: CGRect) async -> Bool {
         let zones = interaction.layout
         if zones.preset == .custom, !settingsStore.settings.scroll {
             switch zones.action(at: point, in: bounds.size) {
             case .previousPage:
+                hideChrome()
                 _ = await turnPage(forward: false)
             case .nextPage:
+                hideChrome()
                 _ = await turnPage(forward: true)
             case .toggleMenu:
                 isChromeVisible.toggle()
@@ -232,6 +243,7 @@ final class ReaderViewModel: ObservableObject {
         guard !advancing else { return false }
         advancing = true
         defer { advancing = false }
+        hideChrome()
         guard settingsStore.settings.scroll, publication.metadata.layout != .fixed else { return await turnPage(forward: forward) }
         return await scrollByScreen(forward: forward)
     }
