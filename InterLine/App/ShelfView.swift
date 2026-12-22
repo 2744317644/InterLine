@@ -261,27 +261,29 @@ struct ShelfView: View {
             .sheet(item: $shelf.cloudBrowser) { request in
                 CloudBrowserView(section: request.section, initialProvider: request.provider)
             }
-            .safeAreaInset(edge: .bottom) {
-                VStack(spacing: 8) {
-                    if let toast = shelf.toast {
-                        Text(toast)
-                            .font(.subheadline)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 10)
-                            .adaptiveGlass(in: Capsule())
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
-                            .task(id: toast) {
-                                try? await Task.sleep(for: .seconds(2))
-                                if !Task.isCancelled { withAnimation { shelf.toast = nil } }
+            .overlay(alignment: .bottom) {
+                if shelf.toast != nil || pendingDeletion.message != nil {
+                    VStack(spacing: 8) {
+                        if let toast = shelf.toast {
+                            Text(toast)
+                                .font(.subheadline)
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 10)
+                                .adaptiveGlass(in: Capsule())
+                                .transition(.move(edge: .bottom).combined(with: .opacity))
+                                .task(id: toast) {
+                                    try? await Task.sleep(for: .seconds(2))
+                                    if !Task.isCancelled { withAnimation { shelf.toast = nil } }
+                                }
+                        }
+                        if let message = pendingDeletion.message {
+                            DeletionUndoToast(message: message, seconds: pendingDeletion.remainingSeconds) {
+                                withAnimation { pendingDeletion.undo() }
                             }
-                    }
-                    if let message = pendingDeletion.message {
-                        DeletionUndoToast(message: message, seconds: pendingDeletion.remainingSeconds) {
-                            withAnimation { pendingDeletion.undo() }
                         }
                     }
+                    .padding(.bottom, 12)
                 }
-                .padding(.bottom, 12)
             }
             .sheet(item: $shelf.report) { report in
                 ImportReportView(report: report)

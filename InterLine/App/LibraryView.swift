@@ -86,25 +86,15 @@ struct LibraryView: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            VStack(spacing: 0) {
-                if !isSelecting {
-                    ShelfStatusBar(resultCount: resultCount)
+            shelfPage(shelf.section)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { shelfToolbar }
+                .toolbar(isSelecting ? .hidden : .visible, for: .tabBar)
+                .safeAreaInset(edge: .bottom) {
+                    if isSelecting {
+                        selectionBar
+                    }
                 }
-                TabView(selection: $shelf.section) {
-                    shelfPage(.books).tag(ShelfSection.books)
-                    shelfPage(.comics).tag(ShelfSection.comics)
-                }
-                .tabViewStyle(.page(indexDisplayMode: .never))
-                .scrollDisabled(isSelecting)
-            }
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { shelfToolbar }
-            .toolbar(isSelecting ? .hidden : .visible, for: .tabBar)
-            .safeAreaInset(edge: .bottom) {
-                if isSelecting {
-                    selectionBar
-                }
-            }
             .alert("删除所选项目？", isPresented: $isDeleteConfirmPresented) {
                 Button("删除", role: .destructive) { deleteSelection() }
                 Button("取消", role: .cancel) {}
@@ -276,10 +266,13 @@ struct LibraryView: View {
             .max { ($0.lastOpenedAt ?? .distantPast) < ($1.lastOpenedAt ?? .distantPast) }
         return ScrollView {
             VStack(spacing: 0) {
+                if !isSelecting {
+                    ShelfStatusBar(resultCount: resultCount)
+                }
                 if let lastRead, showLastRead, !isSelecting, filter == .all {
                     lastReadCard(lastRead)
                         .padding(.horizontal, 16)
-                        .padding(.top, 16)
+                        .padding(.top, 10)
                         .padding(.bottom, 4)
                 }
                 LazyVGrid(columns: columns, spacing: 20) {
@@ -293,6 +286,7 @@ struct LibraryView: View {
                 .padding()
             }
         }
+        .id(section)
         .scrollDisabled(false)
         .scrollDismissesKeyboard(.interactively)
         .shelfDynamicType()
