@@ -32,16 +32,30 @@ enum ReaderTapZonePreset: String, Codable, CaseIterable, Identifiable {
 struct ReaderTapZoneLayout: Codable, Equatable {
     var preset: ReaderTapZonePreset = .standard
     var cells: [ReaderTapAction] = Self.defaultCells
+    /// 3 行的两条分割线位置（0...1），默认等分 [1/3, 2/3]。
+    var rowSplits: [Double] = Self.defaultSplits
+    /// 3 列的两条分割线位置（0...1），默认等分 [1/3, 2/3]。
+    var columnSplits: [Double] = Self.defaultSplits
 
     static let defaultCells: [ReaderTapAction] = [
         .previousPage, .toggleMenu, .nextPage,
         .previousPage, .toggleMenu, .nextPage,
         .previousPage, .toggleMenu, .nextPage,
     ]
+    static let defaultSplits: [Double] = [1.0 / 3.0, 2.0 / 3.0]
+    static let minBandRatio: Double = 0.05
+    static let minMiddleRatio: Double = 0.10
 
-    init(preset: ReaderTapZonePreset = .standard, cells: [ReaderTapAction] = Self.defaultCells) {
+    init(
+        preset: ReaderTapZonePreset = .standard,
+        cells: [ReaderTapAction] = Self.defaultCells,
+        rowSplits: [Double] = Self.defaultSplits,
+        columnSplits: [Double] = Self.defaultSplits
+    ) {
         self.preset = preset
         self.cells = Self.normalized(cells)
+        self.rowSplits = Self.normalizedSplits(rowSplits)
+        self.columnSplits = Self.normalizedSplits(columnSplits)
     }
 
     init(from decoder: Decoder) throws {
@@ -49,10 +63,20 @@ struct ReaderTapZoneLayout: Codable, Equatable {
         preset = try container.decodeIfPresent(ReaderTapZonePreset.self, forKey: .preset) ?? .standard
         let decoded = try container.decodeIfPresent([ReaderTapAction].self, forKey: .cells) ?? Self.defaultCells
         cells = Self.normalized(decoded)
+        let decodedRows = try container.decodeIfPresent([Double].self, forKey: .rowSplits) ?? Self.defaultSplits
+        let decodedCols = try container.decodeIfPresent([Double].self, forKey: .columnSplits) ?? Self.defaultSplits
+        rowSplits = Self.normalizedSplits(decodedRows)
+        columnSplits = Self.normalizedSplits(decodedCols)
     }
 
     private enum CodingKeys: String, CodingKey {
-        case preset, cells
+        case preset, cells, rowSplits, columnSplits
+    }
+
+    var isDefaultCustom: Bool {
+        cells == Self.defaultCells
+            && Self.splitsEqual(rowSplits, Self.defaultSplits)
+            && Self.splitsEqual(columnSplits, Self.defaultSplits)
     }
 
     static func normalized(_ cells: [ReaderTapAction]) -> [ReaderTapAction] {
@@ -67,10 +91,40 @@ struct ReaderTapZoneLayout: Codable, Equatable {
         return result
     }
 
+    static func normalizedSplits(_ splits: [Double]) -> [Double] {
+        guard splits.count == 2, splits[0].isFinite, splits[1].isFinite else {
+            return defaultSplits
+        }
+        let maxFirst = 1.0 - minBandRatio - minMiddleRatio
+        let first = min(max(splits[0], minBandRatio), maxFirst)
+        let second = min(max(splits[1], first + minMiddleRatio), 1.0 - minBandRatio)
+        return [first, second]
+    }
+
+    static func bandRatios(for splits: [Double]) -> [Double] {
+        let s = normalizedSplits(splits)
+        return [s[0], s[1] - s[0], 1.0 - s[1]]
+    }
+
+    private static func splitsEqual(_ lhs: [Double], _ rhs: [Double]) -> Bool {
+        let a = normalizedSplits(lhs)
+        let b = normalizedSplits(rhs)
+        return abs(a[0] - b[0]) < 0.001 && abs(a[1] - b[1]) < 0.001
+    }
+
+    private static func bandIndex(for normalized: Double, splits: [Double]) -> Int {
+        let s = normalizedSplits(splits)
+        if normalized < s[0] { return 0 }
+        if normalized < s[1] { return 1 }
+        return 2
+    }
+
     func action(at point: CGPoint, in size: CGSize) -> ReaderTapAction {
         guard preset == .custom, size.width > 0, size.height > 0 else { return .toggleMenu }
-        let column = min(2, max(0, Int(point.x / size.width * 3)))
-        let row = min(2, max(0, Int(point.y / size.height * 3)))
+        let nx = min(max(Double(point.x / size.width), 0), 1)
+        let ny = min(max(Double(point.y / size.height), 0), 1)
+        let column = Self.bandIndex(for: nx, splits: columnSplits)
+        let row = Self.bandIndex(for: ny, splits: rowSplits)
         return cells[row * 3 + column]
     }
 }
@@ -145,7 +199,7 @@ struct ReaderTapZonePickerRow: View {
     }
 }
 
-/// 3×3 自定义点击区域编辑网格。
+/// 3×3 自定义点击区域编辑网格与行高/列宽比例调节。
 struct ReaderTapZoneGridEditor: View {
     @Binding var layout: ReaderTapZoneLayout
     var showsHeader = true
@@ -153,7 +207,7 @@ struct ReaderTapZoneGridEditor: View {
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 10), count: 3)
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 14) {
             if showsHeader {
                 HStack(spacing: 8) {
                     Text("自定义点击区域")
@@ -163,6 +217,8 @@ struct ReaderTapZoneGridEditor: View {
                     Button {
                         var updated = layout
                         updated.cells = ReaderTapZoneLayout.defaultCells
+                        updated.rowSplits = ReaderTapZoneLayout.defaultSplits
+                        updated.columnSplits = ReaderTapZoneLayout.defaultSplits
                         layout = updated
                     } label: {
                         Image(systemName: "arrow.counterclockwise")
@@ -172,7 +228,7 @@ struct ReaderTapZoneGridEditor: View {
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(Color.accentColor)
-                    .disabled(layout.cells == ReaderTapZoneLayout.defaultCells)
+                    .disabled(layout.isDefaultCustom)
                     .accessibilityLabel("重置点击区域")
                 }
             }
@@ -181,10 +237,34 @@ struct ReaderTapZoneGridEditor: View {
                     cell(index)
                 }
             }
+            TapZoneRatioSlider(title: "行高比例", splits: rowSplitsBinding)
+            TapZoneRatioSlider(title: "列宽比例", splits: columnSplitsBinding)
             Text("至少保留一个「菜单」格，用于唤出工具栏。")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }
+    }
+
+    private var rowSplitsBinding: Binding<[Double]> {
+        Binding(
+            get: { ReaderTapZoneLayout.normalizedSplits(layout.rowSplits) },
+            set: { newValue in
+                var updated = layout
+                updated.rowSplits = ReaderTapZoneLayout.normalizedSplits(newValue)
+                layout = updated
+            }
+        )
+    }
+
+    private var columnSplitsBinding: Binding<[Double]> {
+        Binding(
+            get: { ReaderTapZoneLayout.normalizedSplits(layout.columnSplits) },
+            set: { newValue in
+                var updated = layout
+                updated.columnSplits = ReaderTapZoneLayout.normalizedSplits(newValue)
+                layout = updated
+            }
+        )
     }
 
     private func cell(_ index: Int) -> some View {
@@ -229,6 +309,130 @@ struct ReaderTapZoneGridEditor: View {
         .buttonStyle(.plain)
         .accessibilityLabel("第 \(index / 3 + 1) 行第 \(index % 3 + 1) 列")
         .accessibilityValue(action.displayName)
+    }
+}
+
+/// 三段双滑块比例控件：拖动左右两个圆点自由分配 3 行或 3 列的占比，实时显示三段百分比。
+private struct TapZoneRatioSlider: View {
+    let title: String
+    @Binding var splits: [Double]
+
+    @State private var activeThumb: Int?
+
+    private let thumbSize: CGFloat = 22
+    private let haloSize: CGFloat = 40
+    private let trackHeight: CGFloat = 4
+
+    private var ratios: [Double] {
+        ReaderTapZoneLayout.bandRatios(for: splits)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.subheadline)
+            GeometryReader { geo in
+                let radius = thumbSize / 2
+                let usable = max(geo.size.width - thumbSize, 1)
+                let current = ReaderTapZoneLayout.normalizedSplits(splits)
+                let x0 = radius + CGFloat(current[0]) * usable
+                let x1 = radius + CGFloat(current[1]) * usable
+
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(Color.primary.opacity(0.14))
+                        .frame(height: trackHeight)
+                        .padding(.horizontal, radius)
+
+                    Capsule()
+                        .fill(Color.accentColor)
+                        .frame(width: max(x1 - x0, 0), height: trackHeight)
+                        .offset(x: x0)
+
+                    thumbView(index: 0, centerX: x0, centerY: geo.size.height / 2, value: current[0])
+                    thumbView(index: 1, centerX: x1, centerY: geo.size.height / 2, value: current[1])
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .highPriorityGesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { drag in
+                            let thumb: Int
+                            if let activeThumb {
+                                thumb = activeThumb
+                            } else {
+                                let d0 = abs(drag.startLocation.x - x0)
+                                let d1 = abs(drag.startLocation.x - x1)
+                                thumb = d0 <= d1 ? 0 : 1
+                                activeThumb = thumb
+                            }
+                            let raw = Double((drag.location.x - radius) / usable)
+                            updateThumb(thumb, to: raw)
+                        }
+                        .onEnded { _ in
+                            activeThumb = nil
+                        }
+                )
+            }
+            .frame(height: 38)
+            .sensoryFeedback(.selection, trigger: activeThumb != nil)
+
+            HStack(spacing: 0) {
+                ForEach(0..<3, id: \.self) { index in
+                    Text(formatPercent(ratios[index]))
+                        .font(.footnote.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
+                }
+            }
+        }
+    }
+
+    private func thumbView(index: Int, centerX: CGFloat, centerY: CGFloat, value: Double) -> some View {
+        let isDragging = activeThumb == index
+        return ZStack {
+            if isDragging {
+                Circle()
+                    .fill(Color.accentColor.opacity(0.16))
+                    .frame(width: haloSize, height: haloSize)
+            }
+            Circle()
+                .fill(Color.accentColor)
+                .frame(width: thumbSize, height: thumbSize)
+                .shadow(color: Color.black.opacity(0.15), radius: 2, y: 1)
+        }
+        .frame(width: haloSize, height: haloSize)
+        .position(x: centerX, y: centerY)
+        .accessibilityElement()
+        .accessibilityLabel("\(title)\(index == 0 ? "第一条分割线" : "第二条分割线")")
+        .accessibilityValue(formatPercent(value))
+        .accessibilityAdjustableAction { direction in
+            let delta = direction == .increment ? 0.05 : -0.05
+            updateThumb(index, to: value + delta)
+        }
+    }
+
+    private func updateThumb(_ thumb: Int, to raw: Double) {
+        var next = ReaderTapZoneLayout.normalizedSplits(splits)
+        let targetDefault = thumb == 0 ? (1.0 / 3.0) : (2.0 / 3.0)
+        let snapped: Double
+        if abs(raw - targetDefault) < 0.008 {
+            snapped = targetDefault
+        } else {
+            snapped = (raw * 200).rounded() / 200
+        }
+        if thumb == 0 {
+            let maxVal = next[1] - ReaderTapZoneLayout.minMiddleRatio
+            next[0] = min(max(snapped, ReaderTapZoneLayout.minBandRatio), maxVal)
+        } else {
+            let minVal = next[0] + ReaderTapZoneLayout.minMiddleRatio
+            next[1] = min(max(snapped, minVal), 1.0 - ReaderTapZoneLayout.minBandRatio)
+        }
+        splits = next
+    }
+
+    private func formatPercent(_ value: Double) -> String {
+        String(format: "%.1f%%", value * 100)
     }
 }
 
