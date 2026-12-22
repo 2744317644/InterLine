@@ -76,17 +76,6 @@ struct FolderBooksView: View {
         guard selectedBookIDs.count == 1, let id = selectedBookIDs.first else { return nil }
         return books.first { $0.id == id }
     }
-    private var canSwipeBack: Bool {
-        !isMoveSheetPresented
-            && editingBook == nil
-            && selectedBook == nil
-            && !isDeleteConfirmPresented
-            && pendingDeleteBook == nil
-            && !isDeleteFolderConfirmPresented
-            && !isRenamePresented
-            && deletionError == nil
-    }
-
     var body: some View {
         ZStack(alignment: .top) {
             Color(.systemGroupedBackground).ignoresSafeArea()
@@ -95,18 +84,12 @@ struct FolderBooksView: View {
             } else {
                 contentScroll
             }
-            topBar
-                .padding(.horizontal, 12)
-                .padding(.top, 6)
         }
-        .background {
-            EdgeSwipeBack(enabled: canSwipeBack) {
-                dismiss()
-            }
-        }
-        .navigationBarBackButtonHidden(true)
-        .toolbar(.hidden, for: .navigationBar)
-        .modifier(LegacyTabBarHiddenModifier())
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(isSelecting)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .toolbar { folderToolbar }
+        .toolbar(.hidden, for: .tabBar)
         .safeAreaInset(edge: .bottom) {
             if isSelecting {
                 selectionBar
@@ -193,13 +176,11 @@ struct FolderBooksView: View {
             }
         }
         .scrollIndicators(.hidden)
-        .ignoresSafeArea(edges: .top)
         .shelfDynamicType()
     }
 
     private var hero: some View {
         VStack(spacing: 0) {
-            Color.clear.frame(height: 112)
             SeriesCoverFan(
                 books: fanBooks,
                 placeholderIcon: placeholderIcon,
@@ -208,6 +189,7 @@ struct FolderBooksView: View {
                     if let book = fanCenterBook { open(book) }
                 }
             )
+            .padding(.top, 8)
             .padding(.horizontal, 12)
             Text(displayName)
                 .font(.system(.title, design: .rounded, weight: .bold))
@@ -267,7 +249,10 @@ struct FolderBooksView: View {
         }
         .padding(.bottom, 18)
         .frame(maxWidth: .infinity)
-        .background { heroBackground }
+        .background {
+            heroBackground
+                .padding(.top, -200)
+        }
         .onAppear { positionFanAtLastRead() }
         .onChange(of: books.map(\.id)) { _, _ in positionFanAtLastRead() }
     }
@@ -325,89 +310,54 @@ struct FolderBooksView: View {
             systemImage: "rectangle.stack",
             description: Text("在书架中长按书籍选择「移入\(folderLabel)…」，或多选后移入即可加入。")
         )
-        .padding(.top, 90)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .shelfDynamicType()
     }
 
     // MARK: - 顶栏
 
-    private var topBar: some View {
-        GlassToolbar {
-            HStack(spacing: 8) {
-                if !isSelecting {
+    @ToolbarContentBuilder
+    private var folderToolbar: some ToolbarContent {
+        if isSelecting {
+            ToolbarItem(placement: .topBarLeading) {
+                Button(allSelected ? "取消全选" : "全选") { toggleSelectAll() }
+            }
+            ToolbarItem(placement: .principal) {
+                Text("已选择 \(selectedBookIDs.count) 项")
+                    .font(.headline)
+                    .lineLimit(1)
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("完成") { exitSelection() }
+                    .fontWeight(.semibold)
+            }
+        } else {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                ShelfSortMenu(showsFilter: false)
+                Button {
+                    isSelecting = true
+                } label: {
+                    Label("选择", systemImage: "checkmark.circle")
+                }
+                .accessibilityLabel("选择")
+                Menu {
                     Button {
-                        dismiss()
+                        renameText = displayName
+                        isRenamePresented = true
                     } label: {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 17, weight: .semibold))
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
+                        Label("重命名\(folderLabel)", systemImage: "pencil")
                     }
-                    .accessibilityLabel("返回")
-                    .toolbarGlass(in: Circle(), interactive: true)
-                }
-
-                Spacer(minLength: 0)
-
-                if isSelecting {
-                    Text("已选择 \(selectedBookIDs.count) 项")
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                        .padding(.horizontal, 14)
-                        .frame(minHeight: 44)
-                        .toolbarGlass(in: Capsule())
-                    Button(allSelected ? "取消全选" : "全选") { toggleSelectAll() }
-                        .font(.subheadline.weight(.medium))
-                        .padding(.horizontal, 14)
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                        .toolbarGlass(in: Capsule(), interactive: true)
-                    Button("完成") { exitSelection() }
-                        .font(.subheadline.weight(.semibold))
-                        .padding(.horizontal, 14)
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                        .toolbarGlass(in: Capsule(), interactive: true)
-                } else {
-                    HStack(spacing: 0) {
-                        ShelfSortMenu(showsFilter: false)
-                        Button {
-                            isSelecting = true
-                        } label: {
-                            Image(systemName: "checkmark.circle")
-                                .frame(width: 44, height: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .accessibilityLabel("选择")
-                        Menu {
-                            Button {
-                                renameText = displayName
-                                isRenamePresented = true
-                            } label: {
-                                Label("重命名\(folderLabel)", systemImage: "pencil")
-                            }
-                            Button(role: .destructive) {
-                                isDeleteFolderConfirmPresented = true
-                            } label: {
-                                Label("删除\(folderLabel)", systemImage: "trash")
-                            }
-                        } label: {
-                            Image(systemName: "ellipsis")
-                                .frame(width: 44, height: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .accessibilityLabel("更多操作")
+                    Button(role: .destructive) {
+                        isDeleteFolderConfirmPresented = true
+                    } label: {
+                        Label("删除\(folderLabel)", systemImage: "trash")
                     }
-                    .font(.system(size: 17, weight: .medium))
-                    .toolbarGlass(in: Capsule(), interactive: true)
+                } label: {
+                    Label("更多操作", systemImage: "ellipsis")
                 }
+                .accessibilityLabel("更多操作")
             }
         }
-        .buttonStyle(.plain)
-        .foregroundStyle(.primary)
-        .shelfDynamicType()
     }
 
     // MARK: - 书籍

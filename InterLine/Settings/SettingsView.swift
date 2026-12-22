@@ -55,14 +55,21 @@ struct SettingsView: View {
     }
 
     private func row(_ title: String, _ icon: String, _ color: Color, _ detail: String = "") -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: icon)
-                .font(.system(size: 16, weight: .medium)).foregroundStyle(.white)
-                .frame(width: 32, height: 32)
-                .background(color.gradient, in: RoundedRectangle(cornerRadius: 9))
-            Text(title)
-            Spacer()
-            Text(detail).font(.subheadline).foregroundStyle(.secondary)
+        LabeledContent {
+            if !detail.isEmpty {
+                Text(detail)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.system(size: 16, weight: .medium)).foregroundStyle(.white)
+                    .frame(width: 32, height: 32)
+                    .background(color.gradient, in: RoundedRectangle(cornerRadius: 9))
+                Text(title)
+            }
         }
         .padding(.vertical, 3)
     }

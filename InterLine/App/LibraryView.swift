@@ -91,16 +91,9 @@ struct LibraryView: View {
     var body: some View {
         NavigationStack(path: $path) {
             VStack(spacing: 0) {
-                ShelfHeader(
-                    query: $search,
-                    onSelect: canSelect ? enterSelection : nil,
-                    isSelecting: isSelecting,
-                    selectionCount: selectionCount,
-                    allSelected: allSelected,
-                    onToggleSelectAll: toggleSelectAll,
-                    onDoneSelecting: exitSelection,
-                    resultCount: resultCount
-                )
+                if !isSelecting {
+                    ShelfStatusBar(resultCount: resultCount)
+                }
                 TabView(selection: $shelf.section) {
                     shelfPage(.books).tag(ShelfSection.books)
                     shelfPage(.comics).tag(ShelfSection.comics)
@@ -108,7 +101,10 @@ struct LibraryView: View {
                 .tabViewStyle(.page(indexDisplayMode: .never))
                 .scrollDisabled(isSelecting)
             }
-            .toolbar(.hidden, for: .navigationBar)
+            .navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $search, prompt: "搜索书名、作者或系列")
+            .toolbar { shelfToolbar }
+            .toolbar(isSelecting ? .hidden : .visible, for: .tabBar)
             .safeAreaInset(edge: .bottom) {
                 if isSelecting {
                     selectionBar
@@ -150,13 +146,6 @@ struct LibraryView: View {
                 FolderBooksView(folderID: route.id, folderName: route.name, section: route.section)
             }
         }
-        .background {
-            TabBarControllerAccessor()
-                .frame(width: 0, height: 0)
-        }
-        .onChange(of: path.isEmpty) { _, isEmpty in
-            if isEmpty { TabBarVisibility.reveal() }
-        }
         .onChange(of: shelf.section) { _, _ in
             path.removeAll()
             if isSelecting { exitSelection() }
@@ -191,6 +180,37 @@ struct LibraryView: View {
         }
     }
 
+    @ToolbarContentBuilder
+    private var shelfToolbar: some ToolbarContent {
+        if isSelecting {
+            ToolbarItem(placement: .topBarLeading) {
+                Button(allSelected ? "取消全选" : "全选", action: toggleSelectAll)
+            }
+            ToolbarItem(placement: .principal) {
+                Text("已选择 \(selectionCount) 项")
+                    .font(.headline)
+                    .lineLimit(1)
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("完成", action: exitSelection)
+                    .fontWeight(.semibold)
+            }
+        } else {
+            ToolbarItem(placement: .principal) {
+                Picker("分区", selection: $shelf.section) {
+                    Text(ShelfSection.books.rawValue).tag(ShelfSection.books)
+                    Text(ShelfSection.comics.rawValue).tag(ShelfSection.comics)
+                }
+                .pickerStyle(.segmented)
+                .frame(maxWidth: 168)
+            }
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                ShelfImportButton()
+                ShelfMoreMenu(onSelect: canSelect ? enterSelection : nil)
+            }
+        }
+    }
+
     /// 按格式分流：EPUB 进入文字阅读器，其它格式（PDF / MOBI 等漫画）进入漫画阅读器。
     @ViewBuilder
     private func readerDestination(for book: Book) -> some View {
@@ -207,7 +227,6 @@ struct LibraryView: View {
 
     private func enterSelection() {
         isSelecting = true
-        TabBarVisibility.setHidden(true, animated: true)
     }
 
     @ViewBuilder
@@ -489,7 +508,6 @@ struct LibraryView: View {
         if isSelecting {
             toggleFolderSelection(folder.id)
         } else {
-            TabBarVisibility.setHidden(true, animated: true)
             path.append(FolderRoute(id: folder.id, name: folder.name, section: shelf.section))
         }
     }
@@ -525,7 +543,6 @@ struct LibraryView: View {
         isSelecting = false
         selectedBookIDs.removeAll()
         selectedFolderIDs.removeAll()
-        if path.isEmpty { TabBarVisibility.setHidden(false, animated: true) }
     }
 
     private func beginEditing(_ book: Book) {

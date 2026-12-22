@@ -71,87 +71,24 @@ struct ShelfSortMenu: View {
                 }
             }
         } label: {
-            Image(systemName: filtering ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease")
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
+            Label(
+                showsFilter ? "排序与筛选" : "排序方式",
+                systemImage: filtering ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease"
+            )
         }
         .accessibilityLabel(showsFilter ? "排序与筛选" : "排序方式")
         .accessibilityValue(filtering ? "\(sort.rawValue)，\(filter.rawValue)" : sort.rawValue)
     }
 }
 
-struct ShelfHeader: View {
-    @EnvironmentObject private var shelf: ShelfModel
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Binding var query: String
+/// 书架导航栏「更多」菜单：收纳排序、阅读状态筛选、布局与多选入口。
+struct ShelfMoreMenu: View {
     var onSelect: (() -> Void)? = nil
-    var isSelecting: Bool = false
-    var selectionCount: Int = 0
-    var allSelected: Bool = false
-    var onToggleSelectAll: (() -> Void)? = nil
-    var onDoneSelecting: (() -> Void)? = nil
-    var resultCount: Int = 0
     @AppStorage("shelf.sort") private var sort: ShelfSort = .title
     @AppStorage("shelf.filter") private var filter: ShelfReadingFilter = .all
     @AppStorage("shelf.style") private var style = "标准"
-    @State private var searching = false
-    @FocusState private var focused: Bool
 
     var body: some View {
-        VStack(spacing: 10) {
-            GlassToolbar {
-                if isSelecting {
-                    selectionActions
-                } else {
-                    toolbarActions
-                }
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(.primary)
-            .font(.title3.weight(.medium))
-            if searching && !isSelecting {
-                searchField
-                    .transition(.move(edge: .top).combined(with: .opacity))
-            }
-            if !isSelecting {
-                statusRow
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .shelfDynamicType()
-        .onAppear { if !query.isEmpty { searching = true } }
-    }
-
-    private var toolbarActions: some View {
-        HStack(spacing: 8) {
-            HStack(spacing: 0) {
-                tab(.books)
-                tab(.comics)
-            }
-            .padding(.horizontal, 4)
-            .toolbarGlass(in: Capsule())
-            Spacer(minLength: 0)
-            Button {
-                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
-                    searching = true
-                }
-                focused = true
-            } label: {
-                Image(systemName: "magnifyingglass")
-                    .frame(width: 44, height: 44).contentShape(Rectangle())
-            }
-            .accessibilityLabel("搜索")
-            .toolbarGlass(in: Circle(), interactive: true)
-            HStack(spacing: 0) {
-                ShelfImportButton()
-                moreMenu
-            }
-            .toolbarGlass(in: Capsule(), interactive: true)
-        }
-    }
-
-    private var moreMenu: some View {
         Menu {
             Picker("排序方式", selection: $sort) {
                 ForEach(ShelfSort.allCases) { item in Text(item.rawValue).tag(item) }
@@ -169,50 +106,21 @@ struct ShelfHeader: View {
                 }
             }
         } label: {
-            Image(systemName: "ellipsis")
-                .frame(width: 44, height: 44).contentShape(Rectangle())
+            Label("更多", systemImage: "ellipsis")
         }
         .accessibilityLabel("更多")
         .accessibilityValue("\(sort.rawValue)，\(filter.rawValue)")
     }
+}
 
-    private var searchField: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("搜索书名、作者或系列", text: $query)
-                .textFieldStyle(.plain)
-                .focused($focused)
-                .submitLabel(.search)
-                .onAppear { focused = true }
-            if !query.isEmpty {
-                Button {
-                    query = ""
-                    focused = true
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.secondary)
-                        .frame(width: 44, height: 44).contentShape(Rectangle())
-                }
-                .accessibilityLabel("清空搜索")
-            }
-            Button("取消") {
-                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
-                    searching = false
-                }
-                query = ""
-                focused = false
-            }
-            .font(.subheadline.weight(.medium))
-            .frame(minHeight: 44)
-        }
-        .padding(.leading, 16)
-        .padding(.trailing, 12)
-        .frame(minHeight: 44)
-        .toolbarGlass(in: Capsule())
-    }
+/// 书架顶部状态行：在菜单关闭后保留当前排序、结果数量与可一键清除的筛选标签。
+struct ShelfStatusBar: View {
+    let resultCount: Int
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("shelf.sort") private var sort: ShelfSort = .title
+    @AppStorage("shelf.filter") private var filter: ShelfReadingFilter = .all
 
-    /// 筛选与排序状态在菜单关闭后仍可见；点状态标签可移除筛选。
-    private var statusRow: some View {
+    var body: some View {
         HStack(spacing: 8) {
             if filter != .all {
                 Button {
@@ -232,6 +140,7 @@ struct ShelfHeader: View {
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
                 .accessibilityLabel("清除筛选：\(filter.rawValue)")
             }
             Text("按\(sort.rawValue)排序")
@@ -245,57 +154,7 @@ struct ShelfHeader: View {
                 .lineLimit(1)
         }
         .padding(.horizontal, 16)
-    }
-
-    private var selectionActions: some View {
-        HStack(spacing: 8) {
-            if let onToggleSelectAll {
-                Button(allSelected ? "取消全选" : "全选", action: onToggleSelectAll)
-                    .padding(.horizontal, 14)
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
-                    .toolbarGlass(in: Capsule(), interactive: true)
-            }
-            Spacer(minLength: 0)
-            Text("已选择 \(selectionCount) 项")
-                .font(.headline)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .frame(minHeight: 44)
-                .accessibilityLabel("已选择 \(selectionCount) 项")
-            Spacer(minLength: 0)
-            if let onDoneSelecting {
-                Button("完成", action: onDoneSelecting)
-                    .padding(.horizontal, 14)
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
-                    .toolbarGlass(in: Capsule(), interactive: true)
-            }
-        }
-    }
-
-    private func tab(_ section: ShelfSection) -> some View {
-        let active = section == shelf.section
-        return Button {
-            guard !active else { return }
-            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.28)) {
-                shelf.section = section
-            }
-        } label: {
-            Text(section.rawValue)
-                .font(.headline.weight(active ? .semibold : .regular))
-                .foregroundStyle(active ? Color.primary : Color.secondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .frame(minWidth: 44, idealWidth: 56, maxWidth: 56, minHeight: 44)
-                .background {
-                    if active {
-                        Capsule().fill(.primary.opacity(0.09)).padding(.vertical, 4)
-                    }
-                }
-                .contentShape(Rectangle())
-        }
-        .accessibilityAddTraits(active ? .isSelected : [])
+        .padding(.vertical, filter == .all ? 6 : 0)
     }
 }
 

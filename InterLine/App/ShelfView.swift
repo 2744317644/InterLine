@@ -315,7 +315,7 @@ struct ShelfImportButton: View {
                 }
             }
         } label: {
-            Image(systemName: "plus").frame(width: 44, height: 44).contentShape(Rectangle())
+            Label("导入到\(shelf.section.rawValue)", systemImage: "plus")
         }
         .disabled(shelf.progress != nil || shelf.maintenance)
         .accessibilityLabel("导入到\(shelf.section.rawValue)")
