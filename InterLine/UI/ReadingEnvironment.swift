@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// 阅读期间的屏幕亮度：进入阅读时套用上次保存的值，退出后恢复系统原值。
+/// 阅读期间的屏幕亮度：独立亮度生效时套用保存值并在退出/切回跟随时恢复系统原值。
 struct ReadingBrightness: ViewModifier {
     @AppStorage("reading.brightness") private var stored: Double = -1
     @State private var previous: CGFloat?
@@ -12,6 +12,18 @@ struct ReadingBrightness: ViewModifier {
                 guard previous == nil else { return }
                 previous = UIScreen.main.brightness
                 if stored >= 0 { UIScreen.main.brightness = CGFloat(min(max(stored, 0.05), 1)) }
+            }
+            .onChange(of: stored) { _, new in
+                if new < 0 {
+                    if let previous { UIScreen.main.brightness = previous }
+                } else {
+                    UIScreen.main.brightness = CGFloat(min(max(new, 0.05), 1))
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIScreen.brightnessDidChangeNotification)) { _ in
+                if stored < 0 {
+                    previous = UIScreen.main.brightness
+                }
             }
             .onDisappear {
                 guard let previous else { return }
@@ -47,7 +59,32 @@ extension View {
     func readingOrientationLock() -> some View { modifier(ReadingOrientationLock()) }
 }
 
-/// 亮度滑杆：未保存过亮度时显示系统当前亮度，拖动后开始记住阅读亮度。
+/// 二级设置页中的屏幕亮度控制：支持「跟随系统亮度」开关与独立亮度滑杆联动。
+struct ReadingBrightnessControls: View {
+    @AppStorage("reading.brightness") private var stored: Double = -1
+
+    private var followSystemBinding: Binding<Bool> {
+        Binding(
+            get: { stored < 0 },
+            set: { followSystem in
+                if followSystem {
+                    stored = -1
+                } else {
+                    stored = min(max(Double(UIScreen.main.brightness), 0.05), 1)
+                }
+            }
+        )
+    }
+
+    var body: some View {
+        Toggle(isOn: followSystemBinding) {
+            Label("跟随系统亮度", systemImage: "sun.max")
+        }
+        ReadingBrightnessRow()
+    }
+}
+
+/// 亮度滑杆：跟随系统时显示系统当前亮度，拖动后自动切换并记住独立阅读亮度。
 struct ReadingBrightnessRow: View {
     @AppStorage("reading.brightness") private var stored: Double = -1
     @State private var value: Double = 0.5
@@ -71,8 +108,28 @@ struct ReadingBrightnessRow: View {
                 .accessibilityHidden(true)
         }
         .onAppear {
-            value = stored >= 0 ? min(max(stored, 0.05), 1) : Double(UIScreen.main.brightness)
+            syncValue()
         }
+        .onChange(of: stored) { _, new in
+            if new >= 0 {
+                value = min(max(new, 0.05), 1)
+            } else {
+                Task { @MainActor in
+                    value = min(max(Double(UIScreen.main.brightness), 0.05), 1)
+                }
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIScreen.brightnessDidChangeNotification)) { _ in
+            if stored < 0 {
+                value = min(max(Double(UIScreen.main.brightness), 0.05), 1)
+            }
+        }
+    }
+
+    private func syncValue() {
+        value = stored >= 0
+            ? min(max(stored, 0.05), 1)
+            : min(max(Double(UIScreen.main.brightness), 0.05), 1)
     }
 }
 

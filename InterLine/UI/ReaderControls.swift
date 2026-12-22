@@ -99,6 +99,32 @@ struct ReadingCircleButton: View {
     }
 }
 
+/// 与 ReadingCircleButton 同尺寸同材质的原生 Menu 按钮：iOS 26 上由系统自动执行无箭头 Liquid Glass 原地变形展开。
+struct ReadingCircleMenu<Content: View>: View {
+    let label: String
+    let icon: String
+    @ViewBuilder let content: () -> Content
+
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+
+    private var diameter: CGFloat { verticalSizeClass == .compact ? 46 : 56 }
+
+    var body: some View {
+        Menu {
+            content()
+        } label: {
+            Image(systemName: icon)
+                .font(.system(size: 21, weight: .medium))
+                .foregroundStyle(.primary)
+                .frame(width: diameter, height: diameter)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .adaptiveGlass(in: Circle(), interactive: true)
+        .accessibilityLabel(Text(label))
+    }
+}
+
 /// 阅读进度滑轨，电子书与漫画共用。
 struct ReadingScrubber: View {
     let progress: Double

@@ -74,9 +74,7 @@ private struct ComicReaderContent: View {
     @Environment(\.scenePhase) private var scenePhase
 
     @EnvironmentObject private var settingsStore: ComicSettingsStore
-    @State private var isMenuPresented = false
     @State private var isSettingsPresented = false
-    @State private var pendingSettings = false
     @State private var isBookmarksPresented = false
     @State private var isChromeVisible = true
     @AppStorage("reader.statusBarMode") private var statusBarMode: ReaderStatusBarMode = .immersive
@@ -160,7 +158,7 @@ private struct ComicReaderContent: View {
             seconds: settings.autoTurnSeconds,
             hidden: !isChromeVisible,
             active: scenePhase == .active,
-            blocked: isBookmarksPresented || isMenuPresented || isSettingsPresented
+            blocked: isBookmarksPresented || isSettingsPresented
         )
     }
 
@@ -169,13 +167,13 @@ private struct ComicReaderContent: View {
         guard settings.isAutoTurnEnabled,
               !isChromeVisible,
               scenePhase == .active,
-              !isBookmarksPresented, !isMenuPresented, !isSettingsPresented else { return }
+              !isBookmarksPresented, !isSettingsPresented else { return }
         let interval = settings.autoTurnSeconds
         while !Task.isCancelled {
             do { try await Task.sleep(for: .seconds(interval)) } catch { return }
             guard !Task.isCancelled else { return }
             guard !isChromeVisible, scenePhase == .active,
-                  !isBookmarksPresented, !isMenuPresented, !isSettingsPresented else { return }
+                  !isBookmarksPresented, !isSettingsPresented else { return }
             if !viewModel.turnPage(forward: true) { return }
         }
     }
@@ -229,9 +227,7 @@ private struct ComicReaderContent: View {
                 viewModel: viewModel,
                 settingsStore: settingsStore,
                 onBookmarks: { isBookmarksPresented = true },
-                isMenuPresented: $isMenuPresented,
-                isSettingsPresented: $isSettingsPresented,
-                pendingSettings: $pendingSettings
+                onSettings: { isSettingsPresented = true }
             )
         }
         .sensoryFeedback(.impact(weight: .light), trigger: marked)
@@ -258,9 +254,7 @@ private struct ComicReadingBar: View {
     @ObservedObject var viewModel: ComicReaderViewModel
     @ObservedObject var settingsStore: ComicSettingsStore
     let onBookmarks: () -> Void
-    @Binding var isMenuPresented: Bool
-    @Binding var isSettingsPresented: Bool
-    @Binding var pendingSettings: Bool
+    let onSettings: () -> Void
 
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
@@ -284,25 +278,7 @@ private struct ComicReadingBar: View {
             scrubber
             sectionButton(mirrored ? -1 : 1)
                 .padding(.trailing, verticalSizeClass == .compact ? 8 : 12)
-            ReadingCircleButton(label: "阅读设置", icon: "ellipsis") {
-                isMenuPresented = true
-            }
-            .popover(isPresented: $isMenuPresented, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
-                ComicQuickMenu(settingsStore: settingsStore) {
-                    pendingSettings = true
-                    isMenuPresented = false
-                }
-                .preferredColorScheme(settings.resolvedBackground.isDark ? .dark : .light)
-                .presentationCompactAdaptation(.popover)
-                .onDisappear {
-                    if pendingSettings {
-                        pendingSettings = false
-                        Task { @MainActor in
-                            isSettingsPresented = true
-                        }
-                    }
-                }
-            }
+            ComicQuickMenu(settingsStore: settingsStore, onOpenSettings: onSettings)
         }
         .padding(.horizontal, 4)
     }

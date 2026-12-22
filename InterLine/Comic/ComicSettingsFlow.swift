@@ -12,10 +12,9 @@ enum ComicSettingsCategory: String, CaseIterable, Hashable {
     }
 }
 
-/// 漫画阅读界面一级快捷浮窗（锚定在右下角设置按钮的原生 popover）：精简高频操作，不遮挡画面。
+/// 漫画阅读界面一级原生 Menu 按钮：依托系统原生 Menu（iOS 26 无箭头 Liquid Glass 原地变形展开），点击「漫画设置」立即弹出二级面板。
 struct ComicQuickMenu: View {
     @ObservedObject var settingsStore: ComicSettingsStore
-    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @AppStorage("reading.lockPortrait") private var lockPortrait = false
     @AppStorage("reading.awake") private var awake = false
     let onOpenSettings: () -> Void
@@ -23,129 +22,65 @@ struct ComicQuickMenu: View {
     private var settings: ComicReaderSettings { settingsStore.settings }
 
     var body: some View {
-        NavigationStack {
-            List {
-                Group {
-                    Section {
-                        ReadingBrightnessRow()
-                            .listRowBackground(Color.clear)
-                        NavigationLink {
-                            backgroundSubmenu
-                        } label: {
-                            LabeledContent {
-                                Text(settings.resolvedBackground.displayName)
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                            } label: {
-                                Label("背景颜色", systemImage: "circle.lefthalf.filled")
-                            }
-                        }
-                        .listRowBackground(Color.clear)
-                        NavigationLink {
-                            layoutSubmenu
-                        } label: {
-                            LabeledContent {
-                                Text(settings.layout.displayName)
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                            } label: {
-                                Label("阅读模式", systemImage: "book.pages")
-                            }
-                        }
-                        .listRowBackground(Color.clear)
-                        Button(action: onOpenSettings) {
-                            Label("漫画设置", systemImage: "paintbrush")
-                        }
-                        .foregroundStyle(.primary)
-                        .listRowBackground(Color.clear)
-                    }
-                    Section {
-                        Toggle(isOn: autoTurnBinding) {
-                            Label(
-                                settings.isAutoTurnEnabled
-                                    ? "自动翻页 · \(Int(settings.autoTurnSeconds.rounded()))秒"
-                                    : "自动翻页",
-                                systemImage: "timer"
-                            )
-                        }
-                        .listRowBackground(Color.clear)
-                        Toggle(isOn: $lockPortrait) {
-                            Label("锁定竖屏", systemImage: "lock.rotation")
-                        }
-                        .listRowBackground(Color.clear)
-                        Toggle(isOn: $awake) {
-                            Label("保持常亮", systemImage: "sun.max")
-                        }
-                        .listRowBackground(Color.clear)
-                    }
+        ReadingCircleMenu(label: "阅读设置", icon: "ellipsis") {
+            Section {
+                Button(action: onOpenSettings) {
+                    Label("漫画设置", systemImage: "paintbrush")
                 }
-                .listItemTint(.fixed(.primary))
-            }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
-            .toolbar(.hidden, for: .navigationBar)
-        }
-        .frame(width: 272, height: verticalSizeClass == .compact ? 280 : 376)
-    }
-
-    private var backgroundSubmenu: some View {
-        List {
-            ForEach(ComicBackground.allCases) { option in
-                let active = settings.resolvedBackground == option
-                Button {
-                    settingsStore.settings.background = option
+                Menu {
+                    ForEach(ComicBackground.allCases) { option in
+                        let active = settings.resolvedBackground == option
+                        Toggle(isOn: Binding(
+                            get: { active },
+                            set: { _ in settingsStore.settings.background = option }
+                        )) {
+                            Label(option.displayName, systemImage: backgroundIcon(option))
+                        }
+                    }
                 } label: {
-                    HStack {
-                        Label(option.displayName, systemImage: backgroundIcon(option))
-                        Spacer()
-                        if active {
-                            Image(systemName: "checkmark")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(Color.accentColor)
-                        }
+                    Label {
+                        Text("背景颜色")
+                        Text(settings.resolvedBackground.displayName)
+                    } icon: {
+                        Image(systemName: "circle.lefthalf.filled")
                     }
                 }
-                .foregroundStyle(.primary)
-                .listRowBackground(Color.clear)
-                .listItemTint(.fixed(.primary))
-                .accessibilityAddTraits(active ? .isSelected : [])
-            }
-        }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
-        .navigationTitle("背景颜色")
-        .navigationBarTitleDisplayMode(.inline)
-    }
-
-    private var layoutSubmenu: some View {
-        List {
-            ForEach(ComicLayoutMode.allCases) { mode in
-                let active = settings.layout == mode
-                Button {
-                    settingsStore.settings.layout = mode
+                Menu {
+                    ForEach(ComicLayoutMode.allCases) { mode in
+                        let active = settings.layout == mode
+                        Toggle(isOn: Binding(
+                            get: { active },
+                            set: { _ in settingsStore.settings.layout = mode }
+                        )) {
+                            Label(mode.displayName, systemImage: layoutIcon(mode))
+                        }
+                    }
                 } label: {
-                    HStack {
-                        Label(mode.displayName, systemImage: layoutIcon(mode))
-                        Spacer()
-                        if active {
-                            Image(systemName: "checkmark")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(Color.accentColor)
-                        }
+                    Label {
+                        Text("阅读模式")
+                        Text(settings.layout.displayName)
+                    } icon: {
+                        Image(systemName: "book.pages")
                     }
                 }
-                .foregroundStyle(.primary)
-                .listRowBackground(Color.clear)
-                .listItemTint(.fixed(.primary))
-                .accessibilityAddTraits(active ? .isSelected : [])
+            }
+            Section {
+                Toggle(isOn: autoTurnBinding) {
+                    Label(
+                        settings.isAutoTurnEnabled
+                            ? "自动翻页 · \(Int(settings.autoTurnSeconds.rounded()))秒"
+                            : "自动翻页",
+                        systemImage: "timer"
+                    )
+                }
+                Toggle(isOn: $lockPortrait) {
+                    Label("锁定竖屏", systemImage: "lock.rotation")
+                }
+                Toggle(isOn: $awake) {
+                    Label("保持常亮", systemImage: "sun.max")
+                }
             }
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
-        .navigationTitle("阅读模式")
-        .navigationBarTitleDisplayMode(.inline)
     }
 
     private func backgroundIcon(_ background: ComicBackground) -> String {
@@ -260,6 +195,13 @@ struct ComicSettingsFlow: View {
             }
         } footer: {
             Text("流畅模式按屏幕展示尺寸下采样以节省内存；高清模式保留原图分辨率，加载更慢、占用更高。自动裁白边会裁掉页面四周接近纯白的边缘。")
+        }
+        .listRowBackground(panelRow)
+
+        Section {
+            ReadingBrightnessControls()
+        } footer: {
+            Text("拖动滑杆即可启用独立阅读亮度，退出阅读后自动恢复系统亮度。")
         }
         .listRowBackground(panelRow)
 

@@ -39,100 +39,61 @@ enum ReaderSettingsResetKind {
     }
 }
 
-/// 阅读界面一级快捷浮窗（锚定在右下角设置按钮的原生 popover）：精简高频操作，不遮挡正文。
+/// 阅读界面一级原生 Menu 按钮：依托系统原生 Menu（iOS 26 无箭头 Liquid Glass 原地变形展开），点击「阅读设置」立即弹出二级面板。
 struct ReaderQuickMenu: View {
-    @EnvironmentObject private var store: ReaderSettingsStore
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @ObservedObject var store: ReaderSettingsStore
     @AppStorage("reading.lockPortrait") private var lockPortrait = false
     @AppStorage("reading.awake") private var awake = false
+    let systemIsDark: Bool
     let onOpenSettings: () -> Void
 
     var body: some View {
-        NavigationStack {
-            List {
-                Group {
-                    Section {
-                        ReadingBrightnessRow()
-                            .listRowBackground(Color.clear)
-                        NavigationLink {
-                            themeSubmenu
-                        } label: {
-                            LabeledContent {
-                                Text(store.settings.themeDescription(systemIsDark: colorScheme == .dark))
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                            } label: {
-                                Label("主题模式", systemImage: "circle.lefthalf.filled")
+        ReadingCircleMenu(label: "阅读设置", icon: "ellipsis") {
+            Section {
+                Button(action: onOpenSettings) {
+                    Label("阅读设置", systemImage: "paintbrush")
+                }
+                Menu {
+                    ForEach(ReaderTheme.allCases) { theme in
+                        let active = !store.settings.customColorsEnabled && store.settings.theme == theme
+                        Toggle(isOn: Binding(
+                            get: { active },
+                            set: { _ in
+                                var next = store.settings
+                                next.customColorsEnabled = false
+                                next.theme = theme
+                                store.settings = next
                             }
+                        )) {
+                            Label(theme.displayName, systemImage: themeIcon(theme))
                         }
-                        .listRowBackground(Color.clear)
-                        Button(action: onOpenSettings) {
-                            Label("阅读设置", systemImage: "paintbrush")
-                        }
-                        .foregroundStyle(.primary)
-                        .listRowBackground(Color.clear)
                     }
-                    Section {
-                        Toggle(isOn: autoTurnBinding) {
-                            Label(
-                                store.settings.isAutoTurnEnabled
-                                    ? "自动翻页 · \(Int(store.settings.autoTurnSeconds.rounded()))秒"
-                                    : "自动翻页",
-                                systemImage: "timer"
-                            )
-                        }
-                        .listRowBackground(Color.clear)
-                        Toggle(isOn: $lockPortrait) {
-                            Label("锁定竖屏", systemImage: "lock.rotation")
-                        }
-                        .listRowBackground(Color.clear)
-                        Toggle(isOn: $awake) {
-                            Label("保持常亮", systemImage: "sun.max")
-                        }
-                        .listRowBackground(Color.clear)
-                    }
-                }
-                .listItemTint(.fixed(.primary))
-            }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
-            .toolbar(.hidden, for: .navigationBar)
-        }
-        .frame(width: 272, height: verticalSizeClass == .compact ? 264 : 332)
-    }
-
-    private var themeSubmenu: some View {
-        List {
-            ForEach(ReaderTheme.allCases) { theme in
-                let active = !store.settings.customColorsEnabled && store.settings.theme == theme
-                Button {
-                    var next = store.settings
-                    next.customColorsEnabled = false
-                    next.theme = theme
-                    store.settings = next
                 } label: {
-                    HStack {
-                        Label(theme.displayName, systemImage: themeIcon(theme))
-                        Spacer()
-                        if active {
-                            Image(systemName: "checkmark")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(Color.accentColor)
-                        }
+                    Label {
+                        Text("主题模式")
+                        Text(store.settings.themeDescription(systemIsDark: systemIsDark))
+                    } icon: {
+                        Image(systemName: "circle.lefthalf.filled")
                     }
                 }
-                .foregroundStyle(.primary)
-                .listRowBackground(Color.clear)
-                .listItemTint(.fixed(.primary))
-                .accessibilityAddTraits(active ? .isSelected : [])
+            }
+            Section {
+                Toggle(isOn: autoTurnBinding) {
+                    Label(
+                        store.settings.isAutoTurnEnabled
+                            ? "自动翻页 · \(Int(store.settings.autoTurnSeconds.rounded()))秒"
+                            : "自动翻页",
+                        systemImage: "timer"
+                    )
+                }
+                Toggle(isOn: $lockPortrait) {
+                    Label("锁定竖屏", systemImage: "lock.rotation")
+                }
+                Toggle(isOn: $awake) {
+                    Label("保持常亮", systemImage: "sun.max")
+                }
             }
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
-        .navigationTitle("主题模式")
-        .navigationBarTitleDisplayMode(.inline)
     }
 
     private func themeIcon(_ theme: ReaderTheme) -> String {
@@ -355,8 +316,15 @@ struct ReaderSettingsFlow: View {
         .listRowBackground(panelRow)
 
         Section {
+            ReadingBrightnessControls()
+        } footer: {
+            Text("拖动滑杆即可启用独立阅读亮度，退出阅读后自动恢复系统亮度。")
+        }
+        .listRowBackground(panelRow)
+
+        Section {
             Toggle(isOn: followSystemBinding) {
-                Label("跟随系统", systemImage: "arrow.triangle.2.circlepath")
+                Label("主题跟随系统", systemImage: "arrow.triangle.2.circlepath")
             }
             Toggle(isOn: autoNightBinding) {
                 Label("自动夜间", systemImage: "moon")

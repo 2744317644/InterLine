@@ -71,9 +71,7 @@ private struct ReaderContent: View {
     @Environment(\.colorScheme) private var colorScheme
 
     @State private var isTOCPresented = false
-    @State private var isMenuPresented = false
     @State private var isSettingsPresented = false
-    @State private var pendingSettings = false
     @State private var clock = Date()
     @AppStorage("reader.statusBarMode") private var statusBarMode: ReaderStatusBarMode = .immersive
     @AppStorage("reading.volumeKeys") private var volumeKeys = false
@@ -209,7 +207,7 @@ private struct ReaderContent: View {
             seconds: settingsStore.settings.autoTurnSeconds,
             hidden: !viewModel.isChromeVisible,
             active: scenePhase == .active,
-            blocked: isTOCPresented || isMenuPresented || isSettingsPresented || viewModel.footnote != nil
+            blocked: isTOCPresented || isSettingsPresented || viewModel.footnote != nil
         )
     }
 
@@ -218,7 +216,7 @@ private struct ReaderContent: View {
         guard settingsStore.settings.isAutoTurnEnabled,
               !viewModel.isChromeVisible,
               scenePhase == .active,
-              !isTOCPresented, !isMenuPresented, !isSettingsPresented,
+              !isTOCPresented, !isSettingsPresented,
               viewModel.footnote == nil else { return }
         let interval = settingsStore.settings.autoTurnSeconds
         while !Task.isCancelled {
@@ -253,11 +251,9 @@ private struct ReaderContent: View {
         ) {
             ReadingBar(
                 viewModel: viewModel,
-                controlsScheme: controlsScheme,
+                systemIsDark: colorScheme == .dark,
                 onContents: { isTOCPresented = true },
-                isMenuPresented: $isMenuPresented,
-                isSettingsPresented: $isSettingsPresented,
-                pendingSettings: $pendingSettings
+                onSettings: { isSettingsPresented = true }
             )
         }
         .sensoryFeedback(.impact(weight: .light), trigger: marked)
@@ -266,11 +262,9 @@ private struct ReaderContent: View {
 
 private struct ReadingBar: View {
     @ObservedObject var viewModel: ReaderViewModel
-    let controlsScheme: ColorScheme
+    let systemIsDark: Bool
     let onContents: () -> Void
-    @Binding var isMenuPresented: Bool
-    @Binding var isSettingsPresented: Bool
-    @Binding var pendingSettings: Bool
+    let onSettings: () -> Void
 
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var jumpInputPresented = false
@@ -320,26 +314,11 @@ private struct ReadingBar: View {
                 Spacer(minLength: 0)
                 sectionButton(1)
                     .padding(.trailing, verticalSizeClass == .compact ? 4 : 8)
-                ReadingCircleButton(label: "阅读设置", icon: "ellipsis") {
-                    isMenuPresented = true
-                }
-                .popover(isPresented: $isMenuPresented, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
-                    ReaderQuickMenu {
-                        pendingSettings = true
-                        isMenuPresented = false
-                    }
-                    .environmentObject(viewModel.settingsStore)
-                    .preferredColorScheme(controlsScheme)
-                    .presentationCompactAdaptation(.popover)
-                    .onDisappear {
-                        if pendingSettings {
-                            pendingSettings = false
-                            Task { @MainActor in
-                                isSettingsPresented = true
-                            }
-                        }
-                    }
-                }
+                ReaderQuickMenu(
+                    store: viewModel.settingsStore,
+                    systemIsDark: systemIsDark,
+                    onOpenSettings: onSettings
+                )
             }
         }
         .padding(.horizontal, 4)
