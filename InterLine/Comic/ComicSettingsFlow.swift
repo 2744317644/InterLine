@@ -25,63 +25,65 @@ struct ComicQuickMenu: View {
     var body: some View {
         NavigationStack {
             List {
-                Section {
-                    ReadingBrightnessRow()
+                Group {
+                    Section {
+                        ReadingBrightnessRow()
+                            .listRowBackground(Color.clear)
+                        NavigationLink {
+                            backgroundSubmenu
+                        } label: {
+                            LabeledContent {
+                                Text(settings.resolvedBackground.displayName)
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            } label: {
+                                Label("背景颜色", systemImage: "circle.lefthalf.filled")
+                            }
+                        }
                         .listRowBackground(Color.clear)
-                    NavigationLink {
-                        backgroundSubmenu
-                    } label: {
-                        LabeledContent {
-                            Text(settings.resolvedBackground.displayName)
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
+                        NavigationLink {
+                            layoutSubmenu
                         } label: {
-                            Label("背景颜色", systemImage: "circle.lefthalf.filled")
+                            LabeledContent {
+                                Text(settings.layout.displayName)
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            } label: {
+                                Label("阅读模式", systemImage: "book.pages")
+                            }
                         }
-                    }
-                    .listRowBackground(Color.clear)
-                    NavigationLink {
-                        layoutSubmenu
-                    } label: {
-                        LabeledContent {
-                            Text(settings.layout.displayName)
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        } label: {
-                            Label("阅读模式", systemImage: "book.pages")
+                        .listRowBackground(Color.clear)
+                        Button(action: onOpenSettings) {
+                            Label("漫画设置", systemImage: "paintbrush")
                         }
+                        .foregroundStyle(.primary)
+                        .listRowBackground(Color.clear)
                     }
-                    .listRowBackground(Color.clear)
-                    Button(action: onOpenSettings) {
-                        Label("漫画设置", systemImage: "paintbrush")
+                    Section {
+                        Toggle(isOn: autoTurnBinding) {
+                            Label(
+                                settings.isAutoTurnEnabled
+                                    ? "自动翻页 · \(Int(settings.autoTurnSeconds.rounded()))秒"
+                                    : "自动翻页",
+                                systemImage: "timer"
+                            )
+                        }
+                        .listRowBackground(Color.clear)
+                        Toggle(isOn: $lockPortrait) {
+                            Label("锁定竖屏", systemImage: "lock.rotation")
+                        }
+                        .listRowBackground(Color.clear)
+                        Toggle(isOn: $awake) {
+                            Label("保持常亮", systemImage: "sun.max")
+                        }
+                        .listRowBackground(Color.clear)
                     }
-                    .foregroundStyle(.primary)
-                    .listRowBackground(Color.clear)
                 }
-                Section {
-                    Toggle(isOn: autoTurnBinding) {
-                        Label(
-                            settings.isAutoTurnEnabled
-                                ? "自动翻页 · \(Int(settings.autoTurnSeconds.rounded()))秒"
-                                : "自动翻页",
-                            systemImage: "timer"
-                        )
-                    }
-                    .listRowBackground(Color.clear)
-                    Toggle(isOn: $lockPortrait) {
-                        Label("锁定竖屏", systemImage: "lock.rotation")
-                    }
-                    .listRowBackground(Color.clear)
-                    Toggle(isOn: $awake) {
-                        Label("保持常亮", systemImage: "sun.max")
-                    }
-                    .listRowBackground(Color.clear)
-                }
+                .listItemTint(.fixed(.primary))
             }
             .listStyle(.plain)
-            .listItemTint(.monochrome)
             .scrollContentBackground(.hidden)
             .toolbar(.hidden, for: .navigationBar)
         }
@@ -107,11 +109,11 @@ struct ComicQuickMenu: View {
                 }
                 .foregroundStyle(.primary)
                 .listRowBackground(Color.clear)
+                .listItemTint(.fixed(.primary))
                 .accessibilityAddTraits(active ? .isSelected : [])
             }
         }
         .listStyle(.plain)
-        .listItemTint(.monochrome)
         .scrollContentBackground(.hidden)
         .navigationTitle("背景颜色")
         .navigationBarTitleDisplayMode(.inline)
@@ -136,11 +138,11 @@ struct ComicQuickMenu: View {
                 }
                 .foregroundStyle(.primary)
                 .listRowBackground(Color.clear)
+                .listItemTint(.fixed(.primary))
                 .accessibilityAddTraits(active ? .isSelected : [])
             }
         }
         .listStyle(.plain)
-        .listItemTint(.monochrome)
         .scrollContentBackground(.hidden)
         .navigationTitle("阅读模式")
         .navigationBarTitleDisplayMode(.inline)
@@ -213,13 +215,15 @@ struct ComicSettingsFlow: View {
                 .padding(.bottom, 8)
 
                 Form {
-                    switch selectedTab {
-                    case .image: imageTab
-                    case .page: pageTab
-                    case .gesture: gestureTab
+                    Group {
+                        switch selectedTab {
+                        case .image: imageTab
+                        case .page: pageTab
+                        case .gesture: gestureTab
+                        }
                     }
+                    .listItemTint(.fixed(.primary))
                 }
-                .listItemTint(.monochrome)
                 .scrollContentBackground(panelRow == nil ? .automatic : .hidden)
             }
             .toolbarBackground(.hidden, for: .navigationBar)

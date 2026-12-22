@@ -51,50 +51,52 @@ struct ReaderQuickMenu: View {
     var body: some View {
         NavigationStack {
             List {
-                Section {
-                    ReadingBrightnessRow()
-                        .listRowBackground(Color.clear)
-                    NavigationLink {
-                        themeSubmenu
-                    } label: {
-                        LabeledContent {
-                            Text(store.settings.themeDescription(systemIsDark: colorScheme == .dark))
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
+                Group {
+                    Section {
+                        ReadingBrightnessRow()
+                            .listRowBackground(Color.clear)
+                        NavigationLink {
+                            themeSubmenu
                         } label: {
-                            Label("主题模式", systemImage: "circle.lefthalf.filled")
+                            LabeledContent {
+                                Text(store.settings.themeDescription(systemIsDark: colorScheme == .dark))
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            } label: {
+                                Label("主题模式", systemImage: "circle.lefthalf.filled")
+                            }
                         }
+                        .listRowBackground(Color.clear)
+                        Button(action: onOpenSettings) {
+                            Label("阅读设置", systemImage: "paintbrush")
+                        }
+                        .foregroundStyle(.primary)
+                        .listRowBackground(Color.clear)
                     }
-                    .listRowBackground(Color.clear)
-                    Button(action: onOpenSettings) {
-                        Label("阅读设置", systemImage: "paintbrush")
+                    Section {
+                        Toggle(isOn: autoTurnBinding) {
+                            Label(
+                                store.settings.isAutoTurnEnabled
+                                    ? "自动翻页 · \(Int(store.settings.autoTurnSeconds.rounded()))秒"
+                                    : "自动翻页",
+                                systemImage: "timer"
+                            )
+                        }
+                        .listRowBackground(Color.clear)
+                        Toggle(isOn: $lockPortrait) {
+                            Label("锁定竖屏", systemImage: "lock.rotation")
+                        }
+                        .listRowBackground(Color.clear)
+                        Toggle(isOn: $awake) {
+                            Label("保持常亮", systemImage: "sun.max")
+                        }
+                        .listRowBackground(Color.clear)
                     }
-                    .foregroundStyle(.primary)
-                    .listRowBackground(Color.clear)
                 }
-                Section {
-                    Toggle(isOn: autoTurnBinding) {
-                        Label(
-                            store.settings.isAutoTurnEnabled
-                                ? "自动翻页 · \(Int(store.settings.autoTurnSeconds.rounded()))秒"
-                                : "自动翻页",
-                            systemImage: "timer"
-                        )
-                    }
-                    .listRowBackground(Color.clear)
-                    Toggle(isOn: $lockPortrait) {
-                        Label("锁定竖屏", systemImage: "lock.rotation")
-                    }
-                    .listRowBackground(Color.clear)
-                    Toggle(isOn: $awake) {
-                        Label("保持常亮", systemImage: "sun.max")
-                    }
-                    .listRowBackground(Color.clear)
-                }
+                .listItemTint(.fixed(.primary))
             }
             .listStyle(.plain)
-            .listItemTint(.monochrome)
             .scrollContentBackground(.hidden)
             .toolbar(.hidden, for: .navigationBar)
         }
@@ -123,11 +125,11 @@ struct ReaderQuickMenu: View {
                 }
                 .foregroundStyle(.primary)
                 .listRowBackground(Color.clear)
+                .listItemTint(.fixed(.primary))
                 .accessibilityAddTraits(active ? .isSelected : [])
             }
         }
         .listStyle(.plain)
-        .listItemTint(.monochrome)
         .scrollContentBackground(.hidden)
         .navigationTitle("主题模式")
         .navigationBarTitleDisplayMode(.inline)
@@ -195,14 +197,16 @@ struct ReaderSettingsFlow: View {
                 .padding(.bottom, 8)
 
                 Form {
-                    switch selectedTab {
-                    case .appearance: appearanceTab
-                    case .typography: typographyTab
-                    case .page: pageTab
-                    case .gesture: gestureTab
+                    Group {
+                        switch selectedTab {
+                        case .appearance: appearanceTab
+                        case .typography: typographyTab
+                        case .page: pageTab
+                        case .gesture: gestureTab
+                        }
                     }
+                    .listItemTint(.fixed(.primary))
                 }
-                .listItemTint(.monochrome)
                 .scrollContentBackground(panelRow == nil ? .automatic : .hidden)
             }
             .toolbarBackground(.hidden, for: .navigationBar)
