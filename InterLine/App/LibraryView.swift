@@ -38,8 +38,6 @@ struct LibraryView: View {
 
     @AppStorage("shelf.sort") private var sort: ShelfSort = .title
     @AppStorage("shelf.filter") private var filter: ShelfReadingFilter = .all
-    @State private var search = ""
-    private var query: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var bookItems: [Book] {
         allBooks.filter {
             $0.contentKind == shelf.section.contentKind && !pendingDeletion.hiddenBookIDs.contains($0.id)
@@ -52,14 +50,12 @@ struct LibraryView: View {
     }
     /// 状态筛选生效时收起系列卡片，只平铺符合条件的书。
     private var visibleFolders: [BookFolder] {
-        filter == .all ? folders.filter { $0.matchesShelfSearch(query) } : []
+        filter == .all ? folders : []
     }
     private var rootBooks: [Book] {
-        let term = query
-        return bookItems.filter { book in
+        bookItems.filter { book in
             guard filter.matches(book) else { return false }
-            if filter == .all && term.isEmpty { return book.folderID == nil }
-            return term.isEmpty || book.matchesShelfSearch(term)
+            return filter == .all ? book.folderID == nil : true
         }
     }
     /// 系列卡片代表其中的全部书籍，命中书名和系列名时只计一次。
@@ -102,7 +98,6 @@ struct LibraryView: View {
                 .scrollDisabled(isSelecting)
             }
             .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $search, prompt: "搜索书名、作者或系列")
             .toolbar { shelfToolbar }
             .toolbar(isSelecting ? .hidden : .visible, for: .tabBar)
             .safeAreaInset(edge: .bottom) {
@@ -196,13 +191,26 @@ struct LibraryView: View {
                     .fontWeight(.semibold)
             }
         } else {
-            ToolbarItem(placement: .principal) {
-                Picker("分区", selection: $shelf.section) {
-                    Text(ShelfSection.books.rawValue).tag(ShelfSection.books)
-                    Text(ShelfSection.comics.rawValue).tag(ShelfSection.comics)
+            ToolbarItem(placement: .topBarLeading) {
+                Menu {
+                    Picker("分区", selection: $shelf.section) {
+                        Label(ShelfSection.books.rawValue, systemImage: "books.vertical")
+                            .tag(ShelfSection.books)
+                        Label(ShelfSection.comics.rawValue, systemImage: "photo.stack")
+                            .tag(ShelfSection.comics)
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(shelf.section.rawValue)
+                            .font(.headline)
+                        Image(systemName: "chevron.down")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .foregroundStyle(.primary)
+                    .fixedSize()
                 }
-                .pickerStyle(.segmented)
-                .frame(maxWidth: 168)
+                .accessibilityLabel("切换分区，当前为\(shelf.section.rawValue)")
             }
             ToolbarItemGroup(placement: .topBarTrailing) {
                 ShelfImportButton()
@@ -237,17 +245,13 @@ struct LibraryView: View {
         let sectionFolders = filter == .all ? allFolders.filter {
             $0.contentKind == section.contentKind
                 && !pendingDeletion.hiddenFolderIDs.contains($0.id)
-                && $0.matchesShelfSearch(query)
         } : []
         let items = sectionBooks.filter { book in
             guard filter.matches(book) else { return false }
-            if filter == .all && query.isEmpty { return book.folderID == nil }
-            return query.isEmpty || book.matchesShelfSearch(query)
+            return filter == .all ? book.folderID == nil : true
         }
         if items.isEmpty && sectionFolders.isEmpty {
-            if !query.isEmpty {
-                ContentUnavailableView.search(text: query)
-            } else if filter != .all {
+            if filter != .all {
                 ContentUnavailableView {
                     Label("没有\(filter.rawValue)的\(section == .comics ? "漫画" : "书")",
                           systemImage: "books.vertical")
@@ -272,7 +276,7 @@ struct LibraryView: View {
             .max { ($0.lastOpenedAt ?? .distantPast) < ($1.lastOpenedAt ?? .distantPast) }
         return ScrollView {
             VStack(spacing: 0) {
-                if let lastRead, showLastRead, !isSelecting, query.isEmpty, filter == .all {
+                if let lastRead, showLastRead, !isSelecting, filter == .all {
                     lastReadCard(lastRead)
                         .padding(.horizontal, 16)
                         .padding(.top, 16)
@@ -357,7 +361,7 @@ struct LibraryView: View {
         Button {
             tapBook(book)
         } label: {
-            ShelfBookCell(book: book, seriesName: query.isEmpty ? nil : seriesName(for: book))
+            ShelfBookCell(book: book, seriesName: filter == .all ? nil : seriesName(for: book))
                 .overlay(alignment: .topTrailing) {
                     if isSelecting {
                         SelectionBadge(isSelected: selectedBookIDs.contains(book.id))

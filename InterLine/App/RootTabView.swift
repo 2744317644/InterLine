@@ -7,11 +7,11 @@ extension UTType {
 }
 
 enum RootTab: Hashable {
-    case library, stats, settings
+    case library, stats, settings, search
 }
 
-/// 根 TabView：书架 / 统计 / 设置。
-/// iOS 26+ 原生 TabView 自动呈现液态玻璃悬浮胶囊底栏；旧版本使用系统传统底栏。
+/// 根 TabView：书架 / 统计 / 设置 / 搜索。
+/// iOS 26+ 原生 TabView 自动呈现液态玻璃悬浮胶囊底栏，并将搜索页签分离为右下角圆形玻璃搜索钮。
 struct RootTabView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.scenePhase) private var scenePhase
@@ -23,19 +23,7 @@ struct RootTabView: View {
     @StateObject private var pendingDeletion = PendingDeletion()
 
     var body: some View {
-        TabView(selection: $selectedTab) {
-            ShelfView()
-                .tabItem { Label("书架", systemImage: "books.vertical.fill") }
-                .tag(RootTab.library)
-
-            StatsView()
-                .tabItem { Label("统计", systemImage: "chart.bar.fill") }
-                .tag(RootTab.stats)
-
-            SettingsView()
-                .tabItem { Label("设置", systemImage: "gearshape.fill") }
-                .tag(RootTab.settings)
-        }
+        tabs
         .modifier(TabBarMinimizeModifier())
         .preferredColorScheme(theme == "auto" ? nil : (theme == "dark" ? .dark : .light))
         .tint(AppAppearance.color(tint))
@@ -83,6 +71,44 @@ struct RootTabView: View {
             let section: ShelfSection = ["pdf", "mobi"].contains(url.pathExtension.lowercased()) ? .comics : .books
             shelf.section = section
             shelf.enqueue([url], in: section, context: context)
+        }
+    }
+
+    @ViewBuilder
+    private var tabs: some View {
+        if #available(iOS 18.0, *) {
+            TabView(selection: $selectedTab) {
+                Tab("书架", systemImage: "books.vertical.fill", value: RootTab.library) {
+                    ShelfView()
+                }
+                Tab("统计", systemImage: "chart.bar.fill", value: RootTab.stats) {
+                    StatsView()
+                }
+                Tab("设置", systemImage: "gearshape.fill", value: RootTab.settings) {
+                    SettingsView()
+                }
+                Tab("搜索", systemImage: "magnifyingglass", value: RootTab.search, role: .search) {
+                    LibrarySearchView()
+                }
+            }
+        } else {
+            TabView(selection: $selectedTab) {
+                ShelfView()
+                    .tabItem { Label("书架", systemImage: "books.vertical.fill") }
+                    .tag(RootTab.library)
+
+                StatsView()
+                    .tabItem { Label("统计", systemImage: "chart.bar.fill") }
+                    .tag(RootTab.stats)
+
+                SettingsView()
+                    .tabItem { Label("设置", systemImage: "gearshape.fill") }
+                    .tag(RootTab.settings)
+
+                LibrarySearchView()
+                    .tabItem { Label("搜索", systemImage: "magnifyingglass") }
+                    .tag(RootTab.search)
+            }
         }
     }
 }
