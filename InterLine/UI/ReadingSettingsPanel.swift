@@ -96,13 +96,3 @@ struct ReaderSheetStyle: ViewModifier {
             .presentationDragIndicator(.visible)
     }
 }
-
-struct ReaderSettingsDone: ToolbarContent {
-    let close: () -> Void
-
-    var body: some ToolbarContent {
-        ToolbarItem(placement: .confirmationAction) {
-            Button("完成", action: close)
-        }
-    }
-}

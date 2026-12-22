@@ -5,28 +5,34 @@ import UIKit
 struct ReaderThemeSwatches: View {
     @Binding var selection: ReaderTheme
     var overridden = false
+    var includesAuto = true
+
+    private var themes: [ReaderTheme] {
+        includesAuto ? ReaderTheme.allCases : [.light, .sepia, .dark]
+    }
 
     var body: some View {
         HStack(spacing: 10) {
-            ForEach(ReaderTheme.allCases) { theme in
+            ForEach(themes) { theme in
+                let isSelected = !overridden && selection == theme
                 Button {
                     selection = theme
                 } label: {
                     VStack(spacing: 6) {
-                        tile(theme)
+                        tile(theme, isSelected: isSelected)
                         Text(theme.displayName)
                             .font(.caption)
-                            .foregroundStyle(Color.primary.opacity(!overridden && selection == theme ? 1 : 0.78))
+                            .foregroundStyle(isSelected ? Color.primary : Color.secondary)
                     }
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(theme.displayName)
-                .accessibilityAddTraits(!overridden && selection == theme ? .isSelected : [])
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
     }
 
-    private func tile(_ theme: ReaderTheme) -> some View {
+    private func tile(_ theme: ReaderTheme, isSelected: Bool) -> some View {
         ZStack {
             if theme == .auto {
                 HStack(spacing: 0) {
@@ -36,8 +42,8 @@ struct ReaderThemeSwatches: View {
             } else {
                 paper(theme)
             }
-            Text("文")
-                .font(.system(size: 17, weight: .medium))
+            Text("Aa")
+                .font(.system(.headline, design: .serif, weight: .medium))
                 .foregroundStyle(LinearGradient(
                     stops: [
                         .init(color: theme == .auto ? ink(.light) : ink(theme), location: 0.5),
@@ -52,8 +58,8 @@ struct ReaderThemeSwatches: View {
         .overlay {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .strokeBorder(
-                    !overridden && selection == theme ? Color.accentColor : Color.primary.opacity(0.14),
-                    lineWidth: !overridden && selection == theme ? 2.5 : 1
+                    isSelected ? Color.accentColor : Color.primary.opacity(0.14),
+                    lineWidth: isSelected ? 2.5 : 1
                 )
         }
     }
@@ -61,15 +67,15 @@ struct ReaderThemeSwatches: View {
     private func paper(_ theme: ReaderTheme) -> Color {
         switch theme {
         case .auto, .light: return .white
-        case .sepia: return Color(red: 0.98, green: 0.95, blue: 0.88)
-        case .dark: return Color(red: 0.11, green: 0.11, blue: 0.12)
+        case .sepia: return Color(red: 0.96, green: 0.91, blue: 0.80)
+        case .dark: return Color(red: 0.16, green: 0.16, blue: 0.18)
         }
     }
 
     private func ink(_ theme: ReaderTheme) -> Color {
         switch theme {
         case .auto, .dark: return .white
-        case .light, .sepia: return Color(red: 0.17, green: 0.17, blue: 0.17)
+        case .light, .sepia: return Color(red: 0.14, green: 0.14, blue: 0.14)
         }
     }
 }

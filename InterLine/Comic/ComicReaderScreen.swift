@@ -74,7 +74,9 @@ private struct ComicReaderContent: View {
     @Environment(\.scenePhase) private var scenePhase
 
     @EnvironmentObject private var settingsStore: ComicSettingsStore
+    @State private var isMenuPresented = false
     @State private var isSettingsPresented = false
+    @State private var pendingSettings = false
     @State private var isBookmarksPresented = false
     @State private var isChromeVisible = true
     @AppStorage("reader.statusBarMode") private var statusBarMode: ReaderStatusBarMode = .immersive
@@ -103,7 +105,6 @@ private struct ComicReaderContent: View {
         }
         .sheet(isPresented: $isSettingsPresented) {
             ComicSettingsFlow(settingsStore: settingsStore)
-                .modifier(ReaderSheetStyle())
                 .preferredColorScheme(settings.resolvedBackground.isDark ? .dark : .light)
         }
     }
@@ -159,7 +160,7 @@ private struct ComicReaderContent: View {
             seconds: settings.autoTurnSeconds,
             hidden: !isChromeVisible,
             active: scenePhase == .active,
-            blocked: isBookmarksPresented || isSettingsPresented
+            blocked: isBookmarksPresented || isMenuPresented || isSettingsPresented
         )
     }
 
@@ -168,13 +169,13 @@ private struct ComicReaderContent: View {
         guard settings.isAutoTurnEnabled,
               !isChromeVisible,
               scenePhase == .active,
-              !isBookmarksPresented, !isSettingsPresented else { return }
+              !isBookmarksPresented, !isMenuPresented, !isSettingsPresented else { return }
         let interval = settings.autoTurnSeconds
         while !Task.isCancelled {
             do { try await Task.sleep(for: .seconds(interval)) } catch { return }
             guard !Task.isCancelled else { return }
             guard !isChromeVisible, scenePhase == .active,
-                  !isBookmarksPresented, !isSettingsPresented else { return }
+                  !isBookmarksPresented, !isMenuPresented, !isSettingsPresented else { return }
             if !viewModel.turnPage(forward: true) { return }
         }
     }
@@ -226,9 +227,11 @@ private struct ComicReaderContent: View {
         ) {
             ComicReadingBar(
                 viewModel: viewModel,
-                settings: settings,
+                settingsStore: settingsStore,
                 onBookmarks: { isBookmarksPresented = true },
-                isSettingsPresented: $isSettingsPresented
+                isMenuPresented: $isMenuPresented,
+                isSettingsPresented: $isSettingsPresented,
+                pendingSettings: $pendingSettings
             )
         }
         .sensoryFeedback(.impact(weight: .light), trigger: marked)
@@ -253,12 +256,15 @@ private struct ComicReaderHUD: View {
 
 private struct ComicReadingBar: View {
     @ObservedObject var viewModel: ComicReaderViewModel
-    let settings: ComicReaderSettings
+    @ObservedObject var settingsStore: ComicSettingsStore
     let onBookmarks: () -> Void
+    @Binding var isMenuPresented: Bool
     @Binding var isSettingsPresented: Bool
+    @Binding var pendingSettings: Bool
 
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
+    private var settings: ComicReaderSettings { settingsStore.settings }
     private var count: Int { max(viewModel.pageCount, 1) }
     private var maxIndex: Int { max(count - 1, 0) }
     private var mirrored: Bool { settings.layout != .vertical && settings.rightToLeft }
@@ -279,7 +285,23 @@ private struct ComicReadingBar: View {
             sectionButton(mirrored ? -1 : 1)
                 .padding(.trailing, verticalSizeClass == .compact ? 8 : 12)
             ReadingCircleButton(label: "阅读设置", icon: "ellipsis") {
-                isSettingsPresented = true
+                isMenuPresented = true
+            }
+            .popover(isPresented: $isMenuPresented, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
+                ComicQuickMenu(settingsStore: settingsStore) {
+                    pendingSettings = true
+                    isMenuPresented = false
+                }
+                .preferredColorScheme(settings.resolvedBackground.isDark ? .dark : .light)
+                .presentationCompactAdaptation(.popover)
+                .onDisappear {
+                    if pendingSettings {
+                        pendingSettings = false
+                        Task { @MainActor in
+                            isSettingsPresented = true
+                        }
+                    }
+                }
             }
         }
         .padding(.horizontal, 4)
