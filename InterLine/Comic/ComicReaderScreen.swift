@@ -304,16 +304,26 @@ private struct ComicReadingBar: View {
         return page
     }
 
+    private var barHeight: CGFloat { verticalSizeClass == .compact ? 46 : 56 }
+
     var body: some View {
-        HStack(spacing: 0) {
-            ReadingCircleButton(label: "查看书签列表", icon: "list.bullet", action: onBookmarks)
-            sectionButton(mirrored ? 1 : -1)
-                .padding(.leading, verticalSizeClass == .compact ? 2 : 4)
-            scrubber
-                .padding(.horizontal, 2)
-            sectionButton(mirrored ? -1 : 1)
-                .padding(.trailing, verticalSizeClass == .compact ? 2 : 4)
-            ComicQuickMenu(settingsStore: settingsStore, onOpenSettings: onSettings)
+        GlassToolbar {
+            HStack(spacing: 10) {
+                ReadingCircleButton(label: "查看书签列表", icon: "list.bullet", action: onBookmarks)
+                HStack(spacing: 0) {
+                    sectionButton(mirrored ? 1 : -1)
+                    scrubber
+                        .padding(.horizontal, 4)
+                    sectionButton(mirrored ? -1 : 1)
+                }
+                .padding(.horizontal, 4)
+                .frame(height: barHeight)
+                .background {
+                    Color.clear
+                        .toolbarGlass(in: Capsule())
+                }
+                ComicQuickMenu(settingsStore: settingsStore, onOpenSettings: onSettings)
+            }
         }
         .alert("跳转页码", isPresented: $jumpInputPresented) {
             TextField("页码（1–\(count)）", text: $jumpText)
@@ -331,17 +341,18 @@ private struct ComicReadingBar: View {
     }
 
     private func sectionButton(_ offset: Int) -> some View {
-        Button {
+        let disabled = offset < 0 ? !canGoBack : !canGoForward
+        return Button {
             _ = viewModel.turnPage(forward: offset > 0)
         } label: {
             Image(systemName: (offset < 0) != mirrored ? "backward.end.fill" : "forward.end.fill")
-                .font(.system(size: 16, weight: .semibold))
-                .frame(width: 40, height: 44)
+                .font(.system(size: 15, weight: .semibold))
+                .frame(width: 36, height: barHeight)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .foregroundStyle(.primary.opacity(0.72))
-        .disabled(offset < 0 ? !canGoBack : !canGoForward)
+        .foregroundStyle(.primary.opacity(disabled ? 0.30 : 0.92))
+        .disabled(disabled)
         .accessibilityLabel(offset < 0 ? "上一页" : "下一页")
     }
 
@@ -362,7 +373,8 @@ private struct ComicReadingBar: View {
             onTap: {
                 jumpText = ""
                 jumpInputPresented = true
-            }
+            },
+            prominent: true
         )
     }
 

@@ -39,12 +39,17 @@ struct ReaderControls<BottomBar: View>: View {
         HStack(spacing: 10) {
             control("返回", icon: "chevron.backward", action: onBack)
             if let centerText {
+                Spacer(minLength: 0)
                 Text(centerText)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .monospacedDigit()
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
-                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 36)
+                    .toolbarGlass(in: Capsule())
+                Spacer(minLength: 0)
             } else {
                 Spacer(minLength: 0)
             }
@@ -153,8 +158,10 @@ struct ReadingScrubber: View {
     let onSeek: (Double) -> Void
     let onTap: (() -> Void)?
     let showsIdleLabel: Bool
+    let prominent: Bool
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @GestureState private var scrubState: ScrubState = .inactive
     @State private var didActivateScrub = false
 
@@ -167,7 +174,8 @@ struct ReadingScrubber: View {
         previewLabel: @escaping (Double) -> String,
         onSeek: @escaping (Double) -> Void,
         onTap: (() -> Void)? = nil,
-        showsIdleLabel: Bool = true
+        showsIdleLabel: Bool = true,
+        prominent: Bool = false
     ) {
         self.progress = progress
         self.label = label
@@ -178,6 +186,7 @@ struct ReadingScrubber: View {
         self.onSeek = onSeek
         self.onTap = onTap
         self.showsIdleLabel = showsIdleLabel
+        self.prominent = prominent
     }
 
     private var clamped: Double { min(1, max(0, progress)) }
@@ -185,6 +194,14 @@ struct ReadingScrubber: View {
     private var displayProgress: Double { min(1, max(0, scrubState.preview ?? clamped)) }
 
     var body: some View {
+        let isCompact = verticalSizeClass == .compact
+        let trackOffsetY: CGFloat = showsIdleLabel && !isScrubbing ? (isCompact ? -5 : -6) : 0
+        let labelOffsetY: CGFloat = isCompact ? 10 : 11
+        let trackBgOpacity: Double = prominent ? 0.28 : 0.16
+        let trackFillOpacity: Double = prominent
+            ? (isScrubbing ? 0.96 : 0.86)
+            : (isScrubbing ? 0.72 : 0.50)
+
         GeometryReader { proxy in
             let width = max(1, proxy.size.width)
             let thumbSize: CGFloat = isScrubbing ? 18 : 10
@@ -196,18 +213,19 @@ struct ReadingScrubber: View {
 
             ZStack {
                 Capsule()
-                    .fill(.primary.opacity(0.14))
+                    .fill(.primary.opacity(trackBgOpacity))
                     .overlay(alignment: reversed ? .trailing : .leading) {
                         Rectangle()
-                            .fill(.primary.opacity(isScrubbing ? 0.65 : 0.45))
+                            .fill(.primary.opacity(trackFillOpacity))
                             .frame(width: min(width, max(thumbSize / 2, fillWidth)))
                     }
                     .clipShape(Capsule())
                     .frame(height: trackHeight)
+                    .offset(y: trackOffsetY)
 
                 ZStack {
                     Circle()
-                        .fill(Color.primary.opacity(0.55))
+                        .fill(prominent ? Color.primary : Color.primary.opacity(0.60))
                     Circle()
                         .fill(Color.accentColor)
                         .shadow(color: .black.opacity(0.2), radius: 3, y: 1)
@@ -215,16 +233,16 @@ struct ReadingScrubber: View {
                 }
                 .frame(width: 18, height: 18)
                 .scaleEffect(isScrubbing ? 1 : 10.0 / 18.0)
-                .offset(x: thumbOffset)
+                .offset(x: thumbOffset, y: trackOffsetY)
 
                 if showsIdleLabel {
                     Text(label)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.primary.opacity(0.68))
+                        .font(.caption.weight(prominent ? .semibold : .medium))
+                        .foregroundStyle(.primary.opacity(prominent ? 0.92 : 0.72))
                         .monospacedDigit()
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
-                        .offset(y: 17)
+                        .offset(y: labelOffsetY)
                         .opacity(isScrubbing ? 0 : 1)
                 }
 
@@ -244,7 +262,7 @@ struct ReadingScrubber: View {
                                 .fill(.regularMaterial)
                                 .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
                         }
-                        .offset(y: -36)
+                        .offset(y: -46)
                         .allowsHitTesting(false)
                         .transition(.opacity.combined(with: .scale(scale: 0.92)))
                 }
@@ -259,7 +277,7 @@ struct ReadingScrubber: View {
                 }
             )
         }
-        .frame(height: 52)
+        .frame(height: isCompact ? 46 : 52)
         .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.8), value: isScrubbing)
         .onChange(of: isScrubbing) { _, active in
             if active {
