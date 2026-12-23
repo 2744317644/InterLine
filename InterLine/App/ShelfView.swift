@@ -28,14 +28,63 @@ final class ShelfModel: ObservableObject {
     @Published var section: ShelfSection = .books
     @Published var picker: EpubDocumentPicker.Request?
     @Published var cloudBrowser: CloudBrowserRequest?
-    struct ImportProgress {
+    struct ImportProgress: Equatable {
         let completed: Int
         let total: Int
+        let section: ShelfSection
         let filename: String
-        var stage: String
+        /// 当前文件的细分进度（0...1），避免进度条长时间停在 0% 或阶跃跳动。
+        var itemFraction: Double = 0
+        /// 仅在网盘下载阶段展示额外状态文案，本地导入保持稳定标题不闪烁。
+        var detail: String? = nil
+
+        var currentIndex: Int {
+            min(total, completed + 1)
+        }
+
+        var fraction: Double {
+            guard total > 0 else { return 0 }
+            let clampedItem = min(1, max(0, itemFraction))
+            return min(1, max(0, (Double(completed) + clampedItem) / Double(total)))
+        }
+
+        var percent: Int {
+            Int((fraction * 100).rounded())
+        }
+
+        var subtitle: String {
+            let noun = section == .comics ? "漫画" : "书籍"
+            if let detail, !detail.isEmpty {
+                return "\(detail)（\(currentIndex)/\(total)）"
+            }
+            return "正在导入\(noun)（\(currentIndex)/\(total)）"
+        }
+    }
+
+    struct ImportSummary: Identifiable, Equatable {
+        let id = UUID()
+        let imported: Int
+        let repaired: Int
+        let duplicates: Int
+        let failed: Int
+        let cancelled: Int
+
+        var title: String {
+            cancelled > 0 ? "导入已取消" : "导入完成"
+        }
+
+        var message: String {
+            var parts = ["成功 \(imported) 本"]
+            if repaired > 0 { parts.append("修复 \(repaired) 本") }
+            if duplicates > 0 { parts.append("跳过重复 \(duplicates) 本") }
+            parts.append("失败 \(failed) 本")
+            if cancelled > 0 { parts.append("未处理 \(cancelled) 本") }
+            return parts.joined(separator: "，")
+        }
     }
 
     @Published private(set) var progress: ImportProgress?
+    @Published var importSummary: ImportSummary?
     @Published var maintenance = false
     @Published var toast: String?
     struct ImportFailure: Identifiable {
@@ -57,6 +106,7 @@ final class ShelfModel: ObservableObject {
     }
 
     @Published var report: ImportReport?
+    @Published var isReportPresented = false
 
     struct QueuedItem {
         enum Source {
@@ -80,9 +130,21 @@ final class ShelfModel: ObservableObject {
         start(downloads.map { QueuedItem(source: .cloud($0), section: section) }, context: context)
     }
 
+    func presentReport() {
+        importSummary = nil
+        if report != nil {
+            isReportPresented = true
+        }
+    }
+
+    func dismissSummary() {
+        importSummary = nil
+    }
+
     func replaceFailure(_ failure: ImportFailure, with url: URL, context: ModelContext) {
         guard let result = report, progress == nil,
               result.failures.contains(where: { $0.id == failure.id }) else { return }
+        isReportPresented = false
         report = nil
         let replacement = QueuedItem(source: .local(url), section: failure.item.section)
         start([replacement], context: context, unresolved: result.failures.filter { $0.id != failure.id })
@@ -91,6 +153,7 @@ final class ShelfModel: ObservableObject {
     func retryFailures(context: ModelContext) {
         guard let result = report, !result.retryItems.isEmpty, progress == nil else { return }
         let unavailable = result.failures.filter(\.needsReselection)
+        isReportPresented = false
         report = nil
         start(result.retryItems, context: context, unresolved: unavailable)
     }
@@ -108,7 +171,14 @@ final class ShelfModel: ObservableObject {
         guard begin else { return }
 
         toast = nil
-        progress = ImportProgress(completed: 0, total: queue.count, filename: displayName(of: items[0]), stage: "准备导入")
+        importSummary = nil
+        isReportPresented = false
+        progress = ImportProgress(
+            completed: 0,
+            total: queue.count,
+            section: items[0].section,
+            filename: displayName(of: items[0])
+        )
         importTask = Task {
             while maintenance && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
             var imported = 0
@@ -121,8 +191,13 @@ final class ShelfModel: ObservableObject {
                 if Task.isCancelled { break }
                 let item = queue[index]
                 let name = displayName(of: item)
-                progress = ImportProgress(completed: index, total: queue.count,
-                                          filename: name, stage: "读取文件")
+                progress = ImportProgress(
+                    completed: index,
+                    total: queue.count,
+                    section: item.section,
+                    filename: name,
+                    itemFraction: 0.1
+                )
                 var cleanup: URL?
                 var readingLocalSource = false
                 defer { if let cleanup { try? FileManager.default.removeItem(at: cleanup) } }
@@ -130,7 +205,6 @@ final class ShelfModel: ObservableObject {
                     let local: URL
                     switch item.source {
                     case .local(let url):
-                        progress?.stage = "读取文件"
                         readingLocalSource = true
                         local = try await BookStorage.stageImport(url)
                         readingLocalSource = false
@@ -145,7 +219,8 @@ final class ShelfModel: ObservableObject {
                         cleanup = local.deletingLastPathComponent()
                     }
                     try Task.checkCancellation()
-                    progress?.stage = "解析并入库"
+                    progress?.detail = nil
+                    progress?.itemFraction = max(progress?.itemFraction ?? 0, 0.45)
                     let writer = ModelContext(context.container)
                     writer.autosaveEnabled = false
                     let outcome: BookImportOutcome
@@ -169,8 +244,20 @@ final class ShelfModel: ObservableObject {
                                                   item: item, needsReselection: unavailable))
                 }
                 index += 1
+                progress = ImportProgress(
+                    completed: index,
+                    total: queue.count,
+                    section: item.section,
+                    filename: name,
+                    itemFraction: 0
+                )
             }
             let total = queue.count
+            let cancelledCount = Task.isCancelled ? max(0, total - index) : 0
+            if !Task.isCancelled && total > 0 {
+                // 让进度条平滑到达 100% 再收起弹窗并展示导入总结。
+                try? await Task.sleep(for: .milliseconds(180))
+            }
             queue.removeAll()
             importTask = nil
             progress = nil
@@ -178,14 +265,21 @@ final class ShelfModel: ObservableObject {
             var summary = "已导入 \(imported) 本"
             if repaired > 0 { summary += "，修复 \(repaired) 本" }
             if duplicates > 0 { summary += "，跳过 \(duplicates) 本重复书籍" }
-            if Task.isCancelled {
-                summary = "已取消，\(summary)，\(total - index) 个未处理"
+            if cancelledCount > 0 {
+                summary = "已取消，\(summary)，\(cancelledCount) 个未处理"
             }
             if failures.isEmpty {
-                toast = summary
+                report = nil
             } else {
                 report = ImportReport(summary: "\(summary)，\(failures.count) 本失败", failures: failures)
             }
+            importSummary = ImportSummary(
+                imported: imported,
+                repaired: repaired,
+                duplicates: duplicates,
+                failed: failures.count,
+                cancelled: cancelledCount
+            )
         }
     }
 
@@ -212,7 +306,7 @@ final class ShelfModel: ObservableObject {
             clients[download.provider] = made
             client = made
         }
-        progress?.stage = "准备下载"
+        progress?.detail = "正在下载"
         let request = try await client.downloadRequest(for: download.entry)
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("InterLineCloud-\(UUID().uuidString)", isDirectory: true)
@@ -220,16 +314,15 @@ final class ShelfModel: ObservableObject {
         let destination = directory.appendingPathComponent(CloudFileNaming.safeFilename(download.entry.name))
         do {
             try await CloudFileDownloader.download(request, to: destination) { [weak self] written, total in
-                let stage: String
-                if let total, total > 0 {
-                    let percent = min(100, Int((Double(written) / Double(total) * 100).rounded()))
-                    stage = "下载中 \(percent)%"
-                } else {
-                    stage = "下载中 \(ByteCountFormatter.string(fromByteCount: written, countStyle: .file))"
-                }
+                let fraction: Double? = (total ?? 0) > 0
+                    ? min(0.85, Double(written) / Double(total!) * 0.85)
+                    : nil
                 Task { @MainActor [weak self] in
                     guard let self, self.progress?.filename == name else { return }
-                    self.progress?.stage = stage
+                    self.progress?.detail = "正在下载"
+                    if let fraction {
+                        self.progress?.itemFraction = fraction
+                    }
                 }
             }
         } catch {
@@ -285,8 +378,10 @@ struct ShelfView: View {
                     .padding(.bottom, 12)
                 }
             }
-            .sheet(item: $shelf.report) { report in
-                ImportReportView(report: report)
+            .sheet(isPresented: $shelf.isReportPresented) {
+                if let report = shelf.report {
+                    ImportReportView(report: report)
+                }
             }
             .alert("删除未能完成", isPresented: Binding(
                 get: { pendingDeletion.failure != nil },

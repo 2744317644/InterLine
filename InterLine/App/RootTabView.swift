@@ -15,6 +15,7 @@ enum RootTab: Hashable {
 struct RootTabView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("app.theme") private var theme = "auto"
     @AppStorage("app.tint") private var tint = "默认"
     @State private var selectedTab: RootTab = .library
@@ -37,34 +38,40 @@ struct RootTabView: View {
             if let progress = shelf.progress {
                 // 导入期间挡住书架与标签栏，避免重复导入或中途切换造成的状态错乱。
                 ZStack {
-                    Color.black.opacity(0.28)
+                    Color.black.opacity(0.32)
                         .ignoresSafeArea()
+                        .transition(.opacity)
                         .accessibilityHidden(true)
-                    VStack(spacing: 12) {
-                        HStack {
-                            ProgressView().controlSize(.small)
-                            Text(progress.stage).font(.headline)
-                            Spacer()
-                            Text("第 \(progress.completed + 1) / \(progress.total) 本")
-                                .monospacedDigit().foregroundStyle(.secondary)
-                        }
-                        ProgressView(value: Double(progress.completed), total: Double(progress.total))
-                            .progressViewStyle(.linear)
-                        Text(progress.filename).lineLimit(1).truncationMode(.middle)
-                            .font(.subheadline).foregroundStyle(.secondary)
-                        Button("取消导入") { shelf.cancelImport() }
-                            .font(.subheadline)
+
+                    ImportProgressCard(progress: progress) {
+                        shelf.cancelImport()
                     }
-                    .padding(22)
-                    .frame(maxWidth: 320)
-                    .adaptiveGlass(in: RoundedRectangle(cornerRadius: 26, style: .continuous))
-                    .padding()
-                    .accessibilityElement(children: .contain)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)))
                 }
-                .transition(.opacity)
             }
         }
-        .animation(.easeInOut(duration: 0.2), value: shelf.progress != nil)
+        .animation(reduceMotion ? .easeInOut(duration: 0.16) : .smooth(duration: 0.24), value: shelf.progress != nil)
+        .alert(
+            shelf.importSummary?.title ?? "导入完成",
+            isPresented: Binding(
+                get: { shelf.importSummary != nil },
+                set: { if !$0 { shelf.dismissSummary() } }
+            ),
+            presenting: shelf.importSummary
+        ) { summary in
+            if summary.failed > 0 {
+                Button("查看失败明细") { shelf.presentReport() }
+                Button("确定", role: .cancel) { shelf.dismissSummary() }
+            } else {
+                Button("确定", role: .cancel) { shelf.dismissSummary() }
+            }
+        } message: { summary in
+            Text(summary.message)
+        }
+        .sensoryFeedback(trigger: shelf.importSummary?.id) { _, id in
+            guard id != nil, let summary = shelf.importSummary else { return nil }
+            return summary.failed > 0 ? .warning : .success
+        }
         .onAppear { LibraryChanges.collect(in: context.container) }
         .onOpenURL { url in
             selectedTab = .library
@@ -110,6 +117,69 @@ struct RootTabView: View {
                     .tag(RootTab.search)
             }
         }
+    }
+}
+
+/// 导入进度浮层卡片：保持标题与副标题稳定不闪烁，仅平滑推进计数、进度条与百分比。
+private struct ImportProgressCard: View {
+    let progress: ShelfModel.ImportProgress
+    let onCancel: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("导入中")
+                    .font(.title3.weight(.bold))
+                    .foregroundStyle(.primary)
+
+                Text(progress.subtitle)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+                    .contentTransition(.numericText())
+            }
+
+            HStack(spacing: 6) {
+                Image(systemName: "doc")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                Text(progress.filename)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+
+            VStack(spacing: 8) {
+                ProgressView(value: progress.fraction, total: 1)
+                    .progressViewStyle(.linear)
+                    .tint(Color.accentColor)
+                    .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: progress.fraction)
+
+                HStack {
+                    Button("取消导入", action: onCancel)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .disabled(progress.completed >= progress.total)
+                    Spacer(minLength: 0)
+                    Text("\(progress.percent)%")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(Color.accentColor)
+                        .monospacedDigit()
+                        .contentTransition(.numericText())
+                }
+            }
+        }
+        .padding(22)
+        .frame(maxWidth: 320, alignment: .leading)
+        .background(Color(.secondarySystemGroupedBackground), in: shape)
+        .overlay(shape.strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.5))
+        .shadow(color: .black.opacity(0.16), radius: 22, y: 10)
+        .padding(.horizontal, 24)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: progress.currentIndex)
+        .accessibilityElement(children: .contain)
     }
 }
 

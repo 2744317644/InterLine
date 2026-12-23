@@ -156,4 +156,39 @@ final class SettingsAndBackupTests: XCTestCase {
         XCTAssertEqual(allHidden.top, 8)
         XCTAssertEqual(allHidden.bottom, 8)
     }
+
+    func testImportProgressAndSummaryFormatting() {
+        let progress = ShelfModel.ImportProgress(
+            completed: 2,
+            total: 10,
+            section: .books,
+            filename: "sample.epub",
+            itemFraction: 0.5
+        )
+        XCTAssertEqual(progress.currentIndex, 3)
+        XCTAssertEqual(progress.subtitle, "正在导入书籍（3/10）")
+        XCTAssertEqual(progress.percent, 25)
+
+        let cloud = ShelfModel.ImportProgress(
+            completed: 0,
+            total: 4,
+            section: .comics,
+            filename: "vol1.pdf",
+            itemFraction: 0.4,
+            detail: "正在下载"
+        )
+        XCTAssertEqual(cloud.subtitle, "正在下载（1/4）")
+        XCTAssertEqual(cloud.percent, 10)
+
+        let cleanSummary = ShelfModel.ImportSummary(
+            imported: 10, repaired: 0, duplicates: 0, failed: 0, cancelled: 0
+        )
+        XCTAssertEqual(cleanSummary.title, "导入完成")
+        XCTAssertEqual(cleanSummary.message, "成功 10 本，失败 0 本")
+
+        let mixedSummary = ShelfModel.ImportSummary(
+            imported: 6, repaired: 1, duplicates: 2, failed: 1, cancelled: 0
+        )
+        XCTAssertEqual(mixedSummary.message, "成功 6 本，修复 1 本，跳过重复 2 本，失败 1 本")
+    }
 }
