@@ -1,5 +1,6 @@
 import Charts
 import SwiftUI
+import UIKit
 
 struct ReadingChartPoint: Identifiable {
     let day: Date
@@ -143,12 +144,19 @@ struct CumulativeDurationChartCard: View {
                     )
                     .symbolSize(36)
                     .foregroundStyle(Color.accentColor)
-                    .annotation(position: .top, spacing: 4) {
+                    .annotation(
+                        position: .top,
+                        spacing: 6,
+                        overflowResolution: .init(x: .fit(to: .chart), y: .disabled)
+                    ) {
                         Text(ReadingTimeFormat.string(from: point.minutes * 60))
                             .font(.caption2.weight(.semibold))
-                            .padding(.horizontal, 6)
+                            .foregroundStyle(.primary)
+                            .monospacedDigit()
+                            .padding(.horizontal, 8)
                             .padding(.vertical, 3)
-                            .background(.regularMaterial, in: Capsule())
+                            .background(Color(uiColor: .tertiarySystemGroupedBackground), in: Capsule())
+                            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5))
                     }
                 }
             }
