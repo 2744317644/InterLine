@@ -72,11 +72,12 @@ struct ShelfBookCell: View {
                 .frame(width: width, height: width * 1.45)
                 .overlay {
                     ShelfCover(book: book, width: width, icon: icon, showsPlaceholderTitle: false)
+                        .clipped()
                 }
                 .overlay { ShelfCoverTitleOverlay(title: book.title, progress: tileProgress) }
                 .overlay { ShelfCoverBadges(book: book, progressAlignment: .topTrailing) }
+                .compositingGroup()
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .shadow(color: .black.opacity(0.12), radius: 4, y: 2)
         }
     }
 

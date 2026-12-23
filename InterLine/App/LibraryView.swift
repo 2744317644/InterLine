@@ -112,6 +112,7 @@ struct LibraryView: View {
             .safeAreaInset(edge: .bottom) {
                 if isSelecting {
                     selectionBar
+                        .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                 }
             }
             .alert("删除所选项目？", isPresented: $isDeleteConfirmPresented) {
@@ -195,6 +196,7 @@ struct LibraryView: View {
                 Text("已选择 \(selectionCount) 项")
                     .font(.headline)
                     .lineLimit(1)
+                    .contentTransition(.numericText())
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Button("完成", action: exitSelection)
@@ -250,8 +252,22 @@ struct LibraryView: View {
         (!rootBooks.isEmpty || !visibleFolders.isEmpty)
     }
 
+    private var selectionAnimation: Animation {
+        reduceMotion ? .easeInOut(duration: 0.16) : .smooth(duration: 0.25)
+    }
+
+    private var headerTransition: AnyTransition {
+        reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top))
+    }
+
+    private var badgeTransition: AnyTransition {
+        reduceMotion ? .opacity : .scale(scale: 0.6).combined(with: .opacity)
+    }
+
     private func enterSelection() {
-        isSelecting = true
+        withAnimation(selectionAnimation) {
+            isSelecting = true
+        }
     }
 
     @ViewBuilder
@@ -295,12 +311,14 @@ struct LibraryView: View {
             VStack(spacing: 0) {
                 if !isSelecting {
                     ShelfStatusBar(resultCount: resultCount)
+                        .transition(headerTransition)
                 }
                 if let lastRead, showLastRead, !isSelecting, filter == .all {
                     lastReadCard(lastRead)
                         .padding(.horizontal, 16)
                         .padding(.top, 10)
                         .padding(.bottom, 4)
+                        .transition(headerTransition)
                 }
                 LazyVGrid(columns: columns, spacing: shelfStyle == "列表" ? 14 : 16) {
                     ForEach(folders) { folder in
@@ -326,7 +344,8 @@ struct LibraryView: View {
 
     @ViewBuilder
     private func folderCell(_ folder: BookFolder, books: [Book], rotating: Bool) -> some View {
-        let previewShape = RoundedRectangle(cornerRadius: shelfStyle == "列表" ? 12 : 10, style: .continuous)
+        let isList = shelfStyle == "列表"
+        let previewShape = RoundedRectangle(cornerRadius: isList ? 12 : 10, style: .continuous)
         Button {
             tapFolder(folder)
         } label: {
@@ -334,22 +353,26 @@ struct LibraryView: View {
                 .overlay(alignment: .topTrailing) {
                     if isSelecting {
                         SelectionBadge(isSelected: selectedFolderIDs.contains(folder.id))
+                            .transition(badgeTransition)
                     }
                 }
         }
-        .buttonStyle(ShelfPressStyle())
+        .buttonStyle(.plain)
         .opacity(isSelecting && selectedFolderIDs.contains(folder.id) ? 0.72 : 1)
+        .contentShape(.interaction, previewShape)
         .contentShape(.contextMenuPreview, previewShape)
         .contextMenu {
             if !isSelecting {
                 folderMenu(folder)
             }
         }
+        .shadow(color: isList ? .clear : .black.opacity(0.12), radius: 4, y: 2)
     }
 
     @ViewBuilder
     private func bookCell(_ book: Book) -> some View {
-        let previewShape = RoundedRectangle(cornerRadius: shelfStyle == "列表" ? 12 : 10, style: .continuous)
+        let isList = shelfStyle == "列表"
+        let previewShape = RoundedRectangle(cornerRadius: isList ? 12 : 10, style: .continuous)
         Button {
             tapBook(book)
         } label: {
@@ -357,17 +380,20 @@ struct LibraryView: View {
                 .overlay(alignment: .topTrailing) {
                     if isSelecting {
                         SelectionBadge(isSelected: selectedBookIDs.contains(book.id))
+                            .transition(badgeTransition)
                     }
                 }
         }
-        .buttonStyle(ShelfPressStyle())
+        .buttonStyle(.plain)
         .opacity(isSelecting && selectedBookIDs.contains(book.id) ? 0.72 : 1)
+        .contentShape(.interaction, previewShape)
         .contentShape(.contextMenuPreview, previewShape)
         .contextMenu {
             if !isSelecting {
                 bookMenu(book)
             }
         }
+        .shadow(color: isList ? .clear : .black.opacity(0.12), radius: 4, y: 2)
     }
 
     @ViewBuilder
@@ -510,36 +536,44 @@ struct LibraryView: View {
     }
 
     private func toggleBookSelection(_ id: UUID) {
-        if selectedBookIDs.contains(id) {
-            selectedBookIDs.remove(id)
-        } else {
-            selectedBookIDs.insert(id)
+        withAnimation(.easeInOut(duration: 0.16)) {
+            if selectedBookIDs.contains(id) {
+                selectedBookIDs.remove(id)
+            } else {
+                selectedBookIDs.insert(id)
+            }
         }
     }
 
     private func toggleFolderSelection(_ id: UUID) {
-        if selectedFolderIDs.contains(id) {
-            selectedFolderIDs.remove(id)
-        } else {
-            selectedFolderIDs.insert(id)
+        withAnimation(.easeInOut(duration: 0.16)) {
+            if selectedFolderIDs.contains(id) {
+                selectedFolderIDs.remove(id)
+            } else {
+                selectedFolderIDs.insert(id)
+            }
         }
     }
 
     private func toggleSelectAll() {
-        if allSelected {
-            selectedBookIDs.removeAll()
-            selectedFolderIDs.removeAll()
-        } else {
-            selectedBookIDs = Set(rootBooks.map(\.id))
-            selectedFolderIDs = Set(visibleFolders.map(\.id))
+        withAnimation(.easeInOut(duration: 0.18)) {
+            if allSelected {
+                selectedBookIDs.removeAll()
+                selectedFolderIDs.removeAll()
+            } else {
+                selectedBookIDs = Set(rootBooks.map(\.id))
+                selectedFolderIDs = Set(visibleFolders.map(\.id))
+            }
         }
     }
 
     private func exitSelection() {
         guard isSelecting else { return }
-        isSelecting = false
-        selectedBookIDs.removeAll()
-        selectedFolderIDs.removeAll()
+        withAnimation(selectionAnimation) {
+            isSelecting = false
+            selectedBookIDs.removeAll()
+            selectedFolderIDs.removeAll()
+        }
     }
 
     private func beginEditing(_ book: Book) {
@@ -635,6 +669,7 @@ struct SelectionBadge: View {
             .font(.system(size: 24))
             .symbolRenderingMode(.palette)
             .foregroundStyle(.white, isSelected ? Color.accentColor : Color.black.opacity(0.35))
+            .contentTransition(.symbolEffect(.replace))
             .shadow(color: .black.opacity(0.2), radius: 2, y: 1)
             .padding(6)
     }
@@ -661,11 +696,14 @@ struct FolderCell: View {
         } else {
             Color.clear
                 .frame(width: width, height: width * 1.45)
-                .overlay { FolderCover(books: books, rotating: rotating) }
+                .overlay {
+                    FolderCover(books: books, rotating: rotating)
+                        .clipped()
+                }
                 .overlay { ShelfCoverTitleOverlay(title: folder.name) }
                 .overlay(alignment: .topLeading) { FolderCountBadge(count: books.count) }
+                .compositingGroup()
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .shadow(color: .black.opacity(0.12), radius: 4, y: 2)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("\(folder.name)，共 \(books.count) 本")
         }

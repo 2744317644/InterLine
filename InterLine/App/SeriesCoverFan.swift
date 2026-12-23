@@ -296,10 +296,11 @@ struct SeriesBookTile: View {
                 ShelfCover(book: book, width: 150,
                            icon: book.contentKind == "comic" ? "photo" : "book.closed",
                            showsPlaceholderTitle: false)
+                    .clipped()
             }
             .overlay { ShelfCoverTitleOverlay(title: book.title, progress: tileProgress) }
             .overlay { ShelfCoverBadges(book: book, progressAlignment: .topTrailing) }
+            .compositingGroup()
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .shadow(color: .black.opacity(0.12), radius: 4, y: 2)
     }
 }

@@ -12,6 +12,7 @@ struct FolderBooksView: View {
 
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var pendingDeletion: PendingDeletion
     @Query(sort: \Book.addedAt, order: .reverse) private var allBooks: [Book]
     @Query(sort: \BookFolder.createdAt) private var folders: [BookFolder]
@@ -93,6 +94,7 @@ struct FolderBooksView: View {
         .safeAreaInset(edge: .bottom) {
             if isSelecting {
                 selectionBar
+                    .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
         }
         .task(id: backdropKey) { await loadBackdrop() }
@@ -326,6 +328,7 @@ struct FolderBooksView: View {
                 Text("已选择 \(selectedBookIDs.count) 项")
                     .font(.headline)
                     .lineLimit(1)
+                    .contentTransition(.numericText())
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Button("完成") { exitSelection() }
@@ -335,7 +338,9 @@ struct FolderBooksView: View {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 ShelfSortMenu(showsFilter: false)
                 Button {
-                    isSelecting = true
+                    withAnimation(selectionAnimation) {
+                        isSelecting = true
+                    }
                 } label: {
                     Label("选择", systemImage: "checkmark.circle")
                 }
@@ -364,6 +369,7 @@ struct FolderBooksView: View {
 
     @ViewBuilder
     private func bookCell(_ book: Book) -> some View {
+        let previewShape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         Button {
             tapBook(book)
         } label: {
@@ -371,17 +377,20 @@ struct FolderBooksView: View {
                 .overlay(alignment: .topTrailing) {
                     if isSelecting {
                         SelectionBadge(isSelected: selectedBookIDs.contains(book.id))
+                            .transition(reduceMotion ? .opacity : .scale(scale: 0.6).combined(with: .opacity))
                     }
                 }
         }
-        .buttonStyle(ShelfPressStyle())
+        .buttonStyle(.plain)
         .opacity(isSelecting && selectedBookIDs.contains(book.id) ? 0.72 : 1)
-        .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .contentShape(.interaction, previewShape)
+        .contentShape(.contextMenuPreview, previewShape)
         .contextMenu {
             if !isSelecting {
                 bookMenu(book)
             }
         }
+        .shadow(color: .black.opacity(0.12), radius: 4, y: 2)
     }
 
     @ViewBuilder
@@ -483,25 +492,36 @@ struct FolderBooksView: View {
         }
     }
 
+    private var selectionAnimation: Animation {
+        reduceMotion ? .easeInOut(duration: 0.16) : .smooth(duration: 0.25)
+    }
+
     private func toggleSelection(_ id: UUID) {
-        if selectedBookIDs.contains(id) {
-            selectedBookIDs.remove(id)
-        } else {
-            selectedBookIDs.insert(id)
+        withAnimation(.easeInOut(duration: 0.16)) {
+            if selectedBookIDs.contains(id) {
+                selectedBookIDs.remove(id)
+            } else {
+                selectedBookIDs.insert(id)
+            }
         }
     }
 
     private func toggleSelectAll() {
-        if allSelected {
-            selectedBookIDs.removeAll()
-        } else {
-            selectedBookIDs = Set(books.map(\.id))
+        withAnimation(.easeInOut(duration: 0.18)) {
+            if allSelected {
+                selectedBookIDs.removeAll()
+            } else {
+                selectedBookIDs = Set(books.map(\.id))
+            }
         }
     }
 
     private func exitSelection() {
-        isSelecting = false
-        selectedBookIDs.removeAll()
+        guard isSelecting else { return }
+        withAnimation(selectionAnimation) {
+            isSelecting = false
+            selectedBookIDs.removeAll()
+        }
     }
 
     private func beginEditing(_ book: Book) {
