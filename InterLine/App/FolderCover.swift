@@ -64,19 +64,6 @@ struct FolderCover: View {
                 }
             }
         }
-        .overlay(alignment: .bottomLeading) {
-            HStack(spacing: 4) {
-                Image(systemName: "rectangle.stack.fill")
-                Text("\(books.count)").monospacedDigit()
-            }
-            .font(.caption2.weight(.semibold))
-            .lineLimit(1)
-            .minimumScaleFactor(0.7)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 4)
-            .background(.regularMaterial, in: Capsule())
-            .padding(5)
-        }
         .task(id: playback) { await play(playback) }
     }
 
@@ -102,5 +89,27 @@ struct FolderCover: View {
             }
             if cover == nil || cycle.hashes.count <= 1 { return }
         }
+    }
+}
+
+/// 文件夹封面的左上角数量角标：与单本书籍左上角的格式角标对齐，避免与底部书名叠层冲突。
+struct FolderCountBadge: View {
+    let count: Int
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "rectangle.stack.fill")
+            Text("\(count)").monospacedDigit()
+        }
+        .font(.caption2.weight(.semibold))
+        .foregroundStyle(.primary)
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 4)
+        .background(.regularMaterial, in: Capsule())
+        .padding(5)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }

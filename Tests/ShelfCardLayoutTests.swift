@@ -35,7 +35,7 @@ final class ShelfCardLayoutTests: XCTestCase {
                             author: "镜游", totalProgression: 0.5)
             let folder = BookFolder(name: "败犬女主太多了！")
             let expected = size(ShelfBookCell(book: short), width: width)
-            XCTAssertGreaterThan(expected.height, width * 1.45)
+            XCTAssertEqual(expected.height, width * 1.45, accuracy: 0.5)
             XCTAssertEqual(size(ShelfBookCell(book: long), width: width).height, expected.height, accuracy: 0.5)
             XCTAssertEqual(size(FolderCell(folder: folder, books: [], rotating: false), width: width).height,
                            expected.height, accuracy: 0.5)

@@ -226,7 +226,12 @@ struct LibraryView: View {
             }
             ToolbarItemGroup(placement: .topBarTrailing) {
                 ShelfImportButton()
-                ShelfMoreMenu(onSelect: canSelect ? enterSelection : nil)
+                Button(action: enterSelection) {
+                    Label("多选", systemImage: "checkmark.circle")
+                }
+                .disabled(!canSelect)
+                .accessibilityLabel("多选")
+                ShelfMoreMenu()
             }
         }
     }
@@ -297,7 +302,7 @@ struct LibraryView: View {
                         .padding(.top, 10)
                         .padding(.bottom, 4)
                 }
-                LazyVGrid(columns: columns, spacing: 20) {
+                LazyVGrid(columns: columns, spacing: shelfStyle == "列表" ? 14 : 16) {
                     ForEach(folders) { folder in
                         folderCell(folder, books: grouped[folder.id] ?? [], rotating: rotating)
                     }
@@ -639,16 +644,27 @@ struct FolderCell: View {
     let rotating: Bool
 
     var body: some View {
-        let layout = style == "列表" ? AnyLayout(HStackLayout(spacing: 14)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
-        return layout {
-            FolderCover(books: books, rotating: rotating)
-                .frame(width: width, height: width * 1.45)
-                .shelfCoverStyle()
-                .accessibilityHidden(true)
+        if style == "列表" {
+            HStack(spacing: 14) {
+                FolderCover(books: books, rotating: rotating)
+                    .frame(width: width, height: width * 1.45)
+                    .shelfCoverStyle()
+                    .accessibilityHidden(true)
 
-            ShelfCardDetails(title: folder.name, subtitle: "\(books.count) 本", isList: style == "列表")
+                ShelfCardDetails(title: folder.name, subtitle: "\(books.count) 本", isList: true)
+            }
+            .frame(maxWidth: .infinity)
+        } else {
+            Color.clear
+                .frame(width: width, height: width * 1.45)
+                .overlay { FolderCover(books: books, rotating: rotating) }
+                .overlay { ShelfCoverTitleOverlay(title: folder.name) }
+                .overlay(alignment: .topLeading) { FolderCountBadge(count: books.count) }
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .shadow(color: .black.opacity(0.12), radius: 4, y: 2)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(folder.name)，共 \(books.count) 本")
         }
-        .frame(maxWidth: style == "列表" ? .infinity : width)
     }
 }
 

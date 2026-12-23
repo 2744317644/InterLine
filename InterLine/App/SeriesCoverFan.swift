@@ -285,45 +285,20 @@ private struct SeriesCoverFanStage: View, Animatable {
 struct SeriesBookTile: View {
     let book: Book
 
+    private var tileProgress: Double? {
+        book.readingStatus == .finished ? nil : min(1, max(0, book.totalProgression))
+    }
+
     var body: some View {
         Color.clear
             .aspectRatio(1 / 1.45, contentMode: .fit)
             .overlay {
-                ZStack(alignment: .bottomLeading) {
-                    ShelfCover(book: book, width: 150,
-                               icon: book.contentKind == "comic" ? "photo" : "book.closed")
-                    VStack(spacing: 0) {
-                        Spacer(minLength: 0)
-                        LinearGradient(colors: [.clear, Color.black.opacity(0.82)],
-                                       startPoint: .top, endPoint: .bottom)
-                            .frame(height: 84)
-                    }
-                    Text(book.title)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.white)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                        .padding(.horizontal, 7)
-                        .padding(.bottom, 12)
-                        .shadow(color: .black.opacity(0.55), radius: 2, y: 1)
-                }
-                .overlay { ShelfCoverBadges(book: book, progressAlignment: .topTrailing) }
-                .overlay(alignment: .bottom) {
-                    let progress = min(1, max(0, book.totalProgression))
-                    if progress > 0.005, book.readingStatus != .finished {
-                        GeometryReader { geo in
-                            Capsule()
-                                .fill(.white.opacity(0.85))
-                                .frame(width: max(3, (geo.size.width - 14) * progress), height: 3)
-                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-                                .padding(.horizontal, 7)
-                                .padding(.bottom, 5)
-                        }
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                    }
-                }
+                ShelfCover(book: book, width: 150,
+                           icon: book.contentKind == "comic" ? "photo" : "book.closed",
+                           showsPlaceholderTitle: false)
             }
+            .overlay { ShelfCoverTitleOverlay(title: book.title, progress: tileProgress) }
+            .overlay { ShelfCoverBadges(book: book, progressAlignment: .topTrailing) }
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .shadow(color: .black.opacity(0.12), radius: 4, y: 2)
     }

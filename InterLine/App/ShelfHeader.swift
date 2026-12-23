@@ -81,9 +81,8 @@ struct ShelfSortMenu: View {
     }
 }
 
-/// 书架导航栏「更多」菜单：收纳排序、阅读状态筛选、布局与多选入口。
+/// 书架导航栏「更多」菜单：收纳排序、阅读状态筛选与布局。
 struct ShelfMoreMenu: View {
-    var onSelect: (() -> Void)? = nil
     @AppStorage("shelf.sort") private var sort: ShelfSort = .title
     @AppStorage("shelf.filter") private var filter: ShelfReadingFilter = .all
     @AppStorage("shelf.style") private var style = "标准"
@@ -98,12 +97,6 @@ struct ShelfMoreMenu: View {
             }
             Picker("布局", selection: $style) {
                 ForEach(["紧凑", "标准", "大图", "列表"], id: \.self) { Text($0) }
-            }
-            if let onSelect {
-                Divider()
-                Button(action: onSelect) {
-                    Label("多选", systemImage: "checkmark.circle")
-                }
             }
         } label: {
             Label("更多", systemImage: "ellipsis")

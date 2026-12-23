@@ -144,6 +144,7 @@ struct ShelfCover: View {
     let book: Book
     let width: CGFloat
     let icon: String
+    var showsPlaceholderTitle = true
     @Environment(\.displayScale) private var scale
     @State private var loaded: (key: String, image: UIImage)?
     @State private var revision = 0
@@ -161,7 +162,9 @@ struct ShelfCover: View {
                 Rectangle().fill(Color(.secondarySystemBackground))
                 VStack(spacing: 8) {
                     Image(systemName: icon).font(.title).foregroundStyle(.secondary)
-                    Text(book.title).font(.caption2).multilineTextAlignment(.center).lineLimit(4)
+                    if showsPlaceholderTitle {
+                        Text(book.title).font(.caption2).multilineTextAlignment(.center).lineLimit(4)
+                    }
                 }.padding(.horizontal, 6)
             }
         }
