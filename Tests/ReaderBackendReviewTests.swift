@@ -31,7 +31,8 @@ final class ReaderBackendReviewTests: XCTestCase {
         XCTAssertEqual(size.width, 400, accuracy: 1)
         XCTAssertEqual(size.height, 200, accuracy: 1)
 
-        let rendered = try XCTUnwrap(await source.image(at: 0, targetSize: CGSize(width: 400, height: 400)))
+        let maybeRendered = await source.image(at: 0, targetSize: CGSize(width: 400, height: 400))
+        let rendered = try XCTUnwrap(maybeRendered)
         XCTAssertGreaterThan(rendered.size.width, rendered.size.height)
         XCTAssertEqual(rendered.size.width / rendered.size.height, 2.0, accuracy: 0.05)
     }
