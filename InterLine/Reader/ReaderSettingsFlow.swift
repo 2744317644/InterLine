@@ -374,6 +374,19 @@ struct ReaderSettingsFlow: View {
             Text("开启后以自定义背景与文字颜色为准，不影响已保存的主题选择。")
         }
         .listRowBackground(panelRow)
+
+        if !embedded {
+            Section {
+                NavigationLink {
+                    ReadingHUDSettings()
+                        .navigationTitle("HUD 与状态栏")
+                        .environment(\.readingPanelRow, panelRow)
+                } label: {
+                    Label("HUD 与状态栏", systemImage: "rectangle.grid.1x2")
+                }
+            }
+            .listRowBackground(panelRow)
+        }
     }
 
     @ViewBuilder
@@ -524,19 +537,6 @@ struct ReaderSettingsFlow: View {
             Text("位置编号与字号无关；本章页码按当前版式计算。自动翻页在隐藏工具栏后开始，页末停止；连续滚动模式下每次前进一屏。")
         }
         .listRowBackground(panelRow)
-
-        if !embedded {
-            Section {
-                NavigationLink {
-                    ReadingHUDSettings()
-                        .navigationTitle("HUD 与状态栏")
-                        .environment(\.readingPanelRow, panelRow)
-                } label: {
-                    Label("HUD 与状态栏", systemImage: "rectangle.grid.1x2")
-                }
-            }
-            .listRowBackground(panelRow)
-        }
 
         Section {
             Button {

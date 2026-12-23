@@ -437,31 +437,82 @@ private struct ComicPagedView: View {
     let onHideChrome: () -> Void
 
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var interaction: ReaderInteractionStore
+    @State private var presentedPage: Int
     @State private var zoomScale: CGFloat = 1
     @State private var baseZoom: CGFloat = 1
     @State private var panOffset: CGSize = .zero
     @State private var dragTranslation: CGSize = .zero
+    @State private var slideOffset: CGFloat = 0
+    @State private var pendingTarget: Int?
+    @State private var pendingUpdateViewModel = false
+    @State private var animationToken = UUID()
     @State private var dragAxisLocked: Bool?
     @State private var isMagnifying = false
 
+    private let pageGap: CGFloat = 16
     private var pageCount: Int { viewModel.pageCount }
     @AppStorage("comic.autoDouble") private var autoDouble = false
     @AppStorage("comic.zoom") private var doubleZoom = 2.0
     @AppStorage("comic.fit") private var fit = "完整显示"
     @AppStorage("reading.edge") private var edge = 0.3
+
+    init(
+        viewModel: ComicReaderViewModel,
+        settings: ComicReaderSettings,
+        size: CGSize,
+        onToggleChrome: @escaping () -> Void,
+        onHideChrome: @escaping () -> Void
+    ) {
+        _viewModel = ObservedObject(wrappedValue: viewModel)
+        self.settings = settings
+        self.size = size
+        self.onToggleChrome = onToggleChrome
+        self.onHideChrome = onHideChrome
+        _presentedPage = State(initialValue: viewModel.currentPageIndex)
+    }
+
     private var isDouble: Bool { settings.layout == .doublePage || (autoDouble && size.width > size.height) }
     private var rtl: Bool { settings.rightToLeft }
     private var canZoom: Bool { !isDouble }
-    private var pansHorizontally: Bool {
-        guard !isDouble, fit == "适高", zoomScale <= 1, pageCount > 0 else { return false }
-        let raw = viewModel.source.pageSize(at: viewModel.currentPageIndex)
-        return raw.height > 0 && raw.width * size.height > raw.height * size.width
-    }
+    private var stride: CGFloat { max(size.width, 1) + pageGap }
     private var layout: ComicSpread {
         ComicSpread(count: pageCount, double: isDouble, coverAlone: settings.coverAlone)
     }
-    private var pages: [Int] { layout.pages(at: viewModel.currentPageIndex) }
+    private var centerAnchor: Int {
+        layout.pages(at: presentedPage).first ?? 0
+    }
+    private var prevAnchor: Int? {
+        let target = layout.target(from: centerAnchor, forward: false)
+        return target == centerAnchor ? nil : target
+    }
+    private var nextAnchor: Int? {
+        let target = layout.target(from: centerAnchor, forward: true)
+        return target == centerAnchor ? nil : target
+    }
+    private var leftAnchor: Int? { rtl ? nextAnchor : prevAnchor }
+    private var rightAnchor: Int? { rtl ? prevAnchor : nextAnchor }
+
+    private struct SpreadSlot: Identifiable {
+        let anchor: Int
+        let step: CGFloat
+        var id: Int { anchor }
+    }
+
+    private var visibleSlots: [SpreadSlot] {
+        var slots: [SpreadSlot] = []
+        if let leftAnchor { slots.append(SpreadSlot(anchor: leftAnchor, step: -1)) }
+        slots.append(SpreadSlot(anchor: centerAnchor, step: 0))
+        if let rightAnchor { slots.append(SpreadSlot(anchor: rightAnchor, step: 1)) }
+        return slots
+    }
+
+    private var pansHorizontally: Bool {
+        guard !isDouble, fit == "适高", zoomScale <= 1, pageCount > 0 else { return false }
+        let raw = viewModel.source.pageSize(at: centerAnchor)
+        return raw.height > 0 && raw.width * size.height > raw.height * size.width
+    }
 
     private func drawingSize(for index: Int) -> CGSize {
         let safeWidth = max(size.width, 1)
@@ -494,19 +545,23 @@ private struct ComicPagedView: View {
         .simultaneousGesture(tapGesture)
         .onChange(of: layout, initial: true) { _, layout in
             viewModel.configure(layout)
+            snapToCurrentPage()
             prefetchNeighbors()
         }
-        .onChange(of: viewModel.currentPageIndex) { _, _ in
+        .onChange(of: viewModel.currentPageIndex) { _, newPage in
             resetZoom()
+            syncPresentedPage(to: newPage)
             prefetchNeighbors()
         }
         .onChange(of: isDouble) { _, _ in
             resetZoom()
+            snapToCurrentPage()
             prefetchNeighbors()
         }
         .onChange(of: fit) { _, _ in resetZoom() }
         .onChange(of: settings.rightToLeft) { _, _ in
             resetZoom()
+            snapToCurrentPage()
         }
         .onChange(of: settings.renderOptions) { _, _ in
             prefetchNeighbors()
@@ -523,13 +578,26 @@ private struct ComicPagedView: View {
         return CGSize(width: max(1, drawing.width) * scale, height: max(1, drawing.height) * scale)
     }
 
-    @ViewBuilder
     private var pagedContent: some View {
+        ZStack {
+            ForEach(visibleSlots) { slot in
+                spreadView(anchor: slot.anchor, isCurrent: slot.anchor == centerAnchor)
+                    .frame(width: size.width, height: size.height)
+                    .clipped()
+                    .offset(x: slot.step * stride + slideOffset)
+            }
+        }
+        .frame(width: size.width, height: size.height)
+    }
+
+    @ViewBuilder
+    private func spreadView(anchor: Int, isCurrent: Bool) -> some View {
         let options = settings.renderOptions
         let darkBackground = settings.resolvedBackground.isDark
         if isDouble {
+            let spreadPages = layout.pages(at: anchor)
             HStack(spacing: 2) {
-                ForEach(pages, id: \.self) { index in
+                ForEach(spreadPages, id: \.self) { index in
                     ComicPageImageView(
                         source: viewModel.source,
                         index: index,
@@ -543,29 +611,26 @@ private struct ComicPagedView: View {
             }
             .environment(\.layoutDirection, rtl ? .rightToLeft : .leftToRight)
             .frame(width: size.width, height: size.height)
-            .offset(x: dragTranslation.width)
         } else {
-            let index = viewModel.currentPageIndex
-            let drawing = drawingSize(for: index)
+            let drawing = drawingSize(for: anchor)
             ScrollView(fit == "适宽" ? .vertical : .horizontal, showsIndicators: false) {
                 ComicPageImageView(
                     source: viewModel.source,
-                    index: index,
-                    targetSize: targetSize(for: index),
+                    index: anchor,
+                    targetSize: targetSize(for: anchor),
                     options: options,
                     isDarkBackground: darkBackground
                 )
                 .frame(width: drawing.width, height: drawing.height)
                 .frame(minWidth: size.width, minHeight: size.height)
             }
-            .scrollDisabled(fit == "完整显示" || zoomScale > 1)
+            .scrollDisabled(!isCurrent || fit == "完整显示" || zoomScale > 1)
             .frame(width: size.width, height: size.height)
-            .scaleEffect(zoomScale)
+            .scaleEffect(isCurrent ? zoomScale : 1)
             .offset(
-                x: zoomScale > 1 ? panOffset.width + dragTranslation.width : dragTranslation.width,
-                y: zoomScale > 1 ? panOffset.height + dragTranslation.height : 0
+                x: isCurrent && zoomScale > 1 ? panOffset.width + dragTranslation.width : 0,
+                y: isCurrent && zoomScale > 1 ? panOffset.height + dragTranslation.height : 0
             )
-            .id(index)
         }
     }
 
@@ -587,7 +652,10 @@ private struct ComicPagedView: View {
                     dragAxisLocked = abs(value.translation.width) >= abs(value.translation.height)
                 }
                 if dragAxisLocked == true {
-                    dragTranslation = value.translation
+                    flushPendingSlideIfNeeded()
+                    let raw = value.translation.width
+                    let hasNeighbor = (raw > 0 && leftAnchor != nil) || (raw < 0 && rightAnchor != nil)
+                    slideOffset = hasNeighbor ? raw : raw * 0.28
                 }
             }
             .onEnded { value in
@@ -598,6 +666,7 @@ private struct ComicPagedView: View {
                 }
                 if pansHorizontally { return }
                 let translation = value.translation
+                let lockedHorizontal = dragAxisLocked == true
                 dragAxisLocked = nil
                 if canZoom && zoomScale > 1 {
                     panOffset.width += translation.width
@@ -606,14 +675,26 @@ private struct ComicPagedView: View {
                     dragTranslation = .zero
                     return
                 }
-                withAnimation(.easeOut(duration: 0.18)) {
-                    dragTranslation = .zero
+                guard lockedHorizontal else {
+                    if slideOffset != 0 {
+                        withAnimation(.snappy(duration: 0.24, extraBounce: 0)) {
+                            slideOffset = 0
+                        }
+                    }
+                    return
                 }
-                guard abs(translation.width) > 60, abs(translation.width) > abs(translation.height) else { return }
-                if translation.width < 0 {
-                    rtl ? goPrev() : goNext()
+                let threshold = min(size.width * 0.22, 72)
+                let predicted = value.predictedEndTranslation.width
+                let shouldCommit = (abs(translation.width) > threshold || abs(predicted) > size.width * 0.4)
+                    && abs(translation.width) > abs(translation.height) * 0.6
+                if shouldCommit, translation.width > 0, let target = leftAnchor {
+                    commitSlide(to: target, targetOffset: stride, updateViewModel: true)
+                } else if shouldCommit, translation.width < 0, let target = rightAnchor {
+                    commitSlide(to: target, targetOffset: -stride, updateViewModel: true)
                 } else {
-                    rtl ? goNext() : goPrev()
+                    withAnimation(.snappy(duration: 0.24, extraBounce: 0)) {
+                        slideOffset = 0
+                    }
                 }
             }
     }
@@ -696,10 +777,11 @@ private struct ComicPagedView: View {
         }
     }
 
-    // MARK: 翻页与预取
+    // MARK: 翻页动画与预取
 
     private func goNext() {
         onHideChrome()
+        flushPendingSlideIfNeeded()
         let target = layout.target(from: viewModel.currentPageIndex, forward: true)
         guard target != viewModel.currentPageIndex else { return }
         viewModel.setPage(target, animated: true)
@@ -707,21 +789,104 @@ private struct ComicPagedView: View {
 
     private func goPrev() {
         onHideChrome()
+        flushPendingSlideIfNeeded()
         let target = layout.target(from: viewModel.currentPageIndex, forward: false)
         guard target != viewModel.currentPageIndex else { return }
         viewModel.setPage(target, animated: true)
     }
 
+    private func syncPresentedPage(to newPage: Int) {
+        let normalized = layout.pages(at: newPage).first ?? newPage
+        if pendingTarget != nil, pendingTarget != normalized {
+            flushPendingSlideIfNeeded()
+        }
+        guard normalized != presentedPage else { return }
+        let shouldAnimate = viewModel.lastChangeAnimated && settings.isPageTurnAnimated && !reduceMotion
+        if shouldAnimate {
+            if normalized == leftAnchor {
+                animateSlide(to: normalized, targetOffset: stride, updateViewModel: false)
+                return
+            }
+            if normalized == rightAnchor {
+                animateSlide(to: normalized, targetOffset: -stride, updateViewModel: false)
+                return
+            }
+        }
+        finishSlide(target: normalized, updateViewModel: false)
+    }
+
+    private func commitSlide(to target: Int, targetOffset: CGFloat, updateViewModel: Bool) {
+        if !settings.isPageTurnAnimated || reduceMotion {
+            finishSlide(target: target, updateViewModel: updateViewModel)
+        } else {
+            animateSlide(to: target, targetOffset: targetOffset, updateViewModel: updateViewModel)
+        }
+    }
+
+    private func animateSlide(to target: Int, targetOffset: CGFloat, updateViewModel: Bool) {
+        let token = UUID()
+        animationToken = token
+        pendingTarget = target
+        pendingUpdateViewModel = updateViewModel
+        let distance = abs(targetOffset - slideOffset)
+        let ratio = min(1, max(0.35, Double(distance / max(stride, 1))))
+        let duration = 0.26 * ratio
+        withAnimation(.easeOut(duration: duration), completionCriteria: .logicallyComplete) {
+            slideOffset = targetOffset
+        } completion: {
+            guard animationToken == token else { return }
+            finishSlide(target: target, updateViewModel: updateViewModel)
+        }
+    }
+
+    private func finishSlide(target: Int, updateViewModel: Bool) {
+        pendingTarget = nil
+        pendingUpdateViewModel = false
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            presentedPage = target
+            slideOffset = 0
+            if updateViewModel, viewModel.currentPageIndex != target {
+                viewModel.setPage(target, animated: false)
+            }
+        }
+    }
+
+    private func flushPendingSlideIfNeeded() {
+        guard let target = pendingTarget else { return }
+        let shouldUpdate = pendingUpdateViewModel
+        animationToken = UUID()
+        finishSlide(target: target, updateViewModel: shouldUpdate)
+    }
+
+    private func snapToCurrentPage() {
+        animationToken = UUID()
+        pendingTarget = nil
+        pendingUpdateViewModel = false
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            presentedPage = layout.pages(at: viewModel.currentPageIndex).first ?? viewModel.currentPageIndex
+            slideOffset = 0
+        }
+    }
+
     private func prefetchNeighbors() {
         guard pageCount > 0 else { return }
-        let current = pages
-        var indices = current
-        if let first = current.first {
-            indices.append(first - 1)
+        let activeAnchor = layout.pages(at: viewModel.currentPageIndex).first ?? viewModel.currentPageIndex
+        var indices = layout.pages(at: activeAnchor)
+        let prev = layout.target(from: activeAnchor, forward: false)
+        if prev != activeAnchor {
+            indices.append(contentsOf: layout.pages(at: prev))
         }
-        if let last = current.last {
-            indices.append(last + 1)
-            indices.append(last + 2)
+        let next = layout.target(from: activeAnchor, forward: true)
+        if next != activeAnchor {
+            indices.append(contentsOf: layout.pages(at: next))
+            let nextNext = layout.target(from: next, forward: true)
+            if nextNext != next {
+                indices.append(contentsOf: layout.pages(at: nextNext))
+            }
         }
         let options = settings.renderOptions
         for index in Set(indices) where index >= 0 && index < pageCount {
@@ -738,7 +903,7 @@ private struct ComicPagedView: View {
     }
 
     private func clampPan() {
-        let drawing = drawingSize(for: viewModel.currentPageIndex)
+        let drawing = drawingSize(for: centerAnchor)
         let maxX = max(0, (drawing.width * zoomScale - size.width) / 2)
         let maxY = max(0, (drawing.height * zoomScale - size.height) / 2)
         panOffset.width = min(max(panOffset.width, -maxX), maxX)
@@ -890,9 +1055,10 @@ private struct ComicPageImageView: View {
     }
 
     var body: some View {
+        let displayed = image ?? source.cachedImage(at: index, targetSize: targetSize, options: options)
         Group {
-            if let image {
-                Image(uiImage: image)
+            if let displayed {
+                Image(uiImage: displayed)
                     .resizable()
                     .interpolation(.high)
                     .aspectRatio(contentMode: .fit)

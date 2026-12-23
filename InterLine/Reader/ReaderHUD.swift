@@ -21,25 +21,46 @@ struct ReadingHUD: View {
 
     var body: some View {
         let hasStatus = showProgress || showBattery || showTime
-        VStack(spacing: 0) {
-            Spacer(minLength: 0)
-
-            if hasStatus {
-                ReaderHUDStatus(
-                    progress: statusProgress,
-                    showProgress: showProgress,
-                    showBattery: showBattery,
-                    showTime: showTime,
-                    batteryStyle: batteryStyle,
-                    overArtwork: overArtwork
-                )
-                .frame(maxWidth: .infinity, alignment: overArtwork ? .trailing : .center)
-                .padding(.horizontal, overArtwork ? 10 : 16)
-                .padding(.bottom, overArtwork ? 2 : 12)
+        Group {
+            if overArtwork {
+                GeometryReader { proxy in
+                    let safeBottom = proxy.safeAreaInsets.bottom
+                    let downwardShift = safeBottom > 0 ? max(0, safeBottom - 16) : 0
+                    VStack(spacing: 0) {
+                        Spacer(minLength: 0)
+                        if hasStatus {
+                            statusView
+                                .padding(.horizontal, 16)
+                                .padding(.bottom, safeBottom > 0 ? 2 : 6)
+                                .offset(y: downwardShift)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            } else {
+                VStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    if hasStatus {
+                        statusView
+                            .padding(.horizontal, 16)
+                            .padding(.bottom, 12)
+                    }
+                }
             }
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+
+    private var statusView: some View {
+        ReaderHUDStatus(
+            progress: statusProgress,
+            showProgress: showProgress,
+            showBattery: showBattery,
+            showTime: showTime,
+            batteryStyle: batteryStyle,
+            overArtwork: overArtwork
+        )
     }
 
     private var statusProgress: String {
@@ -88,7 +109,7 @@ private struct ReaderHUDStatus: View {
     var body: some View {
         Group {
             if overArtwork {
-                cornerBadge
+                compactPill
             } else {
                 fullWidthRow
             }
@@ -104,11 +125,10 @@ private struct ReaderHUDStatus: View {
     }
 
     @ViewBuilder
-    private var cornerBadge: some View {
+    private var compactPill: some View {
         let hasBattery = showBattery && battery.level >= 0
         if hasBattery || showProgress || showTime {
-            let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
                 if showProgress {
                     Text(progress)
                         .monospacedDigit()
@@ -132,10 +152,10 @@ private struct ReaderHUDStatus: View {
             }
             .font(.system(size: 11, weight: .medium))
             .foregroundStyle(.white.opacity(0.92))
-            .padding(.horizontal, 8)
+            .padding(.horizontal, 10)
             .padding(.vertical, 3)
-            .background(Color.black.opacity(0.46), in: shape)
-            .overlay(shape.strokeBorder(.white.opacity(0.14), lineWidth: 0.5))
+            .background(Color.black.opacity(0.46), in: Capsule())
+            .overlay(Capsule().strokeBorder(.white.opacity(0.14), lineWidth: 0.5))
         }
     }
 

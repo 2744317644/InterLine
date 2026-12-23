@@ -25,9 +25,23 @@ private final class CloudClientCache {
 /// 文档选择器、外部打开和网盘下载共用一个队列。每个文件入队时固定目标，切换视图不会改投。
 @MainActor
 final class ShelfModel: ObservableObject {
-    @Published var section: ShelfSection = .books
+    static let lastSectionKey = "shelf.lastSection"
+
+    @Published var section: ShelfSection {
+        didSet {
+            guard section != oldValue else { return }
+            defaults.set(section.contentKind, forKey: Self.lastSectionKey)
+        }
+    }
     @Published var picker: EpubDocumentPicker.Request?
     @Published var cloudBrowser: CloudBrowserRequest?
+    private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        let saved = defaults.string(forKey: Self.lastSectionKey)
+        self.section = saved == ShelfSection.comics.contentKind ? .comics : .books
+    }
     struct ImportProgress: Equatable {
         let completed: Int
         let total: Int

@@ -73,6 +73,8 @@ struct ComicReaderSettings: Codable, Equatable {
     var autoTurnInterval: Double?
     /// 自动翻页开关；nil = 旧数据，按 autoTurnInterval 是否存在推断。关闭时保留间隔。
     var autoTurnEnabled: Bool?
+    /// 单页/双页翻页动画；nil = 开启。
+    var animatePageTurn: Bool?
 
     var verticalSpacingPoints: CGFloat {
         CGFloat(min(24, max(0, verticalSpacing ?? 0)))
@@ -100,6 +102,10 @@ struct ComicReaderSettings: Codable, Equatable {
 
     var autoTurnSeconds: Double {
         max(2, autoTurnInterval ?? 8)
+    }
+
+    var isPageTurnAnimated: Bool {
+        animatePageTurn ?? true
     }
 }
 

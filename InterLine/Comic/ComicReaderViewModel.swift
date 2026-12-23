@@ -36,6 +36,8 @@ final class ComicReaderViewModel: ObservableObject {
     @Published private(set) var currentPageIndex: Int
     @Published private(set) var spread: ComicSpread
     @Published private(set) var atBottom = false
+    /// 记录最近一次切页是否要求翻页动画（点击翻页、音量键、自动翻页为 true；缩略图/书签跳转为 false）。
+    private(set) var lastChangeAnimated = false
     @Published var saveFailed = false
     /// 已收藏的页码（升序），与电子书的 Locator 书签分开编码。
     @Published private(set) var bookmarks: [Int] = []
@@ -89,6 +91,7 @@ final class ComicReaderViewModel: ObservableObject {
         focusedPage = target
         spread = layout
         atBottom = false
+        lastChangeAnimated = false
         currentPageIndex = layout.pages(at: target).first ?? 0
         scheduleSave()
     }
@@ -106,7 +109,8 @@ final class ComicReaderViewModel: ObservableObject {
             atBottom = false
         }
         guard page != currentPageIndex else { return }
-        withAnimation(animated ? .easeInOut(duration: 0.22) : nil) { currentPageIndex = page }
+        lastChangeAnimated = animated
+        currentPageIndex = page
         scheduleSave()
     }
 

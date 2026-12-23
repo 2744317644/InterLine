@@ -309,4 +309,34 @@ final class SettingsAndBackupTests: XCTestCase {
         let rtl = ComicThumbnailScrubber.sampledPages(count: 160, slots: 11, mirrored: true)
         XCTAssertEqual(rtl, ltr.reversed())
     }
+
+    @MainActor
+    func testShelfSectionPersistence() {
+        let suite = "com.interline.tests.shelfSection.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let initial = ShelfModel(defaults: defaults)
+        XCTAssertEqual(initial.section, .books)
+
+        initial.section = .comics
+        let reopenedComics = ShelfModel(defaults: defaults)
+        XCTAssertEqual(reopenedComics.section, .comics)
+
+        reopenedComics.section = .books
+        let reopenedBooks = ShelfModel(defaults: defaults)
+        XCTAssertEqual(reopenedBooks.section, .books)
+    }
+
+    func testComicAnimatePageTurnSetting() throws {
+        var settings = ComicReaderSettings()
+        XCTAssertTrue(settings.isPageTurnAnimated)
+
+        settings.animatePageTurn = false
+        XCTAssertFalse(settings.isPageTurnAnimated)
+
+        let data = try JSONEncoder().encode(settings)
+        let decoded = try JSONDecoder().decode(ComicReaderSettings.self, from: data)
+        XCTAssertFalse(decoded.isPageTurnAnimated)
+    }
 }

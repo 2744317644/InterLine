@@ -301,6 +301,19 @@ struct ComicSettingsFlow: View {
             }
             .listRowBackground(panelRow)
         }
+
+        if !embedded {
+            Section {
+                NavigationLink {
+                    ReadingHUDSettings()
+                        .navigationTitle("HUD 与状态栏")
+                        .environment(\.readingPanelRow, panelRow)
+                } label: {
+                    Label("HUD 与状态栏", systemImage: "rectangle.grid.1x2")
+                }
+            }
+            .listRowBackground(panelRow)
+        }
     }
 
     @ViewBuilder
@@ -341,6 +354,11 @@ struct ComicSettingsFlow: View {
         .listRowBackground(panelRow)
 
         Section {
+            if settings.layout != .vertical {
+                Toggle(isOn: animatePageTurnBinding) {
+                    Label("翻页动画", systemImage: "rectangle.on.rectangle")
+                }
+            }
             Toggle(isOn: autoTurnBinding) {
                 Label("自动翻页 · \(Int(settings.autoTurnSeconds.rounded())) 秒", systemImage: "timer")
             }
@@ -352,19 +370,6 @@ struct ComicSettingsFlow: View {
             Text("自动翻页在隐藏工具栏后开始，到达末尾停止。")
         }
         .listRowBackground(panelRow)
-
-        if !embedded {
-            Section {
-                NavigationLink {
-                    ReadingHUDSettings()
-                        .navigationTitle("HUD 与状态栏")
-                        .environment(\.readingPanelRow, panelRow)
-                } label: {
-                    Label("HUD 与状态栏", systemImage: "rectangle.grid.1x2")
-                }
-            }
-            .listRowBackground(panelRow)
-        }
 
         Section {
             Button(role: .destructive) {
@@ -452,6 +457,13 @@ struct ComicSettingsFlow: View {
         Binding(
             get: { max(2, settingsStore.settings.autoTurnInterval ?? 8) },
             set: { settingsStore.settings.autoTurnInterval = $0 }
+        )
+    }
+
+    private var animatePageTurnBinding: Binding<Bool> {
+        Binding(
+            get: { settingsStore.settings.isPageTurnAnimated },
+            set: { settingsStore.settings.animatePageTurn = $0 }
         )
     }
 }
