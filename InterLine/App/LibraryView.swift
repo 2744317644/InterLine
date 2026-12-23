@@ -326,6 +326,7 @@ struct LibraryView: View {
 
     @ViewBuilder
     private func folderCell(_ folder: BookFolder, books: [Book], rotating: Bool) -> some View {
+        let previewShape = RoundedRectangle(cornerRadius: shelfStyle == "列表" ? 12 : 10, style: .continuous)
         Button {
             tapFolder(folder)
         } label: {
@@ -338,6 +339,7 @@ struct LibraryView: View {
         }
         .buttonStyle(ShelfPressStyle())
         .opacity(isSelecting && selectedFolderIDs.contains(folder.id) ? 0.72 : 1)
+        .contentShape(.contextMenuPreview, previewShape)
         .contextMenu {
             if !isSelecting {
                 folderMenu(folder)
@@ -347,6 +349,7 @@ struct LibraryView: View {
 
     @ViewBuilder
     private func bookCell(_ book: Book) -> some View {
+        let previewShape = RoundedRectangle(cornerRadius: shelfStyle == "列表" ? 12 : 10, style: .continuous)
         Button {
             tapBook(book)
         } label: {
@@ -359,6 +362,7 @@ struct LibraryView: View {
         }
         .buttonStyle(ShelfPressStyle())
         .opacity(isSelecting && selectedBookIDs.contains(book.id) ? 0.72 : 1)
+        .contentShape(.contextMenuPreview, previewShape)
         .contextMenu {
             if !isSelecting {
                 bookMenu(book)

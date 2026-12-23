@@ -376,6 +376,7 @@ struct FolderBooksView: View {
         }
         .buttonStyle(ShelfPressStyle())
         .opacity(isSelecting && selectedBookIDs.contains(book.id) ? 0.72 : 1)
+        .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 10, style: .continuous))
         .contextMenu {
             if !isSelecting {
                 bookMenu(book)

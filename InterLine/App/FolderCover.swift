@@ -49,22 +49,24 @@ struct FolderCover: View {
             hashes: books.filter(\.hasCover).map(\.fileHash).sorted(),
             active: rotating && phase == .active && !reduceMotion
         )
-        Color.accentColor.opacity(0.12).overlay {
-            ZStack {
-                if let cover {
-                    Image(uiImage: cover.image)
-                        .resizable()
-                        .scaledToFill()
-                        .id(cover.hash)
-                        .transition(.opacity)
-                } else {
-                    Image(systemName: "rectangle.stack.fill")
-                        .font(.title)
-                        .foregroundStyle(Color.accentColor)
+        Color(.secondarySystemBackground)
+            .overlay { Color.accentColor.opacity(0.12) }
+            .overlay {
+                ZStack {
+                    if let cover {
+                        Image(uiImage: cover.image)
+                            .resizable()
+                            .scaledToFill()
+                            .id(cover.hash)
+                            .transition(.opacity)
+                    } else {
+                        Image(systemName: "rectangle.stack.fill")
+                            .font(.title)
+                            .foregroundStyle(Color.accentColor)
+                    }
                 }
             }
-        }
-        .task(id: playback) { await play(playback) }
+            .task(id: playback) { await play(playback) }
     }
 
     @MainActor

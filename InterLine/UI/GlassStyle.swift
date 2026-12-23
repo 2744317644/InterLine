@@ -49,7 +49,7 @@ private func glassEffectValue(interactive: Bool) -> Glass {
     return interactive ? base.interactive() : base
 }
 
-/// 书架卡片的按压反馈：缩放与压暗只在按下期间生效，避免与多选态的外层不透明度叠加。
+/// 书架卡片的按压反馈：仅保留轻缩放，避免长按触发 contextMenu 抬起预览时产生半透明闪变。
 struct ShelfPressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         ShelfPressLabel(configuration: configuration)
@@ -63,7 +63,6 @@ private struct ShelfPressLabel: View {
     var body: some View {
         configuration.label
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1)
-            .opacity(configuration.isPressed ? 0.85 : 1)
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
