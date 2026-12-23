@@ -67,6 +67,13 @@ private struct ShelfPressLabel: View {
     }
 }
 
+/// 不附加按压半透明闪烁的按钮样式：用于带 `.contextMenu` 与多选态的书架卡片，避免点击多选时系统默认按压降透明与选中蒙版叠加闪烁。
+struct NoFlashButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+    }
+}
+
 extension View {
     /// 书架网格与工具栏的尺寸固定，超大字号会挤压文字，因此限制在 xxxLarge 以内。
     func shelfDynamicType() -> some View {

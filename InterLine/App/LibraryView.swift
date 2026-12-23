@@ -346,19 +346,30 @@ struct LibraryView: View {
     private func folderCell(_ folder: BookFolder, books: [Book], rotating: Bool) -> some View {
         let isList = shelfStyle == "列表"
         let previewShape = RoundedRectangle(cornerRadius: isList ? 12 : 10, style: .continuous)
+        let selected = isSelecting && selectedFolderIDs.contains(folder.id)
         Button {
             tapFolder(folder)
         } label: {
             FolderCell(folder: folder, books: books, rotating: rotating)
+                .overlay {
+                    if !isList {
+                        previewShape
+                            .fill(Color.black.opacity(selected ? 0.24 : 0))
+                            .overlay {
+                                previewShape.strokeBorder(Color.accentColor, lineWidth: selected ? 2.5 : 0)
+                            }
+                            .allowsHitTesting(false)
+                    }
+                }
                 .overlay(alignment: .topTrailing) {
                     if isSelecting {
-                        SelectionBadge(isSelected: selectedFolderIDs.contains(folder.id))
+                        SelectionBadge(isSelected: selected)
                             .transition(badgeTransition)
                     }
                 }
         }
-        .buttonStyle(.plain)
-        .opacity(isSelecting && selectedFolderIDs.contains(folder.id) ? 0.72 : 1)
+        .buttonStyle(NoFlashButtonStyle())
+        .opacity(isList && selected ? 0.65 : 1)
         .contentShape(.interaction, previewShape)
         .contentShape(.contextMenuPreview, previewShape)
         .contextMenu {
@@ -373,19 +384,30 @@ struct LibraryView: View {
     private func bookCell(_ book: Book) -> some View {
         let isList = shelfStyle == "列表"
         let previewShape = RoundedRectangle(cornerRadius: isList ? 12 : 10, style: .continuous)
+        let selected = isSelecting && selectedBookIDs.contains(book.id)
         Button {
             tapBook(book)
         } label: {
             ShelfBookCell(book: book, seriesName: filter == .all ? nil : seriesName(for: book))
+                .overlay {
+                    if !isList {
+                        previewShape
+                            .fill(Color.black.opacity(selected ? 0.24 : 0))
+                            .overlay {
+                                previewShape.strokeBorder(Color.accentColor, lineWidth: selected ? 2.5 : 0)
+                            }
+                            .allowsHitTesting(false)
+                    }
+                }
                 .overlay(alignment: .topTrailing) {
                     if isSelecting {
-                        SelectionBadge(isSelected: selectedBookIDs.contains(book.id))
+                        SelectionBadge(isSelected: selected)
                             .transition(badgeTransition)
                     }
                 }
         }
-        .buttonStyle(.plain)
-        .opacity(isSelecting && selectedBookIDs.contains(book.id) ? 0.72 : 1)
+        .buttonStyle(NoFlashButtonStyle())
+        .opacity(isList && selected ? 0.65 : 1)
         .contentShape(.interaction, previewShape)
         .contentShape(.contextMenuPreview, previewShape)
         .contextMenu {

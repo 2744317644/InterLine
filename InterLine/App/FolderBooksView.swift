@@ -370,19 +370,27 @@ struct FolderBooksView: View {
     @ViewBuilder
     private func bookCell(_ book: Book) -> some View {
         let previewShape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        let selected = isSelecting && selectedBookIDs.contains(book.id)
         Button {
             tapBook(book)
         } label: {
             SeriesBookTile(book: book)
+                .overlay {
+                    previewShape
+                        .fill(Color.black.opacity(selected ? 0.24 : 0))
+                        .overlay {
+                            previewShape.strokeBorder(Color.accentColor, lineWidth: selected ? 2.5 : 0)
+                        }
+                        .allowsHitTesting(false)
+                }
                 .overlay(alignment: .topTrailing) {
                     if isSelecting {
-                        SelectionBadge(isSelected: selectedBookIDs.contains(book.id))
+                        SelectionBadge(isSelected: selected)
                             .transition(reduceMotion ? .opacity : .scale(scale: 0.6).combined(with: .opacity))
                     }
                 }
         }
-        .buttonStyle(.plain)
-        .opacity(isSelecting && selectedBookIDs.contains(book.id) ? 0.72 : 1)
+        .buttonStyle(NoFlashButtonStyle())
         .contentShape(.interaction, previewShape)
         .contentShape(.contextMenuPreview, previewShape)
         .contextMenu {
