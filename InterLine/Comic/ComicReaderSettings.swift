@@ -103,14 +103,52 @@ struct ComicReaderSettings: Codable, Equatable {
     }
 }
 
+@MainActor
 final class ComicSettingsStore: ObservableObject {
     @Published var settings: ComicReaderSettings {
         didSet { persist() }
     }
 
+    private let book: Book?
+    private let shared: ComicSettingsStore?
+    @Published private(set) var isIndependent: Bool
+    var supportsOverride: Bool { book != nil }
+
     private let defaultsKey = "comic.settings.v1"
 
+    init(book: Book, shared: ComicSettingsStore) {
+        self.book = book
+        self.shared = shared
+        let custom = book.readingPreferences.flatMap { try? JSONDecoder().decode(ComicReaderSettings.self, from: $0) }
+        self.isIndependent = custom != nil
+        self.settings = custom ?? shared.settings
+    }
+
     init() {
+        book = nil
+        shared = nil
+        isIndependent = false
+        if let data = UserDefaults.standard.data(forKey: defaultsKey),
+           let stored = try? JSONDecoder().decode(ComicReaderSettings.self, from: data) {
+            settings = stored
+        } else {
+            settings = ComicReaderSettings()
+        }
+    }
+
+    func setIndependent(_ enabled: Bool) {
+        guard let book, let shared else { return }
+        isIndependent = enabled
+        if enabled {
+            persist()
+        } else {
+            book.readingPreferences = nil
+            settings = shared.settings
+        }
+    }
+
+    func reloadFromDefaults() {
+        guard book == nil else { return }
         if let data = UserDefaults.standard.data(forKey: defaultsKey),
            let stored = try? JSONDecoder().decode(ComicReaderSettings.self, from: data) {
             settings = stored
@@ -120,6 +158,14 @@ final class ComicSettingsStore: ObservableObject {
     }
 
     private func persist() {
+        if let shared {
+            if isIndependent {
+                book?.readingPreferences = try? JSONEncoder().encode(settings)
+            } else {
+                shared.settings = settings
+            }
+            return
+        }
         if let data = try? JSONEncoder().encode(settings) {
             UserDefaults.standard.set(data, forKey: defaultsKey)
         }

@@ -33,6 +33,7 @@ struct LibraryView: View {
 
     @AppStorage("shelf.style") private var shelfStyle = "标准"
     @AppStorage("shelf.lastReadCard") private var showLastRead = true
+    @AppStorage("shelf.rotateFolderCover") private var rotateFolderCover = true
     private var columns: [GridItem] { AppAppearance.columns(shelfStyle) }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -149,9 +150,9 @@ struct LibraryView: View {
             path.removeAll()
             if isSelecting { exitSelection() }
         }
-        .sensoryFeedback(.selection, trigger: shelf.section)
-        .sensoryFeedback(.selection, trigger: selectionCount)
-        .sensoryFeedback(.impact(weight: .medium), trigger: deleteFeedback)
+        .appSensoryFeedback(.selection, trigger: shelf.section)
+        .appSensoryFeedback(.selection, trigger: selectionCount)
+        .appSensoryFeedback(.impact(weight: .medium), trigger: deleteFeedback)
         .sheet(isPresented: $isMoveSheetPresented, onDismiss: { movingBookIDs.removeAll() }) {
             MoveToFolderSheet(
                 folders: folders,
@@ -299,7 +300,7 @@ struct LibraryView: View {
 
     private func libraryScroll(_ items: [Book], folders: [BookFolder], all: [Book], section: ShelfSection) -> some View {
         let grouped = Dictionary(grouping: all.filter { $0.folderID != nil }, by: \.folderID)
-        let rotating = shelf.section == section && !isSelecting && path.isEmpty && selectedBook == nil
+        let rotating = rotateFolderCover && shelf.section == section && !isSelecting && path.isEmpty && selectedBook == nil
         let lastRead = all.filter { $0.lastOpenedAt != nil }
             .max { ($0.lastOpenedAt ?? .distantPast) < ($1.lastOpenedAt ?? .distantPast) }
         return ScrollView {

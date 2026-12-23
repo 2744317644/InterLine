@@ -278,7 +278,7 @@ private struct ReaderContent: View {
                 onSettings: { isSettingsPresented = true }
             )
         }
-        .sensoryFeedback(.impact(weight: .light), trigger: marked)
+        .appSensoryFeedback(.impact(weight: .light), trigger: marked)
     }
 }
 

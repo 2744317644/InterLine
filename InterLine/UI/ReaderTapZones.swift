@@ -172,6 +172,20 @@ final class ReaderInteractionStore: ObservableObject {
         }
     }
 
+    func reloadFromDefaults() {
+        if let data = defaults.data(forKey: comicKey) {
+            comicOverride = try? JSONDecoder().decode(ReaderTapZoneLayout.self, from: data)
+        } else {
+            comicOverride = nil
+        }
+        if let data = defaults.data(forKey: defaultsKey),
+           let stored = try? JSONDecoder().decode(ReaderTapZoneLayout.self, from: data) {
+            layout = stored
+        } else {
+            layout = ReaderTapZoneLayout()
+        }
+    }
+
     private func persist() {
         if let data = try? JSONEncoder().encode(layout) {
             defaults.set(data, forKey: defaultsKey)
@@ -375,7 +389,7 @@ private struct TapZoneRatioSlider: View {
                 )
             }
             .frame(height: 38)
-            .sensoryFeedback(.selection, trigger: activeThumb != nil)
+            .appSensoryFeedback(.selection, trigger: activeThumb != nil)
 
             HStack(spacing: 0) {
                 ForEach(0..<3, id: \.self) { index in

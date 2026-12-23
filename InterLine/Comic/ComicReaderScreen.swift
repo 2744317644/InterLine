@@ -8,15 +8,18 @@ struct ComicReaderScreen: View {
 
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var sharedSettings: ComicSettingsStore
 
     @State private var viewModel: ComicReaderViewModel?
+    @State private var bookSettings: ComicSettingsStore?
     @State private var errorMessage: String?
     @State private var attempt = 0
 
     var body: some View {
         Group {
-            if let viewModel {
+            if let viewModel, let bookSettings {
                 ComicReaderContent(viewModel: viewModel)
+                    .environmentObject(bookSettings)
                     .readingAwake()
             } else if let message = errorMessage {
                 VStack(spacing: 12) {
@@ -46,6 +49,7 @@ struct ComicReaderScreen: View {
                     format: book.fileFormat,
                     pageCount: book.pageCount
                 )
+                bookSettings = ComicSettingsStore(book: book, shared: sharedSettings)
                 viewModel = ComicReaderViewModel(book: book, source: source, context: context)
             } catch {
                 errorMessage = error.localizedDescription
@@ -253,7 +257,7 @@ private struct ComicReaderContent: View {
                 onSettings: { isSettingsPresented = true }
             )
         }
-        .sensoryFeedback(.impact(weight: .light), trigger: marked)
+        .appSensoryFeedback(.impact(weight: .light), trigger: marked)
     }
 }
 

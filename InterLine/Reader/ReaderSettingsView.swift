@@ -362,13 +362,14 @@ struct ImportedFontsView: View {
                                 }
                             }
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(NoFlashButtonStyle())
                     }
                     .onDelete(perform: delete)
                 }
                 .listRowBackground(panelRow)
             }
         }
+        .navigationTitle("导入字体")
         .onAppear { fonts = ImportedFont.installed() }
         .scrollContentBackground(panelRow == nil ? .automatic : .hidden)
         .toolbarBackground(panelRow == nil ? .automatic : .hidden, for: .navigationBar)
@@ -489,11 +490,19 @@ private struct SampleParagraphs: UIViewRepresentable {
         paragraph.paragraphSpacing = size * CGFloat(style.resolvedParagraphSpacing ?? (style.isCJKStyleEnabled ? 0.35 : 0))
         paragraph.minimumLineHeight = size * CGFloat(style.activeLineHeight ?? 1.5)
         paragraph.maximumLineHeight = paragraph.minimumLineHeight
+        var attributes: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .paragraphStyle: paragraph,
+            .foregroundColor: ink,
+        ]
+        if let letterSpacing = style.activeLetterSpacing, letterSpacing > 0 {
+            attributes[.kern] = size * CGFloat(letterSpacing)
+        }
         label.attributedText = NSAttributedString(
             string: compact
                 ? "风从半开的窗子吹进来。\n远处，街灯一盏盏亮起来。"
                 : "风从半开的窗子吹进来，桌上的书轻轻翻过一页。\n远处传来一声车铃，街灯一盏盏亮起来。",
-            attributes: [.font: font, .paragraphStyle: paragraph, .foregroundColor: ink]
+            attributes: attributes
         )
     }
 }

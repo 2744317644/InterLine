@@ -30,7 +30,7 @@ enum ReaderSettingsResetKind {
     var affectedItems: String {
         switch self {
         case .typography:
-            return "将重置字体、字号、行距、页边距、上下边距、段落缩进与间距、对齐、字重、东亚排版与原始排版。主题、配色、自动夜间、翻页方式与自动翻页保持不变。"
+            return "将重置字体、字号、行距、字间距、页边距、上下边距、段落缩进与间距、对齐、字重、东亚排版与原始排版。主题、配色、自动夜间、翻页方式与自动翻页保持不变。"
         case .appearance:
             return "将重置主题、自定义配色与自动夜间时间。排版与翻页设置保持不变。"
         case .all:
@@ -118,7 +118,7 @@ struct ReaderQuickMenu: View {
     }
 }
 
-/// 阅读界面二级分类设置面板：顶部分段切换「外观 / 排版 / 页面 / 手势」，内部复用原生分组 Form。
+/// 阅读界面二级分类设置面板（同时复用于全局「设置 → 电子书阅读」）：顶部分段切换「外观 / 排版 / 页面 / 手势」，内部复用原生分组 Form。
 struct ReaderSettingsFlow: View {
     @EnvironmentObject private var store: ReaderSettingsStore
     @EnvironmentObject private var interaction: ReaderInteractionStore
@@ -135,53 +135,40 @@ struct ReaderSettingsFlow: View {
     @State private var pickingFont = false
     @State private var fontFailed = false
     @Environment(\.dynamicTypeSize) private var typeSize
+    private let embedded: Bool
 
     private var panelRow: Color? {
-        ReadingSheetBackground.rowColor(reduceTransparency: reduceTransparency)
+        embedded ? nil : ReadingSheetBackground.rowColor(reduceTransparency: reduceTransparency)
     }
 
-    init(initialCategory: ReaderSettingsCategory? = nil) {
+    init(initialCategory: ReaderSettingsCategory? = nil, embedded: Bool = false) {
         _selectedTab = State(initialValue: initialCategory ?? .appearance)
+        self.embedded = embedded
     }
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                Picker("设置分类", selection: $selectedTab) {
-                    ForEach(ReaderSettingsCategory.allCases, id: \.self) { category in
-                        Text(category.displayName).tag(category)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal, 16)
-                .padding(.top, 4)
-                .padding(.bottom, 8)
-
-                Form {
-                    Group {
-                        switch selectedTab {
-                        case .appearance: appearanceTab
-                        case .typography: typographyTab
-                        case .page: pageTab
-                        case .gesture: gestureTab
+        Group {
+            if embedded {
+                settingsBody
+                    .navigationTitle("电子书阅读")
+                    .navigationBarTitleDisplayMode(.inline)
+            } else {
+                NavigationStack {
+                    settingsBody
+                        .toolbarBackground(.hidden, for: .navigationBar)
+                        .navigationTitle("阅读设置")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .topBarTrailing) {
+                                Button { dismiss() } label: {
+                                    Label("关闭", systemImage: "xmark")
+                                }
+                            }
                         }
-                    }
-                    .listItemTint(.fixed(.primary))
                 }
-                .scrollContentBackground(panelRow == nil ? .automatic : .hidden)
-            }
-            .toolbarBackground(.hidden, for: .navigationBar)
-            .navigationTitle("阅读设置")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { dismiss() } label: {
-                        Label("关闭", systemImage: "xmark")
-                    }
-                }
+                .modifier(ReaderSheetStyle())
             }
         }
-        .modifier(ReaderSheetStyle())
         .fileImporter(isPresented: $pickingFont, allowedContentTypes: [.font]) { result in
             Task { @MainActor in
                 do {
@@ -215,6 +202,33 @@ struct ReaderSettingsFlow: View {
         }
         .confirmationDialog("清除本书的外观、排版和翻页偏好，改用全局设置？", isPresented: $useDefaults, titleVisibility: .visible) {
             Button("使用全局设置", role: .destructive) { store.setIndependent(false) }
+        }
+    }
+
+    private var settingsBody: some View {
+        VStack(spacing: 0) {
+            Picker("设置分类", selection: $selectedTab) {
+                ForEach(ReaderSettingsCategory.allCases, id: \.self) { category in
+                    Text(category.displayName).tag(category)
+                }
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, 16)
+            .padding(.top, 4)
+            .padding(.bottom, 8)
+
+            Form {
+                Group {
+                    switch selectedTab {
+                    case .appearance: appearanceTab
+                    case .typography: typographyTab
+                    case .page: pageTab
+                    case .gesture: gestureTab
+                    }
+                }
+                .listItemTint(.fixed(.primary))
+            }
+            .scrollContentBackground(panelRow == nil ? .automatic : .hidden)
         }
     }
 
@@ -315,12 +329,14 @@ struct ReaderSettingsFlow: View {
         }
         .listRowBackground(panelRow)
 
-        Section {
-            ReadingBrightnessControls()
-        } footer: {
-            Text("拖动滑杆即可启用独立阅读亮度，退出阅读后自动恢复系统亮度。")
+        if !embedded {
+            Section {
+                ReadingBrightnessControls()
+            } footer: {
+                Text("拖动滑杆即可启用独立阅读亮度，退出阅读后自动恢复系统亮度。")
+            }
+            .listRowBackground(panelRow)
         }
-        .listRowBackground(panelRow)
 
         Section {
             Toggle(isOn: followSystemBinding) {
@@ -401,6 +417,17 @@ struct ReaderSettingsFlow: View {
                         .font(.subheadline)
                 }
             }
+            Toggle(isOn: $store.settings.isLetterSpacingEnabled) {
+                Label("自定义字间距", systemImage: "arrow.left.and.right")
+            }
+            if let spacing = store.settings.activeLetterSpacing {
+                HStack {
+                    Slider(value: letterSpacingBinding, in: 0...0.3, step: 0.02)
+                    Text("\(spacing.formatted(.number.precision(.fractionLength(2)))) em")
+                        .monospacedDigit()
+                        .font(.subheadline)
+                }
+            }
             ReadingOptionPicker(title: "首行缩进", selection: indentBinding)
             Toggle(isOn: $store.settings.isParagraphSpacingEnabled) {
                 Label("自定义段落间距", systemImage: "arrow.up.and.down.text.horizontal")
@@ -445,9 +472,16 @@ struct ReaderSettingsFlow: View {
                 Label("从文件导入字体（TTF / OTF）", systemImage: "plus.circle")
             }
             NavigationLink {
-                ImportedFontsView().navigationTitle("导入字体")
+                ImportedFontsView()
+                    .environment(\.readingPanelRow, panelRow)
             } label: {
-                Label("管理导入字体", systemImage: "textformat")
+                LabeledContent {
+                    Text("\(ImportedFont.installed().count) 个")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                } label: {
+                    Label("管理导入字体", systemImage: "textformat")
+                }
             }
         }
         .listRowBackground(panelRow)
@@ -490,6 +524,19 @@ struct ReaderSettingsFlow: View {
             Text("位置编号与字号无关；本章页码按当前版式计算。自动翻页在隐藏工具栏后开始，页末停止；连续滚动模式下每次前进一屏。")
         }
         .listRowBackground(panelRow)
+
+        if !embedded {
+            Section {
+                NavigationLink {
+                    ReadingHUDSettings()
+                        .navigationTitle("HUD 与状态栏")
+                        .environment(\.readingPanelRow, panelRow)
+                } label: {
+                    Label("HUD 与状态栏", systemImage: "rectangle.grid.1x2")
+                }
+            }
+            .listRowBackground(panelRow)
+        }
 
         Section {
             Button {
@@ -576,6 +623,13 @@ struct ReaderSettingsFlow: View {
         Binding(
             get: { store.settings.lineHeight ?? 1.6 },
             set: { store.settings.lineHeight = $0 }
+        )
+    }
+
+    private var letterSpacingBinding: Binding<Double> {
+        Binding(
+            get: { store.settings.letterSpacing ?? 0.05 },
+            set: { store.settings.letterSpacing = $0 }
         )
     }
 

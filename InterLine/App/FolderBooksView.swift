@@ -106,8 +106,8 @@ struct FolderBooksView: View {
             backdropHash = nil
             coverRevision += 1
         }
-        .sensoryFeedback(.selection, trigger: selectedBookIDs.count)
-        .sensoryFeedback(.impact(weight: .medium), trigger: deleteFeedback)
+        .appSensoryFeedback(.selection, trigger: selectedBookIDs.count)
+        .appSensoryFeedback(.impact(weight: .medium), trigger: deleteFeedback)
         .alert("删除所选书籍？", isPresented: $isDeleteConfirmPresented) {
             Button("删除", role: .destructive) { deleteSelectedBooks() }
             Button("取消", role: .cancel) {}

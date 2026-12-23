@@ -191,4 +191,107 @@ final class SettingsAndBackupTests: XCTestCase {
         )
         XCTAssertEqual(mixedSummary.message, "成功 6 本，修复 1 本，跳过重复 2 本，失败 1 本")
     }
+
+    func testLetterSpacingSettingsClampingAndReset() throws {
+        var settings = ReaderSettings()
+        XCTAssertFalse(settings.isLetterSpacingEnabled)
+        XCTAssertNil(settings.activeLetterSpacing)
+
+        settings.isLetterSpacingEnabled = true
+        XCTAssertEqual(settings.activeLetterSpacing, 0.05)
+
+        settings.letterSpacing = 0.8
+        XCTAssertEqual(settings.activeLetterSpacing, 0.3)
+
+        settings.letterSpacing = -0.2
+        XCTAssertEqual(settings.activeLetterSpacing, 0)
+
+        let data = try JSONEncoder().encode(settings)
+        let decoded = try JSONDecoder().decode(ReaderSettings.self, from: data)
+        XCTAssertTrue(decoded.isLetterSpacingEnabled)
+        XCTAssertEqual(decoded.letterSpacing, -0.2)
+
+        settings.resetTypography()
+        XCTAssertFalse(settings.isLetterSpacingEnabled)
+        XCTAssertNil(settings.activeLetterSpacing)
+    }
+
+    func testComicSingleBookOverrideAndReset() throws {
+        let key = "comic.settings.v1"
+        let backup = UserDefaults.standard.data(forKey: key)
+        defer { UserDefaults.standard.set(backup, forKey: key) }
+
+        let shared = ComicSettingsStore()
+        shared.settings.layout = .vertical
+        shared.settings.rightToLeft = false
+
+        let comic = Book(fileHash: "comic-override-test", title: "Manga Vol 1", fileFormat: "pdf", contentKind: "comic")
+        let local = ComicSettingsStore(book: comic, shared: shared)
+        XCTAssertTrue(local.supportsOverride)
+        XCTAssertFalse(local.isIndependent)
+
+        local.setIndependent(true)
+        local.settings.layout = .single
+        local.settings.rightToLeft = true
+
+        XCTAssertEqual(shared.settings.layout, .vertical)
+        XCTAssertFalse(shared.settings.rightToLeft)
+        XCTAssertNotNil(comic.readingPreferences)
+
+        let reloaded = ComicSettingsStore(book: comic, shared: shared)
+        XCTAssertTrue(reloaded.isIndependent)
+        XCTAssertEqual(reloaded.settings.layout, .single)
+        XCTAssertTrue(reloaded.settings.rightToLeft)
+
+        reloaded.setIndependent(false)
+        XCTAssertNil(comic.readingPreferences)
+        XCTAssertEqual(reloaded.settings.layout, .vertical)
+        XCTAssertFalse(reloaded.settings.rightToLeft)
+    }
+
+    func testBackupRoundTripPreservesGlobalPreferencesAndFonts() async throws {
+        let sourceSuite = "test.backup.source.\(UUID().uuidString)"
+        let targetSuite = "test.backup.target.\(UUID().uuidString)"
+        let sourceDefaults = try XCTUnwrap(UserDefaults(suiteName: sourceSuite))
+        let targetDefaults = try XCTUnwrap(UserDefaults(suiteName: targetSuite))
+        defer {
+            sourceDefaults.removePersistentDomain(forName: sourceSuite)
+            targetDefaults.removePersistentDomain(forName: targetSuite)
+        }
+
+        sourceDefaults.set("dark", forKey: "app.theme")
+        sourceDefaults.set("松绿", forKey: "app.tint")
+        sourceDefaults.set(false, forKey: "app.haptics")
+        sourceDefaults.set(false, forKey: "shelf.rotateFolderCover")
+        sourceDefaults.set(45, forKey: "stats.dailyGoalMinutes")
+        sourceDefaults.set(true, forKey: "reading.lockPortrait")
+
+        try FileManager.default.createDirectory(at: ImportedFont.directory, withIntermediateDirectories: true)
+        let fontFilename = "test-\(UUID().uuidString).ttf"
+        let fontURL = ImportedFont.directory.appendingPathComponent(fontFilename)
+        let fontData = Data("mock-font-payload-\(UUID().uuidString)".utf8)
+        try fontData.write(to: fontURL)
+        defer { try? FileManager.default.removeItem(at: fontURL) }
+
+        let source = try container()
+        let backup = try LibraryBackup(context: ModelContext(source), defaults: sourceDefaults)
+        let exported = try await backup.export()
+        defer { try? FileManager.default.removeItem(at: exported) }
+
+        try FileManager.default.removeItem(at: fontURL)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fontURL.path))
+
+        let target = try container()
+        let report = try await LibraryBackup.restore(from: exported, container: target, defaults: targetDefaults)
+        XCTAssertTrue(report.contains("恢复 1 个字体"))
+        XCTAssertTrue(report.contains("已还原全局设置"))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fontURL.path))
+        XCTAssertEqual(try Data(contentsOf: fontURL), fontData)
+        XCTAssertEqual(targetDefaults.string(forKey: "app.theme"), "dark")
+        XCTAssertEqual(targetDefaults.string(forKey: "app.tint"), "松绿")
+        XCTAssertEqual(targetDefaults.object(forKey: "app.haptics") as? Bool, false)
+        XCTAssertEqual(targetDefaults.object(forKey: "shelf.rotateFolderCover") as? Bool, false)
+        XCTAssertEqual(targetDefaults.object(forKey: "stats.dailyGoalMinutes") as? Int, 45)
+        XCTAssertEqual(targetDefaults.object(forKey: "reading.lockPortrait") as? Bool, true)
+    }
 }

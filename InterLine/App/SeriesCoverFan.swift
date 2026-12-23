@@ -39,7 +39,7 @@ struct SeriesCoverFan: View {
         .accessibilityAdjustableAction { direction in
             adjustIndex(direction == .increment ? 1 : -1)
         }
-        .sensoryFeedback(.selection, trigger: currentIndex)
+        .appSensoryFeedback(.selection, trigger: currentIndex)
         .onAppear {
             settledPosition = CGFloat(safeIndex)
         }

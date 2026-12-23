@@ -180,11 +180,23 @@ struct ReaderSettings: Codable, Equatable {
     var nightStartMinutes: Int?
     /// 自动夜间结束时间（当天分钟数）；nil = 07:00。
     var nightEndMinutes: Int?
+    /// 字间距（em）；nil = 跟随默认。
+    var letterSpacing: Double?
+    var letterSpacingOn: Bool?
     /// 进度显示单位；nil = 位置。
     var progressUnit: ReaderProgressUnit?
 
     var resolvedProgressUnit: ReaderProgressUnit {
         progressUnit ?? .position
+    }
+
+    var isLetterSpacingEnabled: Bool {
+        get { letterSpacingOn ?? (letterSpacing != nil) }
+        set { letterSpacingOn = newValue }
+    }
+
+    var activeLetterSpacing: Double? {
+        isLetterSpacingEnabled ? min(0.3, max(0, letterSpacing ?? 0.05)) : nil
     }
 
     /// 实际上下边距（pt）。
@@ -239,13 +251,15 @@ struct ReaderSettings: Codable, Equatable {
         max(2, autoTurnInterval ?? 8)
     }
 
-    /// 恢复排版默认：字体、字号、行距、边距、段落与原始排版；不影响外观、翻页与自动翻页。
+    /// 恢复排版默认：字体、字号、行距、字间距、边距、段落与原始排版；不影响外观、翻页与自动翻页。
     mutating func resetTypography() {
         fontSize = 1.0
         font = .serif
         importedFont = nil
         lineHeight = nil
         lineHeightOn = nil
+        letterSpacing = nil
+        letterSpacingOn = nil
         paragraphSpacingOn = nil
         pageMargins = 1.0
         verticalMargins = nil
@@ -392,6 +406,16 @@ final class ReaderSettingsStore: ObservableObject {
         }
     }
 
+    func reloadFromDefaults() {
+        guard book == nil else { return }
+        if let data = UserDefaults.standard.data(forKey: defaultsKey),
+           let stored = try? JSONDecoder().decode(ReaderSettings.self, from: data) {
+            settings = stored
+        } else {
+            settings = ReaderSettings()
+        }
+    }
+
     private func persist() {
         if let shared {
             if isIndependent { book?.readingPreferences = try? JSONEncoder().encode(settings) }
@@ -431,6 +455,7 @@ final class ReaderSettingsStore: ObservableObject {
             fontFamily: settings.importedFont?.url == nil ? settings.font.fontFamily : "InterLineLocal",
             fontSize: settings.fontSize,
             fontWeight: settings.resolvedFontWeight,
+            letterSpacing: settings.activeLetterSpacing,
             lineHeight: settings.activeLineHeight,
             pageMargins: settings.pageMargins,
             paragraphIndent: settings.paragraphIndent?.rem,

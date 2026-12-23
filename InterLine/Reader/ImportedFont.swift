@@ -7,7 +7,7 @@ struct ImportedFont: Codable, Equatable {
     let file: String
     let name: String
 
-    private static var directory: URL {
+    static var directory: URL {
         URL.applicationSupportDirectory.appendingPathComponent("ReaderFonts", isDirectory: true)
     }
 

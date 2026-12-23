@@ -92,4 +92,34 @@ extension View {
         return background(Color(uiColor: .secondarySystemGroupedBackground), in: shape)
             .overlay(shape.strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.5))
     }
+
+    /// 受全局「触觉反馈」设置开关控制的系统触觉反馈。
+    func appSensoryFeedback<T: Equatable>(
+        _ feedback: SensoryFeedback,
+        trigger: T
+    ) -> some View {
+        modifier(ConditionalHapticModifier(feedback: feedback, trigger: trigger) { _, _ in true })
+    }
+
+    /// 受全局「触觉反馈」设置开关控制的条件触发触觉反馈。
+    func appSensoryFeedback<T: Equatable>(
+        _ feedback: SensoryFeedback,
+        trigger: T,
+        condition: @escaping (T, T) -> Bool
+    ) -> some View {
+        modifier(ConditionalHapticModifier(feedback: feedback, trigger: trigger, condition: condition))
+    }
+}
+
+private struct ConditionalHapticModifier<T: Equatable>: ViewModifier {
+    let feedback: SensoryFeedback
+    let trigger: T
+    let condition: (T, T) -> Bool
+    @AppStorage("app.haptics") private var enabled = true
+
+    func body(content: Content) -> some View {
+        content.sensoryFeedback(feedback, trigger: trigger) { old, new in
+            enabled && condition(old, new)
+        }
+    }
 }

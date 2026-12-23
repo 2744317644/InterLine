@@ -268,7 +268,7 @@ struct ReadingScrubber: View {
                 DispatchQueue.main.async { didActivateScrub = false }
             }
         }
-        .sensoryFeedback(.impact(weight: .light), trigger: isScrubbing) { _, active in active }
+        .appSensoryFeedback(.impact(weight: .light), trigger: isScrubbing) { _, active in active }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("阅读进度")
         .accessibilityValue(label)

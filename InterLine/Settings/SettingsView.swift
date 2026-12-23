@@ -3,8 +3,11 @@ import SwiftUI
 struct SettingsView: View {
     @EnvironmentObject private var reader: ReaderSettingsStore
     @EnvironmentObject private var comics: ComicSettingsStore
+    @EnvironmentObject private var interaction: ReaderInteractionStore
     @EnvironmentObject private var cloud: CloudDriveStore
+    @Environment(\.colorScheme) private var colorScheme
     @AppStorage("shelf.style") private var shelf = "标准"
+    @AppStorage("reader.statusBarMode") private var statusBarMode: ReaderStatusBarMode = .immersive
 
     private var signedInProviders: String {
         CloudProvider.allCases.filter { cloud.isSignedIn($0) }.map(\.displayName).joined(separator: "、")
@@ -19,16 +22,16 @@ struct SettingsView: View {
                     }
                 }
                 Section("阅读") {
-                    NavigationLink { ReaderSettingsForm().navigationTitle("电子书阅读") } label: {
-                        row("电子书阅读", "book.fill", .blue, reader.settings.theme.displayName)
+                    NavigationLink { ReaderSettingsFlow(embedded: true) } label: {
+                        row("电子书阅读", "book.fill", .blue, reader.settings.themeDescription(systemIsDark: colorScheme == .dark))
                     }
                     NavigationLink { InteractionSettings() } label: {
-                        row("翻页与操作", "hand.tap.fill", .teal)
+                        row("翻页与操作", "hand.tap.fill", .teal, interaction.layout.preset.displayName)
                     }
                     NavigationLink { ReadingHUDSettings().navigationTitle("HUD 与状态栏") } label: {
-                        row("HUD 与状态栏", "rectangle.grid.1x2.fill", .purple)
+                        row("HUD 与状态栏", "rectangle.grid.1x2.fill", .purple, statusBarMode.displayName)
                     }
-                    NavigationLink { ComicPreferencesForm(settingsStore: comics).navigationTitle("漫画阅读") } label: {
+                    NavigationLink { ComicSettingsFlow(settingsStore: comics, embedded: true) } label: {
                         row("漫画阅读", "rectangle.split.2x1.fill", .orange, comics.settings.layout.displayName)
                     }
                 }
@@ -37,7 +40,7 @@ struct SettingsView: View {
                         row("网盘导入", "icloud.and.arrow.down.fill", .cyan, signedInProviders)
                     }
                 } footer: {
-                    Text("使用自己的开放平台凭证登录百度网盘或阿里云盘，把网盘里的书籍下载到本机。")
+                    Text("支持内置应用直接扫码授权，也可改用你自己的百度网盘或阿里云盘开放平台凭证，把网盘里的书籍下载到本机。")
                 }
                 Section {
                     NavigationLink { StorageSettings() } label: {
@@ -47,7 +50,7 @@ struct SettingsView: View {
                         row("关于与帮助", "info.circle.fill", .gray, Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
                     }
                 } footer: {
-                    Text("书籍、进度和书签保存在本机。换机或卸载前，请先导出备份。")
+                    Text("书籍、进度、书签和设置保存在本机。换机或卸载前，请先导出备份。")
                 }
             }
             .navigationTitle("设置")
@@ -110,7 +113,18 @@ private struct AppearanceSettings: View {
     @AppStorage("shelf.lastReadCard") private var lastReadCard = true
     @AppStorage("shelf.showFormatBadge") private var showFormatBadge = true
     @AppStorage("shelf.showProgressBadge") private var showProgressBadge = false
+    @AppStorage("shelf.rotateFolderCover") private var rotateFolderCover = true
+    @AppStorage("stats.dailyGoalMinutes") private var dailyGoalMinutes = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var dailyGoalEnabled: Binding<Bool> {
+        Binding(
+            get: { dailyGoalMinutes > 0 },
+            set: { enabled in
+                dailyGoalMinutes = enabled ? max(dailyGoalMinutes, 30) : 0
+            }
+        )
+    }
 
     var body: some View {
         Form {
@@ -168,12 +182,25 @@ private struct AppearanceSettings: View {
             }
             Section {
                 Toggle("显示上次阅读卡片", isOn: $lastReadCard)
+                Toggle("文件夹封面自动轮换", isOn: $rotateFolderCover)
                 Toggle("封面格式角标", isOn: $showFormatBadge)
                 Toggle("封面百分比角标", isOn: $showProgressBadge)
             } header: {
                 Text("书架显示")
             } footer: {
-                Text("阅读进度默认以卡片细进度条展示，读完显示勾选标记；开启后封面额外显示百分比角标。")
+                Text("阅读进度默认以卡片细进度条展示，读完显示勾选标记；开启百分比角标后封面额外显示数字进度。")
+            }
+            Section {
+                Toggle("开启每日阅读目标", isOn: dailyGoalEnabled)
+                if dailyGoalMinutes > 0 {
+                    Stepper(value: $dailyGoalMinutes, in: 5...240, step: 5) {
+                        LabeledContent("每日目标", value: "\(dailyGoalMinutes) 分钟")
+                    }
+                }
+            } header: {
+                Text("阅读目标")
+            } footer: {
+                Text("开启后，统计页会显示今日阅读目标的完成进度。")
             }
         }.navigationTitle("外观与书架")
     }
@@ -184,15 +211,33 @@ private struct InteractionSettings: View {
     @AppStorage("reading.awake") private var awake = false
     @AppStorage("reading.edge") private var edge = 0.3
     @AppStorage("reading.volumeKeys") private var volumeKeys = false
+    @AppStorage("app.haptics") private var haptics = true
     var body: some View {
         Form {
-            Section("屏幕") { Toggle("阅读时保持屏幕常亮", isOn: $awake) }
+            Section("屏幕") {
+                Toggle("阅读时保持屏幕常亮", isOn: $awake)
+                ReadingPortraitLockToggle()
+            }
+            Section {
+                ReadingBrightnessControls(livePreview: false)
+            } header: {
+                Text("阅读亮度")
+            } footer: {
+                Text("关闭跟随系统或拖动滑杆即可启用独立阅读亮度，仅在阅读时生效，退出阅读后自动恢复系统亮度。")
+            }
             Section {
                 Toggle("音量键翻页", isOn: $volumeKeys)
             } header: {
                 Text("实体按键")
             } footer: {
                 Text("音量减为下一页，音量加为上一页；电子书与漫画阅读时生效，停止阅读后恢复系统音量。")
+            }
+            Section {
+                Toggle("触觉反馈", isOn: $haptics)
+            } header: {
+                Text("反馈")
+            } footer: {
+                Text("控制书架操作、书签切换与进度条拖动时的轻微震动反馈。")
             }
             Section {
                 Picker("点击区域", selection: $interaction.layout.preset) {
@@ -245,127 +290,6 @@ extension View {
     func readingAwake() -> some View { modifier(ReadingAwake()) }
 }
 
-struct ComicPreferencesForm: View {
-    @Environment(\.readingPanelRow) private var panelRow
-    @Environment(\.readingPanel) private var isReaderPanel
-    @EnvironmentObject private var interaction: ReaderInteractionStore
-    @ObservedObject var settingsStore: ComicSettingsStore
-    @AppStorage("comic.autoDouble") private var autoDouble = false
-    @AppStorage("comic.zoom") private var zoom = 2.0
-    @AppStorage("comic.fit") private var fit = "完整显示"
-
-    var body: some View {
-        Form {
-            if isReaderPanel {
-                Section("屏幕") {
-                    HStack(spacing: 10) {
-                        Text("亮度")
-                        ReadingBrightnessRow()
-                    }
-                    ReadingPortraitLockToggle()
-                }
-                .listRowBackground(panelRow)
-            }
-            Section("阅读模式") {
-                Picker("阅读模式", selection: $settingsStore.settings.layout) {
-                    ForEach(ComicLayoutMode.allCases) { mode in Text(mode.displayName).tag(mode) }
-                }.pickerStyle(.segmented)
-                if settingsStore.settings.layout == .single {
-                    Picker("单页适配", selection: $fit) {
-                        ForEach(["完整显示", "适宽", "适高"], id: \.self) { Text($0) }
-                    }
-                    Toggle("横屏自动双页", isOn: $autoDouble)
-                    Stepper("双击放大 \(zoom.formatted()) 倍", value: $zoom, in: 1.5...4, step: 0.5)
-                }
-                if settingsStore.settings.layout == .doublePage || (settingsStore.settings.layout == .single && autoDouble) {
-                    Toggle("封面单独一页", isOn: $settingsStore.settings.coverAlone)
-                }
-                if settingsStore.settings.layout == .vertical {
-                    HStack {
-                        Text("页间距")
-                        Slider(value: Binding(
-                            get: { Double(settingsStore.settings.verticalSpacingPoints) },
-                            set: { settingsStore.settings.verticalSpacing = $0 }
-                        ), in: 0...24, step: 2)
-                        Text("\(Int(settingsStore.settings.verticalSpacingPoints.rounded())) pt")
-                            .monospacedDigit()
-                            .font(.subheadline)
-                    }
-                }
-            }
-            .listRowBackground(panelRow)
-            Section("翻页与手势") {
-                if settingsStore.settings.layout == .vertical {
-                    Text("连续纵向模式点击只切换工具栏。切回分页后可设置翻页方向与点击区域。")
-                        .foregroundStyle(.secondary)
-                } else {
-                    Toggle("从右到左（日漫）", isOn: $settingsStore.settings.rightToLeft)
-                    ComicTapZoneSettings()
-                }
-            }
-            .listRowBackground(panelRow)
-            Section {
-                Picker("背景颜色", selection: Binding(
-                    get: { settingsStore.settings.resolvedBackground },
-                    set: { settingsStore.settings.background = $0 }
-                )) {
-                    ForEach(ComicBackground.allCases) { option in
-                        Text(option.displayName).tag(option)
-                    }
-                }
-                .pickerStyle(.segmented)
-                Picker("图片清晰度", selection: Binding(
-                    get: { settingsStore.settings.resolvedImageQuality },
-                    set: { settingsStore.settings.imageQuality = $0 }
-                )) {
-                    ForEach(ComicImageQuality.allCases) { option in
-                        Text(option.displayName).tag(option)
-                    }
-                }
-                .pickerStyle(.segmented)
-                Toggle("自动裁白边", isOn: Binding(
-                    get: { settingsStore.settings.trimsWhiteBorders },
-                    set: { settingsStore.settings.trimWhiteBorders = $0 }
-                ))
-            } header: {
-                Text("画面与背景")
-            } footer: {
-                Text("流畅模式按屏幕展示尺寸下采样以节省内存；高清模式保留原图分辨率，加载更慢、占用更高。自动裁白边会裁掉页面四周接近纯白的边缘。")
-            }
-            .listRowBackground(panelRow)
-            Section {
-                Toggle("自动翻页", isOn: Binding(
-                    get: { settingsStore.settings.isAutoTurnEnabled },
-                    set: { enabled in
-                        settingsStore.settings.autoTurnEnabled = enabled
-                        if enabled, settingsStore.settings.autoTurnInterval == nil {
-                            settingsStore.settings.autoTurnInterval = 8
-                        }
-                    }
-                ))
-                if settingsStore.settings.isAutoTurnEnabled {
-                    HStack {
-                        Slider(value: Binding(
-                            get: { max(2, settingsStore.settings.autoTurnInterval ?? 8) },
-                            set: { settingsStore.settings.autoTurnInterval = $0 }
-                        ), in: 2...30, step: 1)
-                        Text("每 \(Int(settingsStore.settings.autoTurnSeconds.rounded())) 秒")
-                            .monospacedDigit()
-                            .font(.subheadline)
-                    }
-                }
-            } header: {
-                Text("自动翻页")
-            } footer: {
-                Text("隐藏工具栏后开始自动翻页，到达末尾停止。")
-            }
-            .listRowBackground(panelRow)
-        }
-        .scrollContentBackground(panelRow == nil ? .automatic : .hidden)
-        .toolbarBackground(panelRow == nil ? .automatic : .hidden, for: .navigationBar)
-    }
-}
-
 private struct AboutView: View {
     var body: some View {
         Form {
@@ -381,7 +305,7 @@ private struct AboutView: View {
                     Text("点电子书正文中央，再点右上角书签。打开左下角的目录，切到书签即可跳转或左滑删除。")
                 }
                 DisclosureGroup("如何从网盘导入？") {
-                    Text("在「设置 → 网盘导入」填写你在百度网盘开放平台或阿里云盘开放平台创建的应用凭证，然后登录授权。回到书架点右上角加号，选择「百度网盘」或「阿里云盘」，勾选 EPUB、PDF 或 MOBI 文件并点底部「导入」即可。行间不内置任何开发者凭证，凭证与登录状态仅保存在本机钥匙串，下载通过官方接口直连各网盘，不经过第三方服务器。")
+                    Text("在「设置 → 网盘导入」选择百度网盘或阿里云盘登录授权；显示「内置应用」的平台无需填写凭证，直接扫码授权即可，也可以按需改用你自己的开放平台凭证。授权后回到书架点右上角加号选择对应网盘，勾选 EPUB、PDF 或 MOBI 文件并点底部「导入」即可。凭证与登录状态仅保存在本机钥匙串，下载通过官方接口直连各网盘，不经过第三方服务器。")
                 }
             }
             Section("外部链接") {

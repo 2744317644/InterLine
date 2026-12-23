@@ -18,6 +18,7 @@ struct RootTabView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("app.theme") private var theme = "auto"
     @AppStorage("app.tint") private var tint = "默认"
+    @AppStorage("app.haptics") private var hapticsEnabled = true
     @State private var selectedTab: RootTab = .library
     @StateObject private var shelf = ShelfModel()
     @StateObject private var cloud = CloudDriveStore()
@@ -69,7 +70,7 @@ struct RootTabView: View {
             Text(summary.message)
         }
         .sensoryFeedback(trigger: shelf.importSummary?.id) { _, id in
-            guard id != nil, let summary = shelf.importSummary else { return nil }
+            guard hapticsEnabled, id != nil, let summary = shelf.importSummary else { return nil }
             return summary.failed > 0 ? .warning : .success
         }
         .onAppear { LibraryChanges.collect(in: context.container) }

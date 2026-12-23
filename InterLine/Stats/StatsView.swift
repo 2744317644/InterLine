@@ -19,6 +19,8 @@ struct StatsView: View {
         })
     }
     @State private var selectedBook: Book?
+    @AppStorage("stats.dailyGoalMinutes") private var dailyGoalMinutes = 0
+    @State private var isGoalSheetPresented = false
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var calendar: Calendar {
@@ -45,6 +47,13 @@ struct StatsView: View {
         books.filter { $0.readingStatus == .finished }.count
     }
 
+    private var todayDuration: Double {
+        let today = calendar.startOfDay(for: .now)
+        return records.reduce(0) { sum, record in
+            record.duration > 0 && calendar.startOfDay(for: record.day) == today ? sum + record.duration : sum
+        }
+    }
+
     var body: some View {
         let summary = ReadingSummary(records: records, month: displayedMonth, calendar: calendar)
         NavigationStack {
@@ -52,6 +61,9 @@ struct StatsView: View {
                 VStack(spacing: 16) {
                     Text("全部时间").font(.headline).frame(maxWidth: .infinity, alignment: .leading)
                     statGrid(summary)
+                    if dailyGoalMinutes > 0 {
+                        dailyGoalCard
+                    }
                     if summary.activeDayCount == 0 {
                         ContentUnavailableView("还没有阅读记录", systemImage: "book.closed",
                                                description: Text("开始阅读后，这里会记录每天读过的书籍与时长。"))
@@ -81,6 +93,19 @@ struct StatsView: View {
             }
             .background(statsBackground.ignoresSafeArea())
             .navigationTitle("统计")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        isGoalSheetPresented = true
+                    } label: {
+                        Label("每日目标", systemImage: dailyGoalMinutes > 0 ? "target" : "plus.circle")
+                    }
+                    .accessibilityLabel("设置每日阅读目标")
+                }
+            }
+            .sheet(isPresented: $isGoalSheetPresented) {
+                DailyGoalEditorSheet(minutes: $dailyGoalMinutes)
+            }
             .sheet(item: $selectedDay) { day in
                 ReadingDayDetailView(date: day.date, records: day.records, books: books) { book in
                     selectedBook = book
@@ -90,6 +115,39 @@ struct StatsView: View {
                 readerDestination(for: book)
             }
         }
+    }
+
+    private var dailyGoalCard: some View {
+        let targetSeconds = Double(max(1, dailyGoalMinutes)) * 60
+        let progress = min(1, todayDuration / targetSeconds)
+        let todayMinutes = Int((todayDuration / 60).rounded(.down))
+        let reached = todayDuration >= targetSeconds
+        let percent = Int((progress * 100).rounded())
+        return Button {
+            isGoalSheetPresented = true
+        } label: {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .firstTextBaseline) {
+                    Label("今日目标", systemImage: reached ? "checkmark.circle.fill" : "target")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(reached ? .green : Color.accentColor)
+                    Spacer()
+                    Text(reached ? "已达成 · \(todayMinutes)/\(dailyGoalMinutes) 分钟" : "\(todayMinutes) / \(dailyGoalMinutes) 分钟 · \(percent)%")
+                        .font(.caption.weight(.medium))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
+                ProgressView(value: progress, total: 1)
+                    .progressViewStyle(.linear)
+                    .tint(reached ? .green : Color.accentColor)
+            }
+            .padding(16)
+            .contentCard(cornerRadius: 22)
+        }
+        .buttonStyle(NoFlashButtonStyle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("今日阅读目标：已读 \(todayMinutes) 分钟，目标 \(dailyGoalMinutes) 分钟，完成 \(percent)%")
+        .accessibilityHint("点按修改每日阅读目标")
     }
 
     /// 与书架一致：EPUB 走文字阅读器，PDF / MOBI 等走漫画阅读器。
@@ -566,5 +624,68 @@ private struct StatCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
         .contentCard(cornerRadius: 22)
+    }
+}
+
+private struct DailyGoalEditorSheet: View {
+    @Binding var minutes: Int
+    @Environment(\.dismiss) private var dismiss
+
+    private let presets = [15, 30, 45, 60, 90]
+
+    private var enabledBinding: Binding<Bool> {
+        Binding(
+            get: { minutes > 0 },
+            set: { enabled in
+                minutes = enabled ? max(minutes, 30) : 0
+            }
+        )
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Toggle("开启每日阅读目标", isOn: enabledBinding)
+                    if minutes > 0 {
+                        Stepper(value: $minutes, in: 5...240, step: 5) {
+                            LabeledContent("每日目标", value: "\(minutes) 分钟")
+                        }
+                    }
+                } footer: {
+                    Text("也可以在「设置 → 外观与书架」中随时调整或关闭。")
+                }
+                if minutes > 0 {
+                    Section("常用目标") {
+                        HStack(spacing: 8) {
+                            ForEach(presets, id: \.self) { preset in
+                                let selected = minutes == preset
+                                Button("\(preset) 分") {
+                                    minutes = preset
+                                }
+                                .font(.subheadline.weight(selected ? .semibold : .regular))
+                                .foregroundStyle(selected ? .white : .primary)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                                .background(
+                                    selected ? Color.accentColor : Color.primary.opacity(0.08),
+                                    in: Capsule()
+                                )
+                                .buttonStyle(NoFlashButtonStyle())
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                }
+            }
+            .navigationTitle("每日阅读目标")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium])
     }
 }

@@ -59,12 +59,112 @@ struct LibraryBackup: Codable, Sendable {
         let seconds: Double
     }
 
+    struct FontFile: Codable, Sendable {
+        let file: String
+        let hash: String
+    }
+
+    /// 全局阅读与界面偏好快照（所有字段可选，保证旧版本备份可正常解码）。
+    struct PreferencesSnapshot: Codable, Sendable, Equatable {
+        var readerSettings: Data?
+        var comicSettings: Data?
+        var tapZones: Data?
+        var comicTapZones: Data?
+        var appTheme: String?
+        var appTint: String?
+        var appHaptics: Bool?
+        var shelfStyle: String?
+        var shelfLastReadCard: Bool?
+        var shelfShowFormatBadge: Bool?
+        var shelfShowProgressBadge: Bool?
+        var shelfRotateFolderCover: Bool?
+        var readingEdge: Double?
+        var readingAwake: Bool?
+        var readingVolumeKeys: Bool?
+        var readingLockPortrait: Bool?
+        var hudShowChapter: Bool?
+        var hudShowProgress: Bool?
+        var hudShowBattery: Bool?
+        var hudShowTime: Bool?
+        var hudBatteryStyle: String?
+        var hudProgressStyle: String?
+        var statusBarMode: String?
+        var comicAutoDouble: Bool?
+        var comicZoom: Double?
+        var comicFit: String?
+        var dailyGoalMinutes: Int?
+
+        static func capture(from defaults: UserDefaults = .standard) -> PreferencesSnapshot {
+            PreferencesSnapshot(
+                readerSettings: defaults.data(forKey: "reader.settings.v2"),
+                comicSettings: defaults.data(forKey: "comic.settings.v1"),
+                tapZones: defaults.data(forKey: "reader.tapZones.v1"),
+                comicTapZones: defaults.data(forKey: "reader.tapZones.comic.v1"),
+                appTheme: defaults.string(forKey: "app.theme"),
+                appTint: defaults.string(forKey: "app.tint"),
+                appHaptics: defaults.object(forKey: "app.haptics") as? Bool,
+                shelfStyle: defaults.string(forKey: "shelf.style"),
+                shelfLastReadCard: defaults.object(forKey: "shelf.lastReadCard") as? Bool,
+                shelfShowFormatBadge: defaults.object(forKey: "shelf.showFormatBadge") as? Bool,
+                shelfShowProgressBadge: defaults.object(forKey: "shelf.showProgressBadge") as? Bool,
+                shelfRotateFolderCover: defaults.object(forKey: "shelf.rotateFolderCover") as? Bool,
+                readingEdge: defaults.object(forKey: "reading.edge") as? Double,
+                readingAwake: defaults.object(forKey: "reading.awake") as? Bool,
+                readingVolumeKeys: defaults.object(forKey: "reading.volumeKeys") as? Bool,
+                readingLockPortrait: defaults.object(forKey: "reading.lockPortrait") as? Bool,
+                hudShowChapter: defaults.object(forKey: "hud.showChapter") as? Bool,
+                hudShowProgress: defaults.object(forKey: "hud.showProgress") as? Bool,
+                hudShowBattery: defaults.object(forKey: "hud.showBattery") as? Bool,
+                hudShowTime: defaults.object(forKey: "hud.showTime") as? Bool,
+                hudBatteryStyle: defaults.string(forKey: "hud.batteryStyle"),
+                hudProgressStyle: defaults.string(forKey: "hud.progressStyle"),
+                statusBarMode: defaults.string(forKey: "reader.statusBarMode"),
+                comicAutoDouble: defaults.object(forKey: "comic.autoDouble") as? Bool,
+                comicZoom: defaults.object(forKey: "comic.zoom") as? Double,
+                comicFit: defaults.string(forKey: "comic.fit"),
+                dailyGoalMinutes: defaults.object(forKey: "stats.dailyGoalMinutes") as? Int
+            )
+        }
+
+        func apply(to defaults: UserDefaults = .standard) {
+            if let readerSettings { defaults.set(readerSettings, forKey: "reader.settings.v2") }
+            if let comicSettings { defaults.set(comicSettings, forKey: "comic.settings.v1") }
+            if let tapZones { defaults.set(tapZones, forKey: "reader.tapZones.v1") }
+            if let comicTapZones { defaults.set(comicTapZones, forKey: "reader.tapZones.comic.v1") }
+            if let appTheme { defaults.set(appTheme, forKey: "app.theme") }
+            if let appTint { defaults.set(appTint, forKey: "app.tint") }
+            if let appHaptics { defaults.set(appHaptics, forKey: "app.haptics") }
+            if let shelfStyle { defaults.set(shelfStyle, forKey: "shelf.style") }
+            if let shelfLastReadCard { defaults.set(shelfLastReadCard, forKey: "shelf.lastReadCard") }
+            if let shelfShowFormatBadge { defaults.set(shelfShowFormatBadge, forKey: "shelf.showFormatBadge") }
+            if let shelfShowProgressBadge { defaults.set(shelfShowProgressBadge, forKey: "shelf.showProgressBadge") }
+            if let shelfRotateFolderCover { defaults.set(shelfRotateFolderCover, forKey: "shelf.rotateFolderCover") }
+            if let readingEdge { defaults.set(readingEdge, forKey: "reading.edge") }
+            if let readingAwake { defaults.set(readingAwake, forKey: "reading.awake") }
+            if let readingVolumeKeys { defaults.set(readingVolumeKeys, forKey: "reading.volumeKeys") }
+            if let readingLockPortrait { defaults.set(readingLockPortrait, forKey: "reading.lockPortrait") }
+            if let hudShowChapter { defaults.set(hudShowChapter, forKey: "hud.showChapter") }
+            if let hudShowProgress { defaults.set(hudShowProgress, forKey: "hud.showProgress") }
+            if let hudShowBattery { defaults.set(hudShowBattery, forKey: "hud.showBattery") }
+            if let hudShowTime { defaults.set(hudShowTime, forKey: "hud.showTime") }
+            if let hudBatteryStyle { defaults.set(hudBatteryStyle, forKey: "hud.batteryStyle") }
+            if let hudProgressStyle { defaults.set(hudProgressStyle, forKey: "hud.progressStyle") }
+            if let statusBarMode { defaults.set(statusBarMode, forKey: "reader.statusBarMode") }
+            if let comicAutoDouble { defaults.set(comicAutoDouble, forKey: "comic.autoDouble") }
+            if let comicZoom { defaults.set(comicZoom, forKey: "comic.zoom") }
+            if let comicFit { defaults.set(comicFit, forKey: "comic.fit") }
+            if let dailyGoalMinutes { defaults.set(dailyGoalMinutes, forKey: "stats.dailyGoalMinutes") }
+        }
+    }
+
     let version: Int
     let entries: [Entry]
     let folders: [Folder]
     let records: [Record]
+    var preferences: PreferencesSnapshot? = nil
+    var fonts: [FontFile]? = nil
 
-    @MainActor init(context: ModelContext) throws {
+    @MainActor init(context: ModelContext, defaults: UserDefaults = .standard) throws {
         version = 1
         entries = try context.fetch(FetchDescriptor<Book>()).map { Entry($0) }
         folders = try context.fetch(FetchDescriptor<BookFolder>()).map {
@@ -73,6 +173,7 @@ struct LibraryBackup: Codable, Sendable {
         records = try context.fetch(FetchDescriptor<ReadingRecord>()).map {
             Record(id: $0.id, book: $0.bookID, day: $0.day, updated: $0.updatedAt, seconds: $0.duration)
         }
+        preferences = PreferencesSnapshot.capture(from: defaults)
     }
 
     func export() async throws -> URL {
@@ -91,7 +192,26 @@ struct LibraryBackup: Codable, Sendable {
                     try fm.copyItem(at: cover, to: copy)
                 }
             }
-            try JSONEncoder().encode(self).write(to: root.appendingPathComponent("InterLine.json"), options: .atomic)
+            var exported = self
+            let installedFonts = ImportedFont.installed()
+            if !installedFonts.isEmpty {
+                let fontsDir = root.appendingPathComponent("fonts", isDirectory: true)
+                try fm.createDirectory(at: fontsDir, withIntermediateDirectories: true)
+                var manifest: [FontFile] = []
+                for font in installedFonts {
+                    guard let source = font.url else { continue }
+                    let destination = fontsDir.appendingPathComponent(font.file)
+                    if !fm.fileExists(atPath: destination.path) {
+                        try fm.copyItem(at: source, to: destination)
+                    }
+                    let hash = try await BookStorage.sha256(of: destination)
+                    manifest.append(FontFile(file: font.file, hash: hash))
+                }
+                if !manifest.isEmpty {
+                    exported.fonts = manifest
+                }
+            }
+            try JSONEncoder().encode(exported).write(to: root.appendingPathComponent("InterLine.json"), options: .atomic)
             return root
         } catch {
             try? fm.removeItem(at: root)
@@ -122,11 +242,36 @@ struct LibraryBackup: Codable, Sendable {
                 throw CocoaError(.fileReadCorruptFile)
             }
         }
+        if let fonts = bundle.fonts {
+            let fontsDir = directory.appendingPathComponent("fonts", isDirectory: true)
+            for font in fonts {
+                let ext = (font.file as NSString).pathExtension.lowercased()
+                guard (font.file as NSString).lastPathComponent == font.file,
+                      ["ttf", "otf"].contains(ext),
+                      font.hash.utf8.count == 64,
+                      font.hash.allSatisfy({ $0.isHexDigit && $0.isASCII }) else {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+                let fontURL = fontsDir.appendingPathComponent(font.file)
+                guard try fontURL.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true,
+                      try fontURL.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true,
+                      try await BookStorage.sha256(of: fontURL) == font.hash else {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+            }
+        }
         return bundle
     }
 
-    @MainActor static func restore(from directory: URL, container: ModelContainer,
-                                  commit: (ModelContext) throws -> Void = { try $0.save() }) async throws -> String {
+    @MainActor static func restore(
+        from directory: URL,
+        container: ModelContainer,
+        defaults: UserDefaults = .standard,
+        readerStore: ReaderSettingsStore? = nil,
+        comicStore: ComicSettingsStore? = nil,
+        interactionStore: ReaderInteractionStore? = nil,
+        commit: (ModelContext) throws -> Void = { try $0.save() }
+    ) async throws -> String {
         try LibraryChanges.begin()
         defer { LibraryChanges.end() }
         let files = LibraryFiles()
@@ -188,6 +333,32 @@ struct LibraryBackup: Codable, Sendable {
         }
         do { try commit(context) } catch { context.rollback(); throw error }
         files.commit()
-        return "恢复 \(newItems.count) 本，修复 \(repaired) 本，跳过 \(backup.entries.count - newItems.count - repaired) 本。"
+        var restoredFonts = 0
+        if let fonts = backup.fonts, !fonts.isEmpty {
+            let fm = FileManager.default
+            try fm.createDirectory(at: ImportedFont.directory, withIntermediateDirectories: true)
+            let fontsDir = directory.appendingPathComponent("fonts", isDirectory: true)
+            for font in fonts {
+                let target = ImportedFont.directory.appendingPathComponent(font.file)
+                if !fm.fileExists(atPath: target.path) {
+                    try fm.copyItem(at: fontsDir.appendingPathComponent(font.file), to: target)
+                    restoredFonts += 1
+                }
+            }
+        }
+        if let prefs = backup.preferences {
+            prefs.apply(to: defaults)
+            readerStore?.reloadFromDefaults()
+            comicStore?.reloadFromDefaults()
+            interactionStore?.reloadFromDefaults()
+        }
+        var summary = "恢复 \(newItems.count) 本，修复 \(repaired) 本，跳过 \(backup.entries.count - newItems.count - repaired) 本"
+        if restoredFonts > 0 {
+            summary += "，恢复 \(restoredFonts) 个字体"
+        }
+        if backup.preferences != nil {
+            summary += "，并已还原全局设置"
+        }
+        return summary + "。"
     }
 }

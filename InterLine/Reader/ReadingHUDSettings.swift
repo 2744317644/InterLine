@@ -78,12 +78,14 @@ struct ReadingHUDSettings: View {
                         Text(style.displayName).tag(style)
                     }
                 }
+                .disabled(!showProgress)
                 Picker("电量显示", selection: $batteryStyle) {
                     ForEach(HUDBatteryStyle.allCases) { style in
                         Text(style.displayName).tag(style)
                     }
                 }
                 .pickerStyle(.segmented)
+                .disabled(!showBattery)
             }
             .listRowBackground(panelRow)
 

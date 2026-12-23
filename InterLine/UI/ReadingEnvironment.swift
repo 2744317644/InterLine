@@ -84,6 +84,7 @@ extension View {
 
 /// 二级设置页中的屏幕亮度控制：支持「跟随系统亮度」开关与独立亮度滑杆联动。
 struct ReadingBrightnessControls: View {
+    var livePreview = true
     @AppStorage("reading.brightness") private var stored: Double = -1
 
     private var followSystemBinding: Binding<Bool> {
@@ -103,12 +104,13 @@ struct ReadingBrightnessControls: View {
         Toggle(isOn: followSystemBinding) {
             Label("跟随系统亮度", systemImage: "sun.max")
         }
-        ReadingBrightnessRow()
+        ReadingBrightnessRow(livePreview: livePreview)
     }
 }
 
 /// 亮度滑杆：跟随系统时显示系统当前亮度，拖动后自动切换并记住独立阅读亮度。
 struct ReadingBrightnessRow: View {
+    var livePreview = true
     @AppStorage("reading.brightness") private var stored: Double = -1
     @State private var value: Double = 0.5
 
@@ -122,13 +124,22 @@ struct ReadingBrightnessRow: View {
                 set: {
                     value = $0
                     stored = $0
-                    UIScreen.main.brightness = CGFloat($0)
+                    if livePreview {
+                        UIScreen.main.brightness = CGFloat($0)
+                    }
                 }
             ), in: 0.05 ... 1)
             .accessibilityLabel("屏幕亮度")
             Image(systemName: "sun.max.fill")
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
+            if !livePreview {
+                Text("\(Int((value * 100).rounded()))%")
+                    .font(.subheadline)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .frame(minWidth: 42, alignment: .trailing)
+            }
         }
         .onAppear {
             syncValue()

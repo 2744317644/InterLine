@@ -5,7 +5,10 @@ import UniformTypeIdentifiers
 struct StorageSettings: View {
     @Environment(\.modelContext) private var context
     @EnvironmentObject private var shelf: ShelfModel
-    @State private var sizes: [String] = []
+    @EnvironmentObject private var reader: ReaderSettingsStore
+    @EnvironmentObject private var comics: ComicSettingsStore
+    @EnvironmentObject private var interaction: ReaderInteractionStore
+    @State private var breakdown: StorageBreakdown?
     @State private var exporting: BackupFolder?
     @State private var restoring = false
     @State private var clearCache = false
@@ -16,17 +19,39 @@ struct StorageSettings: View {
         let id: URL
     }
 
+    private struct StorageBreakdown {
+        let books: Int64
+        let covers: Int64
+        let comicCache: Int64
+        let fonts: Int64
+
+        var total: Int64 { books + covers + comicCache + fonts }
+
+        func formatted(_ bytes: Int64) -> String {
+            ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+        }
+    }
+
     var body: some View {
         Form {
             Section("本机存储") {
-                if sizes.count == 3 {
-                    LabeledContent("原书", value: sizes[0])
-                    LabeledContent("封面", value: sizes[1])
-                    LabeledContent("漫画页缓存", value: sizes[2])
+                if let breakdown {
+                    LabeledContent("原书", value: breakdown.formatted(breakdown.books))
+                    LabeledContent("封面", value: breakdown.formatted(breakdown.covers))
+                    LabeledContent("漫画页缓存", value: breakdown.formatted(breakdown.comicCache))
+                    if breakdown.fonts > 0 {
+                        LabeledContent("导入字体", value: breakdown.formatted(breakdown.fonts))
+                    }
+                    LabeledContent("合计") {
+                        Text(breakdown.formatted(breakdown.total))
+                            .fontWeight(.medium)
+                            .foregroundStyle(.primary)
+                    }
                 } else {
                     ProgressView("正在计算…")
                 }
                 Button("清理漫画页缓存", role: .destructive) { clearCache = true }
+                    .disabled((breakdown?.comicCache ?? 0) == 0)
             }
             Section {
                 Button("导出书架备份") {
@@ -40,7 +65,7 @@ struct StorageSettings: View {
             } header: {
                 Text("备份与恢复")
             } footer: {
-                Text("备份为未加密的文件夹，包含原书、封面、系列、书签、进度、单书排版和阅读记录。请妥善保管。恢复时选择整个文件夹，已存在的书籍和进度会保留。")
+                Text("备份为未加密的文件夹，包含原书、封面、系列、书签、进度、单书排版、阅读记录、全局阅读设置与导入字体。请妥善保管。恢复时选择整个文件夹，已存在的书籍和进度会保留。")
             }
         }
         .disabled(working != nil || shelf.progress != nil)
@@ -61,7 +86,13 @@ struct StorageSettings: View {
         .fileImporter(isPresented: $restoring, allowedContentTypes: [.folder]) { result in
             perform("正在校验并恢复备份…") {
                 let url = try result.get()
-                message = try await LibraryBackup.restore(from: url, container: context.container)
+                message = try await LibraryBackup.restore(
+                    from: url,
+                    container: context.container,
+                    readerStore: reader,
+                    comicStore: comics,
+                    interactionStore: interaction
+                )
             }
         }
         .confirmationDialog("清理后将在下次阅读时重新生成，不删除书籍或进度。", isPresented: $clearCache, titleVisibility: .visible) {
@@ -97,15 +128,22 @@ struct StorageSettings: View {
     }
 
     private func refresh() async {
-        sizes = await Task.detached(priority: .utility) {
-            [BookStorage.booksDirectory, BookStorage.coversDirectory, BookStorage.comicPagesRoot].map { directory in
+        let fontsDir = ImportedFont.directory
+        breakdown = await Task.detached(priority: .utility) {
+            func bytes(in directory: URL) -> Int64 {
                 let files = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: [.fileSizeKey])
-                var bytes: Int64 = 0
+                var total: Int64 = 0
                 while let file = files?.nextObject() as? URL {
-                    bytes += Int64((try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+                    total += Int64((try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
                 }
-                return ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+                return total
             }
+            return StorageBreakdown(
+                books: bytes(in: BookStorage.booksDirectory),
+                covers: bytes(in: BookStorage.coversDirectory),
+                comicCache: bytes(in: BookStorage.comicPagesRoot),
+                fonts: bytes(in: fontsDir)
+            )
         }.value
     }
 }

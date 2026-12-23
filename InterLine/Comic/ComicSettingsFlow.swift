@@ -112,7 +112,7 @@ struct ComicQuickMenu: View {
     }
 }
 
-/// 漫画阅读界面二级分类设置面板：顶部分段切换「画面 / 翻页 / 手势」，内部复用原生分组 Form。
+/// 漫画阅读界面二级分类设置面板（同时复用于全局「设置 → 漫画阅读」）：顶部分段切换「画面 / 翻页 / 手势」，内部复用原生分组 Form。
 struct ComicSettingsFlow: View {
     @ObservedObject var settingsStore: ComicSettingsStore
     @AppStorage("comic.autoDouble") private var autoDouble = false
@@ -124,59 +124,119 @@ struct ComicSettingsFlow: View {
     @AppStorage("reading.lockPortrait") private var lockPortrait = false
     @AppStorage("reading.awake") private var awake = false
     @State private var selectedTab: ComicSettingsCategory
+    @State private var useDefaults = false
+    @State private var confirmReset = false
+    private let embedded: Bool
 
     private var settings: ComicReaderSettings { settingsStore.settings }
 
     private var panelRow: Color? {
-        ReadingSheetBackground.rowColor(reduceTransparency: reduceTransparency)
+        embedded ? nil : ReadingSheetBackground.rowColor(reduceTransparency: reduceTransparency)
     }
 
-    init(settingsStore: ComicSettingsStore, initialCategory: ComicSettingsCategory? = nil) {
+    init(settingsStore: ComicSettingsStore, initialCategory: ComicSettingsCategory? = nil, embedded: Bool = false) {
         self.settingsStore = settingsStore
         _selectedTab = State(initialValue: initialCategory ?? .image)
+        self.embedded = embedded
     }
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                Picker("设置分类", selection: $selectedTab) {
-                    ForEach(ComicSettingsCategory.allCases, id: \.self) { category in
-                        Text(category.displayName).tag(category)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal, 16)
-                .padding(.top, 4)
-                .padding(.bottom, 8)
-
-                Form {
-                    Group {
-                        switch selectedTab {
-                        case .image: imageTab
-                        case .page: pageTab
-                        case .gesture: gestureTab
+        Group {
+            if embedded {
+                settingsBody
+                    .navigationTitle("漫画阅读")
+                    .navigationBarTitleDisplayMode(.inline)
+            } else {
+                NavigationStack {
+                    settingsBody
+                        .toolbarBackground(.hidden, for: .navigationBar)
+                        .navigationTitle("漫画设置")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .topBarTrailing) {
+                                Button { dismiss() } label: {
+                                    Label("关闭", systemImage: "xmark")
+                                }
+                            }
                         }
-                    }
-                    .listItemTint(.fixed(.primary))
                 }
-                .scrollContentBackground(panelRow == nil ? .automatic : .hidden)
-            }
-            .toolbarBackground(.hidden, for: .navigationBar)
-            .navigationTitle("漫画设置")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { dismiss() } label: {
-                        Label("关闭", systemImage: "xmark")
-                    }
-                }
+                .modifier(ReaderSheetStyle())
             }
         }
-        .modifier(ReaderSheetStyle())
+        .confirmationDialog("清除本书的阅读模式、翻页方向和画面偏好，改用全局设置？", isPresented: $useDefaults, titleVisibility: .visible) {
+            Button("使用全局设置", role: .destructive) { settingsStore.setIndependent(false) }
+        }
+        .confirmationDialog("恢复漫画默认设置？", isPresented: $confirmReset, titleVisibility: .visible) {
+            Button("恢复默认", role: .destructive) {
+                settingsStore.settings = ComicReaderSettings()
+                if !settingsStore.isIndependent {
+                    autoDouble = false
+                    zoom = 2.0
+                    fit = "完整显示"
+                }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text(settingsStore.isIndependent
+                 ? "仅恢复本书的阅读模式、翻页方向、画面与自动翻页为默认值。"
+                 : "将恢复全局漫画阅读模式、翻页方向、画面与自动翻页为默认值。")
+        }
+    }
+
+    private var settingsBody: some View {
+        VStack(spacing: 0) {
+            Picker("设置分类", selection: $selectedTab) {
+                ForEach(ComicSettingsCategory.allCases, id: \.self) { category in
+                    Text(category.displayName).tag(category)
+                }
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, 16)
+            .padding(.top, 4)
+            .padding(.bottom, 8)
+
+            Form {
+                Group {
+                    switch selectedTab {
+                    case .image: imageTab
+                    case .page: pageTab
+                    case .gesture: gestureTab
+                    }
+                }
+                .listItemTint(.fixed(.primary))
+            }
+            .scrollContentBackground(panelRow == nil ? .automatic : .hidden)
+        }
+    }
+
+    private var bookScopeBinding: Binding<Bool> {
+        Binding(
+            get: { settingsStore.isIndependent },
+            set: { enabled in
+                if enabled {
+                    settingsStore.setIndependent(true)
+                } else {
+                    useDefaults = true
+                }
+            }
+        )
     }
 
     @ViewBuilder
     private var imageTab: some View {
+        if settingsStore.supportsOverride {
+            Section {
+                Toggle(isOn: bookScopeBinding) {
+                    Label("本书独立设置", systemImage: "book")
+                }
+            } footer: {
+                Text(settingsStore.isIndependent
+                     ? "阅读模式、翻页方向与画面偏好仅保存在本书，适合区分日漫与条漫。"
+                     : "当前修改同步应用于所有使用全局默认设置的漫画。")
+            }
+            .listRowBackground(panelRow)
+        }
+
         Section {
             Picker(selection: backgroundBinding) {
                 ForEach(ComicBackground.allCases) { Text($0.displayName).tag($0) }
@@ -198,12 +258,14 @@ struct ComicSettingsFlow: View {
         }
         .listRowBackground(panelRow)
 
-        Section {
-            ReadingBrightnessControls()
-        } footer: {
-            Text("拖动滑杆即可启用独立阅读亮度，退出阅读后自动恢复系统亮度。")
+        if !embedded {
+            Section {
+                ReadingBrightnessControls()
+            } footer: {
+                Text("拖动滑杆即可启用独立阅读亮度，退出阅读后自动恢复系统亮度。")
+            }
+            .listRowBackground(panelRow)
         }
-        .listRowBackground(panelRow)
 
         if settings.layout == .single {
             Section {
@@ -252,8 +314,8 @@ struct ComicSettingsFlow: View {
             }
         } footer: {
             Text(settings.layout == .vertical
-                 ? "阅读模式和画面设置适用于所有漫画。纵向阅读无需设置翻页方向，切回分页后沿用上次方向。"
-                 : "阅读模式和画面设置适用于所有漫画。单页/双页的左右翻转方向由「从右到左」决定。")
+                 ? "\(settingsStore.isIndependent ? "当前仅作用于本书。" : "阅读模式和画面设置适用于所有默认漫画。")纵向阅读无需设置翻页方向，切回分页后沿用上次方向。"
+                 : "\(settingsStore.isIndependent ? "当前仅作用于本书。" : "阅读模式和画面设置适用于所有默认漫画。")单页/双页的左右翻转方向由「从右到左」决定。")
         }
         .listRowBackground(panelRow)
 
@@ -267,6 +329,28 @@ struct ComicSettingsFlow: View {
             }
         } footer: {
             Text("自动翻页在隐藏工具栏后开始，到达末尾停止。")
+        }
+        .listRowBackground(panelRow)
+
+        if !embedded {
+            Section {
+                NavigationLink {
+                    ReadingHUDSettings()
+                        .navigationTitle("HUD 与状态栏")
+                        .environment(\.readingPanelRow, panelRow)
+                } label: {
+                    Label("HUD 与状态栏", systemImage: "rectangle.grid.1x2")
+                }
+            }
+            .listRowBackground(panelRow)
+        }
+
+        Section {
+            Button(role: .destructive) {
+                confirmReset = true
+            } label: {
+                Label("恢复漫画默认设置", systemImage: "arrow.counterclockwise")
+            }
         }
         .listRowBackground(panelRow)
     }
