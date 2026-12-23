@@ -27,7 +27,6 @@ struct LibraryView: View {
 
     @State private var isSelecting = false
     @State private var selectedBookIDs: Set<UUID> = []
-    @State private var selectedFolderIDs: Set<UUID> = []
     @State private var isMoveSheetPresented = false
     @State private var isDeleteConfirmPresented = false
     @State private var deleteFeedback = 0
@@ -76,22 +75,17 @@ struct LibraryView: View {
             standalone.contains(book.id) || book.folderID.map(ids.contains) == true
         }.count
     }
-    private var selectionCount: Int { selectedBookIDs.count + selectedFolderIDs.count }
-    private var hasSelection: Bool { selectionCount > 0 }
+    private var selectionCount: Int { selectedBookIDs.count }
+    private var hasSelection: Bool { !selectedBookIDs.isEmpty }
     private var singleSelectedBook: Book? {
-        guard selectedBookIDs.count == 1, selectedFolderIDs.isEmpty, let id = selectedBookIDs.first else { return nil }
+        guard selectedBookIDs.count == 1, let id = selectedBookIDs.first else { return nil }
         return bookItems.first { $0.id == id }
     }
     private var allSelected: Bool {
-        !(rootBooks.isEmpty && visibleFolders.isEmpty)
-            && selectedBookIDs.count == rootBooks.count
-            && selectedFolderIDs.count == visibleFolders.count
+        !rootBooks.isEmpty && selectedBookIDs.count == rootBooks.count
     }
     private var deleteMessage: String {
-        if !selectedFolderIDs.isEmpty {
-            return "将删除选中的 \(selectedBookIDs.count) 本书与 \(selectedFolderIDs.count) 个\(shelf.section.folderLabel)。\(shelf.section.folderLabel)中未选中的书籍会保留并移回\(shelf.section.rawValue)。删除后 6 秒内可撤销；连续删除或切出应用会立即生效。"
-        }
-        return "将删除所选 \(selectedBookIDs.count) 本书及其阅读记录。删除后 6 秒内可撤销；连续删除或切出应用会立即生效。"
+        "将删除所选 \(selectedBookIDs.count) 本书及其阅读记录。删除后 6 秒内可撤销；连续删除或切出应用会立即生效。"
     }
 
     var body: some View {
@@ -249,7 +243,7 @@ struct LibraryView: View {
     }
 
     private var canSelect: Bool {
-        (!rootBooks.isEmpty || !visibleFolders.isEmpty)
+        !rootBooks.isEmpty
     }
 
     private var selectionAnimation: Animation {
@@ -346,30 +340,14 @@ struct LibraryView: View {
     private func folderCell(_ folder: BookFolder, books: [Book], rotating: Bool) -> some View {
         let isList = shelfStyle == "列表"
         let previewShape = RoundedRectangle(cornerRadius: isList ? 12 : 10, style: .continuous)
-        let selected = isSelecting && selectedFolderIDs.contains(folder.id)
         Button {
             tapFolder(folder)
         } label: {
             FolderCell(folder: folder, books: books, rotating: rotating)
-                .overlay {
-                    if !isList {
-                        previewShape
-                            .fill(Color.black.opacity(selected ? 0.24 : 0))
-                            .overlay {
-                                previewShape.strokeBorder(Color.accentColor, lineWidth: selected ? 2.5 : 0)
-                            }
-                            .allowsHitTesting(false)
-                    }
-                }
-                .overlay(alignment: .topTrailing) {
-                    if isSelecting {
-                        SelectionBadge(isSelected: selected)
-                            .transition(badgeTransition)
-                    }
-                }
         }
         .buttonStyle(NoFlashButtonStyle())
-        .opacity(isList && selected ? 0.65 : 1)
+        .disabled(isSelecting)
+        .opacity(isSelecting ? 0.45 : 1)
         .contentShape(.interaction, previewShape)
         .contentShape(.contextMenuPreview, previewShape)
         .contextMenu {
@@ -550,11 +528,8 @@ struct LibraryView: View {
     }
 
     private func tapFolder(_ folder: BookFolder) {
-        if isSelecting {
-            toggleFolderSelection(folder.id)
-        } else {
-            path.append(FolderRoute(id: folder.id, name: folder.name, section: shelf.section))
-        }
+        guard !isSelecting else { return }
+        path.append(FolderRoute(id: folder.id, name: folder.name, section: shelf.section))
     }
 
     private func toggleBookSelection(_ id: UUID) {
@@ -567,24 +542,12 @@ struct LibraryView: View {
         }
     }
 
-    private func toggleFolderSelection(_ id: UUID) {
-        withAnimation(.easeInOut(duration: 0.16)) {
-            if selectedFolderIDs.contains(id) {
-                selectedFolderIDs.remove(id)
-            } else {
-                selectedFolderIDs.insert(id)
-            }
-        }
-    }
-
     private func toggleSelectAll() {
         withAnimation(.easeInOut(duration: 0.18)) {
             if allSelected {
                 selectedBookIDs.removeAll()
-                selectedFolderIDs.removeAll()
             } else {
                 selectedBookIDs = Set(rootBooks.map(\.id))
-                selectedFolderIDs = Set(visibleFolders.map(\.id))
             }
         }
     }
@@ -594,7 +557,6 @@ struct LibraryView: View {
         withAnimation(selectionAnimation) {
             isSelecting = false
             selectedBookIDs.removeAll()
-            selectedFolderIDs.removeAll()
         }
     }
 
@@ -633,21 +595,12 @@ struct LibraryView: View {
 
     private func deleteSelection() {
         let bookIDs = selectedBookIDs
-        let folderIDs = selectedFolderIDs
         let container = context.container
-        let message = deletionMessage(books: bookIDs.count, folders: folderIDs.count)
         deleteFeedback += 1
         exitSelection()
-        pendingDeletion.schedule(message: message, bookIDs: bookIDs, folderIDs: folderIDs) {
-            try LibraryChanges.delete(books: bookIDs, folders: folderIDs, in: container)
+        pendingDeletion.schedule(message: "已删除 \(bookIDs.count) 本书", bookIDs: bookIDs) {
+            try LibraryChanges.delete(books: bookIDs, in: container)
         }
-    }
-
-    private func deletionMessage(books: Int, folders: Int) -> String {
-        var parts: [String] = []
-        if books > 0 { parts.append("\(books) 本书") }
-        if folders > 0 { parts.append("\(folders) 个\(shelf.section.folderLabel)") }
-        return "已删除 " + parts.joined(separator: "、")
     }
 
     private func deletePendingBook() {
