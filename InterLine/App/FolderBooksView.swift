@@ -332,6 +332,7 @@ struct FolderBooksView: View {
                     .font(.headline)
                     .lineLimit(1)
                     .contentTransition(.numericText())
+                    .animation(.easeInOut(duration: 0.15), value: selectedBookIDs.count)
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Button("完成") { exitSelection() }
@@ -379,12 +380,16 @@ struct FolderBooksView: View {
         } label: {
             SeriesBookTile(book: book)
                 .overlay {
-                    previewShape
-                        .fill(Color.black.opacity(selected ? 0.24 : 0))
-                        .overlay {
-                            previewShape.strokeBorder(Color.accentColor, lineWidth: selected ? 2.5 : 0)
-                        }
-                        .allowsHitTesting(false)
+                    ZStack {
+                        previewShape
+                            .fill(Color.black.opacity(0.24))
+                        previewShape
+                            .strokeBorder(Color.accentColor, lineWidth: 2.5)
+                    }
+                    .compositingGroup()
+                    .opacity(selected ? 1 : 0)
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: selected)
+                    .allowsHitTesting(false)
                 }
                 .overlay(alignment: .topTrailing) {
                     if isSelecting {
@@ -401,7 +406,11 @@ struct FolderBooksView: View {
                 bookMenu(book)
             }
         }
-        .shadow(color: .black.opacity(0.12), radius: 4, y: 2)
+        .background {
+            previewShape
+                .fill(Color(.secondarySystemBackground))
+                .shadow(color: .black.opacity(0.12), radius: 4, y: 2)
+        }
     }
 
     @ViewBuilder
@@ -457,6 +466,7 @@ struct FolderBooksView: View {
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 10)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: selectedBookIDs.count)
         }
         .shelfDynamicType()
     }
@@ -508,22 +518,18 @@ struct FolderBooksView: View {
     }
 
     private func toggleSelection(_ id: UUID) {
-        withAnimation(.easeInOut(duration: 0.16)) {
-            if selectedBookIDs.contains(id) {
-                selectedBookIDs.remove(id)
-            } else {
-                selectedBookIDs.insert(id)
-            }
+        if selectedBookIDs.contains(id) {
+            selectedBookIDs.remove(id)
+        } else {
+            selectedBookIDs.insert(id)
         }
     }
 
     private func toggleSelectAll() {
-        withAnimation(.easeInOut(duration: 0.18)) {
-            if allSelected {
-                selectedBookIDs.removeAll()
-            } else {
-                selectedBookIDs = Set(books.map(\.id))
-            }
+        if allSelected {
+            selectedBookIDs.removeAll()
+        } else {
+            selectedBookIDs = Set(books.map(\.id))
         }
     }
 

@@ -191,6 +191,7 @@ struct LibraryView: View {
                     .font(.headline)
                     .lineLimit(1)
                     .contentTransition(.numericText())
+                    .animation(.easeInOut(duration: 0.15), value: selectionCount)
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Button("完成", action: exitSelection)
@@ -347,7 +348,6 @@ struct LibraryView: View {
         }
         .buttonStyle(NoFlashButtonStyle())
         .disabled(isSelecting)
-        .opacity(isSelecting ? 0.45 : 1)
         .contentShape(.interaction, previewShape)
         .contentShape(.contextMenuPreview, previewShape)
         .contextMenu {
@@ -355,7 +355,14 @@ struct LibraryView: View {
                 folderMenu(folder)
             }
         }
-        .shadow(color: isList ? .clear : .black.opacity(0.12), radius: 4, y: 2)
+        .background {
+            if !isList {
+                previewShape
+                    .fill(Color(.secondarySystemBackground))
+                    .shadow(color: .black.opacity(0.12), radius: 4, y: 2)
+            }
+        }
+        .opacity(isSelecting ? 0.45 : 1)
     }
 
     @ViewBuilder
@@ -369,12 +376,16 @@ struct LibraryView: View {
             ShelfBookCell(book: book, seriesName: filter == .all ? nil : seriesName(for: book))
                 .overlay {
                     if !isList {
-                        previewShape
-                            .fill(Color.black.opacity(selected ? 0.24 : 0))
-                            .overlay {
-                                previewShape.strokeBorder(Color.accentColor, lineWidth: selected ? 2.5 : 0)
-                            }
-                            .allowsHitTesting(false)
+                        ZStack {
+                            previewShape
+                                .fill(Color.black.opacity(0.24))
+                            previewShape
+                                .strokeBorder(Color.accentColor, lineWidth: 2.5)
+                        }
+                        .compositingGroup()
+                        .opacity(selected ? 1 : 0)
+                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: selected)
+                        .allowsHitTesting(false)
                     }
                 }
                 .overlay(alignment: .topTrailing) {
@@ -386,6 +397,7 @@ struct LibraryView: View {
         }
         .buttonStyle(NoFlashButtonStyle())
         .opacity(isList && selected ? 0.65 : 1)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: isList && selected)
         .contentShape(.interaction, previewShape)
         .contentShape(.contextMenuPreview, previewShape)
         .contextMenu {
@@ -393,7 +405,13 @@ struct LibraryView: View {
                 bookMenu(book)
             }
         }
-        .shadow(color: isList ? .clear : .black.opacity(0.12), radius: 4, y: 2)
+        .background {
+            if !isList {
+                previewShape
+                    .fill(Color(.secondarySystemBackground))
+                    .shadow(color: .black.opacity(0.12), radius: 4, y: 2)
+            }
+        }
     }
 
     @ViewBuilder
@@ -499,6 +517,7 @@ struct LibraryView: View {
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 10)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: selectedBookIDs.count)
         }
         .shelfDynamicType()
     }
@@ -533,22 +552,18 @@ struct LibraryView: View {
     }
 
     private func toggleBookSelection(_ id: UUID) {
-        withAnimation(.easeInOut(duration: 0.16)) {
-            if selectedBookIDs.contains(id) {
-                selectedBookIDs.remove(id)
-            } else {
-                selectedBookIDs.insert(id)
-            }
+        if selectedBookIDs.contains(id) {
+            selectedBookIDs.remove(id)
+        } else {
+            selectedBookIDs.insert(id)
         }
     }
 
     private func toggleSelectAll() {
-        withAnimation(.easeInOut(duration: 0.18)) {
-            if allSelected {
-                selectedBookIDs.removeAll()
-            } else {
-                selectedBookIDs = Set(rootBooks.map(\.id))
-            }
+        if allSelected {
+            selectedBookIDs.removeAll()
+        } else {
+            selectedBookIDs = Set(rootBooks.map(\.id))
         }
     }
 
@@ -638,15 +653,27 @@ struct LibraryView: View {
 
 struct SelectionBadge: View {
     let isSelected: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-            .font(.system(size: 24))
-            .symbolRenderingMode(.palette)
-            .foregroundStyle(.white, isSelected ? Color.accentColor : Color.black.opacity(0.35))
-            .contentTransition(.symbolEffect(.replace))
-            .shadow(color: .black.opacity(0.2), radius: 2, y: 1)
-            .padding(6)
+        ZStack {
+            Circle()
+                .fill(Color.black.opacity(0.28))
+                .overlay {
+                    Circle().strokeBorder(.white, lineWidth: 1.75)
+                }
+                .frame(width: 24, height: 24)
+                .shadow(color: .black.opacity(0.2), radius: 2, y: 1)
+
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 24))
+                .symbolRenderingMode(.palette)
+                .foregroundStyle(.white, Color.accentColor)
+                .scaleEffect(isSelected ? 1 : 0.72)
+                .opacity(isSelected ? 1 : 0)
+        }
+        .padding(6)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: isSelected)
     }
 }
 
