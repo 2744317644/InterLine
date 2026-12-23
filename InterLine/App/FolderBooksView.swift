@@ -98,7 +98,10 @@ struct FolderBooksView: View {
             }
         }
         .task(id: backdropKey) { await loadBackdrop() }
-        .onReceive(NotificationCenter.default.publisher(for: CoverImages.didInvalidate)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: CoverImages.didInvalidate)) { note in
+            if let changed = note.object as? String, !books.contains(where: { $0.fileHash == changed }) {
+                return
+            }
             backdropImage = nil
             backdropHash = nil
             coverRevision += 1

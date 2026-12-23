@@ -36,7 +36,7 @@ final class LibraryFiles {
         guard let data, !data.isEmpty else { return false }
         do {
             try data.write(to: url, options: .atomic)
-            CoverImages.invalidate()
+            CoverImages.invalidate(hash: hash)
             changes.append((url, nil))
             return true
         } catch { return false }

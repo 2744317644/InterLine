@@ -691,14 +691,14 @@ private struct LastReadCard: View {
     let action: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
-    @State private var loaded: (key: String, color: UIColor)?
+    @State private var loaded: (hash: String, color: UIColor)?
     @State private var revision = 0
 
     var body: some View {
         let hash = book.fileHash
         let key = "\(hash)-\(book.hasCover)-\(revision)"
-        let accent = (loaded?.key == key ? loaded?.color : nil)
-            ?? (book.hasCover ? CoverImages.cachedAccentColor(hash) : nil)
+        let accent = (book.hasCover ? CoverImages.cachedAccentColor(hash) : nil)
+            ?? (book.hasCover && loaded?.hash == hash ? loaded?.color : nil)
 
         let progress = min(1, max(0, book.totalProgression))
         let author = book.author.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -737,9 +737,10 @@ private struct LastReadCard: View {
         .accessibilityValue(subtitle)
         .task(id: key) {
             guard book.hasCover, let color = await CoverImages.accentColor(forHash: hash), !Task.isCancelled else { return }
-            loaded = (key, color)
+            loaded = (hash, color)
         }
-        .onReceive(NotificationCenter.default.publisher(for: CoverImages.didInvalidate)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: CoverImages.didInvalidate)) { note in
+            if let changed = note.object as? String, changed != hash { return }
             revision += 1
         }
     }
@@ -755,14 +756,18 @@ private struct LastReadCard: View {
         accent.getHue(&h, saturation: &s, brightness: &b, alpha: nil)
 
         if colorScheme == .dark {
-            let sat = min(s, 0.72)
-            let start = Color(hue: Double(h), saturation: Double(sat * 0.70), brightness: 0.29)
-            let end = Color(hue: Double(h), saturation: Double(sat * 0.85), brightness: 0.20)
+            let sat = min(s, 0.80)
+            let startB = min(0.36, max(0.24, 0.24 + Double(b) * 0.12))
+            let endB = min(0.26, max(0.16, 0.16 + Double(b) * 0.10))
+            let start = Color(hue: Double(h), saturation: Double(sat * 0.75), brightness: startB)
+            let end = Color(hue: Double(h), saturation: Double(sat * 0.88), brightness: endB)
             return LinearGradient(colors: [start, end], startPoint: .topLeading, endPoint: .bottomTrailing)
         } else {
-            let sat = min(s, 0.58)
-            let start = Color(hue: Double(h), saturation: Double(sat * 0.42), brightness: 0.96)
-            let end = Color(hue: Double(h), saturation: Double(sat * 0.62), brightness: 0.90)
+            let sat = min(s, 0.72)
+            let startB = min(0.95, max(0.86, 0.86 + Double(b) * 0.09))
+            let endB = min(0.89, max(0.78, 0.78 + Double(b) * 0.10))
+            let start = Color(hue: Double(h), saturation: Double(sat * 0.52), brightness: startB)
+            let end = Color(hue: Double(h), saturation: Double(sat * 0.70), brightness: endB)
             return LinearGradient(colors: [start, end], startPoint: .topLeading, endPoint: .bottomTrailing)
         }
     }
@@ -774,9 +779,9 @@ private struct LastReadCard: View {
         var b: CGFloat = 0
         accent.getHue(&h, saturation: &s, brightness: &b, alpha: nil)
         if colorScheme == .dark {
-            return Color(hue: Double(h), saturation: Double(min(s, 0.6) * 0.7), brightness: 0.55).opacity(0.28)
+            return Color(hue: Double(h), saturation: Double(min(s, 0.7) * 0.7), brightness: 0.55).opacity(0.30)
         } else {
-            return Color(hue: Double(h), saturation: Double(min(s, 0.6) * 0.65), brightness: 0.72).opacity(0.28)
+            return Color(hue: Double(h), saturation: Double(min(s, 0.7) * 0.65), brightness: 0.70).opacity(0.30)
         }
     }
 }

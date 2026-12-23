@@ -124,7 +124,7 @@ enum BookMetadataChanges {
                 record.bookAuthor = author
             }
             try save(context)
-            if coverChange != nil { CoverImages.invalidate() }
+            if coverChange != nil { CoverImages.invalidate(hash: book.fileHash) }
         } catch {
             context.rollback()
             if let coverChange {
