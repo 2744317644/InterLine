@@ -62,6 +62,7 @@ struct ComicBookmarksView: View {
                     .swipeActions(edge: .trailing) {
                         Button("删除", role: .destructive) { viewModel.deleteBookmark(page) }
                     }
+                    .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 16, style: .continuous))
                     .contextMenu {
                         Button(role: .destructive) { viewModel.deleteBookmark(page) } label: {
                             Label("删除书签", systemImage: "trash")
@@ -73,7 +74,8 @@ struct ComicBookmarksView: View {
     }
 
     private func bookmarkRow(_ page: Int) -> some View {
-        Button {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        return Button {
             viewModel.setPage(page)
             dismiss()
         } label: {
@@ -92,10 +94,12 @@ struct ComicBookmarksView: View {
                     .padding(.top, 10).accessibilityHidden(true)
             }
             .padding(14)
-            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 16))
-            .contentShape(Rectangle())
+            .background(Color(.secondarySystemGroupedBackground), in: shape)
+            .overlay(shape.strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.5))
+            .clipShape(shape)
+            .contentShape(shape)
         }
-        .buttonStyle(.plain).foregroundStyle(.primary)
+        .buttonStyle(NoFlashButtonStyle()).foregroundStyle(.primary)
         .accessibilityHint("跳转到此书签，左滑或长按可删除")
     }
 

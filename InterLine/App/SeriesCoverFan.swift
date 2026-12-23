@@ -270,14 +270,16 @@ private struct SeriesCoverFanStage: View, Animatable {
     }
 
     private func cover(_ book: Book) -> some View {
-        ShelfCover(book: book, width: 150, icon: placeholderIcon)
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        return ShelfCover(book: book, width: 150, icon: placeholderIcon)
             .frame(width: coverWidth, height: coverHeight)
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.25), lineWidth: 0.8)
-            )
-            .shadow(color: .black.opacity(0.24), radius: 9, y: 5)
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(Color.white.opacity(0.25), lineWidth: 0.8))
+            .background {
+                shape
+                    .fill(Color(.secondarySystemBackground))
+                    .shadow(color: .black.opacity(0.24), radius: 9, y: 5)
+            }
     }
 }
 

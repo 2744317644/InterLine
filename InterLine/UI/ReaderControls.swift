@@ -205,11 +205,17 @@ struct ReadingScrubber: View {
                     .clipShape(Capsule())
                     .frame(height: trackHeight)
 
-                Circle()
-                    .fill(isScrubbing ? Color.accentColor : Color.primary.opacity(0.55))
-                    .frame(width: thumbSize, height: thumbSize)
-                    .shadow(color: .black.opacity(isScrubbing ? 0.2 : 0), radius: 3, y: 1)
-                    .offset(x: thumbOffset)
+                ZStack {
+                    Circle()
+                        .fill(Color.primary.opacity(0.55))
+                    Circle()
+                        .fill(Color.accentColor)
+                        .shadow(color: .black.opacity(0.2), radius: 3, y: 1)
+                        .opacity(isScrubbing ? 1 : 0)
+                }
+                .frame(width: 18, height: 18)
+                .scaleEffect(isScrubbing ? 1 : 10.0 / 18.0)
+                .offset(x: thumbOffset)
 
                 if showsIdleLabel {
                     Text(label)
@@ -233,8 +239,11 @@ struct ReadingScrubber: View {
                         .frame(maxWidth: 260)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
-                        .background(.regularMaterial, in: Capsule())
-                        .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
+                        .background {
+                            Capsule()
+                                .fill(.regularMaterial)
+                                .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
+                        }
                         .offset(y: -36)
                         .allowsHitTesting(false)
                         .transition(.opacity.combined(with: .scale(scale: 0.92)))

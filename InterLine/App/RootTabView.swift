@@ -139,6 +139,7 @@ private struct ImportProgressCard: View {
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
                     .contentTransition(.numericText())
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: progress.subtitle)
             }
 
             HStack(spacing: 6) {
@@ -170,6 +171,7 @@ private struct ImportProgressCard: View {
                             .foregroundStyle(.secondary)
                             .monospacedDigit()
                             .contentTransition(.numericText())
+                            .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: speedText)
                         Text("·")
                             .font(.subheadline)
                             .foregroundStyle(.tertiary)
@@ -179,16 +181,19 @@ private struct ImportProgressCard: View {
                         .foregroundStyle(Color.accentColor)
                         .monospacedDigit()
                         .contentTransition(.numericText())
+                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: progress.percent)
                 }
             }
         }
         .padding(22)
         .frame(maxWidth: 320, alignment: .leading)
-        .background(Color(.secondarySystemGroupedBackground), in: shape)
+        .background {
+            shape
+                .fill(Color(.secondarySystemGroupedBackground))
+                .shadow(color: .black.opacity(0.16), radius: 22, y: 10)
+        }
         .overlay(shape.strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.5))
-        .shadow(color: .black.opacity(0.16), radius: 22, y: 10)
         .padding(.horizontal, 24)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: progress.currentIndex)
         .accessibilityElement(children: .contain)
     }
 }

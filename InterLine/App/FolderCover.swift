@@ -45,19 +45,29 @@ struct FolderCover: View {
     }
 
     var body: some View {
+        let hashes = books.filter(\.hasCover).map(\.fileHash).sorted()
         let playback = Playback(
-            hashes: books.filter(\.hasCover).map(\.fileHash).sorted(),
+            hashes: hashes,
             active: rotating && phase == .active && !reduceMotion
         )
+        let displayed: Cover? = {
+            if let cover, hashes.contains(cover.hash) { return cover }
+            for hash in hashes {
+                if let cached = CoverImages.cached(hash, pixels: 600) {
+                    return Cover(hash: hash, image: cached)
+                }
+            }
+            return nil
+        }()
         Color(.secondarySystemBackground)
             .overlay { Color.accentColor.opacity(0.12) }
             .overlay {
                 ZStack {
-                    if let cover {
-                        Image(uiImage: cover.image)
+                    if let displayed {
+                        Image(uiImage: displayed.image)
                             .resizable()
                             .scaledToFill()
-                            .id(cover.hash)
+                            .id(displayed.hash)
                             .transition(.opacity)
                     } else {
                         Image(systemName: "rectangle.stack.fill")
@@ -66,12 +76,13 @@ struct FolderCover: View {
                     }
                 }
             }
-            .task(id: playback) { await play(playback) }
+            .task(id: playback) { await play(playback, initial: displayed) }
     }
 
     @MainActor
-    private func play(_ playback: Playback) async {
+    private func play(_ playback: Playback, initial: Cover?) async {
         if let current = cover, !playback.hashes.contains(current.hash) { cover = nil }
+        if cover == nil, let initial { cover = initial }
         var cycle = FolderCoverCycle(hashes: playback.hashes, after: cover?.hash)
         while !Task.isCancelled {
             if cover != nil {

@@ -110,6 +110,7 @@ private struct AppearanceSettings: View {
     @AppStorage("shelf.lastReadCard") private var lastReadCard = true
     @AppStorage("shelf.showFormatBadge") private var showFormatBadge = true
     @AppStorage("shelf.showProgressBadge") private var showProgressBadge = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Form {
@@ -123,19 +124,25 @@ private struct AppearanceSettings: View {
                     Text("主题色")
                     HStack {
                         ForEach(AppAppearance.tints, id: \.self) { name in
+                            let isSelected = name == tint
                             Button {
                                 tint = name
                             } label: {
                                 Circle().fill(AppAppearance.color(name).gradient)
                                     .frame(width: 30, height: 30)
                                     .overlay {
-                                        if name == tint { Image(systemName: "checkmark").bold().foregroundStyle(.white) }
+                                        Image(systemName: "checkmark")
+                                            .bold()
+                                            .foregroundStyle(.white)
+                                            .scaleEffect(isSelected ? 1 : 0.6)
+                                            .opacity(isSelected ? 1 : 0)
+                                            .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: isSelected)
                                     }
                                     .frame(maxWidth: .infinity, minHeight: 44)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(NoFlashButtonStyle())
                             .accessibilityLabel(name)
-                            .accessibilityAddTraits(name == tint ? .isSelected : [])
+                            .accessibilityAddTraits(isSelected ? .isSelected : [])
                         }
                     }
                 }

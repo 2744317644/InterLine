@@ -6,6 +6,7 @@ struct ReaderThemeSwatches: View {
     @Binding var selection: ReaderTheme
     var overridden = false
     var includesAuto = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var themes: [ReaderTheme] {
         includesAuto ? ReaderTheme.allCases : [.light, .sepia, .dark]
@@ -23,9 +24,10 @@ struct ReaderThemeSwatches: View {
                         Text(theme.displayName)
                             .font(.caption)
                             .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                            .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: isSelected)
                     }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(NoFlashButtonStyle())
                 .accessibilityLabel(theme.displayName)
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
@@ -33,7 +35,8 @@ struct ReaderThemeSwatches: View {
     }
 
     private func tile(_ theme: ReaderTheme, isSelected: Bool) -> some View {
-        ZStack {
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        return ZStack {
             if theme == .auto {
                 HStack(spacing: 0) {
                     paper(.light)
@@ -54,13 +57,15 @@ struct ReaderThemeSwatches: View {
         }
         .frame(maxWidth: .infinity)
         .frame(height: 46)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .clipShape(shape)
         .overlay {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(
-                    isSelected ? Color.accentColor : Color.primary.opacity(0.14),
-                    lineWidth: isSelected ? 2.5 : 1
-                )
+            shape.strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
+        }
+        .overlay {
+            shape
+                .strokeBorder(Color.accentColor, lineWidth: 2.5)
+                .opacity(isSelected ? 1 : 0)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: isSelected)
         }
     }
 
@@ -122,6 +127,7 @@ struct ReaderFontSizeControl: View {
 /// 字体胶囊：每个胶囊用对应字体渲染名称，导入字体排在最前并保持选中。
 struct ReaderFontChips: View {
     @Binding var settings: ReaderSettings
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -150,14 +156,21 @@ struct ReaderFontChips: View {
                 .lineLimit(1)
                 .padding(.horizontal, 12)
                 .frame(minHeight: 34)
-                .background(isSelected ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.08), in: Capsule())
-                .overlay {
-                    Capsule().strokeBorder(isSelected ? Color.accentColor : .clear, lineWidth: 1.5)
+                .background {
+                    ZStack {
+                        Capsule().fill(Color.primary.opacity(0.08))
+                        Capsule()
+                            .fill(Color.accentColor.opacity(0.14))
+                            .overlay { Capsule().strokeBorder(Color.accentColor, lineWidth: 1.5) }
+                            .compositingGroup()
+                            .opacity(isSelected ? 1 : 0)
+                            .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: isSelected)
+                    }
                 }
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(NoFlashButtonStyle())
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 

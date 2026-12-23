@@ -13,6 +13,7 @@ struct CloudBrowserView: View {
     @EnvironmentObject private var shelf: ShelfModel
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let section: ShelfSection
     @State private var provider: CloudProvider
@@ -77,8 +78,10 @@ struct CloudBrowserView: View {
                     onClear: { selection.removeAll() },
                     onImport: { importSelection() }
                 )
+                .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
         }
+        .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: selection.isEmpty)
         .sheet(isPresented: $showAuth) {
             CloudAuthSheet(provider: provider)
         }
@@ -149,6 +152,7 @@ private struct CloudSelectionBar: View {
     let onShowSummary: () -> Void
     let onClear: () -> Void
     let onImport: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         GlassToolbar {
@@ -160,6 +164,8 @@ private struct CloudSelectionBar: View {
                         Image(systemName: "checkmark.circle.fill")
                         Text("已选 \(count) 项")
                             .lineLimit(1)
+                            .contentTransition(.numericText())
+                            .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: count)
                     }
                     .font(.subheadline.weight(.medium))
                     .padding(.horizontal, 14)
@@ -203,6 +209,7 @@ private struct CloudSelectionBar: View {
 /// 网盘目录列表，支持分页加载更多、下拉刷新与勾选文件。
 struct CloudFolderListView: View {
     @EnvironmentObject private var cloud: CloudDriveStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let provider: CloudProvider
     let folder: CloudFolder
     let title: String
@@ -368,15 +375,24 @@ struct CloudFolderListView: View {
                 }
                 Spacer(minLength: 0)
                 if supported {
-                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                        .font(.system(size: 22))
-                        .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                    ZStack {
+                        Circle()
+                            .strokeBorder(Color.secondary.opacity(0.45), lineWidth: 1.5)
+                            .frame(width: 22, height: 22)
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 22))
+                            .symbolRenderingMode(.palette)
+                            .foregroundStyle(.white, Color.accentColor)
+                            .scaleEffect(selected ? 1 : 0.72)
+                            .opacity(selected ? 1 : 0)
+                    }
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: selected)
                 }
             }
             .padding(.vertical, 2)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(NoFlashButtonStyle())
         .disabled(!supported)
         .accessibilityLabel("\(entry.name)，\(supported ? subtitle(for: entry) : "不支持的格式")")
         .accessibilityAddTraits(selected ? .isSelected : [])
