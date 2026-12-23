@@ -311,7 +311,7 @@ private struct ReadingBar: View {
     }
 
     var body: some View {
-        VStack(spacing: 2) {
+        VStack(spacing: 8) {
             if viewModel.jumpBackLocator != nil {
                 Button {
                     viewModel.jumpBack()
@@ -326,16 +326,14 @@ private struct ReadingBar: View {
                 .adaptiveGlass(in: Capsule(), interactive: true)
                 .transition(.opacity)
             }
-            scrubber
             HStack(spacing: 0) {
                 ReadingCircleButton(label: "目录与书签", icon: "list.bullet", action: onContents)
                 sectionButton(-1)
-                    .padding(.leading, verticalSizeClass == .compact ? 4 : 8)
-                Spacer(minLength: 0)
-                positionButton
-                Spacer(minLength: 0)
+                    .padding(.leading, verticalSizeClass == .compact ? 2 : 4)
+                scrubber
+                    .padding(.horizontal, 2)
                 sectionButton(1)
-                    .padding(.trailing, verticalSizeClass == .compact ? 4 : 8)
+                    .padding(.trailing, verticalSizeClass == .compact ? 2 : 4)
                 ReaderQuickMenu(
                     store: viewModel.settingsStore,
                     systemIsDark: systemIsDark,
@@ -343,7 +341,6 @@ private struct ReadingBar: View {
                 )
             }
         }
-        .padding(.horizontal, 4)
         .animation(.easeInOut(duration: 0.2), value: viewModel.jumpBackLocator != nil)
         .alert("跳转阅读位置", isPresented: $jumpInputPresented) {
             TextField(inputPrompt, text: $jumpText)
@@ -355,24 +352,10 @@ private struct ReadingBar: View {
         }
     }
 
-    private var positionButton: some View {
-        Button {
-            inputUnit = viewModel.progressUnit
-            jumpText = ""
-            jumpInputPresented = true
-        } label: {
-            Text(viewModel.progressLabel())
-                .font(.subheadline.weight(.medium))
-                .monospacedDigit()
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-                .frame(minWidth: 64, minHeight: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(.primary.opacity(0.85))
-        .accessibilityLabel("阅读进度：\(viewModel.progressLabel())")
-        .accessibilityHint("点按输入目标位置")
+    private func openJumpInput() {
+        inputUnit = viewModel.progressUnit
+        jumpText = ""
+        jumpInputPresented = true
     }
 
     private func commitJumpInput() {
@@ -391,7 +374,7 @@ private struct ReadingBar: View {
         } label: {
             Image(systemName: offset < 0 ? "backward.end.fill" : "forward.end.fill")
                 .font(.system(size: 16, weight: .semibold))
-                .frame(width: 44, height: 44)
+                .frame(width: 40, height: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -403,11 +386,11 @@ private struct ReadingBar: View {
     private var scrubber: some View {
         ReadingScrubber(
             progress: progress,
-            label: viewModel.progressLabel(),
+            label: viewModel.compactProgressLabel(),
             accessibilityStep: viewModel.positionCount > 0 ? 1.0 / Double(viewModel.positionCount) : 0.01,
             previewLabel: { viewModel.scrubPreviewLabel($0) },
             onSeek: { viewModel.seek(toProgression: $0) },
-            showsIdleLabel: false
+            onTap: openJumpInput
         )
     }
 }

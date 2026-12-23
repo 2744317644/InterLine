@@ -466,6 +466,18 @@ final class ReaderViewModel: ObservableObject {
         return totalProgression.formatted(.percent.precision(.fractionLength(1)))
     }
 
+    /// 紧凑单行底栏下方使用的精简页码（如「20/246」或「73.6%」）。
+    func compactProgressLabel() -> String {
+        if progressUnit == .chapterPage, let pagination {
+            return "\(pagination.page)/\(pagination.count)"
+        }
+        if progressUnit == .position {
+            let estimate = min(positionCount, Int(min(1, max(0, totalProgression)) * Double(positionCount)) + 1)
+            return "\(currentLocator?.locations.position ?? estimate)/\(positionCount)"
+        }
+        return totalProgression.formatted(.percent.precision(.fractionLength(1)))
+    }
+
     func seek(number: Int, unit: ReaderProgressUnit) {
         switch unit {
         case .position:

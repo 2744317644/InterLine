@@ -126,8 +126,24 @@ struct ReadingCircleMenu<Content: View>: View {
     }
 }
 
-/// 阅读进度滑轨，电子书与漫画共用。
+/// 阅读进度滑轨，电子书与漫画共用：单点可弹出页码输入，长按后左右拖动可实时预览并跳转。
 struct ReadingScrubber: View {
+    private enum ScrubState: Equatable {
+        case inactive
+        case pressing
+        case scrubbing(Double?)
+
+        var isScrubbing: Bool {
+            if case .scrubbing = self { return true }
+            return false
+        }
+
+        var preview: Double? {
+            if case .scrubbing(let value) = self { return value }
+            return nil
+        }
+    }
+
     let progress: Double
     let label: String
     let reversed: Bool
@@ -135,10 +151,12 @@ struct ReadingScrubber: View {
     let onAdjust: ((Bool) -> Void)?
     let previewLabel: (Double) -> String
     let onSeek: (Double) -> Void
-    /// 未拖动时是否常显进度文字；电子书底栏已有位置按钮，只需拖动时预览。
+    let onTap: (() -> Void)?
     let showsIdleLabel: Bool
 
-    @GestureState private var preview: Double?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @GestureState private var scrubState: ScrubState = .inactive
+    @State private var didActivateScrub = false
 
     init(
         progress: Double,
@@ -148,6 +166,7 @@ struct ReadingScrubber: View {
         onAdjust: ((Bool) -> Void)? = nil,
         previewLabel: @escaping (Double) -> String,
         onSeek: @escaping (Double) -> Void,
+        onTap: (() -> Void)? = nil,
         showsIdleLabel: Bool = true
     ) {
         self.progress = progress
@@ -157,63 +176,97 @@ struct ReadingScrubber: View {
         self.onAdjust = onAdjust
         self.previewLabel = previewLabel
         self.onSeek = onSeek
+        self.onTap = onTap
         self.showsIdleLabel = showsIdleLabel
     }
 
     private var clamped: Double { min(1, max(0, progress)) }
-    private var displayProgress: Double { min(1, max(0, preview ?? clamped)) }
-    private var displayLabel: String { preview.map(previewLabel) ?? label }
+    private var isScrubbing: Bool { scrubState.isScrubbing }
+    private var displayProgress: Double { min(1, max(0, scrubState.preview ?? clamped)) }
 
     var body: some View {
         GeometryReader { proxy in
             let width = max(1, proxy.size.width)
+            let thumbSize: CGFloat = isScrubbing ? 18 : 10
+            let trackHeight: CGFloat = isScrubbing ? 10 : 6
+            let travel = max(0, width - thumbSize)
+            let visualFraction = CGFloat(reversed ? 1 - displayProgress : displayProgress)
+            let thumbOffset = (visualFraction - 0.5) * travel
+            let fillWidth = thumbSize / 2 + CGFloat(displayProgress) * travel
+
             ZStack {
                 Capsule()
-                    .fill(.primary.opacity(0.13))
+                    .fill(.primary.opacity(0.14))
                     .overlay(alignment: reversed ? .trailing : .leading) {
                         Rectangle()
-                            .fill(.primary.opacity(0.55))
-                            .frame(width: width * CGFloat(displayProgress))
+                            .fill(.primary.opacity(isScrubbing ? 0.65 : 0.45))
+                            .frame(width: min(width, max(thumbSize / 2, fillWidth)))
                     }
                     .clipShape(Capsule())
-                    .frame(height: preview == nil ? 8 : 12)
-                if preview != nil {
-                    Circle()
-                        .fill(Color.accentColor)
-                        .frame(width: 18, height: 18)
-                        .offset(x: (CGFloat(reversed ? 1 - displayProgress : displayProgress) - 0.5) * (width - 18))
-                }
-                if preview != nil || showsIdleLabel {
-                    Text(displayLabel)
+                    .frame(height: trackHeight)
+
+                Circle()
+                    .fill(isScrubbing ? Color.accentColor : Color.primary.opacity(0.55))
+                    .frame(width: thumbSize, height: thumbSize)
+                    .shadow(color: .black.opacity(isScrubbing ? 0.2 : 0), radius: 3, y: 1)
+                    .offset(x: thumbOffset)
+
+                if showsIdleLabel {
+                    Text(label)
                         .font(.caption.weight(.medium))
-                        .foregroundStyle(.primary.opacity(0.7))
+                        .foregroundStyle(.primary.opacity(0.68))
                         .monospacedDigit()
                         .lineLimit(1)
-                        .minimumScaleFactor(0.65)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background {
-                            if preview != nil { Capsule().fill(.regularMaterial) }
-                        }
-                        .offset(y: preview == nil ? -16 : -38)
+                        .minimumScaleFactor(0.7)
+                        .offset(y: 17)
+                        .opacity(isScrubbing ? 0 : 1)
+                }
+
+                if isScrubbing {
+                    Text(previewLabel(displayProgress))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .frame(maxWidth: 260)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(.regularMaterial, in: Capsule())
+                        .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
+                        .offset(y: -36)
+                        .allowsHitTesting(false)
+                        .transition(.opacity.combined(with: .scale(scale: 0.92)))
                 }
             }
             .frame(width: width, height: proxy.size.height)
             .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .updating($preview) { gesture, value, _ in
-                        value = seekValue(x: gesture.location.x, width: width)
-                    }
-                    .onEnded { gesture in
-                        onSeek(seekValue(x: gesture.location.x, width: width))
-                    }
+            .gesture(scrubGesture(width: width))
+            .simultaneousGesture(
+                TapGesture().onEnded {
+                    guard let onTap, !didActivateScrub, !isScrubbing else { return }
+                    onTap()
+                }
             )
         }
         .frame(height: 52)
+        .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.8), value: isScrubbing)
+        .onChange(of: isScrubbing) { _, active in
+            if active {
+                didActivateScrub = true
+            } else if didActivateScrub {
+                DispatchQueue.main.async { didActivateScrub = false }
+            }
+        }
+        .sensoryFeedback(.impact(weight: .light), trigger: isScrubbing) { _, active in active }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("阅读进度")
         .accessibilityValue(label)
+        .accessibilityHint(onTap != nil ? "轻点输入目标页码，上下轻扫调整进度" : "上下轻扫调整进度")
+        .accessibilityAction {
+            onTap?()
+        }
         .accessibilityAdjustableAction { direction in
             if let onAdjust { onAdjust(direction == .increment); return }
             let step = max(0.0001, accessibilityStep)
@@ -223,6 +276,27 @@ struct ReadingScrubber: View {
             @unknown default: break
             }
         }
+    }
+
+    private func scrubGesture(width: CGFloat) -> some Gesture {
+        LongPressGesture(minimumDuration: onTap == nil ? 0 : 0.2, maximumDistance: 14)
+            .sequenced(before: DragGesture(minimumDistance: 0))
+            .updating($scrubState) { value, state, _ in
+                switch value {
+                case .first(true):
+                    state = .pressing
+                case .second(true, let drag):
+                    let target = drag.map { seekValue(x: $0.location.x, width: width) }
+                    state = .scrubbing(target)
+                default:
+                    state = .inactive
+                }
+            }
+            .onEnded { value in
+                if case .second(true, let drag?) = value {
+                    onSeek(seekValue(x: drag.location.x, width: width))
+                }
+            }
     }
 
     private func seekValue(x: CGFloat, width: CGFloat) -> Double {

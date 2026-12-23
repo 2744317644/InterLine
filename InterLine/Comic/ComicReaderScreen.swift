@@ -280,6 +280,8 @@ private struct ComicReadingBar: View {
     let onSettings: () -> Void
 
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @State private var jumpInputPresented = false
+    @State private var jumpText = ""
 
     private var settings: ComicReaderSettings { settingsStore.settings }
     private var count: Int { max(viewModel.pageCount, 1) }
@@ -292,18 +294,36 @@ private struct ComicReadingBar: View {
         let last = viewModel.spread.pages(at: viewModel.currentPageIndex).last ?? viewModel.currentPageIndex
         return last + 1 < viewModel.pageCount
     }
+    private var parsedJumpPage: Int? {
+        let trimmed = jumpText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let page = Int(trimmed), (1...count).contains(page) else { return nil }
+        return page
+    }
 
     var body: some View {
         HStack(spacing: 0) {
             ReadingCircleButton(label: "查看书签列表", icon: "list.bullet", action: onBookmarks)
             sectionButton(mirrored ? 1 : -1)
-                .padding(.leading, verticalSizeClass == .compact ? 8 : 12)
+                .padding(.leading, verticalSizeClass == .compact ? 2 : 4)
             scrubber
+                .padding(.horizontal, 2)
             sectionButton(mirrored ? -1 : 1)
-                .padding(.trailing, verticalSizeClass == .compact ? 8 : 12)
+                .padding(.trailing, verticalSizeClass == .compact ? 2 : 4)
             ComicQuickMenu(settingsStore: settingsStore, onOpenSettings: onSettings)
         }
-        .padding(.horizontal, 4)
+        .alert("跳转页码", isPresented: $jumpInputPresented) {
+            TextField("页码（1–\(count)）", text: $jumpText)
+                .keyboardType(.numberPad)
+            Button("跳转") {
+                if let page = parsedJumpPage {
+                    viewModel.setPage(page - 1)
+                }
+            }
+            .disabled(parsedJumpPage == nil)
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("请输入目标页码（1–\(count)）")
+        }
     }
 
     private func sectionButton(_ offset: Int) -> some View {
@@ -312,7 +332,7 @@ private struct ComicReadingBar: View {
         } label: {
             Image(systemName: (offset < 0) != mirrored ? "backward.end.fill" : "forward.end.fill")
                 .font(.system(size: 16, weight: .semibold))
-                .frame(width: 44, height: 44)
+                .frame(width: 40, height: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -324,7 +344,7 @@ private struct ComicReadingBar: View {
     private var scrubber: some View {
         ReadingScrubber(
             progress: viewModel.visibleProgress,
-            label: "\(viewModel.rangeLabel) / \(count)",
+            label: "\(viewModel.rangeLabel)/\(count)",
             reversed: mirrored,
             accessibilityStep: maxIndex > 0 ? 1.0 / Double(maxIndex) : 1,
             onAdjust: { forward in _ = viewModel.turnPage(forward: forward) },
@@ -334,6 +354,10 @@ private struct ComicReadingBar: View {
                 if page != viewModel.currentPageIndex {
                     viewModel.setPage(page)
                 }
+            },
+            onTap: {
+                jumpText = ""
+                jumpInputPresented = true
             }
         )
     }
