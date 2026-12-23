@@ -353,7 +353,7 @@ private struct ComicReaderHUD: View {
         ReadingHUD(
             content: ReadingHUDContent(
                 title: viewModel.book.title,
-                pageLabel: "\(viewModel.rangeLabel) / \(count)",
+                pageLabel: "\(viewModel.rangeLabel)/\(count)",
                 percent: progress,
                 remainingLabel: remaining
             ),

@@ -33,8 +33,9 @@ struct ReadingHUD: View {
                     batteryStyle: batteryStyle,
                     overArtwork: overArtwork
                 )
-                .padding(.horizontal, 16)
-                .padding(.bottom, overArtwork ? 8 : 12)
+                .frame(maxWidth: .infinity, alignment: overArtwork ? .trailing : .center)
+                .padding(.horizontal, overArtwork ? 10 : 16)
+                .padding(.bottom, overArtwork ? 2 : 12)
             }
         }
         .allowsHitTesting(false)
@@ -43,7 +44,9 @@ struct ReadingHUD: View {
 
     private var statusProgress: String {
         let progression = min(1, max(0, content.percent))
-        let percent = String(format: "%.2f", progression * 100)
+        let percent = overArtwork
+            ? "\(Int((progression * 100).rounded()))"
+            : String(format: "%.2f", progression * 100)
         switch progressStyle {
         case .page:
             return content.pageLabel
@@ -85,7 +88,7 @@ private struct ReaderHUDStatus: View {
     var body: some View {
         Group {
             if overArtwork {
-                compactPill
+                cornerBadge
             } else {
                 fullWidthRow
             }
@@ -101,20 +104,11 @@ private struct ReaderHUDStatus: View {
     }
 
     @ViewBuilder
-    private var compactPill: some View {
+    private var cornerBadge: some View {
         let hasBattery = showBattery && battery.level >= 0
         if hasBattery || showProgress || showTime {
-            HStack(spacing: 10) {
-                if hasBattery {
-                    HStack(spacing: 4) {
-                        Image(systemName: Self.batterySymbol(for: battery.level))
-                            .font(.system(size: 13))
-                        if batteryStyle == .percent {
-                            Text("\(Int((battery.level * 100).rounded()))%")
-                                .monospacedDigit()
-                        }
-                    }
-                }
+            let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+            HStack(spacing: 6) {
                 if showProgress {
                     Text(progress)
                         .monospacedDigit()
@@ -125,13 +119,23 @@ private struct ReaderHUDStatus: View {
                             .monospacedDigit()
                     }
                 }
+                if hasBattery {
+                    HStack(spacing: 3) {
+                        Image(systemName: Self.batterySymbol(for: battery.level))
+                            .font(.system(size: 11))
+                        if batteryStyle == .percent {
+                            Text("\(Int((battery.level * 100).rounded()))%")
+                                .monospacedDigit()
+                        }
+                    }
+                }
             }
-            .font(.caption.weight(.medium))
-            .foregroundStyle(.white.opacity(0.95))
-            .padding(.horizontal, 12)
-            .padding(.vertical, 5)
-            .background(Color.black.opacity(0.58), in: Capsule())
-            .overlay(Capsule().strokeBorder(.white.opacity(0.16), lineWidth: 0.5))
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(.white.opacity(0.92))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(Color.black.opacity(0.46), in: shape)
+            .overlay(shape.strokeBorder(.white.opacity(0.14), lineWidth: 0.5))
         }
     }
 
