@@ -995,4 +995,22 @@ final class CloudDriveTests: XCTestCase {
         XCTAssertEqual(session.clientId, "appkey")
         XCTAssertEqual(store.session(for: .baidu)?.clientId, "appkey")
     }
+
+    func testDownloadSpeedTrackerSmoothsAndFormats() {
+        var tracker = DownloadSpeedTracker()
+        XCTAssertNil(tracker.sample(totalBytes: 0, at: 10.0))
+        // 间隔不足 0.25s 时不产生尖峰读数
+        XCTAssertNil(tracker.sample(totalBytes: 512 * 1024, at: 10.1))
+        // 0.5s 传输 1 MB => 2.0 MB/s
+        let first = tracker.sample(totalBytes: 1024 * 1024, at: 10.5)
+        XCTAssertEqual(first ?? 0, 2.0 * 1024 * 1024, accuracy: 1.0)
+        // 再过 0.5s 传输 2 MB (瞬时 4.0 MB/s) => EMA: 2.0 * 0.65 + 4.0 * 0.35 = 2.7 MB/s
+        let second = tracker.sample(totalBytes: 3 * 1024 * 1024, at: 11.0)
+        XCTAssertEqual(second ?? 0, 2.7 * 1024 * 1024, accuracy: 1.0)
+
+        XCTAssertEqual(DownloadSpeedTracker.format(512), "512 B/s")
+        XCTAssertEqual(DownloadSpeedTracker.format(256 * 1024), "256 KB/s")
+        XCTAssertEqual(DownloadSpeedTracker.format(3.84 * 1024 * 1024), "3.8 MB/s")
+        XCTAssertEqual(DownloadSpeedTracker.format(1.25 * 1024 * 1024 * 1024), "1.25 GB/s")
+    }
 }

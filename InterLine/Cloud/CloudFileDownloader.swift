@@ -144,3 +144,48 @@ final class CloudFileDownloader: NSObject, URLSessionDownloadDelegate, @unchecke
         }
     }
 }
+
+/// 网盘下载速率平滑估算器：按时间窗采样并用指数滑动平均抑制瞬时抖动。
+struct DownloadSpeedTracker {
+    private var lastTime: TimeInterval?
+    private var lastBytes: Int64 = 0
+    private(set) var bytesPerSecond: Double?
+
+    mutating func sample(totalBytes: Int64, at timestamp: TimeInterval) -> Double? {
+        guard totalBytes >= 0 else { return bytesPerSecond }
+        guard let previousTime = lastTime else {
+            lastTime = timestamp
+            lastBytes = totalBytes
+            return nil
+        }
+        let elapsed = timestamp - previousTime
+        guard elapsed >= 0.25 else { return bytesPerSecond }
+        let delta = max(0, totalBytes - lastBytes)
+        let instant = Double(delta) / elapsed
+        if let current = bytesPerSecond {
+            bytesPerSecond = current * 0.65 + instant * 0.35
+        } else {
+            bytesPerSecond = instant
+        }
+        lastTime = timestamp
+        lastBytes = totalBytes
+        return bytesPerSecond
+    }
+
+    static func format(_ bytesPerSecond: Double) -> String {
+        let rate = max(0, bytesPerSecond)
+        if rate < 1024 {
+            return "\(Int(rate.rounded())) B/s"
+        }
+        let kb = rate / 1024
+        if kb < 1024 {
+            return "\(Int(kb.rounded())) KB/s"
+        }
+        let mb = kb / 1024
+        if mb < 1024 {
+            return String(format: "%.1f MB/s", mb)
+        }
+        let gb = mb / 1024
+        return String(format: "%.2f GB/s", gb)
+    }
+}

@@ -158,12 +158,22 @@ private struct ImportProgressCard: View {
                     .tint(Color.accentColor)
                     .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: progress.fraction)
 
-                HStack {
+                HStack(spacing: 6) {
                     Button("取消导入", action: onCancel)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .disabled(progress.completed >= progress.total)
                     Spacer(minLength: 0)
+                    if let speedText = progress.speedText {
+                        Text(speedText)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                            .contentTransition(.numericText())
+                        Text("·")
+                            .font(.subheadline)
+                            .foregroundStyle(.tertiary)
+                    }
                     Text("\(progress.percent)%")
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(Color.accentColor)

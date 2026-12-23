@@ -37,6 +37,8 @@ final class ShelfModel: ObservableObject {
         var itemFraction: Double = 0
         /// 仅在网盘下载阶段展示额外状态文案，本地导入保持稳定标题不闪烁。
         var detail: String? = nil
+        /// 网盘下载实时速率（如「3.8 MB/s」），本地导入和解析入库阶段为 nil。
+        var speedText: String? = nil
 
         var currentIndex: Int {
             min(total, completed + 1)
@@ -119,6 +121,7 @@ final class ShelfModel: ObservableObject {
 
     private var queue: [QueuedItem] = []
     private var importTask: Task<Void, Never>?
+    private var downloadSpeedTracker = DownloadSpeedTracker()
 
     func enqueue(_ urls: [URL], in section: ShelfSection, context: ModelContext) {
         guard !urls.isEmpty else { return }
@@ -220,6 +223,7 @@ final class ShelfModel: ObservableObject {
                     }
                     try Task.checkCancellation()
                     progress?.detail = nil
+                    progress?.speedText = nil
                     progress?.itemFraction = max(progress?.itemFraction ?? 0, 0.45)
                     let writer = ModelContext(context.container)
                     writer.autosaveEnabled = false
@@ -307,13 +311,16 @@ final class ShelfModel: ObservableObject {
             client = made
         }
         progress?.detail = "正在下载"
+        progress?.speedText = nil
         let request = try await client.downloadRequest(for: download.entry)
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("InterLineCloud-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let destination = directory.appendingPathComponent(CloudFileNaming.safeFilename(download.entry.name))
+        downloadSpeedTracker = DownloadSpeedTracker()
         do {
             try await CloudFileDownloader.download(request, to: destination) { [weak self] written, total in
+                let timestamp = CFAbsoluteTimeGetCurrent()
                 let fraction: Double? = (total ?? 0) > 0
                     ? min(0.85, Double(written) / Double(total!) * 0.85)
                     : nil
@@ -322,6 +329,9 @@ final class ShelfModel: ObservableObject {
                     self.progress?.detail = "正在下载"
                     if let fraction {
                         self.progress?.itemFraction = fraction
+                    }
+                    if let rate = self.downloadSpeedTracker.sample(totalBytes: written, at: timestamp) {
+                        self.progress?.speedText = DownloadSpeedTracker.format(rate)
                     }
                 }
             }
