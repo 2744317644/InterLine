@@ -307,11 +307,11 @@ private struct ComicReadingBar: View {
         return page
     }
 
-    private var barHeight: CGFloat { verticalSizeClass == .compact ? 46 : 56 }
+    private var pillHeight: CGFloat { verticalSizeClass == .compact ? 40 : 48 }
 
     var body: some View {
         GlassToolbar {
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 ReadingCircleButton(label: "查看书签列表", icon: "list.bullet", action: onBookmarks)
                 HStack(spacing: 0) {
                     sectionButton(mirrored ? 1 : -1)
@@ -319,12 +319,9 @@ private struct ComicReadingBar: View {
                         .padding(.horizontal, 4)
                     sectionButton(mirrored ? -1 : 1)
                 }
-                .padding(.horizontal, 4)
-                .frame(height: barHeight)
-                .background {
-                    Color.clear
-                        .toolbarGlass(in: Capsule())
-                }
+                .padding(.horizontal, 6)
+                .frame(height: pillHeight)
+                .toolbarGlass(in: Capsule())
                 ComicQuickMenu(settingsStore: settingsStore, onOpenSettings: onSettings)
             }
         }
@@ -349,8 +346,8 @@ private struct ComicReadingBar: View {
             _ = viewModel.turnPage(forward: offset > 0)
         } label: {
             Image(systemName: (offset < 0) != mirrored ? "backward.end.fill" : "forward.end.fill")
-                .font(.system(size: 15, weight: .semibold))
-                .frame(width: 36, height: barHeight)
+                .font(.system(size: 14, weight: .semibold))
+                .frame(width: 30, height: pillHeight)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -377,7 +374,8 @@ private struct ComicReadingBar: View {
                 jumpText = ""
                 jumpInputPresented = true
             },
-            prominent: true
+            prominent: true,
+            inlineLabel: true
         )
     }
 

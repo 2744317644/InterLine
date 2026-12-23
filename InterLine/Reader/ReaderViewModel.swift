@@ -301,7 +301,7 @@ final class ReaderViewModel: ObservableObject {
     private var currentVerticalHUDInsets: (top: CGFloat, bottom: CGFloat) {
         let defaults = UserDefaults.standard
         return Self.verticalHUDInsets(
-            showChapter: defaults.object(forKey: "hud.showChapter") as? Bool ?? true,
+            showChapter: false,
             showProgress: defaults.object(forKey: "hud.showProgress") as? Bool ?? true,
             showBattery: defaults.object(forKey: "hud.showBattery") as? Bool ?? true,
             showTime: defaults.object(forKey: "hud.showTime") as? Bool ?? true

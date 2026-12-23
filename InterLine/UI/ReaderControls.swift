@@ -159,6 +159,7 @@ struct ReadingScrubber: View {
     let onTap: (() -> Void)?
     let showsIdleLabel: Bool
     let prominent: Bool
+    let inlineLabel: Bool
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -175,7 +176,8 @@ struct ReadingScrubber: View {
         onSeek: @escaping (Double) -> Void,
         onTap: (() -> Void)? = nil,
         showsIdleLabel: Bool = true,
-        prominent: Bool = false
+        prominent: Bool = false,
+        inlineLabel: Bool = false
     ) {
         self.progress = progress
         self.label = label
@@ -187,6 +189,7 @@ struct ReadingScrubber: View {
         self.onTap = onTap
         self.showsIdleLabel = showsIdleLabel
         self.prominent = prominent
+        self.inlineLabel = inlineLabel
     }
 
     private var clamped: Double { min(1, max(0, progress)) }
@@ -195,14 +198,64 @@ struct ReadingScrubber: View {
 
     var body: some View {
         let isCompact = verticalSizeClass == .compact
-        let trackOffsetY: CGFloat = showsIdleLabel && !isScrubbing ? (isCompact ? -5 : -6) : 0
+        let height: CGFloat = inlineLabel ? (isCompact ? 40 : 48) : (isCompact ? 46 : 52)
+        Group {
+            if inlineLabel {
+                HStack(spacing: 8) {
+                    scrubberTrack(isCompact: isCompact)
+                    if showsIdleLabel {
+                        Text(label)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.primary.opacity(0.90))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .contentShape(Rectangle())
+                            .onTapGesture { onTap?() }
+                    }
+                }
+            } else {
+                scrubberTrack(isCompact: isCompact)
+            }
+        }
+        .frame(height: height)
+        .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.8), value: isScrubbing)
+        .onChange(of: isScrubbing) { _, active in
+            if active {
+                didActivateScrub = true
+            } else if didActivateScrub {
+                DispatchQueue.main.async { didActivateScrub = false }
+            }
+        }
+        .appSensoryFeedback(.impact(weight: .light), trigger: isScrubbing) { _, active in active }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("阅读进度")
+        .accessibilityValue(label)
+        .accessibilityHint(onTap != nil ? "轻点输入目标页码，上下轻扫调整进度" : "上下轻扫调整进度")
+        .accessibilityAction {
+            onTap?()
+        }
+        .accessibilityAdjustableAction { direction in
+            if let onAdjust { onAdjust(direction == .increment); return }
+            let step = max(0.0001, accessibilityStep)
+            switch direction {
+            case .increment: onSeek(min(1, clamped + step))
+            case .decrement: onSeek(max(0, clamped - step))
+            @unknown default: break
+            }
+        }
+    }
+
+    private func scrubberTrack(isCompact: Bool) -> some View {
+        let showsBelowLabel = showsIdleLabel && !inlineLabel
+        let trackOffsetY: CGFloat = showsBelowLabel && !isScrubbing ? (isCompact ? -5 : -6) : 0
         let labelOffsetY: CGFloat = isCompact ? 10 : 11
         let trackBgOpacity: Double = prominent ? 0.28 : 0.16
         let trackFillOpacity: Double = prominent
             ? (isScrubbing ? 0.96 : 0.86)
             : (isScrubbing ? 0.72 : 0.50)
 
-        GeometryReader { proxy in
+        return GeometryReader { proxy in
             let width = max(1, proxy.size.width)
             let thumbSize: CGFloat = isScrubbing ? 18 : 10
             let trackHeight: CGFloat = isScrubbing ? 10 : 6
@@ -235,7 +288,7 @@ struct ReadingScrubber: View {
                 .scaleEffect(isScrubbing ? 1 : 10.0 / 18.0)
                 .offset(x: thumbOffset, y: trackOffsetY)
 
-                if showsIdleLabel {
+                if showsBelowLabel {
                     Text(label)
                         .font(.caption.weight(prominent ? .semibold : .medium))
                         .foregroundStyle(.primary.opacity(prominent ? 0.92 : 0.72))
@@ -262,7 +315,7 @@ struct ReadingScrubber: View {
                                 .fill(.regularMaterial)
                                 .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
                         }
-                        .offset(y: -46)
+                        .offset(y: -44)
                         .allowsHitTesting(false)
                         .transition(.opacity.combined(with: .scale(scale: 0.92)))
                 }
@@ -276,32 +329,6 @@ struct ReadingScrubber: View {
                     onTap()
                 }
             )
-        }
-        .frame(height: isCompact ? 46 : 52)
-        .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.8), value: isScrubbing)
-        .onChange(of: isScrubbing) { _, active in
-            if active {
-                didActivateScrub = true
-            } else if didActivateScrub {
-                DispatchQueue.main.async { didActivateScrub = false }
-            }
-        }
-        .appSensoryFeedback(.impact(weight: .light), trigger: isScrubbing) { _, active in active }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("阅读进度")
-        .accessibilityValue(label)
-        .accessibilityHint(onTap != nil ? "轻点输入目标页码，上下轻扫调整进度" : "上下轻扫调整进度")
-        .accessibilityAction {
-            onTap?()
-        }
-        .accessibilityAdjustableAction { direction in
-            if let onAdjust { onAdjust(direction == .increment); return }
-            let step = max(0.0001, accessibilityStep)
-            switch direction {
-            case .increment: onSeek(min(1, clamped + step))
-            case .decrement: onSeek(max(0, clamped - step))
-            @unknown default: break
-            }
         }
     }
 

@@ -9,11 +9,10 @@ struct ReadingHUDContent {
     let remainingLabel: String
 }
 
-/// 沉浸阅读时叠加在正文上的轻量状态栏：左上角标题，底部电量、进度与时间。
+/// 沉浸阅读时叠加在正文底部的轻量状态栏：电量、进度与时间。
 struct ReadingHUD: View {
     let content: ReadingHUDContent
     var overArtwork = false
-    @AppStorage("hud.showChapter") private var showChapter = true
     @AppStorage("hud.showProgress") private var showProgress = true
     @AppStorage("hud.showBattery") private var showBattery = true
     @AppStorage("hud.showTime") private var showTime = true
@@ -21,35 +20,8 @@ struct ReadingHUD: View {
     @AppStorage("hud.progressStyle") private var progressStyle: HUDProgressStyle = .combined
 
     var body: some View {
-        let title = content.title.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasStatus = showProgress || showBattery || showTime
         VStack(spacing: 0) {
-            if showChapter, !title.isEmpty {
-                if overArtwork {
-                    HStack {
-                        Text(title)
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.white.opacity(0.95))
-                            .lineLimit(1)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(Color.black.opacity(0.58), in: Capsule())
-                            .overlay(Capsule().strokeBorder(.white.opacity(0.16), lineWidth: 0.5))
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 8)
-                } else {
-                    Text(title)
-                        .font(.footnote)
-                        .foregroundStyle(.primary.opacity(0.6))
-                        .lineLimit(1)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 16)
-                        .padding(.top, 14)
-                }
-            }
-
             Spacer(minLength: 0)
 
             if hasStatus {

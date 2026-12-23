@@ -50,7 +50,6 @@ enum ReaderStatusBarMode: String, CaseIterable, Identifiable {
 /// 阅读界面 HUD 与状态栏设置（全局生效，不随按书排版覆盖）。
 struct ReadingHUDSettings: View {
     @Environment(\.readingPanelRow) private var panelRow
-    @AppStorage("hud.showChapter") private var showChapter = true
     @AppStorage("hud.showProgress") private var showProgress = true
     @AppStorage("hud.showBattery") private var showBattery = true
     @AppStorage("hud.showTime") private var showTime = true
@@ -61,14 +60,13 @@ struct ReadingHUDSettings: View {
     var body: some View {
         Form {
             Section {
-                Toggle("显示章节名", isOn: $showChapter)
                 Toggle("显示进度", isOn: $showProgress)
                 Toggle("显示电量", isOn: $showBattery)
                 Toggle("显示时间", isOn: $showTime)
             } header: {
                 Text("沉浸式 HUD")
             } footer: {
-                Text("隐藏工具栏后叠加在正文上的信息；关闭全部项目后不再显示顶部和底部状态行。")
+                Text("隐藏工具栏后叠加在正文底部的信息；关闭全部项目后不再显示底部状态行。")
             }
             .listRowBackground(panelRow)
 
