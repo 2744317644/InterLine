@@ -8,6 +8,7 @@ final class PDFComicPageSource: ComicPageSource {
     private let pageSizes: [CGSize]
     let documentAttributes: [AnyHashable: Any]?
     private let cache = NSCache<NSString, UIImage>()
+    private let thumbCache = NSCache<NSNumber, UIImage>()
     private let lock = NSLock()
     private var prefetchOperations: [String: Operation] = [:]
     private let operationQueue: OperationQueue = {
@@ -36,6 +37,8 @@ final class PDFComicPageSource: ComicPageSource {
         self.pageSizes = sizes
         cache.countLimit = 16
         cache.totalCostLimit = 120 * 1024 * 1024
+        thumbCache.countLimit = 128
+        thumbCache.totalCostLimit = 8 * 1024 * 1024
     }
 
     deinit {
@@ -81,6 +84,50 @@ final class PDFComicPageSource: ComicPageSource {
 
     func cachedImage(at index: Int, targetSize: CGSize, options: ComicPageRenderOptions) -> UIImage? {
         cache.object(forKey: cacheKey(index: index, targetSize: targetSize, options: options))
+    }
+
+    func cachedThumbnail(at index: Int) -> UIImage? {
+        guard index >= 0, index < pageCount else { return nil }
+        return thumbCache.object(forKey: NSNumber(value: index))
+    }
+
+    func thumbnail(at index: Int, maxPixelSize: Int) async -> UIImage? {
+        guard index >= 0, index < pageCount else { return nil }
+        let key = NSNumber(value: index)
+        if let cached = thumbCache.object(forKey: key) { return cached }
+        let limit = CGFloat(max(48, min(maxPixelSize, 240)))
+        let operation = BlockOperation()
+        operation.queuePriority = .low
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<UIImage?, Never>) in
+                let box = ComicContinuationBox(continuation)
+                operation.addExecutionBlock { [weak self, weak operation] in
+                    guard let self, let operation, !operation.isCancelled else {
+                        box.resume(returning: nil)
+                        return
+                    }
+                    if let cached = self.thumbCache.object(forKey: key) {
+                        box.resume(returning: cached)
+                        return
+                    }
+                    let image = self.renderThumbnail(index: index, maxPixelSize: limit)
+                    if let image {
+                        let cost = Int(image.size.width * image.size.height * 4)
+                        self.thumbCache.setObject(image, forKey: key, cost: cost)
+                    }
+                    box.resume(returning: image)
+                }
+                operation.completionBlock = { box.resume(returning: nil) }
+                if Task.isCancelled {
+                    operation.cancel()
+                    box.resume(returning: nil)
+                    return
+                }
+                operationQueue.addOperation(operation)
+            }
+        } onCancel: {
+            operation.cancel()
+        }
     }
 
     func prefetch(indices: [Int], targetSize: CGSize, options: ComicPageRenderOptions) {
@@ -180,6 +227,34 @@ final class PDFComicPageSource: ComicPageSource {
         let cost = Int(image.size.width * image.size.height * 4)
         cache.setObject(image, forKey: key, cost: cost)
         return image
+    }
+
+    private func renderThumbnail(index: Int, maxPixelSize: CGFloat) -> UIImage? {
+        guard index >= 0, index < document.pageCount,
+              let page = document.page(at: index) else { return nil }
+        let box = Self.displayBox(for: page)
+        let rotatedSize = Self.rotatedSize(of: page)
+        let longest = max(rotatedSize.width, rotatedSize.height)
+        guard longest > 0 else { return nil }
+        let scale = maxPixelSize / longest
+        let renderSize = CGSize(
+            width: max(1, floor(rotatedSize.width * scale)),
+            height: max(1, floor(rotatedSize.height * scale))
+        )
+        let format = UIGraphicsImageRendererFormat.default()
+        format.opaque = true
+        format.scale = 1
+        let renderer = UIGraphicsImageRenderer(size: renderSize, format: format)
+        return renderer.image { ctx in
+            UIColor.white.setFill()
+            ctx.fill(CGRect(origin: .zero, size: renderSize))
+            let cg = ctx.cgContext
+            cg.saveGState()
+            cg.translateBy(x: 0, y: renderSize.height)
+            cg.scaleBy(x: scale, y: -scale)
+            page.draw(with: box, to: cg)
+            cg.restoreGState()
+        }
     }
 }
 

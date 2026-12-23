@@ -15,6 +15,7 @@ enum ComicSettingsCategory: String, CaseIterable, Hashable {
 /// 漫画阅读界面一级原生 Menu 按钮：依托系统原生 Menu（iOS 26 无箭头 Liquid Glass 原地变形展开），点击「漫画设置」立即弹出二级面板。
 struct ComicQuickMenu: View {
     @ObservedObject var settingsStore: ComicSettingsStore
+    var compact = false
     @AppStorage("reading.lockPortrait") private var lockPortrait = false
     @AppStorage("reading.awake") private var awake = false
     let onOpenSettings: () -> Void
@@ -22,63 +23,83 @@ struct ComicQuickMenu: View {
     private var settings: ComicReaderSettings { settingsStore.settings }
 
     var body: some View {
-        ReadingCircleMenu(label: "阅读设置", icon: "ellipsis") {
-            Section {
-                Menu {
-                    ForEach(ComicBackground.allCases) { option in
-                        let active = settings.resolvedBackground == option
-                        Toggle(isOn: Binding(
-                            get: { active },
-                            set: { _ in settingsStore.settings.background = option }
-                        )) {
-                            Label(option.displayName, systemImage: backgroundIcon(option))
-                        }
-                    }
-                } label: {
-                    Label {
-                        Text("背景颜色")
-                        Text(settings.resolvedBackground.displayName)
-                    } icon: {
-                        Image(systemName: "circle.lefthalf.filled")
-                    }
-                }
-                Menu {
-                    ForEach(ComicLayoutMode.allCases) { mode in
-                        let active = settings.layout == mode
-                        Toggle(isOn: Binding(
-                            get: { active },
-                            set: { _ in settingsStore.settings.layout = mode }
-                        )) {
-                            Label(mode.displayName, systemImage: layoutIcon(mode))
-                        }
-                    }
-                } label: {
-                    Label {
-                        Text("阅读模式")
-                        Text(settings.layout.displayName)
-                    } icon: {
-                        Image(systemName: "book.pages")
+        if compact {
+            Menu {
+                menuContent
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(.primary)
+                    .frame(width: 44, height: 48)
+                    .contentShape(Rectangle())
+            }
+            .menuOrder(.fixed)
+            .buttonStyle(.plain)
+            .accessibilityLabel("阅读设置")
+        } else {
+            ReadingCircleMenu(label: "阅读设置", icon: "ellipsis") {
+                menuContent
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var menuContent: some View {
+        Section {
+            Menu {
+                ForEach(ComicBackground.allCases) { option in
+                    let active = settings.resolvedBackground == option
+                    Toggle(isOn: Binding(
+                        get: { active },
+                        set: { _ in settingsStore.settings.background = option }
+                    )) {
+                        Label(option.displayName, systemImage: backgroundIcon(option))
                     }
                 }
-                Button(action: onOpenSettings) {
-                    Label("漫画设置", systemImage: "paintbrush")
+            } label: {
+                Label {
+                    Text("背景颜色")
+                    Text(settings.resolvedBackground.displayName)
+                } icon: {
+                    Image(systemName: "circle.lefthalf.filled")
                 }
             }
-            Section {
-                Toggle(isOn: autoTurnBinding) {
-                    Label(
-                        settings.isAutoTurnEnabled
-                            ? "自动翻页 · \(Int(settings.autoTurnSeconds.rounded()))秒"
-                            : "自动翻页",
-                        systemImage: "timer"
-                    )
+            Menu {
+                ForEach(ComicLayoutMode.allCases) { mode in
+                    let active = settings.layout == mode
+                    Toggle(isOn: Binding(
+                        get: { active },
+                        set: { _ in settingsStore.settings.layout = mode }
+                    )) {
+                        Label(mode.displayName, systemImage: layoutIcon(mode))
+                    }
                 }
-                Toggle(isOn: $lockPortrait) {
-                    Label("锁定竖屏", systemImage: "lock.rotation")
+            } label: {
+                Label {
+                    Text("阅读模式")
+                    Text(settings.layout.displayName)
+                } icon: {
+                    Image(systemName: "book.pages")
                 }
-                Toggle(isOn: $awake) {
-                    Label("保持常亮", systemImage: "sun.max")
-                }
+            }
+            Button(action: onOpenSettings) {
+                Label("漫画设置", systemImage: "paintbrush")
+            }
+        }
+        Section {
+            Toggle(isOn: autoTurnBinding) {
+                Label(
+                    settings.isAutoTurnEnabled
+                        ? "自动翻页 · \(Int(settings.autoTurnSeconds.rounded()))秒"
+                        : "自动翻页",
+                    systemImage: "timer"
+                )
+            }
+            Toggle(isOn: $lockPortrait) {
+                Label("锁定竖屏", systemImage: "lock.rotation")
+            }
+            Toggle(isOn: $awake) {
+                Label("保持常亮", systemImage: "sun.max")
             }
         }
     }

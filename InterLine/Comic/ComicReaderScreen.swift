@@ -235,9 +235,11 @@ private struct ComicReaderContent: View {
 
     private var chrome: some View {
         let marked = viewModel.visibleBookmark != nil
-        return ReaderControls(
+        return ComicChromeOverlay(
             isVisible: isChromeVisible,
-            centerText: viewModel.remainingLabel,
+            viewModel: viewModel,
+            settingsStore: settingsStore,
+            marked: marked,
             onBack: {
                 if viewModel.flush() {
                     dismiss()
@@ -245,19 +247,99 @@ private struct ComicReaderContent: View {
                     pendingDismissAfterSaveFailure = true
                 }
             },
-            trailingLabel: marked ? "移除书签" : "添加书签",
-            trailingIcon: marked ? "bookmark.fill" : "bookmark",
-            trailingEnabled: viewModel.pageCount > 0,
-            onTrailing: viewModel.toggleBookmark
-        ) {
-            ComicReadingBar(
-                viewModel: viewModel,
-                settingsStore: settingsStore,
-                onBookmarks: { isBookmarksPresented = true },
-                onSettings: { isSettingsPresented = true }
-            )
-        }
+            onBookmarks: { isBookmarksPresented = true },
+            onToggleBookmark: viewModel.toggleBookmark,
+            onSettings: { isSettingsPresented = true }
+        )
         .appSensoryFeedback(.impact(weight: .light), trigger: marked)
+    }
+}
+
+/// 漫画阅读器悬浮工具栏：顶部左返回圆钮 + 右分组胶囊（书签列表 / 收藏 / 菜单），底部全宽缩略图胶片进度条。
+private struct ComicChromeOverlay: View {
+    let isVisible: Bool
+    @ObservedObject var viewModel: ComicReaderViewModel
+    @ObservedObject var settingsStore: ComicSettingsStore
+    let marked: Bool
+    let onBack: () -> Void
+    let onBookmarks: () -> Void
+    let onToggleBookmark: () -> Void
+    let onSettings: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if isVisible {
+                GlassToolbar { topBar }
+                    .transition(transition(from: .top))
+            }
+
+            Spacer(minLength: 0)
+
+            if isVisible {
+                ComicReadingBar(
+                    viewModel: viewModel,
+                    settingsStore: settingsStore
+                )
+                .transition(transition(from: .bottom))
+            }
+        }
+        .frame(maxWidth: 620)
+        .padding(.horizontal, 16)
+        .padding(.vertical, verticalSizeClass == .compact ? 6 : 10)
+        .animation(.easeInOut(duration: 0.2), value: isVisible)
+    }
+
+    private var topBar: some View {
+        HStack(spacing: 10) {
+            Button(action: onBack) {
+                Image(systemName: "chevron.backward")
+                    .font(.system(size: 18, weight: .medium))
+                    .frame(width: 48, height: 48)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .toolbarGlass(in: Circle(), interactive: true)
+            .accessibilityLabel("返回")
+
+            Spacer(minLength: 0)
+
+            HStack(spacing: 2) {
+                Button(action: onBookmarks) {
+                    Image(systemName: "list.bullet")
+                        .font(.system(size: 18, weight: .medium))
+                        .frame(width: 44, height: 48)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("查看书签列表")
+
+                Button(action: onToggleBookmark) {
+                    Image(systemName: marked ? "bookmark.fill" : "bookmark")
+                        .font(.system(size: 18, weight: .medium))
+                        .frame(width: 44, height: 48)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(viewModel.pageCount == 0)
+                .accessibilityLabel(marked ? "移除书签" : "添加书签")
+
+                ComicQuickMenu(
+                    settingsStore: settingsStore,
+                    compact: true,
+                    onOpenSettings: onSettings
+                )
+            }
+            .padding(.horizontal, 4)
+            .frame(height: 48)
+            .toolbarGlass(in: Capsule(), interactive: true)
+        }
+    }
+
+    private func transition(from edge: Edge) -> AnyTransition {
+        reduceMotion ? .opacity : .move(edge: edge).combined(with: .opacity)
     }
 }
 
@@ -283,48 +365,39 @@ private struct ComicReaderHUD: View {
 private struct ComicReadingBar: View {
     @ObservedObject var viewModel: ComicReaderViewModel
     @ObservedObject var settingsStore: ComicSettingsStore
-    let onBookmarks: () -> Void
-    let onSettings: () -> Void
 
-    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var jumpInputPresented = false
     @State private var jumpText = ""
 
     private var settings: ComicReaderSettings { settingsStore.settings }
     private var count: Int { max(viewModel.pageCount, 1) }
-    private var maxIndex: Int { max(count - 1, 0) }
     private var mirrored: Bool { settings.layout != .vertical && settings.rightToLeft }
-    private var canGoBack: Bool {
-        (viewModel.spread.pages(at: viewModel.currentPageIndex).first ?? 0) > 0
-    }
-    private var canGoForward: Bool {
-        let last = viewModel.spread.pages(at: viewModel.currentPageIndex).last ?? viewModel.currentPageIndex
-        return last + 1 < viewModel.pageCount
-    }
     private var parsedJumpPage: Int? {
         let trimmed = jumpText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let page = Int(trimmed), (1...count).contains(page) else { return nil }
         return page
     }
 
-    private var pillHeight: CGFloat { verticalSizeClass == .compact ? 40 : 48 }
-
     var body: some View {
-        GlassToolbar {
-            HStack(spacing: 8) {
-                ReadingCircleButton(label: "查看书签列表", icon: "list.bullet", action: onBookmarks)
-                HStack(spacing: 0) {
-                    sectionButton(mirrored ? 1 : -1)
-                    scrubber
-                        .padding(.horizontal, 4)
-                    sectionButton(mirrored ? -1 : 1)
+        ComicThumbnailScrubber(
+            source: viewModel.source,
+            currentPage: viewModel.currentPageIndex,
+            progress: viewModel.visibleProgress,
+            mirrored: mirrored,
+            pageLabel: { page in pageLabel(for: page) },
+            onSelectPage: { page in
+                if page != viewModel.currentPageIndex {
+                    viewModel.setPage(page)
                 }
-                .padding(.horizontal, 6)
-                .frame(height: pillHeight)
-                .toolbarGlass(in: Capsule())
-                ComicQuickMenu(settingsStore: settingsStore, onOpenSettings: onSettings)
+            },
+            onTapJump: {
+                jumpText = ""
+                jumpInputPresented = true
+            },
+            onAdjust: { forward in
+                _ = viewModel.turnPage(forward: forward)
             }
-        }
+        )
         .alert("跳转页码", isPresented: $jumpInputPresented) {
             TextField("页码（1–\(count)）", text: $jumpText)
                 .keyboardType(.numberPad)
@@ -340,51 +413,7 @@ private struct ComicReadingBar: View {
         }
     }
 
-    private func sectionButton(_ offset: Int) -> some View {
-        let disabled = offset < 0 ? !canGoBack : !canGoForward
-        return Button {
-            _ = viewModel.turnPage(forward: offset > 0)
-        } label: {
-            Image(systemName: (offset < 0) != mirrored ? "backward.end.fill" : "forward.end.fill")
-                .font(.system(size: 14, weight: .semibold))
-                .frame(width: 30, height: pillHeight)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(.primary.opacity(disabled ? 0.30 : 0.92))
-        .disabled(disabled)
-        .accessibilityLabel(offset < 0 ? "上一页" : "下一页")
-    }
-
-    private var scrubber: some View {
-        ReadingScrubber(
-            progress: viewModel.visibleProgress,
-            label: "\(viewModel.rangeLabel)/\(count)",
-            reversed: mirrored,
-            accessibilityStep: maxIndex > 0 ? 1.0 / Double(maxIndex) : 1,
-            onAdjust: { forward in _ = viewModel.turnPage(forward: forward) },
-            previewLabel: { value in pageLabel(at: value) },
-            onSeek: { value in
-                let page = pageIndex(for: value)
-                if page != viewModel.currentPageIndex {
-                    viewModel.setPage(page)
-                }
-            },
-            onTap: {
-                jumpText = ""
-                jumpInputPresented = true
-            },
-            prominent: true,
-            inlineLabel: true
-        )
-    }
-
-    private func pageIndex(for value: Double) -> Int {
-        min(maxIndex, max(0, Int((value * Double(maxIndex)).rounded())))
-    }
-
-    private func pageLabel(at value: Double) -> String {
-        let page = pageIndex(for: value)
+    private func pageLabel(for page: Int) -> String {
         let layout = ComicSpread(
             count: viewModel.pageCount,
             double: viewModel.spread.double,
@@ -392,7 +421,9 @@ private struct ComicReadingBar: View {
         )
         let pages = layout.pages(at: page)
         guard let first = pages.first, let last = pages.last else { return "1 / \(count)" }
-        return last == first ? "\(first + 1) / \(count)" : "\(first + 1)–\(last + 1) / \(count)"
+        let percent = count > 1 ? Int((Double(last) / Double(count - 1) * 100).rounded()) : 100
+        let range = last == first ? "\(first + 1) / \(count)" : "\(first + 1)–\(last + 1) / \(count)"
+        return "\(range) · \(percent)%"
     }
 }
 

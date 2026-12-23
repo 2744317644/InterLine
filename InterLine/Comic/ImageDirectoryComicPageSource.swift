@@ -7,6 +7,7 @@ final class ImageDirectoryComicPageSource: ComicPageSource {
     let pageCount: Int
     private let fileURLs: [URL]
     private let cache = NSCache<NSString, UIImage>()
+    private let thumbCache = NSCache<NSNumber, UIImage>()
     private let sizeCache = NSCache<NSNumber, NSValue>()
     private let lock = NSLock()
     private var prefetchOperations: [String: Operation] = [:]
@@ -15,6 +16,13 @@ final class ImageDirectoryComicPageSource: ComicPageSource {
         queue.name = "com.interline.comic.images"
         queue.maxConcurrentOperationCount = 3
         queue.qualityOfService = .userInitiated
+        return queue
+    }()
+    private let thumbQueue: OperationQueue = {
+        let queue = OperationQueue()
+        queue.name = "com.interline.comic.thumbs"
+        queue.maxConcurrentOperationCount = 2
+        queue.qualityOfService = .utility
         return queue
     }()
 
@@ -28,11 +36,14 @@ final class ImageDirectoryComicPageSource: ComicPageSource {
         pageCount = fileURLs.count
         cache.countLimit = 32
         cache.totalCostLimit = 160 * 1024 * 1024
+        thumbCache.countLimit = 128
+        thumbCache.totalCostLimit = 8 * 1024 * 1024
         sizeCache.countLimit = 2048
     }
 
     deinit {
         operationQueue.cancelAllOperations()
+        thumbQueue.cancelAllOperations()
     }
 
     func pageSize(at index: Int) -> CGSize {
@@ -47,6 +58,50 @@ final class ImageDirectoryComicPageSource: ComicPageSource {
     func cachedImage(at index: Int, targetSize: CGSize, options: ComicPageRenderOptions) -> UIImage? {
         guard index >= 0, index < fileURLs.count else { return nil }
         return cache.object(forKey: cacheKey(index: index, targetSize: targetSize, options: options))
+    }
+
+    func cachedThumbnail(at index: Int) -> UIImage? {
+        guard index >= 0, index < fileURLs.count else { return nil }
+        return thumbCache.object(forKey: NSNumber(value: index))
+    }
+
+    func thumbnail(at index: Int, maxPixelSize: Int) async -> UIImage? {
+        guard index >= 0, index < fileURLs.count else { return nil }
+        let key = NSNumber(value: index)
+        if let cached = thumbCache.object(forKey: key) { return cached }
+        let url = fileURLs[index]
+        let limit = max(48, min(maxPixelSize, 240))
+        let operation = BlockOperation()
+        operation.queuePriority = .low
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<UIImage?, Never>) in
+                let box = ComicContinuationBox(continuation)
+                operation.addExecutionBlock { [weak self, weak operation] in
+                    guard let self, let operation, !operation.isCancelled else {
+                        box.resume(returning: nil)
+                        return
+                    }
+                    if let cached = self.thumbCache.object(forKey: key) {
+                        box.resume(returning: cached)
+                        return
+                    }
+                    let image = Self.downsample(url: url, maxPixelSize: limit)
+                    if let image {
+                        self.thumbCache.setObject(image, forKey: key, cost: Self.cacheCost(of: image))
+                    }
+                    box.resume(returning: image)
+                }
+                operation.completionBlock = { box.resume(returning: nil) }
+                if Task.isCancelled {
+                    operation.cancel()
+                    box.resume(returning: nil)
+                    return
+                }
+                thumbQueue.addOperation(operation)
+            }
+        } onCancel: {
+            operation.cancel()
+        }
     }
 
     func image(at index: Int, targetSize: CGSize, options: ComicPageRenderOptions) async -> UIImage? {

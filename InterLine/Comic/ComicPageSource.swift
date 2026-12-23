@@ -17,6 +17,10 @@ protocol ComicPageSource: AnyObject {
     func prefetch(indices: [Int], targetSize: CGSize, options: ComicPageRenderOptions)
     /// 同步读取已缓存/已解码的页面，避免滚动时先闪黑屏。
     func cachedImage(at index: Int, targetSize: CGSize, options: ComicPageRenderOptions) -> UIImage?
+    /// 同步读取底部缩略图条已缓存的小图，避免工具栏展开时闪烁。
+    func cachedThumbnail(at index: Int) -> UIImage?
+    /// 低优先级异步解码底部缩略图条用小图，独立缓存不挤占正文大图缓存。
+    func thumbnail(at index: Int, maxPixelSize: Int) async -> UIImage?
 }
 
 extension ComicPageSource {
@@ -41,4 +45,11 @@ extension ComicPageSource {
     }
 
     func cachedImage(at index: Int, targetSize: CGSize, options: ComicPageRenderOptions) -> UIImage? { nil }
+
+    func cachedThumbnail(at index: Int) -> UIImage? { nil }
+
+    func thumbnail(at index: Int, maxPixelSize: Int) async -> UIImage? {
+        let side = CGFloat(max(48, maxPixelSize))
+        return await image(at: index, targetSize: CGSize(width: side, height: side))
+    }
 }

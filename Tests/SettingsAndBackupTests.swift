@@ -294,4 +294,19 @@ final class SettingsAndBackupTests: XCTestCase {
         XCTAssertEqual(targetDefaults.object(forKey: "stats.dailyGoalMinutes") as? Int, 45)
         XCTAssertEqual(targetDefaults.object(forKey: "reading.lockPortrait") as? Bool, true)
     }
+
+    func testComicThumbnailScrubberSampling() {
+        XCTAssertEqual(ComicThumbnailScrubber.sampledPages(count: 0, slots: 10, mirrored: false), [])
+        XCTAssertEqual(ComicThumbnailScrubber.sampledPages(count: 1, slots: 10, mirrored: false), [0])
+        XCTAssertEqual(ComicThumbnailScrubber.sampledPages(count: 4, slots: 10, mirrored: false), [0, 1, 2, 3])
+        XCTAssertEqual(ComicThumbnailScrubber.sampledPages(count: 4, slots: 10, mirrored: true), [3, 2, 1, 0])
+
+        let ltr = ComicThumbnailScrubber.sampledPages(count: 160, slots: 11, mirrored: false)
+        XCTAssertEqual(ltr.count, 11)
+        XCTAssertEqual(ltr.first, 0)
+        XCTAssertEqual(ltr.last, 159)
+
+        let rtl = ComicThumbnailScrubber.sampledPages(count: 160, slots: 11, mirrored: true)
+        XCTAssertEqual(rtl, ltr.reversed())
+    }
 }
