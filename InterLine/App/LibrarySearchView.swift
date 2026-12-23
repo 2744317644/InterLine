@@ -56,8 +56,11 @@ struct LibrarySearchView: View {
         NavigationStack(path: $path) {
             content
                 .navigationTitle("搜索")
-                .navigationBarTitleDisplayMode(.inline)
-                .searchable(text: $search, prompt: "搜索书名、作者或系列")
+                .searchable(
+                    text: $search,
+                    placement: .navigationBarDrawer(displayMode: .always),
+                    prompt: "搜索书名、作者或系列"
+                )
                 .navigationDestination(for: FolderRoute.self) { route in
                     FolderBooksView(folderID: route.id, folderName: route.name, section: route.section)
                 }
