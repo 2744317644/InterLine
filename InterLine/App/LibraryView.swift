@@ -293,40 +293,9 @@ struct LibraryView: View {
     }
 
     private func lastReadCard(_ book: Book) -> some View {
-        let progress = min(1, max(0, book.totalProgression))
-        let author = book.author.trimmingCharacters(in: .whitespacesAndNewlines)
-        let status = book.readingStatus == .finished ? "已读完" : "已读 \(Int((progress * 100).rounded()))%"
-        let subtitle = author.isEmpty ? status : "\(author) · \(status)"
-
-        return Button {
+        LastReadCard(book: book) {
             selectedBook = book
-        } label: {
-            HStack(spacing: 12) {
-                ShelfCover(book: book, width: 46, icon: book.contentKind == "comic" ? "photo" : "book.closed")
-                    .frame(width: 46, height: 66)
-                    .shelfCoverStyle()
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(book.title)
-                        .font(.headline)
-                        .foregroundStyle(.primary)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                    Text(subtitle)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentCard(cornerRadius: 18)
-            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
-        .buttonStyle(ShelfPressStyle())
-        .accessibilityLabel("继续阅读《\(book.title)》")
-        .accessibilityValue(subtitle)
     }
 
     @ViewBuilder
@@ -659,5 +628,101 @@ struct FolderCell: View {
             ShelfCardDetails(title: folder.name, subtitle: "\(books.count) 本", isList: style == "列表")
         }
         .frame(maxWidth: style == "列表" ? .infinity : width)
+    }
+}
+
+/// 首页顶部「继续阅读」卡片：从封面提取主色调并适配浅色/深色模式生成高对比度渐变底色。
+private struct LastReadCard: View {
+    let book: Book
+    let action: () -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var loaded: (key: String, color: UIColor)?
+    @State private var revision = 0
+
+    var body: some View {
+        let hash = book.fileHash
+        let key = "\(hash)-\(book.hasCover)-\(revision)"
+        let accent = (loaded?.key == key ? loaded?.color : nil)
+            ?? (book.hasCover ? CoverImages.cachedAccentColor(hash) : nil)
+
+        let progress = min(1, max(0, book.totalProgression))
+        let author = book.author.trimmingCharacters(in: .whitespacesAndNewlines)
+        let status = book.readingStatus == .finished ? "已读完" : "已读 \(Int((progress * 100).rounded()))%"
+        let subtitle = author.isEmpty ? status : "\(author) · \(status)"
+        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+
+        return Button(action: action) {
+            HStack(spacing: 12) {
+                ShelfCover(book: book, width: 46, icon: book.contentKind == "comic" ? "photo" : "book.closed")
+                    .frame(width: 46, height: 66)
+                    .shelfCoverStyle()
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(book.title)
+                        .font(.headline)
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                    Text(subtitle)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(cardFill(for: accent), in: shape)
+            .overlay(shape.strokeBorder(cardStroke(for: accent), lineWidth: 0.75))
+            .contentShape(shape)
+        }
+        .buttonStyle(ShelfPressStyle())
+        .animation(.easeInOut(duration: 0.25), value: accent)
+        .accessibilityLabel("继续阅读《\(book.title)》")
+        .accessibilityValue(subtitle)
+        .task(id: key) {
+            guard book.hasCover, let color = await CoverImages.accentColor(forHash: hash), !Task.isCancelled else { return }
+            loaded = (key, color)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: CoverImages.didInvalidate)) { _ in
+            revision += 1
+        }
+    }
+
+    private func cardFill(for accent: UIColor?) -> LinearGradient {
+        guard let accent else {
+            let fallback = Color(uiColor: .secondarySystemGroupedBackground)
+            return LinearGradient(colors: [fallback, fallback], startPoint: .topLeading, endPoint: .bottomTrailing)
+        }
+        var h: CGFloat = 0
+        var s: CGFloat = 0
+        var b: CGFloat = 0
+        accent.getHue(&h, saturation: &s, brightness: &b, alpha: nil)
+
+        if colorScheme == .dark {
+            let sat = min(s, 0.72)
+            let start = Color(hue: Double(h), saturation: Double(sat * 0.70), brightness: 0.29)
+            let end = Color(hue: Double(h), saturation: Double(sat * 0.85), brightness: 0.20)
+            return LinearGradient(colors: [start, end], startPoint: .topLeading, endPoint: .bottomTrailing)
+        } else {
+            let sat = min(s, 0.58)
+            let start = Color(hue: Double(h), saturation: Double(sat * 0.42), brightness: 0.96)
+            let end = Color(hue: Double(h), saturation: Double(sat * 0.62), brightness: 0.90)
+            return LinearGradient(colors: [start, end], startPoint: .topLeading, endPoint: .bottomTrailing)
+        }
+    }
+
+    private func cardStroke(for accent: UIColor?) -> Color {
+        guard let accent else { return Color.primary.opacity(0.06) }
+        var h: CGFloat = 0
+        var s: CGFloat = 0
+        var b: CGFloat = 0
+        accent.getHue(&h, saturation: &s, brightness: &b, alpha: nil)
+        if colorScheme == .dark {
+            return Color(hue: Double(h), saturation: Double(min(s, 0.6) * 0.7), brightness: 0.55).opacity(0.28)
+        } else {
+            return Color(hue: Double(h), saturation: Double(min(s, 0.6) * 0.65), brightness: 0.72).opacity(0.28)
+        }
     }
 }
