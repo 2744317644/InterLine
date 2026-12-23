@@ -76,7 +76,8 @@ final class HighRefreshManager: NSObject, ObservableObject {
         guard displayLink == nil else { return }
         let maxFPS = UIScreen.main.maximumFramesPerSecond
         guard maxFPS > 60 else { return }
-        let link = CADisplayLink(target: self, selector: #selector(frameTick(_:)))
+        let proxy = DisplayLinkProxy(target: self)
+        let link = CADisplayLink(target: proxy, selector: #selector(DisplayLinkProxy.frameTick(_:)))
         let fps = Float(maxFPS)
         link.preferredFrameRateRange = CAFrameRateRange(minimum: min(80, fps), maximum: fps, preferred: fps)
         link.add(to: .main, forMode: .common)
@@ -87,8 +88,20 @@ final class HighRefreshManager: NSObject, ObservableObject {
         displayLink?.invalidate()
         displayLink = nil
     }
+}
 
-    @objc private func frameTick(_ link: CADisplayLink) {}
+private final class DisplayLinkProxy: NSObject {
+    weak var target: HighRefreshManager?
+
+    init(target: HighRefreshManager) {
+        self.target = target
+    }
+
+    @objc func frameTick(_ link: CADisplayLink) {
+        if target == nil {
+            link.invalidate()
+        }
+    }
 }
 
 private struct HighRefreshSuppression: ViewModifier {

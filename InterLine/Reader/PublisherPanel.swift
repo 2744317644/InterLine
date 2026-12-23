@@ -263,8 +263,10 @@ enum PublisherPanel {
                 for (const key of ['appearance','textColor','backgroundColor','fontOverride','advancedSettings','fontSize']) {
                     root.style.removeProperty('--USER__' + key);
                 }
-                const bodyExplicit = front || body.classList.length > 0 || body.hasAttribute('style');
-                const bodyCanvas = distinctCanvas(body, bodyExplicit) || distinctCanvas(root, false);
+                const shortPage = body.getElementsByTagName('*').length <= 450 && body.textContent.length <= 4500;
+                const bodyCanvas = shortPage
+                    ? (distinctCanvas(body, front) || distinctCanvas(root, false))
+                    : null;
                 const bodyPainted = !!bodyCanvas;
                 framed = !imageOnly && composed && nodes.length <= 180 && painted(panel) && nodes.some(e => e !== panel && painted(e));
                 const panelCanvas = !imageOnly && !bodyCanvas && panel && (front || framed) && isBorderlessFullBleed(panel)
@@ -303,6 +305,6 @@ enum PublisherPanel {
     """
 
     static func userScript() -> WKUserScript {
-        WKUserScript(source: installScript, injectionTime: .atDocumentEnd, forMainFrameOnly: false)
+        WKUserScript(source: installScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
     }
 }

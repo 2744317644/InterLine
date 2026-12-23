@@ -9,8 +9,14 @@ final class ImageDirectoryComicPageSource: ComicPageSource {
     private let cache = NSCache<NSString, UIImage>()
     private let sizeCache = NSCache<NSNumber, NSValue>()
     private let lock = NSLock()
-    private var pendingKeys = Set<String>()
-    private let loadQueue = DispatchQueue(label: "com.interline.comic.images", qos: .userInitiated, attributes: .concurrent)
+    private var prefetchOperations: [String: Operation] = [:]
+    private let operationQueue: OperationQueue = {
+        let queue = OperationQueue()
+        queue.name = "com.interline.comic.images"
+        queue.maxConcurrentOperationCount = 3
+        queue.qualityOfService = .userInitiated
+        return queue
+    }()
 
     init(directory: URL) {
         let fm = FileManager.default
@@ -22,7 +28,11 @@ final class ImageDirectoryComicPageSource: ComicPageSource {
         pageCount = fileURLs.count
         cache.countLimit = 32
         cache.totalCostLimit = 160 * 1024 * 1024
-        sizeCache.countLimit = 512
+        sizeCache.countLimit = 2048
+    }
+
+    deinit {
+        operationQueue.cancelAllOperations()
     }
 
     func pageSize(at index: Int) -> CGSize {
@@ -46,23 +56,39 @@ final class ImageDirectoryComicPageSource: ComicPageSource {
         let url = fileURLs[index]
         let maxPixel = maxPixelSize(at: index, targetSize: targetSize, quality: options.quality)
         let trim = options.trimWhiteBorders
-        return await withCheckedContinuation { (continuation: CheckedContinuation<UIImage?, Never>) in
-            loadQueue.async { [weak self] in
-                guard let self else {
-                    continuation.resume(returning: nil)
+        let operation = BlockOperation()
+        operation.queuePriority = .high
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<UIImage?, Never>) in
+                let box = ComicContinuationBox(continuation)
+                operation.addExecutionBlock { [weak self, weak operation] in
+                    guard let self, let operation, !operation.isCancelled else {
+                        box.resume(returning: nil)
+                        return
+                    }
+                    if let cached = self.cache.object(forKey: key) {
+                        box.resume(returning: cached)
+                        return
+                    }
+                    let image = Self.decode(url: url, maxPixelSize: maxPixel, trimWhiteBorders: trim)
+                    if let image {
+                        let cost = Self.cacheCost(of: image)
+                        self.cache.setObject(image, forKey: key, cost: cost)
+                    }
+                    box.resume(returning: image)
+                }
+                operation.completionBlock = {
+                    box.resume(returning: nil)
+                }
+                if Task.isCancelled {
+                    operation.cancel()
+                    box.resume(returning: nil)
                     return
                 }
-                if let cached = self.cache.object(forKey: key) {
-                    continuation.resume(returning: cached)
-                    return
-                }
-                let image = Self.decode(url: url, maxPixelSize: maxPixel, trimWhiteBorders: trim)
-                if let image {
-                    let cost = Self.cacheCost(of: image)
-                    self.cache.setObject(image, forKey: key, cost: cost)
-                }
-                continuation.resume(returning: image)
+                operationQueue.addOperation(operation)
             }
+        } onCancel: {
+            operation.cancel()
         }
     }
 
@@ -71,29 +97,41 @@ final class ImageDirectoryComicPageSource: ComicPageSource {
             let key = cacheKey(index: index, targetSize: targetSize, options: options)
             if cache.object(forKey: key) != nil { continue }
             let keyString = key as String
-            lock.lock()
-            if pendingKeys.contains(keyString) {
-                lock.unlock()
-                continue
-            }
-            pendingKeys.insert(keyString)
-            lock.unlock()
             let url = fileURLs[index]
             let maxPixel = maxPixelSize(at: index, targetSize: targetSize, quality: options.quality)
             let trim = options.trimWhiteBorders
-            loadQueue.async { [weak self] in
-                defer {
-                    self?.lock.lock()
-                    self?.pendingKeys.remove(keyString)
-                    self?.lock.unlock()
-                }
-                guard let self else { return }
+            lock.lock()
+            if prefetchOperations[keyString] != nil {
+                lock.unlock()
+                continue
+            }
+            let op = BlockOperation()
+            op.queuePriority = .low
+            op.addExecutionBlock { [weak self, weak op] in
+                guard let self, let op, !op.isCancelled else { return }
                 if self.cache.object(forKey: key) != nil { return }
                 if let image = Self.decode(url: url, maxPixelSize: maxPixel, trimWhiteBorders: trim) {
                     let cost = Self.cacheCost(of: image)
                     self.cache.setObject(image, forKey: key, cost: cost)
                 }
             }
+            op.completionBlock = { [weak self] in
+                self?.lock.lock()
+                self?.prefetchOperations.removeValue(forKey: keyString)
+                self?.lock.unlock()
+            }
+            prefetchOperations[keyString] = op
+            if prefetchOperations.count > 16 {
+                for (existingKey, existingOp) in prefetchOperations where existingKey != keyString {
+                    if !existingOp.isExecuting {
+                        existingOp.cancel()
+                        prefetchOperations.removeValue(forKey: existingKey)
+                        if prefetchOperations.count <= 16 { break }
+                    }
+                }
+            }
+            lock.unlock()
+            operationQueue.addOperation(op)
         }
     }
 

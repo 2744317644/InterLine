@@ -26,29 +26,43 @@ enum EPUBImageExtractor {
     static func extractImages(from fileURL: URL, cacheDirectory: URL) throws -> (pages: [URL], cover: Data?) {
         let data = try Data(contentsOf: fileURL, options: .mappedIfSafe)
         let entries = try readCentralDirectory(data)
-        let lookup = Dictionary(entries.map { ($0.name, $0) }, uniquingKeysWith: { a, _ in a })
+        let lookup = Dictionary(
+            entries.map { (EPUBPageOrder.normalizePath($0.name), $0) },
+            uniquingKeysWith: { a, _ in a }
+        )
         let order = EPUBPageOrder { name in
-            guard let entry = lookup[name], entry.uncompressedSize <= 8 * 1024 * 1024 else { return nil }
+            let normalized = EPUBPageOrder.normalizePath(name)
+            guard let entry = lookup[normalized], entry.uncompressedSize <= 8 * 1024 * 1024 else { return nil }
             return extract(entry: entry, from: data)
         }
-        var images = order.pages.filter(isImageEntry)
+        var images = order.pages
+            .map(EPUBPageOrder.normalizePath)
+            .filter { isImageEntry($0) && lookup[$0] != nil }
         if images.isEmpty {
             images = lookup.keys.filter(isImageEntry).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
         }
         guard !images.isEmpty else { throw EPUBComicError.noImages }
         try FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
         var urls: [URL] = []
-        for (idx, name) in images.enumerated() {
+        var pageNumber = 0
+        for name in images {
+            try Task.checkCancellation()
             try autoreleasepool {
                 guard let entry = lookup[name], let bytes = extract(entry: entry, from: data),
-                      isImageBytes(bytes) else { throw EPUBComicError.invalidArchive }
+                      isImageBytes(bytes) else { return }
+                pageNumber += 1
                 let ext = (name as NSString).pathExtension.lowercased()
-                let url = cacheDirectory.appendingPathComponent(String(format: "%06d.%@", idx + 1, ext))
+                let url = cacheDirectory.appendingPathComponent(String(format: "%06d.%@", pageNumber, ext))
                 try bytes.write(to: url)
                 urls.append(url)
             }
         }
-        let cover = order.cover.flatMap { lookup[$0] }.flatMap { extract(entry: $0, from: data) }
+        guard !urls.isEmpty else { throw EPUBComicError.noImages }
+        let cover = order.cover
+            .map(EPUBPageOrder.normalizePath)
+            .flatMap { lookup[$0] }
+            .flatMap { extract(entry: $0, from: data) }
+            .flatMap { isImageBytes($0) ? $0 : nil }
         return (urls, cover)
     }
 
@@ -79,14 +93,20 @@ enum EPUBImageExtractor {
         guard data.count >= 22 else { throw EPUBComicError.invalidArchive }
         let minPos = max(0, data.count - 22 - 65535)
         var eocd = -1
+        var fallbackEocd = -1
         var pos = data.count - 22
         while pos >= minPos {
             if data.readUInt32LE(at: pos) == 0x0605_4B50 {
-                eocd = pos
-                break
+                let commentLen = Int(data.readUInt16LE(at: pos + 20))
+                if pos + 22 + commentLen == data.count {
+                    eocd = pos
+                    break
+                }
+                if fallbackEocd < 0 { fallbackEocd = pos }
             }
             pos -= 1
         }
+        if eocd < 0 { eocd = fallbackEocd }
         guard eocd >= 0 else { throw EPUBComicError.invalidArchive }
 
         let totalEntries = Int(data.readUInt16LE(at: eocd + 10))
@@ -137,13 +157,14 @@ enum EPUBImageExtractor {
             return payload.count == entry.uncompressedSize ? payload : nil
         }
         if entry.method == 8 {
-            let expected = max(entry.uncompressedSize, 1)
-            var out = [UInt8](repeating: 0, count: expected)
+            // 多预留 1 字节哨兵，防止解压输出超出声明大小却返回恰好相等而被静默截断。
+            let capacity = entry.uncompressedSize + 1
+            var out = [UInt8](repeating: 0, count: capacity)
             let decoded: Int = payload.withUnsafeBytes { (src: UnsafeRawBufferPointer) -> Int in
                 out.withUnsafeMutableBytes { (dst: UnsafeMutableRawBufferPointer) -> Int in
                     guard let srcPtr = src.bindMemory(to: UInt8.self).baseAddress,
                           let dstPtr = dst.bindMemory(to: UInt8.self).baseAddress else { return 0 }
-                    return compression_decode_buffer(dstPtr, expected, srcPtr, payload.count, nil, COMPRESSION_ZLIB)
+                    return compression_decode_buffer(dstPtr, capacity, srcPtr, payload.count, nil, COMPRESSION_ZLIB)
                 }
             }
             if decoded != entry.uncompressedSize { return nil }

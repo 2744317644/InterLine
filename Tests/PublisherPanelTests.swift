@@ -315,6 +315,24 @@ final class PublisherPanelTests: XCTestCase, WKNavigationDelegate {
         XCTAssertNil(reported)
     }
 
+    func testCalibreTintedBodyClassStillFollowsDarkTheme() async throws {
+        var reported: PageCanvasBackground? = PageCanvasBackground(red: 1, green: 2, blue: 3)
+        let web = try await render("""
+        <style>.calibre { background-color: #f4f4f4; }</style>
+        <p id="prose">普通正文段落</p>
+        """, theme: "night", bodyAttributes: #"class="calibre""#, onCanvas: {
+            reported = $0
+        })
+        let result = try await web.evaluateJavaScript("""
+        (() => [
+            getComputedStyle(document.documentElement).backgroundColor,
+            getComputedStyle(document.querySelector('#prose')).color
+        ])()
+        """)
+        XCTAssertEqual(result as? [String], ["rgb(0, 0, 0)", "rgb(255, 255, 255)"])
+        XCTAssertNil(reported)
+    }
+
     func testHrefMatchingAndCanvasBackgroundParsing() {
         let order = [
             "OEBPS/Text/cover.xhtml",

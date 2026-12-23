@@ -420,8 +420,11 @@ final class ReaderSettingsStore: ObservableObject {
         // 导致横排小说无法使用分页和边缘点击。明确指定方向的书和固定版式保留原设置。
         let metadata = publication.metadata
         let language = metadata.language?.code.bcp47.lowercased()
+        let isTraditionalChinese = language.map {
+            $0 == "zh-tw" || $0 == "zh-hk" || $0 == "zh-mo" || $0 == "zh-hant" || $0.hasPrefix("zh-hant-")
+        } ?? false
         let useHorizontalDefault = metadata.layout != .fixed && metadata.readingProgression == .auto
-            && (language == "zh-tw" || language == "zh-hant")
+            && isTraditionalChinese
         return EPUBPreferences(
             backgroundColor: customBackground,
             columnCount: columns,

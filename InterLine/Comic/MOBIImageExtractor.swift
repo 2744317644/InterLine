@@ -71,6 +71,7 @@ enum MOBIImageExtractor {
         var language: String?
         var exthTitle: String?
         var coverOffset: Int?
+        var thumbOffset: Int?
         var firstImageIndex: Int?
 
         let mobiStart = r0 + 16
@@ -134,6 +135,10 @@ enum MOBIImageExtractor {
                             if payload.count >= 4 {
                                 coverOffset = Int(payload.readUInt32BE(at: 0))
                             }
+                        case 202:
+                            if payload.count >= 4 {
+                                thumbOffset = Int(payload.readUInt32BE(at: 0))
+                            }
                         default:
                             break
                         }
@@ -143,17 +148,58 @@ enum MOBIImageExtractor {
             }
         }
 
-        // 按图片魔数扫描记录。
-        let searchStart = firstImageIndex ?? 1
-        var images: [(data: Data, ext: String)] = []
-        if searchStart >= 1 && searchStart < recordCount {
-            for i in searchStart ..< recordCount {
+        // 检测 Joint MOBI6+KF8 的 BOUNDARY 分界记录，避免重复提取两套图片。
+        var boundaryIndex: Int?
+        if recordCount > 2 {
+            for i in 1 ..< recordCount {
+                let range = ranges[i]
+                if range.end - range.start == 8, data.readASCII(at: range.start, length: 8) == "BOUNDARY" {
+                    boundaryIndex = i
+                    break
+                }
+            }
+        }
+        if let boundaryIndex, boundaryIndex + 1 < recordCount {
+            let kf8Header = ranges[boundaryIndex + 1]
+            if kf8Header.end - kf8Header.start >= 16,
+               data.readUInt16BE(at: kf8Header.start + 12) != 0 {
+                throw MOBIError.drmProtected
+            }
+        }
+
+        let thumbRecordIndex: Int? = {
+            guard let first = firstImageIndex, let thumbOffset, thumbOffset >= 0,
+                  thumbOffset != coverOffset else { return nil }
+            return first + thumbOffset
+        }()
+
+        func scanImages(in recordRange: Range<Int>, skipThumb: Bool) -> [(data: Data, ext: String)] {
+            var collected: [(data: Data, ext: String)] = []
+            for i in recordRange {
+                if skipThumb, let thumbRecordIndex, i == thumbRecordIndex { continue }
                 let range = ranges[i]
                 guard range.end > range.start,
                       let slice = data.slice(at: range.start, length: range.end - range.start),
                       let ext = imageType(of: slice) else { continue }
-                images.append((slice, ext))
+                collected.append((slice, ext))
             }
+            return collected
+        }
+
+        // 按图片魔数扫描记录：若 Joint MOBI 的 KF8 段自带独立高清图则优先使用 KF8 段，否则使用前段。
+        let searchStart = firstImageIndex ?? 1
+        var images: [(data: Data, ext: String)] = []
+        if let boundaryIndex {
+            let kf8Images = (boundaryIndex + 1 < recordCount)
+                ? scanImages(in: (boundaryIndex + 1) ..< recordCount, skipThumb: false)
+                : []
+            if !kf8Images.isEmpty {
+                images = kf8Images
+            } else if searchStart >= 1 && searchStart < boundaryIndex {
+                images = scanImages(in: searchStart ..< boundaryIndex, skipThumb: true)
+            }
+        } else if searchStart >= 1 && searchStart < recordCount {
+            images = scanImages(in: searchStart ..< recordCount, skipThumb: true)
         }
         guard !images.isEmpty else { throw MOBIError.noImages }
 
@@ -180,9 +226,10 @@ enum MOBIImageExtractor {
         var imageURLs: [URL] = []
         imageURLs.reserveCapacity(images.count)
         for (idx, image) in images.enumerated() {
-            let name = String(format: "%04d.%@", idx + 1, image.ext)
+            try Task.checkCancellation()
+            let name = String(format: "%06d.%@", idx + 1, image.ext)
             let url = cacheDirectory.appendingPathComponent(name)
-            try image.data.write(to: url, options: .atomic)
+            try image.data.write(to: url)
             imageURLs.append(url)
         }
 

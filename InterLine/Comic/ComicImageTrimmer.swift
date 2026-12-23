@@ -15,15 +15,15 @@ enum ComicImageTrimmer {
         let detectionHeight = bounds.detectionHeight
         let rect = bounds.rect
         if rect.minX <= 0, rect.minY <= 0,
-           rect.maxX >= CGFloat(detectionWidth - 1), rect.maxY >= CGFloat(detectionHeight - 1) {
+           rect.maxX >= CGFloat(detectionWidth), rect.maxY >= CGFloat(detectionHeight) {
             return image
         }
         let scaleX = CGFloat(width) / CGFloat(detectionWidth)
         let scaleY = CGFloat(height) / CGFloat(detectionHeight)
         let x0 = max(0, Int(floor(rect.minX * scaleX)))
         let y0 = max(0, Int(floor(rect.minY * scaleY)))
-        let x1 = min(width, Int(ceil((rect.maxX + 1) * scaleX)))
-        let y1 = min(height, Int(ceil((rect.maxY + 1) * scaleY)))
+        let x1 = min(width, Int(ceil(rect.maxX * scaleX)))
+        let y1 = min(height, Int(ceil(rect.maxY * scaleY)))
         guard x1 > x0, y1 > y0 else { return image }
         if x0 == 0, y0 == 0, x1 == width, y1 == height { return image }
         guard let cropped = cg.cropping(to: CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)) else {
@@ -59,6 +59,9 @@ enum ComicImageTrimmer {
                     bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
                   ) else { return nil }
             context.interpolationQuality = .low
+            // 先铺白底再合成，避免半透明白边在 premultiplied alpha 下被误判为暗色内容。
+            context.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
+            context.fill(CGRect(x: 0, y: 0, width: width, height: height))
             context.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
             let ptr = base.assumingMemoryBound(to: UInt8.self)
             let limit = Int(threshold)
@@ -68,7 +71,7 @@ enum ComicImageTrimmer {
                 let row = ptr + y * bytesPerRow
                 while x < width {
                     let p = row + x * 4
-                    if Int(p[3]) > 16, Int(p[0]) < limit || Int(p[1]) < limit || Int(p[2]) < limit {
+                    if Int(p[0]) < limit || Int(p[1]) < limit || Int(p[2]) < limit {
                         return true
                     }
                     x += 1
@@ -80,7 +83,7 @@ enum ComicImageTrimmer {
                 let offset = x * 4
                 while y < height {
                     let p = ptr + y * bytesPerRow + offset
-                    if Int(p[3]) > 16, Int(p[0]) < limit || Int(p[1]) < limit || Int(p[2]) < limit {
+                    if Int(p[0]) < limit || Int(p[1]) < limit || Int(p[2]) < limit {
                         return true
                     }
                     y += 1

@@ -4,6 +4,9 @@ import SwiftData
 /// 同一段前台阅读只结算一次，跨日按本地日历切分。保存失败保留待提交的时间段。
 @MainActor
 final class ReadingSession {
+    /// 单段连续阅读时长上限（防止系统时钟跳变或遗漏失活回调导致写入异常时长）。
+    static let maxSegmentDuration: TimeInterval = 4 * 3600
+
     private var start: Date?
     private var pending: [DateInterval] = []
 
@@ -14,7 +17,21 @@ final class ReadingSession {
     func pause(at time: Date = .now) {
         guard let start else { return }
         self.start = nil
-        if time.timeIntervalSince(start) >= 5 { pending.append(DateInterval(start: start, end: time)) }
+        let elapsed = time.timeIntervalSince(start)
+        if elapsed >= 5 {
+            let clampedEnd = start.addingTimeInterval(min(elapsed, Self.maxSegmentDuration))
+            pending.append(DateInterval(start: start, end: clampedEnd))
+        }
+    }
+
+    /// 前台持续阅读时按周期滚动结算，避免长时阅读后闪退或断电丢失全部时长。
+    func checkpoint(at time: Date = .now, minimumInterval: TimeInterval = 60) {
+        guard let start else { return }
+        let elapsed = time.timeIntervalSince(start)
+        guard elapsed >= minimumInterval else { return }
+        let clampedEnd = start.addingTimeInterval(min(elapsed, Self.maxSegmentDuration))
+        pending.append(DateInterval(start: start, end: clampedEnd))
+        self.start = time
     }
 
     func durations(calendar: Calendar = .current) -> [Date: Double] {

@@ -76,7 +76,8 @@ img, svg, video, canvas {
     box-sizing: border-box;
 }
 
-img {
+/* 零权重兜底，不覆盖书内生僻字/行内图标的显式高度约束（如 height: 1em）。 */
+:where(img) {
     height: auto;
     /* 竖长图防裁断：限制在单页视口高度内，等比缩放完整显示 */
     max-height: 92vh;

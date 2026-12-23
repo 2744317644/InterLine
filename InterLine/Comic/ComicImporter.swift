@@ -63,11 +63,11 @@ struct ComicImporter {
         var coverData: Data?
         let pageCount: Int
         if ext == "pdf" {
-            guard let source = PDFComicPageSource(fileURL: destination), source.pageCount > 0 else {
+            guard let source = await Self.openPDF(at: destination), source.pageCount > 0 else {
                 throw ComicImportError.invalidPDF
             }
             pageCount = source.pageCount
-            if let document = PDFDocument(url: destination), let attributes = document.documentAttributes {
+            if let attributes = source.documentAttributes {
                 if let value = Self.nonEmpty(attributes[PDFDocumentAttribute.titleAttribute] as? String) {
                     title = value
                 }
@@ -118,6 +118,10 @@ struct ComicImporter {
         do { try commit(context) } catch { context.rollback(); throw error }
         files.commit()
         return .imported(book)
+    }
+
+    private nonisolated static func openPDF(at url: URL) async -> PDFComicPageSource? {
+        PDFComicPageSource(fileURL: url)
     }
 
     private nonisolated static func encode(_ image: UIImage?) async -> Data? {

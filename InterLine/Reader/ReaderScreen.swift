@@ -72,6 +72,7 @@ private struct ReaderContent: View {
 
     @State private var isTOCPresented = false
     @State private var isSettingsPresented = false
+    @State private var pendingDismissAfterSaveFailure = false
     @State private var clock = Date()
     @AppStorage("reader.statusBarMode") private var statusBarMode: ReaderStatusBarMode = .immersive
     @AppStorage("reading.volumeKeys") private var volumeKeys = false
@@ -92,7 +93,7 @@ private struct ReaderContent: View {
             chrome.environment(\.colorScheme, pageScheme)
 
             if volumeKeys {
-                VolumeKeyControl(enabled: true) { forward in
+                VolumeKeyControl(enabled: scenePhase == .active) { forward in
                     Task { await viewModel.advance(forward: forward) }
                 }
                 .frame(width: 1, height: 1)
@@ -123,9 +124,12 @@ private struct ReaderContent: View {
     private var settingsObservation: some View {
         canvas
         .onChange(of: settingsStore.settings) { old, new in
-            // CJK 注入开关变化：重建 navigator，保证当前章节、已预加载章节
+            // CJK 注入 / 原始排版 / 导入字体变化：重建 navigator，保证当前章节、已预加载章节
             // 与后续新章节全部一致生效；其余设置热提交即可。
-            if old.isCJKStyleEnabled != new.isCJKStyleEnabled || old.importedFont != new.importedFont {
+            if old.isCJKStyleEnabled != new.isCJKStyleEnabled
+                || old.usePublisherStyles != new.usePublisherStyles
+                || old.importedFont != new.importedFont
+            {
                 viewModel.rebuildNavigator()
             } else {
                 viewModel.applyPreferences()
@@ -157,8 +161,22 @@ private struct ReaderContent: View {
     private var saveAlert: some View {
         lifecycle
         .alert("未能保存阅读进度和时长", isPresented: $viewModel.saveFailed) {
-            Button("重试") { viewModel.persist() }
-            Button("继续阅读", role: .cancel) {}
+            Button("重试") {
+                viewModel.persist()
+                if pendingDismissAfterSaveFailure, !viewModel.saveFailed {
+                    pendingDismissAfterSaveFailure = false
+                    dismiss()
+                }
+            }
+            if pendingDismissAfterSaveFailure {
+                Button("放弃保存并退出", role: .destructive) {
+                    pendingDismissAfterSaveFailure = false
+                    dismiss()
+                }
+            }
+            Button("继续阅读", role: .cancel) {
+                pendingDismissAfterSaveFailure = false
+            }
         }
     }
 
@@ -242,7 +260,11 @@ private struct ReaderContent: View {
         return ReaderControls(
             isVisible: viewModel.isChromeVisible,
             onBack: {
-                if viewModel.flushProgress() { dismiss() }
+                if viewModel.flushProgress() {
+                    dismiss()
+                } else {
+                    pendingDismissAfterSaveFailure = true
+                }
             },
             trailingLabel: marked ? "移除书签" : "添加书签",
             trailingIcon: marked ? "bookmark.fill" : "bookmark",

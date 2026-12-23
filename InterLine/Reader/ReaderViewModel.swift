@@ -31,8 +31,8 @@ struct ChapterPagination: Equatable {
               width > 0, content >= width, content / width < 1_000_000 else { return nil }
         let pages = (content / width).rounded()
         let index = (abs(offset) / width).rounded()
-        guard index < pages, abs(pages * width - content) <= 1,
-              abs(index * width - abs(offset)) <= 1 else { return nil }
+        guard index < pages, abs(pages * width - content) <= 2,
+              abs(index * width - abs(offset)) <= 2 else { return nil }
         page = Int(index) + 1
         count = Int(pages)
     }
@@ -61,6 +61,7 @@ final class ReaderViewModel: ObservableObject {
     @Published private(set) var pageBackground: PageCanvasBackground?
     private var pageBackgrounds: [String: PageCanvasBackground] = [:]
     private var paginationTask: Task<Void, Never>?
+    private var paginationHref: String?
     private var advancing = false
     /// 大幅跳转后短暂提供的「返回原位置」目标。
     @Published private(set) var jumpBackLocator: Locator?
@@ -141,6 +142,13 @@ final class ReaderViewModel: ObservableObject {
 
         session.resume()
         persist()
+    }
+
+    deinit {
+        saveTask?.cancel()
+        paginationTask?.cancel()
+        navigationTask?.cancel()
+        jumpBackTask?.cancel()
     }
 
     /// 挂 delegate、翻页适配器与自定义点击手势。
@@ -337,17 +345,18 @@ final class ReaderViewModel: ObservableObject {
     /// 通过 currentLocation 保留阅读位置。
     func rebuildNavigator() {
         let location = navigator.currentLocation ?? currentLocator
-        saveTask?.cancel()
         guard let rebuilt = try? EPUBNavigatorViewController(
             publication: publication,
             initialLocation: location,
             config: .init(preferences: currentPreferences(), fontFamilyDeclarations: settingsStore.settings.fontDeclarations)
         ) else { return }
+        saveTask?.cancel()
         navigationTask?.cancel()
         navigator.delegate = nil
         tapToken = nil
         paginationTask?.cancel()
         pagination = nil
+        paginationHref = nil
         pageBackgrounds.removeAll()
         pageBackground = nil
         navigator = rebuilt
@@ -369,10 +378,19 @@ final class ReaderViewModel: ObservableObject {
 
     private func refreshPagination() {
         paginationTask?.cancel()
-        if pagination != nil { pagination = nil }
         guard settingsStore.settings.resolvedProgressUnit == .chapterPage,
               !settingsStore.settings.scroll, publication.metadata.layout != .fixed,
-              let current = currentLocator else { return }
+              let current = currentLocator else {
+            if pagination != nil { pagination = nil }
+            paginationHref = nil
+            return
+        }
+        let href = current.href.string
+        // 同章翻页保留旧页码直到异步测量返回，避免 HUD 在“本章页码”和“位置”间闪烁。
+        if paginationHref != href, pagination != nil {
+            pagination = nil
+            paginationHref = nil
+        }
         paginationTask = Task { [weak self, navigator] in
             do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
             let script = """
@@ -387,8 +405,10 @@ final class ReaderViewModel: ObservableObject {
                   let values = result as? [NSNumber],
                   values.count == 3, !Task.isCancelled, let self, self.navigator === navigator,
                   navigator.viewport?.resources.first?.href == current.href else { return }
-            self.pagination = ChapterPagination(width: values[0].doubleValue, content: values[1].doubleValue,
-                                                offset: values[2].doubleValue)
+            let computed = ChapterPagination(width: values[0].doubleValue, content: values[1].doubleValue,
+                                             offset: values[2].doubleValue)
+            self.pagination = computed
+            self.paginationHref = computed != nil ? href : nil
         }
     }
 
@@ -445,11 +465,12 @@ final class ReaderViewModel: ObservableObject {
         let origin = currentLocator
         clearJumpBack()
         navigationTask?.cancel()
-        navigationTask = Task { [navigator] in
-            guard !Task.isCancelled, await navigator.go(to: target), !Task.isCancelled, let origin else { return }
+        navigationTask = Task { [weak self, navigator] in
+            guard !Task.isCancelled, await navigator.go(to: target), !Task.isCancelled,
+                  let self, let origin else { return }
             if forceReturn || origin.href != target.href ||
-                abs((origin.locations.totalProgression ?? 0) - (target.locations.totalProgression ?? totalProgression)) > 0.02 {
-                offerJumpBack(to: origin)
+                abs((origin.locations.totalProgression ?? 0) - (target.locations.totalProgression ?? self.totalProgression)) > 0.02 {
+                self.offerJumpBack(to: origin)
             }
         }
     }
@@ -583,12 +604,12 @@ final class ReaderViewModel: ObservableObject {
         let origin = currentLocator
         let target = min(1, max(0, progression))
         navigationTask?.cancel()
-        navigationTask = Task { [navigator, publication] in
+        navigationTask = Task { [weak self, navigator, publication] in
             if let locator = await publication.locate(progression: target), !Task.isCancelled {
                 let moved = await navigator.go(to: locator)
-                if moved, !Task.isCancelled, let origin,
+                if moved, !Task.isCancelled, let self, let origin,
                    abs((origin.locations.totalProgression ?? 0) - target) > 0.02 {
-                    offerJumpBack(to: origin)
+                    self.offerJumpBack(to: origin)
                 }
             }
         }
@@ -631,6 +652,7 @@ final class ReaderViewModel: ObservableObject {
 
     func persist() {
         do {
+            if isSceneActive { session.checkpoint() }
             let data = try currentLocator?.jsonData()
             try session.save(book: book, context: context, locator: data,
                              progress: currentLocator?.locations.totalProgression)
@@ -721,7 +743,7 @@ extension ReaderViewModel: EPUBNavigatorDelegate {
             if UIDevice.current.userInterfaceIdiom != .phone { insets = .zero }
             return insets
         }
-        // HUD 顶部章节名与底部状态行各占约 32pt，再留出正文间距。
+        // 顶部 HUD 章节名约 32pt，底部给双行工具栏预留 110pt，再叠加用户上下间距。
         let gap = CGFloat(settingsStore.settings.verticalMarginPoints)
         insets.top = max(insets.top, 0) + 32 + gap
         insets.bottom = max(insets.bottom, 0) + 110 + gap
@@ -731,18 +753,19 @@ extension ReaderViewModel: EPUBNavigatorDelegate {
     /// 为每个 EPUB 资源 WebView 注入用户脚本（每次新 WebView 创建时调用，读取实时开关状态）。
     /// - 图片页居中：流式排版书籍始终注入；
     /// - 东亚排版 CSS：仅在开启 CJK 优化且关闭「原始排版」时注入。
-    /// - 独立装帧页：在上述脚本后恢复原书色块与文字层级，并同步整页底色到原生容器。
+    /// - 独立装帧页：仅在关闭「原始排版」时注入，用于恢复原书色块与文字层级并同步整页底色。
     func navigator(
         _ navigator: EPUBNavigatorViewController,
         setupUserScripts userContentController: WKUserContentController
     ) {
-        if book.layoutType != "fixed" {
+        let isReflowable = publication.metadata.layout != .fixed
+        if isReflowable {
             userContentController.addUserScript(ImageCentering.userScript())
         }
         if settingsStore.settings.isCJKStyleEnabled {
             userContentController.addUserScript(EastAsianCSS.userScript())
         }
-        if book.layoutType != "fixed" {
+        if isReflowable && !settingsStore.settings.usePublisherStyles {
             userContentController.removeScriptMessageHandler(forName: PublisherPanel.backgroundMessageName)
             userContentController.add(
                 PublisherPanelMessageBridge { [weak self, weak navigator] message in

@@ -89,18 +89,23 @@ enum ComicCache {
                        cover: thumbnail?.jpegData(compressionQuality: 0.85))
     }
 
-    @MainActor static func open(file: URL, hash: String, count: Int) async throws -> ImageDirectoryComicPageSource {
-        try LibraryChanges.begin()
-        defer { LibraryChanges.end() }
-        let target = BookStorage.comicPagesDirectory(forHash: hash)
-        if !valid(target, hash: hash, count: count) {
-            let files = LibraryFiles()
-            defer { files.rollback() }
-            _ = try await rebuild(file: file, hash: hash, files: files)
-            files.commit()
+    static func open(file: URL, hash: String, count: Int) async throws -> ImageDirectoryComicPageSource {
+        try await MainActor.run { try LibraryChanges.begin() }
+        do {
+            let target = BookStorage.comicPagesDirectory(forHash: hash)
+            if !valid(target, hash: hash, count: count) {
+                let files = LibraryFiles()
+                defer { files.rollback() }
+                _ = try await rebuild(file: file, hash: hash, files: files)
+                files.commit()
+            }
+            let source = ImageDirectoryComicPageSource(directory: target)
+            guard source.pageCount > 0 else { throw EPUBComicError.noImages }
+            await MainActor.run { LibraryChanges.end() }
+            return source
+        } catch {
+            await MainActor.run { LibraryChanges.end() }
+            throw error
         }
-        let source = ImageDirectoryComicPageSource(directory: target)
-        guard source.pageCount > 0 else { throw EPUBComicError.noImages }
-        return source
     }
 }

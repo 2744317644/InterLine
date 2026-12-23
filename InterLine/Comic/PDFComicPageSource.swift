@@ -1,39 +1,81 @@
 import PDFKit
 import UIKit
 
-/// 基于 PDFKit 的漫画页源：串行队列离屏渲染页面 + NSCache 缓存 + 前后页预取。
+/// 基于 PDFKit 的漫画页源：串行 OperationQueue 离屏渲染页面 + NSCache 缓存 + 可取消的前后页预取。
+/// 所有页尺寸在初始化时一次性缓存，避免主线程与后台渲染队列并发访问 PDFDocument。
 final class PDFComicPageSource: ComicPageSource {
     private let document: PDFDocument
+    private let pageSizes: [CGSize]
+    let documentAttributes: [AnyHashable: Any]?
     private let cache = NSCache<NSString, UIImage>()
-    private let queue = DispatchQueue(label: "com.interline.comic.pdf.render", qos: .userInitiated)
+    private let lock = NSLock()
+    private var prefetchOperations: [String: Operation] = [:]
+    private let operationQueue: OperationQueue = {
+        let queue = OperationQueue()
+        queue.name = "com.interline.comic.pdf.render"
+        queue.maxConcurrentOperationCount = 1
+        queue.qualityOfService = .userInitiated
+        return queue
+    }()
     let pageCount: Int
 
     init?(fileURL: URL) {
         guard let document = PDFDocument(url: fileURL) else { return nil }
         self.document = document
         self.pageCount = document.pageCount
-        cache.countLimit = 6
+        self.documentAttributes = document.documentAttributes
+        var sizes: [CGSize] = []
+        sizes.reserveCapacity(document.pageCount)
+        for index in 0 ..< document.pageCount {
+            if let page = document.page(at: index) {
+                sizes.append(Self.rotatedSize(of: page))
+            } else {
+                sizes.append(CGSize(width: 2, height: 3))
+            }
+        }
+        self.pageSizes = sizes
+        cache.countLimit = 16
         cache.totalCostLimit = 120 * 1024 * 1024
     }
 
+    deinit {
+        operationQueue.cancelAllOperations()
+    }
+
     func pageSize(at index: Int) -> CGSize {
-        guard let page = document.page(at: index) else { return CGSize(width: 2, height: 3) }
-        let bounds = page.bounds(for: .mediaBox)
-        let rotated = page.rotation % 180 != 0
-        let width = rotated ? bounds.height : bounds.width
-        let height = rotated ? bounds.width : bounds.height
-        return CGSize(width: max(width, 1), height: max(height, 1))
+        guard index >= 0, index < pageSizes.count else { return CGSize(width: 2, height: 3) }
+        return pageSizes[index]
     }
 
     func image(at index: Int, targetSize: CGSize, options: ComicPageRenderOptions) async -> UIImage? {
-        await withCheckedContinuation { (continuation: CheckedContinuation<UIImage?, Never>) in
-            queue.async { [weak self] in
-                guard let self else {
-                    continuation.resume(returning: nil)
+        guard index >= 0, index < pageCount else { return nil }
+        let key = cacheKey(index: index, targetSize: targetSize, options: options)
+        if let cached = cache.object(forKey: key) { return cached }
+
+        let operation = BlockOperation()
+        operation.queuePriority = .high
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<UIImage?, Never>) in
+                let box = ComicContinuationBox(continuation)
+                operation.addExecutionBlock { [weak self, weak operation] in
+                    guard let self, let operation, !operation.isCancelled else {
+                        box.resume(returning: nil)
+                        return
+                    }
+                    box.resume(returning: self.render(index: index, targetSize: targetSize, options: options))
+                }
+                operation.completionBlock = {
+                    box.resume(returning: nil)
+                }
+                if Task.isCancelled {
+                    operation.cancel()
+                    box.resume(returning: nil)
                     return
                 }
-                continuation.resume(returning: self.render(index: index, targetSize: targetSize, options: options))
+                operationQueue.addOperation(operation)
             }
+        } onCancel: {
+            operation.cancel()
         }
     }
 
@@ -42,13 +84,55 @@ final class PDFComicPageSource: ComicPageSource {
     }
 
     func prefetch(indices: [Int], targetSize: CGSize, options: ComicPageRenderOptions) {
-        for index in indices where index >= 0 && index < pageCount {
+        let validIndices = indices.filter { $0 >= 0 && $0 < pageCount }
+        guard !validIndices.isEmpty else { return }
+        for index in validIndices {
             let key = cacheKey(index: index, targetSize: targetSize, options: options)
             if cache.object(forKey: key) != nil { continue }
-            queue.async { [weak self] in
-                _ = self?.render(index: index, targetSize: targetSize, options: options)
+            let keyString = key as String
+            lock.lock()
+            if prefetchOperations[keyString] != nil {
+                lock.unlock()
+                continue
             }
+            let op = BlockOperation()
+            op.queuePriority = .low
+            op.addExecutionBlock { [weak self, weak op] in
+                guard let self, let op, !op.isCancelled else { return }
+                _ = self.render(index: index, targetSize: targetSize, options: options)
+            }
+            op.completionBlock = { [weak self] in
+                self?.lock.lock()
+                self?.prefetchOperations.removeValue(forKey: keyString)
+                self?.lock.unlock()
+            }
+            prefetchOperations[keyString] = op
+            // 超过缓存上限的旧预取直接取消，防止快速滑动时在串行队列堆积。
+            if prefetchOperations.count > cache.countLimit {
+                for (existingKey, existingOp) in prefetchOperations where existingKey != keyString {
+                    if !existingOp.isExecuting {
+                        existingOp.cancel()
+                        prefetchOperations.removeValue(forKey: existingKey)
+                        if prefetchOperations.count <= cache.countLimit { break }
+                    }
+                }
+            }
+            lock.unlock()
+            operationQueue.addOperation(op)
         }
+    }
+
+    private static func displayBox(for page: PDFPage) -> PDFDisplayBox {
+        let crop = page.bounds(for: .cropBox)
+        return (crop.width > 0 && crop.height > 0) ? .cropBox : .mediaBox
+    }
+
+    private static func rotatedSize(of page: PDFPage) -> CGSize {
+        let bounds = page.bounds(for: displayBox(for: page))
+        let rotated = page.rotation % 180 != 0
+        let width = rotated ? bounds.height : bounds.width
+        let height = rotated ? bounds.width : bounds.height
+        return CGSize(width: max(width, 1), height: max(height, 1))
     }
 
     private func cacheKey(index: Int, targetSize: CGSize, options: ComicPageRenderOptions) -> NSString {
@@ -62,18 +146,19 @@ final class PDFComicPageSource: ComicPageSource {
         if let cached = cache.object(forKey: key) { return cached }
         guard index >= 0, index < document.pageCount,
               let page = document.page(at: index) else { return nil }
-        let bounds = page.bounds(for: .mediaBox)
-        guard bounds.width > 0, bounds.height > 0,
+        let box = Self.displayBox(for: page)
+        let rotatedSize = Self.rotatedSize(of: page)
+        guard rotatedSize.width > 0, rotatedSize.height > 0,
               targetSize.width > 0, targetSize.height > 0 else { return nil }
 
         let multiplier: CGFloat = options.quality == .high ? 1.5 : 1
-        let rawScale = min(targetSize.width / bounds.width, targetSize.height / bounds.height) * multiplier
-        let projected = max(bounds.width, bounds.height) * rawScale
+        let rawScale = min(targetSize.width / rotatedSize.width, targetSize.height / rotatedSize.height) * multiplier
+        let projected = max(rotatedSize.width, rotatedSize.height) * rawScale
         let cap: CGFloat = projected > 4096 ? 4096 / projected : 1
         let scale = rawScale * cap
         let renderSize = CGSize(
-            width: max(1, floor(bounds.width * scale)),
-            height: max(1, floor(bounds.height * scale))
+            width: max(1, floor(rotatedSize.width * scale)),
+            height: max(1, floor(rotatedSize.height * scale))
         )
         let format = UIGraphicsImageRendererFormat.default()
         format.opaque = true
@@ -86,7 +171,7 @@ final class PDFComicPageSource: ComicPageSource {
             cg.saveGState()
             cg.translateBy(x: 0, y: renderSize.height)
             cg.scaleBy(x: scale, y: -scale)
-            page.draw(with: .mediaBox, to: cg)
+            page.draw(with: box, to: cg)
             cg.restoreGState()
         }
         if options.trimWhiteBorders {
@@ -95,5 +180,23 @@ final class PDFComicPageSource: ComicPageSource {
         let cost = Int(image.size.width * image.size.height * 4)
         cache.setObject(image, forKey: key, cost: cost)
         return image
+    }
+}
+
+/// 保证 CheckedContinuation 在正常完成、任务取消和对象释放路径上恰好只 resume 一次。
+final class ComicContinuationBox<T> {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<T, Never>?
+
+    init(_ continuation: CheckedContinuation<T, Never>) {
+        self.continuation = continuation
+    }
+
+    func resume(returning value: T) {
+        lock.lock()
+        let current = continuation
+        continuation = nil
+        lock.unlock()
+        current?.resume(returning: value)
     }
 }

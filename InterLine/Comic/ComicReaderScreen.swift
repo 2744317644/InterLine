@@ -41,7 +41,11 @@ struct ComicReaderScreen: View {
         .task(id: attempt) {
             guard viewModel == nil, errorMessage == nil else { return }
             do {
-                let source = try await Self.makePageSource(for: book)
+                let source = try await Self.makePageSource(
+                    for: book.fileHash,
+                    format: book.fileFormat,
+                    pageCount: book.pageCount
+                )
                 viewModel = ComicReaderViewModel(book: book, source: source, context: context)
             } catch {
                 errorMessage = error.localizedDescription
@@ -52,16 +56,16 @@ struct ComicReaderScreen: View {
         .readingOrientationLock()
     }
 
-    private static func makePageSource(for book: Book) async throws -> ComicPageSource {
-        let fileURL = BookStorage.fileURL(forHash: book.fileHash, fileFormat: book.fileFormat)
-        switch book.fileFormat.lowercased() {
+    private nonisolated static func makePageSource(for hash: String, format: String, pageCount: Int) async throws -> ComicPageSource {
+        let fileURL = BookStorage.fileURL(forHash: hash, fileFormat: format)
+        switch format.lowercased() {
         case "pdf":
             guard let source = PDFComicPageSource(fileURL: fileURL), source.pageCount > 0 else {
                 throw ComicImportError.invalidPDF
             }
             return source
         case "mobi", "epub":
-            return try await ComicCache.open(file: fileURL, hash: book.fileHash, count: book.pageCount)
+            return try await ComicCache.open(file: fileURL, hash: hash, count: pageCount)
         default:
             throw ComicImportError.unsupportedFormat
         }
@@ -77,6 +81,7 @@ private struct ComicReaderContent: View {
     @State private var isSettingsPresented = false
     @State private var isBookmarksPresented = false
     @State private var isChromeVisible = true
+    @State private var pendingDismissAfterSaveFailure = false
     @AppStorage("reader.statusBarMode") private var statusBarMode: ReaderStatusBarMode = .immersive
     @AppStorage("reading.volumeKeys") private var volumeKeys = false
 
@@ -91,8 +96,22 @@ private struct ComicReaderContent: View {
             viewModel.sceneChanged(active: phase == .active)
         }
         .alert("未能保存阅读进度和时长", isPresented: $viewModel.saveFailed) {
-            Button("重试") { viewModel.persist() }
-            Button("继续阅读", role: .cancel) {}
+            Button("重试") {
+                viewModel.persist()
+                if pendingDismissAfterSaveFailure, !viewModel.saveFailed {
+                    pendingDismissAfterSaveFailure = false
+                    dismiss()
+                }
+            }
+            if pendingDismissAfterSaveFailure {
+                Button("放弃保存并退出", role: .destructive) {
+                    pendingDismissAfterSaveFailure = false
+                    dismiss()
+                }
+            }
+            Button("继续阅读", role: .cancel) {
+                pendingDismissAfterSaveFailure = false
+            }
         }
         .onDisappear {
             _ = viewModel.flush()
@@ -123,7 +142,7 @@ private struct ComicReaderContent: View {
             chrome
 
             if volumeKeys {
-                VolumeKeyControl(enabled: true) { forward in
+                VolumeKeyControl(enabled: scenePhase == .active) { forward in
                     Task { @MainActor in
                         hideChrome()
                         _ = viewModel.turnPage(forward: forward)
@@ -216,7 +235,11 @@ private struct ComicReaderContent: View {
             isVisible: isChromeVisible,
             centerText: viewModel.remainingLabel,
             onBack: {
-                if viewModel.flush() { dismiss() }
+                if viewModel.flush() {
+                    dismiss()
+                } else {
+                    pendingDismissAfterSaveFailure = true
+                }
             },
             trailingLabel: marked ? "移除书签" : "添加书签",
             trailingIcon: marked ? "bookmark.fill" : "bookmark",
@@ -348,6 +371,7 @@ private struct ComicPagedView: View {
     @State private var panOffset: CGSize = .zero
     @State private var dragTranslation: CGSize = .zero
     @State private var dragAxisLocked: Bool?
+    @State private var isMagnifying = false
 
     private var pageCount: Int { viewModel.pageCount }
     @AppStorage("comic.autoDouble") private var autoDouble = false
@@ -366,6 +390,20 @@ private struct ComicPagedView: View {
         ComicSpread(count: pageCount, double: isDouble, coverAlone: settings.coverAlone)
     }
     private var pages: [Int] { layout.pages(at: viewModel.currentPageIndex) }
+
+    private func drawingSize(for index: Int) -> CGSize {
+        let safeWidth = max(size.width, 1)
+        let safeHeight = max(size.height, 1)
+        let raw = viewModel.source.pageSize(at: index)
+        let aspect = raw.width > 0 && raw.height > 0 ? raw.width / raw.height : safeWidth / safeHeight
+        if fit == "适宽" {
+            return CGSize(width: safeWidth, height: max(safeHeight, safeWidth / aspect))
+        }
+        if fit == "适高" {
+            return CGSize(width: max(safeWidth, safeHeight * aspect), height: safeHeight)
+        }
+        return CGSize(width: safeWidth, height: safeHeight)
+    }
 
     var body: some View {
         Group {
@@ -409,10 +447,7 @@ private struct ComicPagedView: View {
         if isDouble {
             return CGSize(width: max(1, size.width / 2) * scale, height: max(1, size.height) * scale)
         }
-        let raw = viewModel.source.pageSize(at: index)
-        let aspect = raw.width > 0 && raw.height > 0 ? raw.width / raw.height : size.width / max(size.height, 1)
-        let drawing: CGSize = fit == "适宽" ? CGSize(width: size.width, height: size.width / aspect) :
-            (fit == "适高" ? CGSize(width: size.height * aspect, height: size.height) : size)
+        let drawing = drawingSize(for: index)
         return CGSize(width: max(1, drawing.width) * scale, height: max(1, drawing.height) * scale)
     }
 
@@ -439,10 +474,7 @@ private struct ComicPagedView: View {
             .offset(x: dragTranslation.width)
         } else {
             let index = viewModel.currentPageIndex
-            let raw = viewModel.source.pageSize(at: index)
-            let aspect = raw.width > 0 && raw.height > 0 ? raw.width / raw.height : size.width / size.height
-            let drawing: CGSize = fit == "适宽" ? CGSize(width: size.width, height: size.width / aspect) :
-                (fit == "适高" ? CGSize(width: size.height * aspect, height: size.height) : size)
+            let drawing = drawingSize(for: index)
             ScrollView(fit == "适宽" ? .vertical : .horizontal, showsIndicators: false) {
                 ComicPageImageView(
                     source: viewModel.source,
@@ -470,6 +502,7 @@ private struct ComicPagedView: View {
     private var dragGesture: some Gesture {
         DragGesture(minimumDistance: 8)
             .onChanged { value in
+                if isMagnifying { return }
                 if hypot(value.translation.width, value.translation.height) > 10 {
                     onHideChrome()
                 }
@@ -486,6 +519,11 @@ private struct ComicPagedView: View {
                 }
             }
             .onEnded { value in
+                if isMagnifying {
+                    dragTranslation = .zero
+                    dragAxisLocked = nil
+                    return
+                }
                 if pansHorizontally { return }
                 let translation = value.translation
                 dragAxisLocked = nil
@@ -512,6 +550,8 @@ private struct ComicPagedView: View {
         MagnifyGesture(minimumScaleDelta: 0.01)
             .onChanged { value in
                 guard canZoom else { return }
+                isMagnifying = true
+                dragTranslation = .zero
                 let newScale = min(max(baseZoom * value.magnification, 1), 4)
                 zoomScale = newScale
                 if newScale <= 1.01 {
@@ -520,6 +560,7 @@ private struct ComicPagedView: View {
                 }
             }
             .onEnded { _ in
+                defer { isMagnifying = false }
                 guard canZoom else { return }
                 if zoomScale <= 1.01 {
                     zoomScale = 1
@@ -621,11 +662,13 @@ private struct ComicPagedView: View {
         baseZoom = 1
         panOffset = .zero
         dragTranslation = .zero
+        isMagnifying = false
     }
 
     private func clampPan() {
-        let maxX = max(0, (zoomScale - 1) * size.width / 2)
-        let maxY = max(0, (zoomScale - 1) * size.height / 2)
+        let drawing = drawingSize(for: viewModel.currentPageIndex)
+        let maxX = max(0, (drawing.width * zoomScale - size.width) / 2)
+        let maxY = max(0, (drawing.height * zoomScale - size.height) / 2)
         panOffset.width = min(max(panOffset.width, -maxX), maxX)
         panOffset.height = min(max(panOffset.height, -maxY), maxY)
     }
@@ -675,6 +718,9 @@ private struct ComicVerticalView: View {
         .background(settings.resolvedBackground.color)
         .coordinateSpace(name: "comicViewport")
         .onPreferenceChange(ComicBottom.self) { bottom in
+            // 避免首帧视口尚未布局（size.height == 0 或 LazyVStack 高度未展开）时误判已触底。
+            guard size.height > 1, bottom.isFinite, bottom > 0 else { return }
+            guard viewModel.pageCount <= 1 || scrolledID != nil else { return }
             viewModel.setBottom(bottom <= size.height + 1)
         }
         .scrollPosition(id: $scrolledID, anchor: .top)

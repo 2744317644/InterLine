@@ -3,7 +3,7 @@ import MediaPlayer
 import SwiftUI
 
 /// 隐藏的系统音量视图，用于捕获实体音量键并映射为上一页/下一页。
-/// 按下音量减 → 下一页，音量加 → 上一页；停止后恢复进入前的系统音量。
+/// 按下音量减 → 下一页，音量加 → 上一页；停止或切后台后恢复进入前的系统音量。
 struct VolumeKeyControl: UIViewRepresentable {
     let enabled: Bool
     let onStep: (Bool) -> Void
@@ -14,7 +14,6 @@ struct VolumeKeyControl: UIViewRepresentable {
         let host = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
         host.clipsToBounds = true
         let volumeView = MPVolumeView(frame: host.bounds)
-        volumeView.showsRouteButton = false
         volumeView.showsVolumeSlider = true
         volumeView.alpha = 0.01
         host.addSubview(volumeView)
@@ -40,10 +39,20 @@ struct VolumeKeyControl: UIViewRepresentable {
         var onStep: ((Bool) -> Void)?
         private var observation: NSKeyValueObservation?
         private var enabled = false
-        private var lastVolume: Float = 0
+        private var anchorVolume: Float = 0.5
+        private var lastVolume: Float = 0.5
         private var suppressUntil = Date.distantPast
         private var savedVolume: Float?
+        private var audioSessionActivated = false
         private let session = AVAudioSession.sharedInstance()
+
+        deinit {
+            observation?.invalidate()
+            observation = nil
+            if audioSessionActivated {
+                try? session.setActive(false, options: .notifyOthersOnDeactivation)
+            }
+        }
 
         func setEnabled(_ value: Bool) {
             guard value != enabled else { return }
@@ -53,23 +62,49 @@ struct VolumeKeyControl: UIViewRepresentable {
 
         private func start() {
             guard observation == nil else { return }
+            // 激活混音音频会话，保证无媒体播放时 outputVolume KVO 在真机稳定回调。
+            do {
+                try session.setCategory(.ambient, options: .mixWithOthers)
+                try session.setActive(true)
+                audioSessionActivated = true
+            } catch {
+                audioSessionActivated = false
+            }
+
             let current = session.outputVolume
             savedVolume = current
-            lastVolume = 0.5
+            // 保留用户当前音量附近作为锚点（夹在 0.125...0.875 确保上下键均可步进），避免强制拉到 50% 爆音。
+            let anchor = min(max(current, 0.125), 0.875)
+            anchorVolume = anchor
+            lastVolume = current
+
             observation = session.observe(\.outputVolume, options: [.new]) { [weak self] _, change in
                 guard let value = change.newValue else { return }
                 DispatchQueue.main.async { self?.volumeChanged(to: value) }
             }
-            resetToMiddle()
+
+            if abs(current - anchor) > 0.01 {
+                suppressUntil = Date().addingTimeInterval(0.35)
+                setSystemVolume(anchor) { [weak self] applied in
+                    if applied { self?.lastVolume = anchor }
+                }
+            }
         }
 
         func stop() {
             observation?.invalidate()
             observation = nil
             if let savedVolume {
-                setSystemVolume(savedVolume)
+                let current = session.outputVolume
+                if abs(current - savedVolume) > 0.01 {
+                    setSystemVolume(savedVolume, completion: nil)
+                }
             }
             savedVolume = nil
+            if audioSessionActivated {
+                try? session.setActive(false, options: .notifyOthersOnDeactivation)
+                audioSessionActivated = false
+            }
         }
 
         private func volumeChanged(to value: Float) {
@@ -84,27 +119,30 @@ struct VolumeKeyControl: UIViewRepresentable {
                 return
             }
             let forward = delta < 0
-            lastVolume = 0.5
+            let target = anchorVolume
             suppressUntil = Date().addingTimeInterval(0.25)
-            resetToMiddle()
+            setSystemVolume(target) { [weak self] applied in
+                self?.lastVolume = applied ? target : value
+            }
             onStep?(forward)
         }
 
-        private func resetToMiddle() {
-            setSystemVolume(0.5)
-        }
-
-        private func setSystemVolume(_ value: Float) {
-            guard let slider = findSlider(in: volumeView) else {
-                DispatchQueue.main.async { [weak self] in
-                    guard let self, let slider = self.findSlider(in: self.volumeView) else { return }
-                    slider.setValue(value, animated: false)
-                    slider.sendActions(for: .touchUpInside)
-                }
+        private func setSystemVolume(_ value: Float, completion: ((Bool) -> Void)?) {
+            if let slider = findSlider(in: volumeView) {
+                slider.setValue(value, animated: false)
+                slider.sendActions(for: .touchUpInside)
+                completion?(true)
                 return
             }
-            slider.setValue(value, animated: false)
-            slider.sendActions(for: .touchUpInside)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let slider = self.findSlider(in: self.volumeView) else {
+                    completion?(false)
+                    return
+                }
+                slider.setValue(value, animated: false)
+                slider.sendActions(for: .touchUpInside)
+                completion?(true)
+            }
         }
 
         private func findSlider(in view: UIView?) -> UISlider? {

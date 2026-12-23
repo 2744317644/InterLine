@@ -1,35 +1,58 @@
 import SwiftUI
 import UIKit
 
-/// 阅读期间的屏幕亮度：独立亮度生效时套用保存值并在退出/切回跟随时恢复系统原值。
+/// 阅读期间的屏幕亮度：独立亮度生效时套用保存值并在退出、切后台或切回跟随时恢复系统原值。
 struct ReadingBrightness: ViewModifier {
     @AppStorage("reading.brightness") private var stored: Double = -1
+    @Environment(\.scenePhase) private var scenePhase
     @State private var previous: CGFloat?
 
     func body(content: Content) -> some View {
         content
             .onAppear {
-                guard previous == nil else { return }
-                previous = UIScreen.main.brightness
-                if stored >= 0 { UIScreen.main.brightness = CGFloat(min(max(stored, 0.05), 1)) }
+                if scenePhase == .active {
+                    applyForForeground()
+                }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active {
+                    applyForForeground()
+                } else {
+                    restoreSystemBrightness()
+                }
             }
             .onChange(of: stored) { _, new in
+                guard scenePhase == .active else { return }
                 if new < 0 {
                     if let previous { UIScreen.main.brightness = previous }
                 } else {
+                    if previous == nil { previous = UIScreen.main.brightness }
                     UIScreen.main.brightness = CGFloat(min(max(new, 0.05), 1))
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: UIScreen.brightnessDidChangeNotification)) { _ in
-                if stored < 0 {
+                if stored < 0, scenePhase == .active {
                     previous = UIScreen.main.brightness
                 }
             }
             .onDisappear {
-                guard let previous else { return }
-                if stored >= 0 { UIScreen.main.brightness = previous }
-                self.previous = nil
+                restoreSystemBrightness()
             }
+    }
+
+    private func applyForForeground() {
+        if previous == nil {
+            previous = UIScreen.main.brightness
+        }
+        if stored >= 0 {
+            UIScreen.main.brightness = CGFloat(min(max(stored, 0.05), 1))
+        }
+    }
+
+    private func restoreSystemBrightness() {
+        guard let previous else { return }
+        if stored >= 0 { UIScreen.main.brightness = previous }
+        self.previous = nil
     }
 }
 

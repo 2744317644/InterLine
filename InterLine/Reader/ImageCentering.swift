@@ -199,6 +199,6 @@ enum ImageCentering {
     }
 
     static func userScript() -> WKUserScript {
-        WKUserScript(source: installScript, injectionTime: .atDocumentEnd, forMainFrameOnly: false)
+        WKUserScript(source: installScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
     }
 }

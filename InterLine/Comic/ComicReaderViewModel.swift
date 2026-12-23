@@ -79,6 +79,10 @@ final class ComicReaderViewModel: ObservableObject {
         }
     }
 
+    deinit {
+        saveTask?.cancel()
+    }
+
     func configure(_ layout: ComicSpread) {
         guard layout != spread || atBottom else { return }
         let target = atBottom ? lastVisible : (focusedPage ?? currentPageIndex)
@@ -98,6 +102,9 @@ final class ComicReaderViewModel: ObservableObject {
     func setPage(_ index: Int, animated: Bool = false) {
         guard let page = spread.pages(at: index).first else { return }
         focusedPage = min(pageCount - 1, max(0, index))
+        if atBottom, (spread.pages(at: page).last ?? page) < pageCount - 1 {
+            atBottom = false
+        }
         guard page != currentPageIndex else { return }
         withAnimation(animated ? .easeInOut(duration: 0.22) : nil) { currentPageIndex = page }
         scheduleSave()
@@ -187,7 +194,8 @@ final class ComicReaderViewModel: ObservableObject {
     func persist() {
         let progress = visibleProgress
         do {
-            try session.save(book: book, context: context, progress: progress, page: lastVisible, count: pageCount)
+            if active { session.checkpoint() }
+            try session.save(book: book, context: context, progress: progress, page: currentPageIndex, count: pageCount)
             saveFailed = false
         } catch { saveFailed = true }
     }

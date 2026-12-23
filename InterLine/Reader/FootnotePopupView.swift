@@ -35,8 +35,21 @@ struct FootnotePopupView: View {
 private struct FootnoteWebView: UIViewRepresentable {
     let html: String
 
-    final class Coordinator {
+    final class Coordinator: NSObject, WKNavigationDelegate {
         var lastHTML: String?
+
+        func webView(
+            _ webView: WKWebView,
+            decidePolicyFor navigationAction: WKNavigationAction,
+            decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+        ) {
+            // 纯离线弹窗：只放行初始 loadHTMLString，拦截所有外链与点击跳转。
+            if navigationAction.navigationType == .other, navigationAction.request.url?.scheme == "about" {
+                decisionHandler(.allow)
+            } else {
+                decisionHandler(.cancel)
+            }
+        }
     }
 
     func makeCoordinator() -> Coordinator {
@@ -44,7 +57,10 @@ private struct FootnoteWebView: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> WKWebView {
-        let webView = WKWebView()
+        let config = WKWebViewConfiguration()
+        config.defaultWebpagePreferences.allowsContentJavaScript = false
+        let webView = WKWebView(frame: .zero, configuration: config)
+        webView.navigationDelegate = context.coordinator
         webView.isOpaque = false
         webView.backgroundColor = .clear
         webView.scrollView.backgroundColor = .clear
@@ -65,6 +81,7 @@ private struct FootnoteWebView: UIViewRepresentable {
         <html>
         <head>
         <meta charset="utf-8">
+        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:;">
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <style>
             :root { color-scheme: light dark; }
@@ -74,7 +91,7 @@ private struct FootnoteWebView: UIViewRepresentable {
                 margin: 16px;
                 word-wrap: break-word;
             }
-            a { color: inherit; }
+            a { color: inherit; text-decoration: none; pointer-events: none; }
         </style>
         </head>
         <body>\(html)</body>
