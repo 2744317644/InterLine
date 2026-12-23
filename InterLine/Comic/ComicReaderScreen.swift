@@ -268,12 +268,15 @@ private struct ComicReaderHUD: View {
         let count = max(viewModel.pageCount, 1)
         let progress = viewModel.visibleProgress
         let remaining = viewModel.remainingLabel
-        ReadingHUD(content: ReadingHUDContent(
-            title: viewModel.book.title,
-            pageLabel: "\(viewModel.rangeLabel) / \(count)",
-            percent: progress,
-            remainingLabel: remaining
-        ))
+        ReadingHUD(
+            content: ReadingHUDContent(
+                title: viewModel.book.title,
+                pageLabel: "\(viewModel.rangeLabel) / \(count)",
+                percent: progress,
+                remainingLabel: remaining
+            ),
+            overArtwork: true
+        )
     }
 }
 

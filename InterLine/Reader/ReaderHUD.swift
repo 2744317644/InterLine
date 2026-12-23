@@ -12,6 +12,7 @@ struct ReadingHUDContent {
 /// 沉浸阅读时叠加在正文上的轻量状态栏：左上角标题，底部电量、进度与时间。
 struct ReadingHUD: View {
     let content: ReadingHUDContent
+    var overArtwork = false
     @AppStorage("hud.showChapter") private var showChapter = true
     @AppStorage("hud.showProgress") private var showProgress = true
     @AppStorage("hud.showBattery") private var showBattery = true
@@ -23,14 +24,30 @@ struct ReadingHUD: View {
         let title = content.title.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasStatus = showProgress || showBattery || showTime
         VStack(spacing: 0) {
-            if showChapter {
-                Text(title)
-                    .font(.footnote)
-                    .foregroundStyle(.primary.opacity(0.6))
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            if showChapter, !title.isEmpty {
+                if overArtwork {
+                    HStack {
+                        Text(title)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.white.opacity(0.95))
+                            .lineLimit(1)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(Color.black.opacity(0.58), in: Capsule())
+                            .overlay(Capsule().strokeBorder(.white.opacity(0.16), lineWidth: 0.5))
+                        Spacer(minLength: 0)
+                    }
                     .padding(.horizontal, 16)
-                    .padding(.top, 14)
+                    .padding(.top, 8)
+                } else {
+                    Text(title)
+                        .font(.footnote)
+                        .foregroundStyle(.primary.opacity(0.6))
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16)
+                        .padding(.top, 14)
+                }
             }
 
             Spacer(minLength: 0)
@@ -41,10 +58,11 @@ struct ReadingHUD: View {
                     showProgress: showProgress,
                     showBattery: showBattery,
                     showTime: showTime,
-                    batteryStyle: batteryStyle
+                    batteryStyle: batteryStyle,
+                    overArtwork: overArtwork
                 )
                 .padding(.horizontal, 16)
-                .padding(.bottom, 12)
+                .padding(.bottom, overArtwork ? 8 : 12)
             }
         }
         .allowsHitTesting(false)
@@ -89,9 +107,63 @@ private struct ReaderHUDStatus: View {
     let showBattery: Bool
     let showTime: Bool
     let batteryStyle: HUDBatteryStyle
+    let overArtwork: Bool
     @StateObject private var battery = BatteryMonitor()
 
     var body: some View {
+        Group {
+            if overArtwork {
+                compactPill
+            } else {
+                fullWidthRow
+            }
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.8)
+        .task {
+            while !Task.isCancelled {
+                battery.refresh()
+                do { try await Task.sleep(for: .seconds(30)) } catch { return }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var compactPill: some View {
+        let hasBattery = showBattery && battery.level >= 0
+        if hasBattery || showProgress || showTime {
+            HStack(spacing: 10) {
+                if hasBattery {
+                    HStack(spacing: 4) {
+                        Image(systemName: Self.batterySymbol(for: battery.level))
+                            .font(.system(size: 13))
+                        if batteryStyle == .percent {
+                            Text("\(Int((battery.level * 100).rounded()))%")
+                                .monospacedDigit()
+                        }
+                    }
+                }
+                if showProgress {
+                    Text(progress)
+                        .monospacedDigit()
+                }
+                if showTime {
+                    TimelineView(.everyMinute) { context in
+                        Text(Self.timeFormatter.string(from: context.date))
+                            .monospacedDigit()
+                    }
+                }
+            }
+            .font(.caption.weight(.medium))
+            .foregroundStyle(.white.opacity(0.95))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 5)
+            .background(Color.black.opacity(0.58), in: Capsule())
+            .overlay(Capsule().strokeBorder(.white.opacity(0.16), lineWidth: 0.5))
+        }
+    }
+
+    private var fullWidthRow: some View {
         ZStack {
             if showProgress {
                 Text(progress)
@@ -121,14 +193,6 @@ private struct ReaderHUDStatus: View {
         }
         .font(.subheadline)
         .foregroundStyle(.primary.opacity(0.6))
-        .lineLimit(1)
-        .minimumScaleFactor(0.8)
-        .task {
-            while !Task.isCancelled {
-                battery.refresh()
-                do { try await Task.sleep(for: .seconds(30)) } catch { return }
-            }
-        }
     }
 
     private static func batterySymbol(for level: Float) -> String {
