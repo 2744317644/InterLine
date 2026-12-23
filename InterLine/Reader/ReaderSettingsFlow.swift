@@ -50,9 +50,6 @@ struct ReaderQuickMenu: View {
     var body: some View {
         ReadingCircleMenu(label: "阅读设置", icon: "ellipsis") {
             Section {
-                Button(action: onOpenSettings) {
-                    Label("阅读设置", systemImage: "paintbrush")
-                }
                 Menu {
                     ForEach(ReaderTheme.allCases) { theme in
                         let active = !store.settings.customColorsEnabled && store.settings.theme == theme
@@ -75,6 +72,9 @@ struct ReaderQuickMenu: View {
                     } icon: {
                         Image(systemName: "circle.lefthalf.filled")
                     }
+                }
+                Button(action: onOpenSettings) {
+                    Label("阅读设置", systemImage: "paintbrush")
                 }
             }
             Section {

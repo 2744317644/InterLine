@@ -24,9 +24,6 @@ struct ComicQuickMenu: View {
     var body: some View {
         ReadingCircleMenu(label: "阅读设置", icon: "ellipsis") {
             Section {
-                Button(action: onOpenSettings) {
-                    Label("漫画设置", systemImage: "paintbrush")
-                }
                 Menu {
                     ForEach(ComicBackground.allCases) { option in
                         let active = settings.resolvedBackground == option
@@ -62,6 +59,9 @@ struct ComicQuickMenu: View {
                     } icon: {
                         Image(systemName: "book.pages")
                     }
+                }
+                Button(action: onOpenSettings) {
+                    Label("漫画设置", systemImage: "paintbrush")
                 }
             }
             Section {

@@ -286,15 +286,38 @@ final class ReaderViewModel: ObservableObject {
         return await navigator.go(to: destination)
     }
 
+    /// 根据沉浸状态栏开关计算顶部/底部正文基础留白：
+    /// 工具栏悬浮叠加在正文上方，沉浸阅读时只需避开 32pt 的顶部章节栏与底部状态行（关闭对应 HUD 时缩至 8pt）。
+    static func verticalHUDInsets(
+        showChapter: Bool,
+        showProgress: Bool,
+        showBattery: Bool,
+        showTime: Bool
+    ) -> (top: CGFloat, bottom: CGFloat) {
+        let hasBottomHUD = showProgress || showBattery || showTime
+        return (top: showChapter ? 32 : 8, bottom: hasBottomHUD ? 32 : 8)
+    }
+
+    private var currentVerticalHUDInsets: (top: CGFloat, bottom: CGFloat) {
+        let defaults = UserDefaults.standard
+        return Self.verticalHUDInsets(
+            showChapter: defaults.object(forKey: "hud.showChapter") as? Bool ?? true,
+            showProgress: defaults.object(forKey: "hud.showProgress") as? Bool ?? true,
+            showBattery: defaults.object(forKey: "hud.showBattery") as? Bool ?? true,
+            showTime: defaults.object(forKey: "hud.showTime") as? Bool ?? true
+        )
+    }
+
     /// Readium 仅在安全区变化时重算正文内边距；上下边距设置变化时通过
     /// additionalSafeAreaInsets 触发一次刷新，避免重建整个 navigator。
     private func syncContentInsets() {
         guard publication.metadata.layout != .fixed else { return }
+        let hud = currentVerticalHUDInsets
+        let gap = CGFloat(settingsStore.settings.verticalMarginPoints)
         let inset = UIEdgeInsets(
-            top: 32 + CGFloat(settingsStore.settings.verticalMarginPoints),
+            top: hud.top + gap,
             left: 0,
-            // 底栏改为滑轨 + 按钮两行（约 110pt），下内边距同步加大，避免遮住最后一行正文。
-            bottom: 110 + CGFloat(settingsStore.settings.verticalMarginPoints),
+            bottom: hud.bottom + gap,
             right: 0
         )
         if navigator.additionalSafeAreaInsets != inset {
@@ -743,10 +766,11 @@ extension ReaderViewModel: EPUBNavigatorDelegate {
             if UIDevice.current.userInterfaceIdiom != .phone { insets = .zero }
             return insets
         }
-        // 顶部 HUD 章节名约 32pt，底部给双行工具栏预留 110pt，再叠加用户上下间距。
+        // 顶部与底部仅预留沉浸状态栏高度（各约 32pt，隐藏对应项时缩至 8pt），再叠加用户上下边距。
+        let hud = currentVerticalHUDInsets
         let gap = CGFloat(settingsStore.settings.verticalMarginPoints)
-        insets.top = max(insets.top, 0) + 32 + gap
-        insets.bottom = max(insets.bottom, 0) + 110 + gap
+        insets.top = max(insets.top, 0) + hud.top + gap
+        insets.bottom = max(insets.bottom, 0) + hud.bottom + gap
         return insets
     }
 

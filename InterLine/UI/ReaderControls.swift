@@ -119,6 +119,7 @@ struct ReadingCircleMenu<Content: View>: View {
                 .frame(width: diameter, height: diameter)
                 .contentShape(Circle())
         }
+        .menuOrder(.fixed)
         .buttonStyle(.plain)
         .adaptiveGlass(in: Circle(), interactive: true)
         .accessibilityLabel(Text(label))

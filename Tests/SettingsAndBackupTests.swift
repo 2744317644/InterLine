@@ -136,4 +136,24 @@ final class SettingsAndBackupTests: XCTestCase {
             XCTAssertEqual(try ModelContext(target).fetch(FetchDescriptor<Book>()).count, 0)
         }
     }
+
+    func testVerticalHUDInsetsAreSymmetricAndShrinkWhenHidden() {
+        let allVisible = ReaderViewModel.verticalHUDInsets(
+            showChapter: true, showProgress: true, showBattery: true, showTime: true
+        )
+        XCTAssertEqual(allVisible.top, 32)
+        XCTAssertEqual(allVisible.bottom, 32)
+
+        let topHidden = ReaderViewModel.verticalHUDInsets(
+            showChapter: false, showProgress: true, showBattery: false, showTime: false
+        )
+        XCTAssertEqual(topHidden.top, 8)
+        XCTAssertEqual(topHidden.bottom, 32)
+
+        let allHidden = ReaderViewModel.verticalHUDInsets(
+            showChapter: false, showProgress: false, showBattery: false, showTime: false
+        )
+        XCTAssertEqual(allHidden.top, 8)
+        XCTAssertEqual(allHidden.bottom, 8)
+    }
 }
