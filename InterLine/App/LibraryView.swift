@@ -36,8 +36,18 @@ struct LibraryView: View {
     @AppStorage("shelf.lastReadCard") private var showLastRead = true
     private var columns: [GridItem] { AppAppearance.columns(shelfStyle) }
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("shelf.sort") private var sort: ShelfSort = .title
     @AppStorage("shelf.filter") private var filter: ShelfReadingFilter = .all
+
+    private var sectionAnimation: Animation {
+        reduceMotion ? .easeInOut(duration: 0.16) : .smooth(duration: 0.24)
+    }
+
+    private var sectionTransition: AnyTransition {
+        reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.985))
+    }
+
     private var bookItems: [Book] {
         allBooks.filter {
             $0.contentKind == shelf.section.contentKind && !pendingDeletion.hiddenBookIDs.contains($0.id)
@@ -86,15 +96,24 @@ struct LibraryView: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            shelfPage(shelf.section)
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar { shelfToolbar }
-                .toolbar(isSelecting ? .hidden : .visible, for: .tabBar)
-                .safeAreaInset(edge: .bottom) {
-                    if isSelecting {
-                        selectionBar
-                    }
+            ZStack {
+                if shelf.section == .books {
+                    shelfPage(.books)
+                        .transition(sectionTransition)
+                } else {
+                    shelfPage(.comics)
+                        .transition(sectionTransition)
                 }
+            }
+            .animation(sectionAnimation, value: shelf.section)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { shelfToolbar }
+            .toolbar(isSelecting ? .hidden : .visible, for: .tabBar)
+            .safeAreaInset(edge: .bottom) {
+                if isSelecting {
+                    selectionBar
+                }
+            }
             .alert("删除所选项目？", isPresented: $isDeleteConfirmPresented) {
                 Button("删除", role: .destructive) { deleteSelection() }
                 Button("取消", role: .cancel) {}
@@ -135,6 +154,7 @@ struct LibraryView: View {
             path.removeAll()
             if isSelecting { exitSelection() }
         }
+        .sensoryFeedback(.selection, trigger: shelf.section)
         .sensoryFeedback(.selection, trigger: selectionCount)
         .sensoryFeedback(.impact(weight: .medium), trigger: deleteFeedback)
         .sheet(isPresented: $isMoveSheetPresented, onDismiss: { movingBookIDs.removeAll() }) {
@@ -193,12 +213,14 @@ struct LibraryView: View {
                     HStack(spacing: 4) {
                         Text(shelf.section.rawValue)
                             .font(.headline)
+                            .contentTransition(.opacity)
                         Image(systemName: "chevron.down")
                             .font(.caption2.weight(.bold))
                             .foregroundStyle(.secondary)
                     }
                     .foregroundStyle(.primary)
                     .fixedSize()
+                    .animation(sectionAnimation, value: shelf.section)
                 }
                 .accessibilityLabel("切换分区，当前为\(shelf.section.rawValue)")
             }
@@ -286,7 +308,6 @@ struct LibraryView: View {
                 .padding()
             }
         }
-        .id(section)
         .scrollDisabled(false)
         .scrollDismissesKeyboard(.interactively)
         .shelfDynamicType()
