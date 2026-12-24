@@ -113,6 +113,7 @@ private struct AppearanceSettings: View {
     @AppStorage("shelf.lastReadCard") private var lastReadCard = true
     @AppStorage("shelf.showFormatBadge") private var showFormatBadge = true
     @AppStorage("shelf.showProgressBadge") private var showProgressBadge = false
+    @AppStorage("library.detailOnOpen") private var detailOnOpen = true
     @AppStorage("shelf.rotateFolderCover") private var rotateFolderCover = true
     @AppStorage("stats.dailyGoalMinutes") private var dailyGoalMinutes = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -185,10 +186,11 @@ private struct AppearanceSettings: View {
                 Toggle("文件夹封面自动轮换", isOn: $rotateFolderCover)
                 Toggle("封面格式角标", isOn: $showFormatBadge)
                 Toggle("封面百分比角标", isOn: $showProgressBadge)
+                Toggle("打开书籍时先显示详情页", isOn: $detailOnOpen)
             } header: {
                 Text("书架显示")
             } footer: {
-                Text("阅读进度默认以卡片细进度条展示，读完显示勾选标记；开启百分比角标后封面额外显示数字进度。")
+                Text("阅读进度默认以卡片细进度条展示，读完显示勾选标记；开启百分比角标后封面额外显示数字进度。关闭「打开书籍时先显示详情页」后，点击书籍会直接进入阅读器。")
             }
             Section {
                 Toggle("开启每日阅读目标", isOn: dailyGoalEnabled)

@@ -112,7 +112,7 @@ struct StatsView: View {
                 }
             }
             .fullScreenCover(item: $selectedBook) { book in
-                readerDestination(for: book)
+                BookOpenDestination(book: book)
             }
         }
     }
@@ -150,15 +150,6 @@ struct StatsView: View {
         .accessibilityHint("点按修改每日阅读目标")
     }
 
-    /// 与书架一致：EPUB 走文字阅读器，PDF / MOBI 等走漫画阅读器。
-    @ViewBuilder
-    private func readerDestination(for book: Book) -> some View {
-        if book.contentKind == "book" && book.fileFormat.lowercased() == "epub" {
-            ReaderScreen(book: book)
-        } else {
-            ComicReaderScreen(book: book)
-        }
-    }
 
     // MARK: - 统计卡片
 

@@ -41,6 +41,8 @@ final class Book {
     var contentKind: String = "book"
     var currentPageIndex: Int = 0
     var pageCount: Int = 0
+    /// 导入时统计的正文字数；漫画与图片包为 0。
+    var wordCount: Int = 0
 
     init(
         id: UUID = UUID(),
@@ -66,6 +68,7 @@ final class Book {
         publishDate: String? = nil,
         isbn: String? = nil,
         summary: String? = nil
+        wordCount: Int = 0
     ) {
         self.id = id
         self.fileHash = fileHash
@@ -77,6 +80,7 @@ final class Book {
         self.publishDate = publishDate
         self.isbn = isbn
         self.summary = summary
+        self.wordCount = wordCount
         self.writingDirection = writingDirection
         self.layoutType = layoutType
         self.addedAt = addedAt

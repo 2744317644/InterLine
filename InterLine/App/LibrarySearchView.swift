@@ -66,11 +66,7 @@ struct LibrarySearchView: View {
                 }
         }
         .fullScreenCover(item: $selectedBook) { book in
-            if book.contentKind == "book" && book.fileFormat.lowercased() == "epub" {
-                ReaderScreen(book: book)
-            } else {
-                ComicReaderScreen(book: book)
-            }
+            BookOpenDestination(book: book)
         }
     }
 

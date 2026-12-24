@@ -155,21 +155,13 @@ struct FolderBooksView: View {
             get: { deletionError != nil }, set: { if !$0 { deletionError = nil } }
         )) { Button("好", role: .cancel) {} } message: { Text(deletionError ?? "") }
         .fullScreenCover(item: $selectedBook) { book in
-            readerDestination(for: book)
+            BookOpenDestination(book: book)
         }
         .sheet(item: $editingBook) { book in
             BookMetadataEditor(book: book)
         }
     }
 
-    @ViewBuilder
-    private func readerDestination(for book: Book) -> some View {
-        if book.contentKind == "book" && book.fileFormat.lowercased() == "epub" {
-            ReaderScreen(book: book)
-        } else {
-            ComicReaderScreen(book: book)
-        }
-    }
 
     // MARK: - 页面内容
 

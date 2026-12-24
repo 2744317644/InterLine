@@ -84,6 +84,8 @@ struct BookImporter {
             hasCover = files.addCover(data, hash: hash)
         }
 
+        // 导入时统计正文字数，供详情页展示；解析失败不影响导入。
+        let wordCount = await Task.detached { EPUBWordCounter.count(fileURL: destination) }.value
         let book = Book(
             fileHash: hash,
             title: title,
@@ -98,7 +100,8 @@ struct BookImporter {
             publisher: publisher,
             publishDate: Self.nonEmpty(publishDate),
             isbn: isbn,
-            summary: summary
+            summary: summary,
+            wordCount: wordCount
         )
         context.insert(book)
         do { try commit(context) } catch { context.rollback(); throw error }
