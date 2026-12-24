@@ -67,7 +67,7 @@ final class Book {
         publisher: String? = nil,
         publishDate: String? = nil,
         isbn: String? = nil,
-        summary: String? = nil
+        summary: String? = nil,
         wordCount: Int = 0
     ) {
         self.id = id
