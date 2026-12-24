@@ -207,8 +207,8 @@ struct ReadingScrubber: View {
     }
 
     private func scrubberTrack(isCompact: Bool) -> some View {
-        let trackOffsetY: CGFloat = showsIdleLabel && !isScrubbing ? (isCompact ? -5 : -6) : 0
-        let labelOffsetY: CGFloat = isCompact ? 10 : 11
+        // 轨道与两侧按钮共用同一条水平中心线；空闲页码保持与轨道原有的间距，整体下移到轨道下方。
+        let labelOffsetY: CGFloat = isCompact ? 15 : 17
 
         return GeometryReader { proxy in
             let width = max(1, proxy.size.width)
@@ -229,7 +229,6 @@ struct ReadingScrubber: View {
                     }
                     .clipShape(Capsule())
                     .frame(height: trackHeight)
-                    .offset(y: trackOffsetY)
 
                 ZStack {
                     Circle()
@@ -241,7 +240,7 @@ struct ReadingScrubber: View {
                 }
                 .frame(width: 18, height: 18)
                 .scaleEffect(isScrubbing ? 1 : 10.0 / 18.0)
-                .offset(x: thumbOffset, y: trackOffsetY)
+                .offset(x: thumbOffset)
 
                 if showsIdleLabel {
                     Text(label)
