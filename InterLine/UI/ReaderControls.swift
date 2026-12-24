@@ -149,7 +149,6 @@ struct ReadingScrubber: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @GestureState private var scrubState: ScrubState = .inactive
-    @State private var calloutWidth: CGFloat = 0
 
     init(
         progress: Double,
@@ -201,7 +200,6 @@ struct ReadingScrubber: View {
             let travel = max(1, width - Self.inset * 2)
             let trackHeight: CGFloat = isScrubbing ? 10 : 6
             let pointerX = Self.inset + CGFloat(displayProgress) * travel
-            let allowance = max(0, proxy.frame(in: .global).minX)
 
             ZStack {
                 Capsule()
@@ -241,55 +239,19 @@ struct ReadingScrubber: View {
                     .minimumScaleFactor(0.7)
                     .offset(y: labelOffsetY)
 
-                if isScrubbing {
-                    callout(pointerX: pointerX, width: width, allowance: allowance)
-                        .offset(y: isCompact ? -40 : -46)
-                        .allowsHitTesting(false)
-                        .transition(.opacity.combined(with: .scale(scale: 0.92)))
-                }
+                ScrubPopover(
+                    isPresented: isScrubbing,
+                    anchor: CGPoint(x: pointerX, y: proxy.size.height / 2),
+                    title: previewTitle(displayProgress) ?? "",
+                    subtitle: previewPosition(displayProgress)
+                )
+                .frame(width: width, height: proxy.size.height)
+                .allowsHitTesting(false)
             }
             .frame(width: width, height: proxy.size.height)
             .contentShape(Rectangle())
             .gesture(scrubGesture(width: width))
         }
-    }
-
-    /// 拖动气泡：第一行章节名，第二行目标位置；气泡贴边时整体内收，尖角仍指向拖动位置。
-    private func callout(pointerX: CGFloat, width: CGFloat, allowance: CGFloat) -> some View {
-        let half = calloutWidth / 2
-        let minCenter = half - allowance
-        let maxCenter = width + allowance - half
-        let center = min(max(pointerX, minCenter), max(minCenter, maxCenter))
-        let limit = max(0, half - 20)
-        let pointerOffset = min(max(pointerX - center, -limit), limit)
-        let title = previewTitle(displayProgress) ?? ""
-        return VStack(spacing: 2) {
-            if !title.isEmpty {
-                Text(title)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            }
-            Text(previewPosition(displayProgress))
-                .font(.footnote.weight(.medium))
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
-                .lineLimit(1)
-        }
-        .padding(.horizontal, 14)
-        .padding(.top, 9)
-        .padding(.bottom, 9 + CalloutBubble.pointerHeight)
-        .frame(maxWidth: 240)
-        .adaptiveGlass(in: CalloutBubble(pointerOffset: pointerOffset), interactive: false)
-        .background {
-            GeometryReader { proxy in
-                Color.clear
-                    .onAppear { calloutWidth = proxy.size.width }
-                    .onChange(of: proxy.size.width) { _, newValue in calloutWidth = newValue }
-            }
-        }
-        .offset(x: center - width / 2)
     }
 
     private func scrubGesture(width: CGFloat) -> some Gesture {
@@ -318,49 +280,85 @@ struct ReadingScrubber: View {
     }
 }
 
-/// 气泡外形：圆角矩形 + 底部尖角，整块作为一块液态玻璃（与工具栏按钮同一材质）。
-private struct CalloutBubble: InsettableShape {
-    static let pointerHeight: CGFloat = 9
+/// 拖动气泡：交给系统 popover 绘制（箭头、圆角、材质与阴影都由系统负责），
+/// 拖动时实时更新箭头指向的位置。
+struct ScrubPopover: UIViewControllerRepresentable {
+    let isPresented: Bool
+    /// 箭头尖端指向的位置（本视图坐标系，原点在左上）。
+    let anchor: CGPoint
+    let title: String
+    let subtitle: String
 
-    /// 尖角相对气泡中心的水平偏移。
-    var pointerOffset: CGFloat
-    var pointerWidth: CGFloat = 16
-    var cornerRadius: CGFloat = 16
-    var insetAmount: CGFloat = 0
+    func makeCoordinator() -> Coordinator { Coordinator() }
 
-    func path(in rect: CGRect) -> Path {
-        let body = rect.insetBy(dx: insetAmount, dy: insetAmount)
-        let bodyRect = CGRect(x: body.minX, y: body.minY, width: body.width,
-                              height: max(0, body.height - Self.pointerHeight))
-        let radius = max(0, min(cornerRadius, min(bodyRect.width / 2, bodyRect.height / 2)))
-        let minTip = bodyRect.minX + radius + pointerWidth / 2
-        let maxTip = bodyRect.maxX - radius - pointerWidth / 2
-        let tipX = min(max(bodyRect.midX + pointerOffset, minTip), max(minTip, maxTip))
-        // 单一闭合轮廓：圆角矩形与尖角连成一条路径，避免两个子路径重叠处在玻璃渲染下出现内部边缘。
-        var path = Path()
-        path.move(to: CGPoint(x: bodyRect.minX + radius, y: bodyRect.minY))
-        path.addLine(to: CGPoint(x: bodyRect.maxX - radius, y: bodyRect.minY))
-        path.addQuadCurve(to: CGPoint(x: bodyRect.maxX, y: bodyRect.minY + radius),
-                          control: CGPoint(x: bodyRect.maxX, y: bodyRect.minY))
-        path.addLine(to: CGPoint(x: bodyRect.maxX, y: bodyRect.maxY - radius))
-        path.addQuadCurve(to: CGPoint(x: bodyRect.maxX - radius, y: bodyRect.maxY),
-                          control: CGPoint(x: bodyRect.maxX, y: bodyRect.maxY))
-        path.addLine(to: CGPoint(x: tipX + pointerWidth / 2, y: bodyRect.maxY))
-        path.addLine(to: CGPoint(x: tipX, y: body.maxY))
-        path.addLine(to: CGPoint(x: tipX - pointerWidth / 2, y: bodyRect.maxY))
-        path.addLine(to: CGPoint(x: bodyRect.minX + radius, y: bodyRect.maxY))
-        path.addQuadCurve(to: CGPoint(x: bodyRect.minX, y: bodyRect.maxY - radius),
-                          control: CGPoint(x: bodyRect.minX, y: bodyRect.maxY))
-        path.addLine(to: CGPoint(x: bodyRect.minX, y: bodyRect.minY + radius))
-        path.addQuadCurve(to: CGPoint(x: bodyRect.minX + radius, y: bodyRect.minY),
-                          control: CGPoint(x: bodyRect.minX, y: bodyRect.minY))
-        path.closeSubpath()
-        return path
+    func makeUIViewController(context: Context) -> UIViewController {
+        let controller = UIViewController()
+        controller.view.backgroundColor = .clear
+        return controller
     }
 
-    func inset(by amount: CGFloat) -> CalloutBubble {
-        var copy = self
-        copy.insetAmount += amount
-        return copy
+    func updateUIViewController(_ controller: UIViewController, context: Context) {
+        let coordinator = context.coordinator
+        guard isPresented else {
+            if let presented = coordinator.presented {
+                coordinator.presented = nil
+                presented.dismiss(animated: true)
+            }
+            return
+        }
+        let content = ScrubPopoverContent(title: title, subtitle: subtitle)
+        let rect = CGRect(x: anchor.x, y: anchor.y, width: 1, height: 1)
+        if let hosting = coordinator.presented {
+            hosting.rootView = content
+            hosting.popoverPresentationController?.sourceRect = rect
+            return
+        }
+        let hosting = UIHostingController(rootView: content)
+        hosting.sizingOptions = .preferredContentSize
+        hosting.modalPresentationStyle = .popover
+        if let popover = hosting.popoverPresentationController {
+            popover.sourceView = controller.view
+            popover.sourceRect = rect
+            popover.permittedArrowDirections = [.down]
+            popover.delegate = coordinator
+        }
+        coordinator.presented = hosting
+        controller.present(hosting, animated: true)
+    }
+
+    final class Coordinator: NSObject, UIPopoverPresentationControllerDelegate {
+        var presented: UIHostingController<ScrubPopoverContent>?
+
+        /// iPhone 上也保持 popover 形态，不自适应成 sheet。
+        func adaptivePresentationStyle(for controller: UIPresentationController) -> UIModalPresentationStyle { .none }
+
+        /// 拖动期间不允许点击外部关闭，避免误触打断拖动。
+        func popoverPresentationControllerShouldDismissPopover(_ popoverPresentationController: UIPopoverPresentationController) -> Bool {
+            false
+        }
+    }
+}
+
+private struct ScrubPopoverContent: View {
+    let title: String
+    let subtitle: String
+
+    var body: some View {
+        VStack(spacing: 2) {
+            if !title.isEmpty {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            Text(subtitle)
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .frame(maxWidth: 240)
     }
 }
