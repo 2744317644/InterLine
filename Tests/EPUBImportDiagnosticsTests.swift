@@ -63,9 +63,8 @@ final class EPUBImportDiagnosticsTests: XCTestCase {
         let root = try makeRoot()
         defer { try? FileManager.default.removeItem(at: root) }
         let file = root.appendingPathComponent("text.epub")
+        // writeArchive 会自动补上 mimetype 与 META-INF/container.xml，这里只放需要验证的条目。
         try EPUBFixture.writeArchive([
-            ("mimetype", Data("application/epub+zip".utf8)),
-            ("META-INF/container.xml", Data(#"<?xml version="1.0"?><container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OPS/book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#.utf8)),
             ("OPS/book.opf", Data(#"<package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata/><manifest><item id="c" href="chapter.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c"/></spine></package>"#.utf8)),
             ("OPS/chapter.xhtml", Data("<html><body><p>文字</p></body></html>".utf8))
         ], at: file, deflate: false)
@@ -78,8 +77,8 @@ final class EPUBImportDiagnosticsTests: XCTestCase {
         let root = try makeRoot()
         defer { try? FileManager.default.removeItem(at: root) }
         let file = root.appendingPathComponent("broken.epub")
+        // writeArchive 会自动补上 mimetype 与 META-INF/container.xml，这里只放需要验证的条目。
         try EPUBFixture.writeArchive([
-            ("mimetype", Data("application/epub+zip".utf8)),
             ("OPS/A.png", Data("not an image".utf8))
         ], at: file, deflate: false)
         let error = extractError(from: file, cache: root.appendingPathComponent("cache", isDirectory: true))
