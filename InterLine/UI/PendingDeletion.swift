@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// 删除的延迟提交：条目先从界面隐藏并给出撤销窗口，到期后才真正删除。
 /// 到期提交期间若书架正忙（导入、备份等），会重试直到成功或超出次数。
@@ -17,6 +18,11 @@ final class PendingDeletion: ObservableObject {
     @Published private(set) var remainingSeconds = 0
     @Published var failure: String?
 
+    /// 删除与撤销时的过渡动画；系统开启「减弱动态效果」时不做动画。
+    private var deletionAnimation: Animation? {
+        UIAccessibility.isReduceMotionEnabled ? nil : .easeInOut(duration: 0.28)
+    }
+
     private var pending: Batch?
     private var countdown: Task<Void, Never>?
     private var commitTask: Task<Void, Never>?
@@ -32,9 +38,11 @@ final class PendingDeletion: ObservableObject {
         flush()
         let batch = Batch(bookIDs: bookIDs, folderIDs: folderIDs, commit: commit)
         pending = batch
-        hiddenBookIDs.formUnion(bookIDs)
-        hiddenFolderIDs.formUnion(folderIDs)
-        self.message = message
+        withAnimation(deletionAnimation) {
+            hiddenBookIDs.formUnion(bookIDs)
+            hiddenFolderIDs.formUnion(folderIDs)
+            self.message = message
+        }
         let deadline = ContinuousClock.now.advanced(by: delay)
         remainingSeconds = max(1, Int(delay.components.seconds))
         countdown = Task { @MainActor [weak self] in
@@ -59,10 +67,12 @@ final class PendingDeletion: ObservableObject {
         pending = nil
         countdown?.cancel()
         countdown = nil
-        message = nil
-        remainingSeconds = 0
-        hiddenBookIDs.subtract(batch.bookIDs)
-        hiddenFolderIDs.subtract(batch.folderIDs)
+        withAnimation(deletionAnimation) {
+            message = nil
+            remainingSeconds = 0
+            hiddenBookIDs.subtract(batch.bookIDs)
+            hiddenFolderIDs.subtract(batch.folderIDs)
+        }
     }
 
     /// 立即提交，不再提供撤销。
