@@ -1,0 +1,790 @@
+import SwiftUI
+import UIKit
+
+/// 漫画分页模式的尺寸与解码目标像素计算，确保页面渲染与预取命中同一缓存键。
+enum ComicPagedSizing {
+    static func baseContentSize(
+        for index: Int,
+        viewport: CGSize,
+        fit: String,
+        source: ComicPageSource,
+        imageSize: CGSize? = nil
+    ) -> CGSize {
+        let safeW = max(viewport.width, 1)
+        let safeH = max(viewport.height, 1)
+        let raw = imageSize ?? source.pageSize(at: index)
+        let aspect = (raw.width > 0 && raw.height > 0) ? (raw.width / raw.height) : (safeW / safeH)
+        switch fit {
+        case "适宽":
+            return CGSize(width: safeW, height: max(1, safeW / aspect))
+        case "适高":
+            return CGSize(width: max(1, safeH * aspect), height: safeH)
+        default:
+            let scale = min(safeW / max(aspect, 0.01), safeH)
+            return CGSize(width: max(1, scale * aspect), height: max(1, scale))
+        }
+    }
+
+    static func targetPixelSize(
+        for index: Int,
+        viewport: CGSize,
+        isDouble: Bool,
+        fit: String,
+        displayScale: CGFloat,
+        source: ComicPageSource
+    ) -> CGSize {
+        let scale = max(displayScale, 1)
+        if isDouble {
+            return CGSize(width: max(1, viewport.width / 2) * scale, height: max(1, viewport.height) * scale)
+        }
+        let base = baseContentSize(for: index, viewport: viewport, fit: fit, source: source)
+        return CGSize(width: max(1, base.width) * scale, height: max(1, base.height) * scale)
+    }
+}
+
+/// 传给 UIKit 分页宿主的不可变配置快照，用于精确识别需要重建或仅刷新视觉的属性。
+struct ComicPagerConfig: Equatable {
+    let layout: ComicSpread
+    let rtl: Bool
+    let fit: String
+    let doubleZoom: CGFloat
+    let renderOptions: ComicPageRenderOptions
+    let background: ComicBackground
+    let animatePageTurn: Bool
+    let edgeRatio: Double
+    let tapZones: ReaderTapZoneLayout
+
+    var canZoom: Bool { !layout.double }
+}
+
+/// 原生 UIKit `UIPageViewController(.scroll)` 漫画分页视图：
+/// 与小说阅读器及系统「照片」共享同一套硬件加速分页物理引擎、跟手惯性与原生 `UIScrollView` 缩放手感。
+struct ComicPagedRepresentable: UIViewControllerRepresentable {
+    let source: ComicPageSource
+    let pageIndex: Int
+    let lastChangeAnimated: Bool
+    let config: ComicPagerConfig
+    let onPageChanged: (Int) -> Void
+    let onToggleChrome: () -> Void
+    let onHideChrome: () -> Void
+
+    func makeUIViewController(context: Context) -> ComicPagerHostController {
+        ComicPagerHostController(
+            source: source,
+            initialPage: pageIndex,
+            config: config,
+            onPageChanged: onPageChanged,
+            onToggleChrome: onToggleChrome,
+            onHideChrome: onHideChrome
+        )
+    }
+
+    func updateUIViewController(_ controller: ComicPagerHostController, context: Context) {
+        controller.update(
+            pageIndex: pageIndex,
+            lastChangeAnimated: lastChangeAnimated,
+            config: config,
+            onPageChanged: onPageChanged,
+            onToggleChrome: onToggleChrome,
+            onHideChrome: onHideChrome
+        )
+    }
+}
+
+/// 托管 `UIPageViewController(transitionStyle: .scroll)` 的宿主控制器：
+/// 处理 LTR/RTL 数据源、0ms 翻页热区点击、中心区/放大态双击缩放、滑页自动收起工具栏与邻居预取。
+final class ComicPagerHostController: UIViewController,
+    UIPageViewControllerDataSource,
+    UIPageViewControllerDelegate,
+    UIGestureRecognizerDelegate
+{
+    private let source: ComicPageSource
+    private var config: ComicPagerConfig
+    private var currentAnchor: Int
+    private var onPageChanged: (Int) -> Void
+    private var onToggleChrome: () -> Void
+    private var onHideChrome: () -> Void
+
+    private let pageViewController: UIPageViewController
+    private var singleTapGesture: UITapGestureRecognizer!
+    private var doubleTapGesture: UITapGestureRecognizer!
+    private var isProgrammaticTransition = false
+    private var lastViewportSize: CGSize = .zero
+
+    init(
+        source: ComicPageSource,
+        initialPage: Int,
+        config: ComicPagerConfig,
+        onPageChanged: @escaping (Int) -> Void,
+        onToggleChrome: @escaping () -> Void,
+        onHideChrome: @escaping () -> Void
+    ) {
+        self.source = source
+        self.config = config
+        self.currentAnchor = config.layout.pages(at: initialPage).first ?? 0
+        self.onPageChanged = onPageChanged
+        self.onToggleChrome = onToggleChrome
+        self.onHideChrome = onHideChrome
+        self.pageViewController = UIPageViewController(
+            transitionStyle: .scroll,
+            navigationOrientation: .horizontal,
+            options: [.interPageSpacing: CGFloat(16)]
+        )
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = UIColor(config.background.color)
+
+        addChild(pageViewController)
+        pageViewController.view.frame = view.bounds
+        pageViewController.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        pageViewController.view.backgroundColor = .clear
+        view.addSubview(pageViewController.view)
+        pageViewController.didMove(toParent: self)
+
+        pageViewController.dataSource = self
+        pageViewController.delegate = self
+
+        // 被动监听 UIPageViewController 内部 UIScrollView 的拖动手势，用户刚开始滑页立刻收起悬浮工具栏。
+        if let internalScroll = pageViewController.view.subviews.compactMap({ $0 as? UIScrollView }).first {
+            internalScroll.panGestureRecognizer.addTarget(self, action: #selector(handleInternalPan(_:)))
+        }
+
+        doubleTapGesture = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTap(_:)))
+        doubleTapGesture.numberOfTapsRequired = 2
+        doubleTapGesture.delegate = self
+        view.addGestureRecognizer(doubleTapGesture)
+
+        singleTapGesture = UITapGestureRecognizer(target: self, action: #selector(handleSingleTap(_:)))
+        singleTapGesture.numberOfTapsRequired = 1
+        singleTapGesture.delegate = self
+        // 仅在 doubleTap 接收触摸（中央区域或已放大状态）时等待双击失败；翻页热区直接 0ms 响应。
+        singleTapGesture.require(toFail: doubleTapGesture)
+        view.addGestureRecognizer(singleTapGesture)
+
+        if config.layout.count > 0 {
+            let initialVC = makeSpreadController(anchor: currentAnchor)
+            pageViewController.setViewControllers([initialVC], direction: .forward, animated: false)
+            prefetchNeighbors(around: currentAnchor)
+        }
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let currentSize = view.bounds.size
+        guard currentSize.width > 0, currentSize.height > 0, currentSize != lastViewportSize else { return }
+        lastViewportSize = currentSize
+        prefetchNeighbors(around: currentAnchor)
+    }
+
+    // MARK: - 来自 SwiftUI 的同步更新
+
+    func update(
+        pageIndex: Int,
+        lastChangeAnimated: Bool,
+        config newConfig: ComicPagerConfig,
+        onPageChanged: @escaping (Int) -> Void,
+        onToggleChrome: @escaping () -> Void,
+        onHideChrome: @escaping () -> Void
+    ) {
+        self.onPageChanged = onPageChanged
+        self.onToggleChrome = onToggleChrome
+        self.onHideChrome = onHideChrome
+
+        let oldConfig = self.config
+        self.config = newConfig
+        view.backgroundColor = UIColor(newConfig.background.color)
+
+        let desiredAnchor = newConfig.layout.pages(at: pageIndex).first ?? 0
+        let structuralChanged = oldConfig.layout != newConfig.layout || oldConfig.rtl != newConfig.rtl
+        let visualChanged = oldConfig.fit != newConfig.fit
+            || oldConfig.renderOptions != newConfig.renderOptions
+            || oldConfig.background != newConfig.background
+
+        guard newConfig.layout.count > 0 else { return }
+
+        if structuralChanged {
+            currentAnchor = desiredAnchor
+            isProgrammaticTransition = false
+            let vc = makeSpreadController(anchor: desiredAnchor)
+            pageViewController.setViewControllers([vc], direction: .forward, animated: false)
+            prefetchNeighbors(around: desiredAnchor)
+            return
+        }
+
+        if visualChanged {
+            currentSpreadController?.apply(config: newConfig)
+            // 清空 UIPageViewController 预缓存的左右相邻 VC，让邻页重新应用新清晰度/适配方式/背景。
+            pageViewController.dataSource = nil
+            pageViewController.dataSource = self
+            prefetchNeighbors(around: currentAnchor)
+        }
+
+        if desiredAnchor != currentAnchor {
+            let prev = prevAnchor(from: currentAnchor)
+            let next = nextAnchor(from: currentAnchor)
+            let left = newConfig.rtl ? next : prev
+            let right = newConfig.rtl ? prev : next
+            let shouldAnimate = lastChangeAnimated && newConfig.animatePageTurn && !isProgrammaticTransition
+            if shouldAnimate, desiredAnchor == right {
+                transition(to: desiredAnchor, direction: .forward, animated: true, notifySwiftUI: false)
+            } else if shouldAnimate, desiredAnchor == left {
+                transition(to: desiredAnchor, direction: .reverse, animated: true, notifySwiftUI: false)
+            } else {
+                transition(to: desiredAnchor, direction: .forward, animated: false, notifySwiftUI: false)
+            }
+        }
+    }
+
+    // MARK: - 邻页计算与工厂
+
+    private var currentSpreadController: ComicSpreadPageViewController? {
+        pageViewController.viewControllers?.first as? ComicSpreadPageViewController
+    }
+
+    private func prevAnchor(from anchor: Int) -> Int? {
+        let target = config.layout.target(from: anchor, forward: false)
+        return target == anchor ? nil : target
+    }
+
+    private func nextAnchor(from anchor: Int) -> Int? {
+        let target = config.layout.target(from: anchor, forward: true)
+        return target == anchor ? nil : target
+    }
+
+    private func makeSpreadController(anchor: Int) -> ComicSpreadPageViewController {
+        ComicSpreadPageViewController(
+            source: source,
+            anchor: anchor,
+            config: config,
+            onHideChrome: { [weak self] in self?.onHideChrome() }
+        )
+    }
+
+    private func transition(
+        to target: Int,
+        direction: UIPageViewController.NavigationDirection,
+        animated: Bool,
+        notifySwiftUI: Bool
+    ) {
+        guard config.layout.count > 0 else { return }
+        currentAnchor = target
+        prefetchNeighbors(around: target)
+        if notifySwiftUI {
+            onPageChanged(target)
+        }
+        let targetVC = makeSpreadController(anchor: target)
+        if animated {
+            isProgrammaticTransition = true
+            pageViewController.setViewControllers([targetVC], direction: direction, animated: true) { [weak self] _ in
+                self?.isProgrammaticTransition = false
+            }
+        } else {
+            isProgrammaticTransition = false
+            pageViewController.setViewControllers([targetVC], direction: direction, animated: false)
+        }
+    }
+
+    private func turnPage(forward: Bool) {
+        onHideChrome()
+        let target = config.layout.target(from: currentAnchor, forward: forward)
+        guard target != currentAnchor else { return }
+        let direction: UIPageViewController.NavigationDirection
+        if config.rtl {
+            direction = forward ? .reverse : .forward
+        } else {
+            direction = forward ? .forward : .reverse
+        }
+        let shouldAnimate = config.animatePageTurn && !isProgrammaticTransition
+        transition(to: target, direction: direction, animated: shouldAnimate, notifySwiftUI: true)
+    }
+
+    // MARK: - UIPageViewControllerDataSource
+
+    func pageViewController(
+        _ pageViewController: UIPageViewController,
+        viewControllerBefore viewController: UIViewController
+    ) -> UIViewController? {
+        guard let current = viewController as? ComicSpreadPageViewController else { return nil }
+        let target = config.rtl ? nextAnchor(from: current.anchor) : prevAnchor(from: current.anchor)
+        guard let target else { return nil }
+        return makeSpreadController(anchor: target)
+    }
+
+    func pageViewController(
+        _ pageViewController: UIPageViewController,
+        viewControllerAfter viewController: UIViewController
+    ) -> UIViewController? {
+        guard let current = viewController as? ComicSpreadPageViewController else { return nil }
+        let target = config.rtl ? prevAnchor(from: current.anchor) : nextAnchor(from: current.anchor)
+        guard let target else { return nil }
+        return makeSpreadController(anchor: target)
+    }
+
+    // MARK: - UIPageViewControllerDelegate
+
+    func pageViewController(
+        _ pageViewController: UIPageViewController,
+        willTransitionTo pendingViewControllers: [UIViewController]
+    ) {
+        onHideChrome()
+        if let pending = pendingViewControllers.first as? ComicSpreadPageViewController {
+            prefetchNeighbors(around: pending.anchor)
+        }
+    }
+
+    func pageViewController(
+        _ pageViewController: UIPageViewController,
+        didFinishAnimating finished: Bool,
+        previousViewControllers: [UIViewController],
+        transitionCompleted completed: Bool
+    ) {
+        isProgrammaticTransition = false
+        guard completed, let visible = currentSpreadController else { return }
+        for prev in previousViewControllers {
+            (prev as? ComicSpreadPageViewController)?.resetZoom()
+        }
+        if visible.anchor != currentAnchor {
+            currentAnchor = visible.anchor
+            onPageChanged(visible.anchor)
+        }
+        prefetchNeighbors(around: visible.anchor)
+    }
+
+    // MARK: - 手势处理
+
+    @objc private func handleInternalPan(_ recognizer: UIPanGestureRecognizer) {
+        if recognizer.state == .began {
+            onHideChrome()
+        } else if recognizer.state == .changed {
+            let t = recognizer.translation(in: view)
+            if hypot(t.x, t.y) > 6 {
+                onHideChrome()
+            }
+        }
+    }
+
+    @objc private func handleSingleTap(_ recognizer: UITapGestureRecognizer) {
+        guard recognizer.state == .ended else { return }
+        if currentSpreadController?.isZoomed == true {
+            onToggleChrome()
+            return
+        }
+        let location = recognizer.location(in: view)
+        switch resolvedTapAction(at: location) {
+        case .previousPage:
+            turnPage(forward: false)
+        case .nextPage:
+            turnPage(forward: true)
+        case .toggleMenu:
+            onToggleChrome()
+        case .none:
+            break
+        }
+    }
+
+    @objc private func handleDoubleTap(_ recognizer: UITapGestureRecognizer) {
+        guard recognizer.state == .ended, config.canZoom, let current = currentSpreadController else { return }
+        onHideChrome()
+        let point = recognizer.location(in: current.view)
+        current.toggleZoom(at: point, targetScale: config.doubleZoom)
+    }
+
+    private func resolvedTapAction(at location: CGPoint) -> ReaderTapAction {
+        let size = view.bounds.size
+        if config.tapZones.preset == .custom {
+            return config.tapZones.action(at: location, in: size)
+        }
+        let width = max(size.width, 1)
+        let edgeWidth = width * CGFloat(min(max(config.edgeRatio, 0.15), 0.45))
+        if location.x < edgeWidth {
+            return config.rtl ? .nextPage : .previousPage
+        }
+        if location.x > width - edgeWidth {
+            return config.rtl ? .previousPage : .nextPage
+        }
+        return .toggleMenu
+    }
+
+    // MARK: - UIGestureRecognizerDelegate
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        if gestureRecognizer === doubleTapGesture {
+            guard config.canZoom else { return false }
+            if currentSpreadController?.isZoomed == true { return true }
+            let location = touch.location(in: view)
+            return resolvedTapAction(at: location) == .toggleMenu
+        }
+        return true
+    }
+
+    // MARK: - 预取
+
+    private func prefetchNeighbors(around anchor: Int) {
+        let count = config.layout.count
+        guard count > 0 else { return }
+        let viewport = view.bounds.size
+        guard viewport.width > 0, viewport.height > 0 else { return }
+        let displayScale = traitCollection.displayScale > 0 ? traitCollection.displayScale : 3
+
+        var indices = config.layout.pages(at: anchor)
+        if let prev = prevAnchor(from: anchor) {
+            indices.append(contentsOf: config.layout.pages(at: prev))
+        }
+        if let next = nextAnchor(from: anchor) {
+            indices.append(contentsOf: config.layout.pages(at: next))
+            if let nextNext = nextAnchor(from: next) {
+                indices.append(contentsOf: config.layout.pages(at: nextNext))
+            }
+        }
+        for index in Set(indices) where index >= 0 && index < count {
+            let target = ComicPagedSizing.targetPixelSize(
+                for: index,
+                viewport: viewport,
+                isDouble: config.layout.double,
+                fit: config.fit,
+                displayScale: displayScale,
+                source: source
+            )
+            source.prefetch(indices: [index], targetSize: target, options: config.renderOptions)
+        }
+    }
+}
+
+/// 单个分页槽位控制器：单页采用原生 `UIScrollView` 实现 Apple Photos 级围绕焦点缩放、惯性拖动与适配滚动；
+/// 双页对开按 LTR/RTL 并排展示两页。
+final class ComicSpreadPageViewController: UIViewController, UIScrollViewDelegate {
+    let anchor: Int
+    private let source: ComicPageSource
+    private var config: ComicPagerConfig
+    private let onHideChrome: () -> Void
+
+    private let scrollView = UIScrollView()
+    private let singleImageView = UIImageView()
+    private let doubleStackView = UIStackView()
+    private var doubleImageViews: [UIImageView] = []
+    private let spinner = UIActivityIndicatorView(style: .medium)
+    private let errorImageView = UIImageView(image: UIImage(systemName: "photo"))
+
+    private var loadTask: Task<Void, Never>?
+    private var lastLayoutSize: CGSize = .zero
+    private var loadedSingleImageSize: CGSize?
+
+    var isZoomed: Bool {
+        scrollView.zoomScale > 1.01
+    }
+
+    init(
+        source: ComicPageSource,
+        anchor: Int,
+        config: ComicPagerConfig,
+        onHideChrome: @escaping () -> Void
+    ) {
+        self.source = source
+        self.anchor = anchor
+        self.config = config
+        self.onHideChrome = onHideChrome
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    deinit {
+        loadTask?.cancel()
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .clear
+
+        scrollView.delegate = self
+        scrollView.showsHorizontalScrollIndicator = false
+        scrollView.showsVerticalScrollIndicator = false
+        scrollView.contentInsetAdjustmentBehavior = .never
+        scrollView.bouncesZoom = true
+        scrollView.alwaysBounceHorizontal = false
+        scrollView.alwaysBounceVertical = false
+        scrollView.minimumZoomScale = 1.0
+        scrollView.maximumZoomScale = config.canZoom ? 4.0 : 1.0
+        scrollView.backgroundColor = .clear
+        scrollView.frame = view.bounds
+        scrollView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(scrollView)
+
+        if config.layout.double {
+            setupDoublePageViews()
+        } else {
+            setupSinglePageView()
+        }
+
+        spinner.hidesWhenStopped = true
+        spinner.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(spinner)
+
+        errorImageView.contentMode = .scaleAspectFit
+        errorImageView.isHidden = true
+        errorImageView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(errorImageView)
+
+        NSLayoutConstraint.activate([
+            spinner.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            spinner.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            errorImageView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            errorImageView.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            errorImageView.widthAnchor.constraint(equalToConstant: 44),
+            errorImageView.heightAnchor.constraint(equalToConstant: 44)
+        ])
+
+        applyAppearance()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let boundsSize = view.bounds.size
+        guard boundsSize.width > 0, boundsSize.height > 0 else { return }
+        if boundsSize != lastLayoutSize {
+            lastLayoutSize = boundsSize
+            layoutContent(resetZoomScale: true)
+            loadImages()
+        } else {
+            centerScrollContent()
+        }
+    }
+
+    func apply(config newConfig: ComicPagerConfig) {
+        let needsReload = config.fit != newConfig.fit || config.renderOptions != newConfig.renderOptions
+        let fitChanged = config.fit != newConfig.fit
+        config = newConfig
+        scrollView.maximumZoomScale = config.canZoom ? 4.0 : 1.0
+        applyAppearance()
+        if fitChanged {
+            layoutContent(resetZoomScale: true)
+        }
+        if needsReload {
+            loadImages()
+        }
+    }
+
+    func resetZoom() {
+        guard scrollView.zoomScale != 1.0 else { return }
+        scrollView.setZoomScale(1.0, animated: false)
+        centerScrollContent()
+    }
+
+    /// 原生围绕点击坐标双击缩放，再双击平滑还原至 1x。
+    func toggleZoom(at pointInView: CGPoint, targetScale: CGFloat) {
+        guard config.canZoom else { return }
+        if scrollView.zoomScale > 1.01 {
+            scrollView.setZoomScale(1.0, animated: true)
+            return
+        }
+        let scale = min(max(targetScale, 1.5), scrollView.maximumZoomScale)
+        let pointInImage = view.convert(pointInView, to: singleImageView)
+        let width = scrollView.bounds.width / scale
+        let height = scrollView.bounds.height / scale
+        let rect = CGRect(
+            x: pointInImage.x - width * 0.5,
+            y: pointInImage.y - height * 0.5,
+            width: width,
+            height: height
+        )
+        scrollView.zoom(to: rect, animated: true)
+    }
+
+    // MARK: - 布局
+
+    private func setupSinglePageView() {
+        singleImageView.contentMode = .scaleAspectFit
+        singleImageView.clipsToBounds = true
+        singleImageView.backgroundColor = .clear
+        scrollView.addSubview(singleImageView)
+    }
+
+    private func setupDoublePageViews() {
+        doubleStackView.axis = .horizontal
+        doubleStackView.alignment = .fill
+        doubleStackView.distribution = .fillEqually
+        doubleStackView.spacing = 2
+        doubleStackView.semanticContentAttribute = config.rtl ? .forceRightToLeft : .forceLeftToRight
+        scrollView.addSubview(doubleStackView)
+
+        let pages = config.layout.pages(at: anchor)
+        doubleImageViews = pages.map { _ in
+            let imageView = UIImageView()
+            imageView.contentMode = .scaleAspectFit
+            imageView.clipsToBounds = true
+            imageView.backgroundColor = .clear
+            doubleStackView.addArrangedSubview(imageView)
+            return imageView
+        }
+    }
+
+    private func applyAppearance() {
+        let isDark = config.background.isDark
+        spinner.color = isDark ? .white : .gray
+        errorImageView.tintColor = isDark ? UIColor.white.withAlphaComponent(0.55) : .secondaryLabel
+    }
+
+    private func layoutContent(resetZoomScale: Bool) {
+        let boundsSize = scrollView.bounds.size
+        guard boundsSize.width > 0, boundsSize.height > 0 else { return }
+        if resetZoomScale {
+            scrollView.zoomScale = 1.0
+        }
+        if config.layout.double {
+            doubleStackView.frame = CGRect(origin: .zero, size: boundsSize)
+            scrollView.contentSize = boundsSize
+            scrollView.contentInset = .zero
+            return
+        }
+        let baseSize = ComicPagedSizing.baseContentSize(
+            for: anchor,
+            viewport: boundsSize,
+            fit: config.fit,
+            source: source,
+            imageSize: loadedSingleImageSize
+        )
+        singleImageView.frame = CGRect(origin: .zero, size: baseSize)
+        scrollView.contentSize = baseSize
+        centerScrollContent()
+        if config.fit == "适宽" {
+            scrollView.contentOffset = CGPoint(x: -scrollView.contentInset.left, y: -scrollView.contentInset.top)
+        } else if config.fit == "适高" {
+            let initialX: CGFloat = config.rtl
+                ? max(-scrollView.contentInset.left, baseSize.width - boundsSize.width)
+                : -scrollView.contentInset.left
+            scrollView.contentOffset = CGPoint(x: initialX, y: -scrollView.contentInset.top)
+        }
+    }
+
+    private func centerScrollContent() {
+        guard !config.layout.double else { return }
+        let boundsSize = scrollView.bounds.size
+        let contentSize = scrollView.contentSize
+        let insetX = max(0, (boundsSize.width - contentSize.width) * 0.5)
+        let insetY = max(0, (boundsSize.height - contentSize.height) * 0.5)
+        scrollView.contentInset = UIEdgeInsets(top: insetY, left: insetX, bottom: insetY, right: insetX)
+    }
+
+    // MARK: - UIScrollViewDelegate
+
+    func viewForZooming(in scrollView: UIScrollView) -> UIView? {
+        config.canZoom ? singleImageView : nil
+    }
+
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        onHideChrome()
+    }
+
+    func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with view: UIView?) {
+        onHideChrome()
+    }
+
+    func scrollViewDidZoom(_ scrollView: UIScrollView) {
+        centerScrollContent()
+    }
+
+    // MARK: - 同步缓存命中 + 异步解码
+
+    private func loadImages() {
+        loadTask?.cancel()
+        let viewport = view.bounds.size
+        guard viewport.width > 0, viewport.height > 0 else { return }
+        let displayScale = traitCollection.displayScale > 0 ? traitCollection.displayScale : 3
+        let options = config.renderOptions
+        let pages = config.layout.pages(at: anchor)
+
+        if config.layout.double {
+            var missing: [(slot: Int, index: Int, target: CGSize)] = []
+            for (slot, index) in pages.enumerated() where slot < doubleImageViews.count {
+                let target = ComicPagedSizing.targetPixelSize(
+                    for: index,
+                    viewport: viewport,
+                    isDouble: true,
+                    fit: config.fit,
+                    displayScale: displayScale,
+                    source: source
+                )
+                if let cached = source.cachedImage(at: index, targetSize: target, options: options) {
+                    doubleImageViews[slot].image = cached
+                } else {
+                    missing.append((slot, index, target))
+                }
+            }
+            if missing.isEmpty {
+                spinner.stopAnimating()
+                errorImageView.isHidden = true
+                return
+            }
+            errorImageView.isHidden = true
+            spinner.startAnimating()
+            loadTask = Task { [weak self] in
+                guard let self else { return }
+                var anyLoaded = false
+                for item in missing {
+                    guard !Task.isCancelled else { return }
+                    if let loaded = await source.image(at: item.index, targetSize: item.target, options: options) {
+                        guard !Task.isCancelled else { return }
+                        if item.slot < doubleImageViews.count {
+                            doubleImageViews[item.slot].image = loaded
+                            anyLoaded = true
+                        }
+                    }
+                }
+                guard !Task.isCancelled else { return }
+                spinner.stopAnimating()
+                errorImageView.isHidden = anyLoaded || doubleImageViews.contains { $0.image != nil }
+            }
+            return
+        }
+
+        let target = ComicPagedSizing.targetPixelSize(
+            for: anchor,
+            viewport: viewport,
+            isDouble: false,
+            fit: config.fit,
+            displayScale: displayScale,
+            source: source
+        )
+        if let cached = source.cachedImage(at: anchor, targetSize: target, options: options) {
+            applySingleImage(cached)
+            return
+        }
+        errorImageView.isHidden = true
+        spinner.startAnimating()
+        loadTask = Task { [weak self] in
+            guard let self else { return }
+            let loaded = await source.image(at: anchor, targetSize: target, options: options)
+            guard !Task.isCancelled else { return }
+            spinner.stopAnimating()
+            if let loaded {
+                applySingleImage(loaded)
+            } else {
+                errorImageView.isHidden = singleImageView.image != nil
+            }
+        }
+    }
+
+    private func applySingleImage(_ image: UIImage) {
+        spinner.stopAnimating()
+        errorImageView.isHidden = true
+        singleImageView.image = image
+        let imageSize = image.size
+        if loadedSingleImageSize != imageSize {
+            loadedSingleImageSize = imageSize
+            if scrollView.zoomScale <= 1.01 {
+                layoutContent(resetZoomScale: false)
+            }
+        }
+    }
+}

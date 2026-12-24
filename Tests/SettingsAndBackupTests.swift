@@ -1,5 +1,6 @@
 import XCTest
 import SwiftData
+import UIKit
 @testable import InterLine
 
 @MainActor
@@ -339,4 +340,37 @@ final class SettingsAndBackupTests: XCTestCase {
         let decoded = try JSONDecoder().decode(ComicReaderSettings.self, from: data)
         XCTAssertFalse(decoded.isPageTurnAnimated)
     }
+
+    func testComicPagedSizingFitModes() {
+        let viewport = CGSize(width: 400, height: 800)
+        let pageSize = CGSize(width: 1000, height: 1500) // 2:3 竖页
+
+        let fitFull = ComicPagedSizing.baseContentSize(
+            for: 0, viewport: viewport, fit: "完整显示", source: DummyComicSource(size: pageSize)
+        )
+        XCTAssertEqual(fitFull.width, 400, accuracy: 0.5)
+        XCTAssertEqual(fitFull.height, 600, accuracy: 0.5)
+
+        let fitWidth = ComicPagedSizing.baseContentSize(
+            for: 0, viewport: viewport, fit: "适宽", source: DummyComicSource(size: pageSize)
+        )
+        XCTAssertEqual(fitWidth.width, 400, accuracy: 0.5)
+        XCTAssertEqual(fitWidth.height, 600, accuracy: 0.5)
+
+        let fitHeight = ComicPagedSizing.baseContentSize(
+            for: 0, viewport: viewport, fit: "适高", source: DummyComicSource(size: pageSize)
+        )
+        XCTAssertEqual(fitHeight.width, 533.33, accuracy: 0.5)
+        XCTAssertEqual(fitHeight.height, 800, accuracy: 0.5)
+    }
+}
+
+private final class DummyComicSource: ComicPageSource {
+    let size: CGSize
+    init(size: CGSize) { self.size = size }
+    var pageCount: Int { 1 }
+    func pageSize(at index: Int) -> CGSize { size }
+    func cachedImage(at index: Int, targetSize: CGSize, options: ComicPageRenderOptions) -> UIImage? { nil }
+    func image(at index: Int, targetSize: CGSize, options: ComicPageRenderOptions) async -> UIImage? { nil }
+    func prefetch(indices: [Int], targetSize: CGSize, options: ComicPageRenderOptions) {}
 }
