@@ -450,6 +450,8 @@ private struct ComicPagedView: View {
     @State private var animationToken = UUID()
     @State private var dragAxisLocked: Bool?
     @State private var isMagnifying = false
+    @State private var lastZoomTap: (time: CFAbsoluteTime, location: CGPoint)?
+    @State private var pendingChromeTask: Task<Void, Never>?
 
     private let pageGap: CGFloat = 16
     private var pageCount: Int { viewModel.pageCount }
@@ -543,6 +545,9 @@ private struct ComicPagedView: View {
         .simultaneousGesture(dragGesture)
         .simultaneousGesture(magnifyGesture)
         .simultaneousGesture(tapGesture)
+        .onDisappear {
+            cancelPendingChromeToggle()
+        }
         .onChange(of: layout, initial: true) { _, layout in
             viewModel.configure(layout)
             snapToCurrentPage()
@@ -611,6 +616,20 @@ private struct ComicPagedView: View {
             }
             .environment(\.layoutDirection, rtl ? .rightToLeft : .leftToRight)
             .frame(width: size.width, height: size.height)
+        } else if fit == "完整显示" {
+            ComicPageImageView(
+                source: viewModel.source,
+                index: anchor,
+                targetSize: targetSize(for: anchor),
+                options: options,
+                isDarkBackground: darkBackground
+            )
+            .frame(width: size.width, height: size.height)
+            .scaleEffect(isCurrent ? zoomScale : 1)
+            .offset(
+                x: isCurrent && zoomScale > 1 ? panOffset.width + dragTranslation.width : 0,
+                y: isCurrent && zoomScale > 1 ? panOffset.height + dragTranslation.height : 0
+            )
         } else {
             let drawing = drawingSize(for: anchor)
             ScrollView(fit == "适宽" ? .vertical : .horizontal, showsIndicators: false) {
@@ -624,7 +643,7 @@ private struct ComicPagedView: View {
                 .frame(width: drawing.width, height: drawing.height)
                 .frame(minWidth: size.width, minHeight: size.height)
             }
-            .scrollDisabled(!isCurrent || fit == "完整显示" || zoomScale > 1)
+            .scrollDisabled(!isCurrent || zoomScale > 1)
             .frame(width: size.width, height: size.height)
             .scaleEffect(isCurrent ? zoomScale : 1)
             .offset(
@@ -637,10 +656,11 @@ private struct ComicPagedView: View {
     // MARK: 手势
 
     private var dragGesture: some Gesture {
-        DragGesture(minimumDistance: 8)
+        DragGesture(minimumDistance: 4)
             .onChanged { value in
                 if isMagnifying { return }
-                if hypot(value.translation.width, value.translation.height) > 10 {
+                cancelPendingChromeToggle()
+                if hypot(value.translation.width, value.translation.height) > 8 {
                     onHideChrome()
                 }
                 if pansHorizontally { return }
@@ -677,22 +697,26 @@ private struct ComicPagedView: View {
                 }
                 guard lockedHorizontal else {
                     if slideOffset != 0 {
-                        withAnimation(.snappy(duration: 0.24, extraBounce: 0)) {
+                        withAnimation(.timingCurve(0.2, 0.9, 0.25, 1.0, duration: 0.18)) {
                             slideOffset = 0
                         }
                     }
                     return
                 }
-                let threshold = min(size.width * 0.22, 72)
+                let threshold = min(size.width * 0.16, 56)
+                let velocityX = value.velocity.width
                 let predicted = value.predictedEndTranslation.width
-                let shouldCommit = (abs(translation.width) > threshold || abs(predicted) > size.width * 0.4)
-                    && abs(translation.width) > abs(translation.height) * 0.6
+                let shouldCommit = (
+                    abs(translation.width) > threshold
+                        || abs(velocityX) > 450
+                        || abs(predicted) > size.width * 0.3
+                ) && abs(translation.width) > abs(translation.height) * 0.55
                 if shouldCommit, translation.width > 0, let target = leftAnchor {
-                    commitSlide(to: target, targetOffset: stride, updateViewModel: true)
+                    commitSlide(to: target, targetOffset: stride, updateViewModel: true, velocity: abs(velocityX))
                 } else if shouldCommit, translation.width < 0, let target = rightAnchor {
-                    commitSlide(to: target, targetOffset: -stride, updateViewModel: true)
+                    commitSlide(to: target, targetOffset: -stride, updateViewModel: true, velocity: abs(velocityX))
                 } else {
-                    withAnimation(.snappy(duration: 0.24, extraBounce: 0)) {
+                    withAnimation(.timingCurve(0.2, 0.9, 0.25, 1.0, duration: 0.18)) {
                         slideOffset = 0
                     }
                 }
@@ -703,6 +727,7 @@ private struct ComicPagedView: View {
         MagnifyGesture(minimumScaleDelta: 0.01)
             .onChanged { value in
                 guard canZoom else { return }
+                cancelPendingChromeToggle()
                 isMagnifying = true
                 dragTranslation = .zero
                 let newScale = min(max(baseZoom * value.magnification, 1), 4)
@@ -726,54 +751,89 @@ private struct ComicPagedView: View {
             }
     }
 
+    /// 单点直接触发：翻页区域 0 延迟响应，仅在可双击缩放的中央区域或已放大态下检测双击。
     private var tapGesture: some Gesture {
-        SpatialTapGesture(count: 2)
-            .onEnded { _ in
-                guard canZoom else { return }
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    if zoomScale > 1 {
-                        zoomScale = 1
-                        baseZoom = 1
-                        panOffset = .zero
-                    } else {
-                        zoomScale = CGFloat(doubleZoom)
-                        baseZoom = zoomScale
-                        panOffset = .zero
-                    }
-                }
-            }
-            .exclusively(before: SpatialTapGesture(count: 1).onEnded { value in
-                handleTap(at: value.location)
-            })
+        SpatialTapGesture(count: 1).onEnded { value in
+            handleTap(at: value.location)
+        }
     }
 
     private func handleTap(at location: CGPoint) {
         if canZoom && zoomScale > 1 {
-            onToggleChrome()
+            handleZoomableTap(at: location)
             return
         }
+        switch resolvedTapAction(at: location) {
+        case .previousPage:
+            cancelPendingChromeToggle()
+            goPrev()
+        case .nextPage:
+            cancelPendingChromeToggle()
+            goNext()
+        case .toggleMenu:
+            if canZoom {
+                handleZoomableTap(at: location)
+            } else {
+                onToggleChrome()
+            }
+        case .none:
+            break
+        }
+    }
+
+    private func resolvedTapAction(at location: CGPoint) -> ReaderTapAction {
         let zones = interaction.comicLayout
         if zones.preset == .custom {
-            switch zones.action(at: location, in: size) {
-            case .previousPage:
-                goPrev()
-            case .nextPage:
-                goNext()
-            case .toggleMenu:
-                onToggleChrome()
-            case .none:
-                break
-            }
-            return
+            return zones.action(at: location, in: size)
         }
         let width = max(size.width, 1)
         let edgeWidth = width * CGFloat(min(max(edge, 0.15), 0.45))
         if location.x < edgeWidth {
-            rtl ? goNext() : goPrev()
-        } else if location.x > width - edgeWidth {
-            rtl ? goPrev() : goNext()
-        } else {
+            return rtl ? .nextPage : .previousPage
+        }
+        if location.x > width - edgeWidth {
+            return rtl ? .previousPage : .nextPage
+        }
+        return .toggleMenu
+    }
+
+    private func handleZoomableTap(at location: CGPoint) {
+        let now = CFAbsoluteTimeGetCurrent()
+        if let last = lastZoomTap,
+           now - last.time <= 0.25,
+           hypot(location.x - last.location.x, location.y - last.location.y) <= 48 {
+            cancelPendingChromeToggle()
+            toggleDoubleTapZoom()
+            return
+        }
+        lastZoomTap = (now, location)
+        pendingChromeTask?.cancel()
+        pendingChromeTask = Task { @MainActor in
+            do { try await Task.sleep(for: .milliseconds(210)) } catch { return }
+            guard !Task.isCancelled else { return }
+            lastZoomTap = nil
+            pendingChromeTask = nil
             onToggleChrome()
+        }
+    }
+
+    private func cancelPendingChromeToggle() {
+        pendingChromeTask?.cancel()
+        pendingChromeTask = nil
+        lastZoomTap = nil
+    }
+
+    private func toggleDoubleTapZoom() {
+        withAnimation(.easeInOut(duration: 0.2)) {
+            if zoomScale > 1 {
+                zoomScale = 1
+                baseZoom = 1
+                panOffset = .zero
+            } else {
+                zoomScale = CGFloat(doubleZoom)
+                baseZoom = zoomScale
+                panOffset = .zero
+            }
         }
     }
 
@@ -782,17 +842,17 @@ private struct ComicPagedView: View {
     private func goNext() {
         onHideChrome()
         flushPendingSlideIfNeeded()
-        let target = layout.target(from: viewModel.currentPageIndex, forward: true)
-        guard target != viewModel.currentPageIndex else { return }
-        viewModel.setPage(target, animated: true)
+        guard let target = nextAnchor else { return }
+        let offset: CGFloat = rtl ? stride : -stride
+        commitSlide(to: target, targetOffset: offset, updateViewModel: true, velocity: 0)
     }
 
     private func goPrev() {
         onHideChrome()
         flushPendingSlideIfNeeded()
-        let target = layout.target(from: viewModel.currentPageIndex, forward: false)
-        guard target != viewModel.currentPageIndex else { return }
-        viewModel.setPage(target, animated: true)
+        guard let target = prevAnchor else { return }
+        let offset: CGFloat = rtl ? -stride : stride
+        commitSlide(to: target, targetOffset: offset, updateViewModel: true, velocity: 0)
     }
 
     private func syncPresentedPage(to newPage: Int) {
@@ -804,34 +864,36 @@ private struct ComicPagedView: View {
         let shouldAnimate = viewModel.lastChangeAnimated && settings.isPageTurnAnimated && !reduceMotion
         if shouldAnimate {
             if normalized == leftAnchor {
-                animateSlide(to: normalized, targetOffset: stride, updateViewModel: false)
+                animateSlide(to: normalized, targetOffset: stride, updateViewModel: false, velocity: 0)
                 return
             }
             if normalized == rightAnchor {
-                animateSlide(to: normalized, targetOffset: -stride, updateViewModel: false)
+                animateSlide(to: normalized, targetOffset: -stride, updateViewModel: false, velocity: 0)
                 return
             }
         }
         finishSlide(target: normalized, updateViewModel: false)
     }
 
-    private func commitSlide(to target: Int, targetOffset: CGFloat, updateViewModel: Bool) {
+    private func commitSlide(to target: Int, targetOffset: CGFloat, updateViewModel: Bool, velocity: CGFloat) {
+        prefetchNeighbors(around: target)
         if !settings.isPageTurnAnimated || reduceMotion {
             finishSlide(target: target, updateViewModel: updateViewModel)
         } else {
-            animateSlide(to: target, targetOffset: targetOffset, updateViewModel: updateViewModel)
+            animateSlide(to: target, targetOffset: targetOffset, updateViewModel: updateViewModel, velocity: velocity)
         }
     }
 
-    private func animateSlide(to target: Int, targetOffset: CGFloat, updateViewModel: Bool) {
+    private func animateSlide(to target: Int, targetOffset: CGFloat, updateViewModel: Bool, velocity: CGFloat) {
         let token = UUID()
         animationToken = token
         pendingTarget = target
         pendingUpdateViewModel = updateViewModel
-        let distance = abs(targetOffset - slideOffset)
-        let ratio = min(1, max(0.35, Double(distance / max(stride, 1))))
-        let duration = 0.26 * ratio
-        withAnimation(.easeOut(duration: duration), completionCriteria: .logicallyComplete) {
+        let remaining = abs(targetOffset - slideOffset)
+        let distanceDuration = 0.20 * Double(remaining / max(stride, 1))
+        let velocityDuration = velocity > 120 ? Double(remaining / velocity) * 1.35 : 0.20
+        let duration = min(0.20, max(0.09, min(distanceDuration, velocityDuration)))
+        withAnimation(.timingCurve(0.2, 0.9, 0.25, 1.0, duration: duration), completionCriteria: .logicallyComplete) {
             slideOffset = targetOffset
         } completion: {
             guard animationToken == token else { return }
@@ -872,9 +934,10 @@ private struct ComicPagedView: View {
         }
     }
 
-    private func prefetchNeighbors() {
+    private func prefetchNeighbors(around page: Int? = nil) {
         guard pageCount > 0 else { return }
-        let activeAnchor = layout.pages(at: viewModel.currentPageIndex).first ?? viewModel.currentPageIndex
+        let base = page ?? viewModel.currentPageIndex
+        let activeAnchor = layout.pages(at: base).first ?? base
         var indices = layout.pages(at: activeAnchor)
         let prev = layout.target(from: activeAnchor, forward: false)
         if prev != activeAnchor {
