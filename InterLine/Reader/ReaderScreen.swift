@@ -297,26 +297,10 @@ private struct ReadingBar: View {
     let onSettings: () -> Void
 
     @Environment(\.verticalSizeClass) private var verticalSizeClass
-    @State private var jumpInputPresented = false
-    @State private var jumpText = ""
+    /// 拖动中的进度：松手后提交跳转，模型进度到位后清空；空闲时显示实际进度。
+    @State private var draggingProgress: Double?
 
     private var progress: Double { min(1, max(0, viewModel.totalProgression)) }
-    @State private var inputUnit = ReaderProgressUnit.position
-    private var inputPrompt: String {
-        switch inputUnit {
-        case .position: return "位置（1–\(viewModel.positionCount)）"
-        case .chapterPage: return "本章页码（1–\(viewModel.pagination?.count ?? 0)）"
-        case .percent: return "百分比（0–100）"
-        }
-    }
-
-    private var inputValue: Double? {
-        let text = jumpText.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: ".")
-        guard let value = Double(text), value.isFinite else { return nil }
-        if inputUnit == .percent { return (0...100).contains(value) ? value : nil }
-        let limit = inputUnit == .position ? viewModel.positionCount : viewModel.pagination?.count ?? 0
-        return value >= 1 && value <= Double(limit) && value.rounded() == value ? value : nil
-    }
 
     var body: some View {
         VStack(spacing: 8) {
@@ -350,29 +334,6 @@ private struct ReadingBar: View {
             }
         }
         .animation(.easeInOut(duration: 0.2), value: viewModel.jumpBackLocator != nil)
-        .alert("跳转阅读位置", isPresented: $jumpInputPresented) {
-            TextField(inputPrompt, text: $jumpText)
-                .keyboardType(inputUnit == .percent ? .decimalPad : .numberPad)
-            Button("跳转") { commitJumpInput() }.disabled(inputValue == nil)
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("请输入\(inputPrompt)")
-        }
-    }
-
-    private func openJumpInput() {
-        inputUnit = viewModel.progressUnit
-        jumpText = ""
-        jumpInputPresented = true
-    }
-
-    private func commitJumpInput() {
-        guard let value = inputValue else { return }
-        if inputUnit == .percent {
-            viewModel.seek(toProgression: value / 100)
-        } else {
-            viewModel.seek(number: Int(value), unit: inputUnit)
-        }
     }
 
     private func sectionButton(_ offset: Int) -> some View {
@@ -391,14 +352,34 @@ private struct ReadingBar: View {
         .accessibilityLabel(offset < 0 ? "上一章" : "下一章")
     }
 
+    /// 系统滑块（与「图书」同款）：只有按住滑块拖动才会改变进度，松手后跳转；轻点不会弹出页码输入。
     private var scrubber: some View {
-        ReadingScrubber(
-            progress: progress,
-            label: viewModel.compactProgressLabel(),
-            accessibilityStep: viewModel.positionCount > 0 ? 1.0 / Double(viewModel.positionCount) : 0.01,
-            previewLabel: { viewModel.scrubPreviewLabel($0) },
-            onSeek: { viewModel.seek(toProgression: $0) },
-            onTap: openJumpInput
-        )
+        let isCompact = verticalSizeClass == .compact
+        let step = viewModel.positionCount > 0 ? 1.0 / Double(viewModel.positionCount) : 0.01
+        let shown = draggingProgress ?? progress
+        return ZStack {
+            Slider(
+                value: Binding(get: { shown }, set: { draggingProgress = $0 }),
+                in: 0...1,
+                step: step
+            ) { editing in
+                guard !editing, let value = draggingProgress else { return }
+                viewModel.seek(toProgression: value)
+                // 目标与当前位置相同时模型进度不会变化，这里立即清空，避免预览文案滞留。
+                if abs(value - progress) < 0.0001 { draggingProgress = nil }
+            }
+            .tint(Color.primary.opacity(0.55))
+
+            Text(draggingProgress.map { viewModel.scrubPreviewLabel($0) } ?? viewModel.compactProgressLabel())
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.primary.opacity(0.72))
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .offset(y: isCompact ? 24 : 25)
+                .allowsHitTesting(false)
+        }
+        .frame(height: isCompact ? 46 : 52)
+        .onChange(of: progress) { _, _ in draggingProgress = nil }
     }
 }
