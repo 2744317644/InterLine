@@ -1,5 +1,6 @@
 import SwiftData
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 enum ShelfSection: String, Identifiable {
@@ -109,12 +110,25 @@ final class ShelfModel: ObservableObject {
         let reason: String
         let item: QueuedItem
         let needsReselection: Bool
+        /// 技术明细（错误域、偏移、条目数等），没有可展示的明细时为 nil。
+        var detail: String? = nil
     }
 
     struct ImportReport: Identifiable {
         let id = UUID()
         let summary: String
         let failures: [ImportFailure]
+
+        /// 供「拷贝诊断信息」使用的纯文本。
+        var diagnosticsText: String {
+            failures.map { failure in
+                var lines = ["文件：\(failure.name)", "原因：\(failure.reason)"]
+                if let detail = failure.detail, !detail.isEmpty {
+                    lines.append("明细：\(detail)")
+                }
+                return lines.joined(separator: "\n")
+            }.joined(separator: "\n\n")
+        }
 
         var retryItems: [QueuedItem] {
             failures.filter { !$0.needsReselection }.map(\.item)
@@ -258,8 +272,13 @@ final class ShelfModel: ObservableObject {
                     let code = (error as NSError).code
                     let unavailable = readingLocalSource && (error as NSError).domain == NSCocoaErrorDomain &&
                         [NSFileReadNoPermissionError, NSFileReadNoSuchFileError, NSFileNoSuchFileError].contains(code)
-                    failures.append(ImportFailure(name: name, reason: error.localizedDescription,
-                                                  item: item, needsReselection: unavailable))
+                    failures.append(ImportFailure(
+                        name: name,
+                        reason: ImportDiagnostics.reason(for: error),
+                        item: item,
+                        needsReselection: unavailable,
+                        detail: ImportDiagnostics.detail(for: error)
+                    ))
                 }
                 index += 1
                 progress = ImportProgress(
@@ -452,6 +471,16 @@ private struct ImportReportView: View {
     @State private var picking = false
     @State private var replacing: ShelfModel.ImportFailure?
     @State private var pickerError: String?
+    @State private var copiedDiagnostics = false
+
+    private func copyDiagnostics() {
+        UIPasteboard.general.string = report.diagnosticsText
+        copiedDiagnostics = true
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2))
+            copiedDiagnostics = false
+        }
+    }
 
     var body: some View {
         NavigationStack {
@@ -460,6 +489,11 @@ private struct ImportReportView: View {
                     Text(report.summary)
                     Button("仅重试失败项") { shelf.retryFailures(context: context) }
                         .disabled(report.retryItems.isEmpty || shelf.progress != nil)
+                    Button {
+                        copyDiagnostics()
+                    } label: {
+                        Label(copiedDiagnostics ? "已拷贝诊断信息" : "拷贝诊断信息", systemImage: "doc.on.doc")
+                    }
                 } footer: {
                     if report.failures.contains(where: \.needsReselection) {
                         Text("原文件已移动或无权访问。请重新选择这些文件，其余失败项可以直接重试。")
@@ -470,6 +504,12 @@ private struct ImportReportView: View {
                         VStack(alignment: .leading, spacing: 6) {
                             Text(failure.name).font(.headline)
                             Text(failure.reason).font(.subheadline).foregroundStyle(.secondary)
+                            if let detail = failure.detail, !detail.isEmpty {
+                                Text(detail)
+                                    .font(.caption.monospaced())
+                                    .foregroundStyle(.tertiary)
+                                    .textSelection(.enabled)
+                            }
                             if case .local = failure.item.source {
                                 Button("重新选择文件") {
                                     replacing = failure

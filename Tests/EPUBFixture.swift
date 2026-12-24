@@ -49,7 +49,7 @@ enum EPUBFixture {
         ], at: url, deflate: false)
     }
 
-    private static func writeArchive(_ contents: [(String, Data)], at url: URL, deflate: Bool) throws {
+    static func writeArchive(_ contents: [(String, Data)], at url: URL, deflate: Bool) throws {
         let items = [
             ("mimetype", Data("application/epub+zip".utf8)),
             ("META-INF/container.xml", Data(#"<?xml version="1.0"?><container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OPS/book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#.utf8))
