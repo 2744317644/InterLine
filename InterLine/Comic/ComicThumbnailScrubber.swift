@@ -12,6 +12,8 @@ struct ComicThumbnailScrubber: View {
     let onSelectPage: (Int) -> Void
     let onTapJump: () -> Void
     let onAdjust: (Bool) -> Void
+    /// 拖动预览要展示的页面：对开模式下为两页。
+    var previewPages: (Int) -> [Int] = { [$0] }
 
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.displayScale) private var displayScale
@@ -19,6 +21,8 @@ struct ComicThumbnailScrubber: View {
     @State private var activeThumb: (page: Int, image: UIImage)?
     @State private var scrubPage: Int?
     @State private var isDragging = false
+    @State private var previewThumbs: [Int: UIImage] = [:]
+    @State private var previewCardWidth: CGFloat = 0
 
     private var count: Int { max(source.pageCount, 1) }
     private var maxIndex: Int { max(count - 1, 0) }
@@ -27,6 +31,9 @@ struct ComicThumbnailScrubber: View {
     private var stripHeight: CGFloat { isCompact ? 28 : 34 }
     private var thumbWidth: CGFloat { isCompact ? 26 : 32 }
     private var thumbHeight: CGFloat { isCompact ? 36 : 44 }
+    private var previewImageHeight: CGFloat { isCompact ? 120 : 180 }
+    private var previewCardHeight: CGFloat { previewImageHeight + 38 }
+    private var previewKey: [Int] { scrubPage.map { previewPages($0) } ?? [] }
 
     private var displayedPage: Int {
         scrubPage ?? min(max(currentPage, 0), maxIndex)
@@ -107,25 +114,7 @@ struct ComicThumbnailScrubber: View {
                 )
 
                 if let scrubPage {
-                    let bubbleHalfWidth: CGFloat = 76
-                    let rawX = horizontalInset + thumbCenterX
-                    let clampedX = min(max(rawX, bubbleHalfWidth), max(bubbleHalfWidth, capsuleWidth - bubbleHalfWidth))
-                    Text(pageLabel(scrubPage))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.primary)
-                        .monospacedDigit()
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background {
-                            Capsule()
-                                .fill(.regularMaterial)
-                                .shadow(color: .black.opacity(0.18), radius: 6, y: 2)
-                        }
-                        .position(x: clampedX, y: -24)
-                        .allowsHitTesting(false)
-                        .transition(.opacity.combined(with: .scale(scale: 0.92)))
+                    previewCard(page: scrubPage, x: horizontalInset + thumbCenterX, capsuleWidth: capsuleWidth)
                 }
             }
             .frame(width: capsuleWidth, height: barHeight)
@@ -136,6 +125,10 @@ struct ComicThumbnailScrubber: View {
         .frame(height: barHeight)
         .task(id: displayedPage) {
             await loadActiveThumbnail(for: displayedPage)
+        }
+        .task(id: previewKey) {
+            guard let scrubPage else { return }
+            await loadPreviewThumbnails(for: previewPages(scrubPage))
         }
         .appSensoryFeedback(.selection, trigger: scrubPage) { _, new in new != nil }
         .accessibilityElement(children: .ignore)
@@ -203,6 +196,71 @@ struct ComicThumbnailScrubber: View {
             }
         }
         return best?.image
+    }
+
+    /// 拖动时浮在胶片条上方的页面预览：对开模式并排显示两页，下方标注页码。
+    private func previewCard(page: Int, x: CGFloat, capsuleWidth: CGFloat) -> some View {
+        let pages = previewPages(page)
+        let ordered = mirrored ? Array(pages.reversed()) : pages
+        let half = previewCardWidth / 2
+        let clampedX = min(max(x, half), max(half, capsuleWidth - half))
+        return VStack(spacing: 6) {
+            HStack(spacing: 3) {
+                ForEach(ordered, id: \.self) { item in
+                    previewImage(for: item)
+                }
+            }
+            HStack(spacing: 14) {
+                ForEach(ordered, id: \.self) { item in
+                    Text("第 \(item + 1) 页")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+            }
+        }
+        .padding(8)
+        .frame(height: previewCardHeight)
+        .adaptiveGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background {
+            GeometryReader { proxy in
+                Color.clear
+                    .onAppear { previewCardWidth = proxy.size.width }
+                    .onChange(of: proxy.size.width) { _, newValue in previewCardWidth = newValue }
+            }
+        }
+        .position(x: clampedX, y: -(10 + previewCardHeight / 2))
+        .allowsHitTesting(false)
+        .transition(.opacity.combined(with: .scale(scale: 0.94)))
+    }
+
+    private func previewImage(for page: Int) -> some View {
+        let image = source.cachedThumbnail(at: page) ?? previewThumbs[page]
+        return Group {
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(height: previewImageHeight)
+            } else {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Color(.secondarySystemBackground))
+                    .frame(width: previewImageHeight * 0.7, height: previewImageHeight)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+    }
+
+    @MainActor
+    private func loadPreviewThumbnails(for pages: [Int]) async {
+        let maxPixel = Int((previewImageHeight * displayScale * 1.6).rounded(.up))
+        for page in pages {
+            guard !Task.isCancelled else { return }
+            if source.cachedThumbnail(at: page) != nil || previewThumbs[page] != nil { continue }
+            if let image = await source.thumbnail(at: page, maxPixelSize: maxPixel), !Task.isCancelled {
+                previewThumbs[page] = image
+            }
+        }
     }
 
     private func pageIndex(at x: CGFloat, trackWidth: CGFloat) -> Int {

@@ -395,7 +395,8 @@ private struct ComicReadingBar: View {
             },
             onAdjust: { forward in
                 _ = viewModel.turnPage(forward: forward)
-            }
+            },
+            previewPages: { viewModel.spread.pages(at: $0) }
         )
         .alert("跳转页码", isPresented: $jumpInputPresented) {
             TextField("页码（1–\(count)）", text: $jumpText)
