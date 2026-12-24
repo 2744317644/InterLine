@@ -266,6 +266,7 @@ final class SettingsAndBackupTests: XCTestCase {
         sourceDefaults.set(false, forKey: "shelf.rotateFolderCover")
         sourceDefaults.set(45, forKey: "stats.dailyGoalMinutes")
         sourceDefaults.set(true, forKey: "reading.lockPortrait")
+        sourceDefaults.set(true, forKey: "comic.doubleTapZoom")
 
         try FileManager.default.createDirectory(at: ImportedFont.directory, withIntermediateDirectories: true)
         let fontFilename = "test-\(UUID().uuidString).ttf"
@@ -294,6 +295,7 @@ final class SettingsAndBackupTests: XCTestCase {
         XCTAssertEqual(targetDefaults.object(forKey: "shelf.rotateFolderCover") as? Bool, false)
         XCTAssertEqual(targetDefaults.object(forKey: "stats.dailyGoalMinutes") as? Int, 45)
         XCTAssertEqual(targetDefaults.object(forKey: "reading.lockPortrait") as? Bool, true)
+        XCTAssertEqual(targetDefaults.object(forKey: "comic.doubleTapZoom") as? Bool, true)
     }
 
     func testComicThumbnailScrubberSampling() {

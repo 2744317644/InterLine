@@ -439,6 +439,7 @@ private struct ComicPagedView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var interaction: ReaderInteractionStore
     @AppStorage("comic.autoDouble") private var autoDouble = false
+    @AppStorage("comic.doubleTapZoom") private var doubleTapZoom = false
     @AppStorage("comic.zoom") private var doubleZoom = 2.0
     @AppStorage("comic.fit") private var fit = "完整显示"
     @AppStorage("reading.edge") private var edge = 0.3
@@ -456,6 +457,7 @@ private struct ComicPagedView: View {
             layout: layout,
             rtl: settings.rightToLeft,
             fit: fit,
+            doubleTapZoomEnabled: doubleTapZoom,
             doubleZoom: CGFloat(doubleZoom),
             renderOptions: settings.renderOptions,
             background: settings.resolvedBackground,
@@ -502,6 +504,7 @@ private struct ComicVerticalView: View {
     let onToggleChrome: () -> Void
     let onHideChrome: () -> Void
 
+    @AppStorage("comic.doubleTapZoom") private var doubleTapZoom = false
     @AppStorage("comic.zoom") private var doubleZoom = 2.0
 
     private var verticalConfig: ComicVerticalConfig {
@@ -510,6 +513,7 @@ private struct ComicVerticalView: View {
             spacing: settings.verticalSpacingPoints,
             renderOptions: settings.renderOptions,
             background: settings.resolvedBackground,
+            doubleTapZoomEnabled: doubleTapZoom,
             doubleZoom: CGFloat(doubleZoom)
         )
     }

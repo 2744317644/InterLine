@@ -137,6 +137,7 @@ struct ComicQuickMenu: View {
 struct ComicSettingsFlow: View {
     @ObservedObject var settingsStore: ComicSettingsStore
     @AppStorage("comic.autoDouble") private var autoDouble = false
+    @AppStorage("comic.doubleTapZoom") private var doubleTapZoom = false
     @AppStorage("comic.zoom") private var zoom = 2.0
     @AppStorage("comic.fit") private var fit = "完整显示"
     @Environment(\.dismiss) private var dismiss
@@ -192,6 +193,7 @@ struct ComicSettingsFlow: View {
                 settingsStore.settings = ComicReaderSettings()
                 if !settingsStore.isIndependent {
                     autoDouble = false
+                    doubleTapZoom = false
                     zoom = 2.0
                     fit = "完整显示"
                 }
@@ -288,16 +290,25 @@ struct ComicSettingsFlow: View {
             .listRowBackground(panelRow)
         }
 
-        if settings.layout == .single {
+        if settings.layout != .doublePage {
             Section {
-                Picker(selection: $fit) {
-                    ForEach(["完整显示", "适宽", "适高"], id: \.self) { Text($0) }
-                } label: {
-                    Label("单页适配", systemImage: "arrow.up.left.and.arrow.down.right")
+                if settings.layout == .single {
+                    Picker(selection: $fit) {
+                        ForEach(["完整显示", "适宽", "适高"], id: \.self) { Text($0) }
+                    } label: {
+                        Label("单页适配", systemImage: "arrow.up.left.and.arrow.down.right")
+                    }
                 }
-                Stepper(value: $zoom, in: 1.5...4, step: 0.5) {
-                    Label("双击放大 \(zoom.formatted()) 倍", systemImage: "plus.magnifyingglass")
+                Toggle(isOn: $doubleTapZoom) {
+                    Label("双击放大", systemImage: "plus.magnifyingglass")
                 }
+                if doubleTapZoom {
+                    Stepper(value: $zoom, in: 1.5...4, step: 0.5) {
+                        Label("放大倍数 \(zoom.formatted())×", systemImage: "magnifyingglass")
+                    }
+                }
+            } footer: {
+                Text("关闭双击放大时，点按屏幕中央呼出工具栏零延迟；双指捏合缩放始终可用。")
             }
             .listRowBackground(panelRow)
         }

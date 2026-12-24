@@ -90,6 +90,7 @@ struct LibraryBackup: Codable, Sendable {
         var hudProgressStyle: String?
         var statusBarMode: String?
         var comicAutoDouble: Bool?
+        var comicDoubleTapZoom: Bool?
         var comicZoom: Double?
         var comicFit: String?
         var dailyGoalMinutes: Int?
@@ -120,6 +121,7 @@ struct LibraryBackup: Codable, Sendable {
                 hudProgressStyle: defaults.string(forKey: "hud.progressStyle"),
                 statusBarMode: defaults.string(forKey: "reader.statusBarMode"),
                 comicAutoDouble: defaults.object(forKey: "comic.autoDouble") as? Bool,
+                comicDoubleTapZoom: defaults.object(forKey: "comic.doubleTapZoom") as? Bool,
                 comicZoom: defaults.object(forKey: "comic.zoom") as? Double,
                 comicFit: defaults.string(forKey: "comic.fit"),
                 dailyGoalMinutes: defaults.object(forKey: "stats.dailyGoalMinutes") as? Int
@@ -151,6 +153,7 @@ struct LibraryBackup: Codable, Sendable {
             if let hudProgressStyle { defaults.set(hudProgressStyle, forKey: "hud.progressStyle") }
             if let statusBarMode { defaults.set(statusBarMode, forKey: "reader.statusBarMode") }
             if let comicAutoDouble { defaults.set(comicAutoDouble, forKey: "comic.autoDouble") }
+            if let comicDoubleTapZoom { defaults.set(comicDoubleTapZoom, forKey: "comic.doubleTapZoom") }
             if let comicZoom { defaults.set(comicZoom, forKey: "comic.zoom") }
             if let comicFit { defaults.set(comicFit, forKey: "comic.fit") }
             if let dailyGoalMinutes { defaults.set(dailyGoalMinutes, forKey: "stats.dailyGoalMinutes") }

@@ -47,6 +47,7 @@ struct ComicPagerConfig: Equatable {
     let layout: ComicSpread
     let rtl: Bool
     let fit: String
+    let doubleTapZoomEnabled: Bool
     let doubleZoom: CGFloat
     let renderOptions: ComicPageRenderOptions
     let background: ComicBackground
@@ -160,12 +161,13 @@ final class ComicPagerHostController: UIViewController,
         doubleTapGesture = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTap(_:)))
         doubleTapGesture.numberOfTapsRequired = 2
         doubleTapGesture.delegate = self
+        doubleTapGesture.isEnabled = config.canZoom && config.doubleTapZoomEnabled
         view.addGestureRecognizer(doubleTapGesture)
 
         singleTapGesture = UITapGestureRecognizer(target: self, action: #selector(handleSingleTap(_:)))
         singleTapGesture.numberOfTapsRequired = 1
         singleTapGesture.delegate = self
-        // 仅在 doubleTap 接收触摸（中央区域或已放大状态）时等待双击失败；翻页热区直接 0ms 响应。
+        // 仅在启用双击放大且命中中央区域或已放大状态时等待双击；关闭双击放大或翻页热区均 0ms 响应。
         singleTapGesture.require(toFail: doubleTapGesture)
         view.addGestureRecognizer(singleTapGesture)
 
@@ -201,6 +203,7 @@ final class ComicPagerHostController: UIViewController,
         let oldConfig = self.config
         self.config = newConfig
         view.backgroundColor = UIColor(newConfig.background.color)
+        doubleTapGesture?.isEnabled = newConfig.canZoom && newConfig.doubleTapZoomEnabled
 
         let desiredAnchor = newConfig.layout.pages(at: pageIndex).first ?? 0
         let structuralChanged = oldConfig.layout != newConfig.layout || oldConfig.rtl != newConfig.rtl
@@ -391,7 +394,8 @@ final class ComicPagerHostController: UIViewController,
     }
 
     @objc private func handleDoubleTap(_ recognizer: UITapGestureRecognizer) {
-        guard recognizer.state == .ended, config.canZoom, let current = currentSpreadController else { return }
+        guard recognizer.state == .ended, config.canZoom, config.doubleTapZoomEnabled,
+              let current = currentSpreadController else { return }
         onHideChrome()
         let point = recognizer.location(in: current.view)
         current.toggleZoom(at: point, targetScale: config.doubleZoom)
@@ -417,7 +421,7 @@ final class ComicPagerHostController: UIViewController,
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         if gestureRecognizer === doubleTapGesture {
-            guard config.canZoom else { return false }
+            guard config.canZoom, config.doubleTapZoomEnabled else { return false }
             if currentSpreadController?.isZoomed == true { return true }
             let location = touch.location(in: view)
             return resolvedTapAction(at: location) == .toggleMenu

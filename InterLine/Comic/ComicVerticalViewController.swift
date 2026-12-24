@@ -7,6 +7,7 @@ struct ComicVerticalConfig: Equatable {
     let spacing: CGFloat
     let renderOptions: ComicPageRenderOptions
     let background: ComicBackground
+    let doubleTapZoomEnabled: Bool
     let doubleZoom: CGFloat
 }
 
@@ -156,6 +157,7 @@ final class ComicVerticalHostController: UIViewController,
 
     private let layout = ComicVerticalLayout()
     private lazy var collectionView = UICollectionView(frame: .zero, collectionViewLayout: layout)
+    private var doubleTapGesture: UITapGestureRecognizer?
     private var hasPositionedInitialPage = false
     private var lastViewportWidth: CGFloat = 0
     private var isApplyingProgrammaticScroll = false
@@ -213,6 +215,8 @@ final class ComicVerticalHostController: UIViewController,
 
         let doubleTap = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTap(_:)))
         doubleTap.numberOfTapsRequired = 2
+        doubleTap.isEnabled = config.doubleTapZoomEnabled
+        doubleTapGesture = doubleTap
         collectionView.addGestureRecognizer(doubleTap)
 
         let singleTap = UITapGestureRecognizer(target: self, action: #selector(handleSingleTap(_:)))
@@ -268,6 +272,7 @@ final class ComicVerticalHostController: UIViewController,
         let bgColor = UIColor(newConfig.background.color)
         view.backgroundColor = bgColor
         collectionView.backgroundColor = bgColor
+        doubleTapGesture?.isEnabled = newConfig.doubleTapZoomEnabled
 
         let clampedPage = min(max(pageIndex, 0), max(newConfig.pageCount - 1, 0))
         let countChanged = oldConfig.pageCount != newConfig.pageCount
@@ -356,7 +361,7 @@ final class ComicVerticalHostController: UIViewController,
     }
 
     @objc private func handleDoubleTap(_ recognizer: UITapGestureRecognizer) {
-        guard recognizer.state == .ended else { return }
+        guard recognizer.state == .ended, config.doubleTapZoomEnabled else { return }
         onHideChrome()
         let anchor = recognizer.location(in: view)
         let target: CGFloat = layout.zoomScale > 1.05 ? 1.0 : min(max(config.doubleZoom, 1.5), maxZoomScale)
