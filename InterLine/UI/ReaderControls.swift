@@ -115,3 +115,223 @@ struct ReadingCircleMenu<Content: View>: View {
         .accessibilityLabel(Text(label))
     }
 }
+
+/// 阅读进度滑轨：空闲时是细轨道 + 小圆点 + 下方页码；按住拖动时切成「图书」样式——
+/// 轨道加粗、显示章节起点刻度与当前阅读位置标记，并在拖动位置上方弹出「章节名 + 目标位置」气泡。
+struct ReadingScrubber: View {
+    private enum ScrubState: Equatable {
+        case inactive
+        case pressing
+        case scrubbing(Double?)
+
+        var isScrubbing: Bool {
+            if case .scrubbing = self { return true }
+            return false
+        }
+
+        var preview: Double? {
+            if case .scrubbing(let value) = self { return value }
+            return nil
+        }
+    }
+
+    /// 轨道两端为滑块预留的固定内缩：拖动映射与视觉位置在空闲、拖动两种状态下保持一致。
+    private static let inset: CGFloat = 9
+
+    let progress: Double
+    let label: String
+    let chapterStarts: [Double]
+    let accessibilityStep: Double
+    let previewTitle: (Double) -> String?
+    let previewPosition: (Double) -> String
+    let onSeek: (Double) -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @GestureState private var scrubState: ScrubState = .inactive
+    @State private var calloutWidth: CGFloat = 0
+
+    init(
+        progress: Double,
+        label: String,
+        chapterStarts: [Double] = [],
+        accessibilityStep: Double = 0.01,
+        previewTitle: @escaping (Double) -> String?,
+        previewPosition: @escaping (Double) -> String,
+        onSeek: @escaping (Double) -> Void
+    ) {
+        self.progress = progress
+        self.label = label
+        self.chapterStarts = chapterStarts
+        self.accessibilityStep = accessibilityStep
+        self.previewTitle = previewTitle
+        self.previewPosition = previewPosition
+        self.onSeek = onSeek
+    }
+
+    private var clamped: Double { min(1, max(0, progress)) }
+    private var isScrubbing: Bool { scrubState.isScrubbing }
+    private var displayProgress: Double { min(1, max(0, scrubState.preview ?? clamped)) }
+
+    var body: some View {
+        let isCompact = verticalSizeClass == .compact
+        scrubberTrack(isCompact: isCompact)
+            .frame(height: isCompact ? 46 : 52)
+            .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.8), value: isScrubbing)
+            .appSensoryFeedback(.impact(weight: .light), trigger: isScrubbing) { _, active in active }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("阅读进度")
+            .accessibilityValue(label)
+            .accessibilityHint("按住后左右拖动可预览并跳转")
+            .accessibilityAdjustableAction { direction in
+                let step = max(0.0001, accessibilityStep)
+                switch direction {
+                case .increment: onSeek(min(1, clamped + step))
+                case .decrement: onSeek(max(0, clamped - step))
+                @unknown default: break
+                }
+            }
+    }
+
+    private func scrubberTrack(isCompact: Bool) -> some View {
+        let labelOffsetY: CGFloat = isCompact ? 15 : 17
+
+        return GeometryReader { proxy in
+            let width = max(1, proxy.size.width)
+            let travel = max(1, width - Self.inset * 2)
+            let trackHeight: CGFloat = isScrubbing ? 10 : 6
+            let pointerX = Self.inset + CGFloat(displayProgress) * travel
+            let allowance = max(0, proxy.frame(in: .global).minX)
+
+            ZStack {
+                Capsule()
+                    .fill(.primary.opacity(0.16))
+                    .overlay(alignment: .leading) {
+                        Rectangle()
+                            .fill(.primary.opacity(isScrubbing ? 0.72 : 0.50))
+                            .frame(width: min(width, max(Self.inset, pointerX)))
+                    }
+                    .clipShape(Capsule())
+                    .frame(height: trackHeight)
+
+                if isScrubbing {
+                    ForEach(Array(chapterStarts.enumerated()), id: \.offset) { item in
+                        Rectangle()
+                            .fill(.white.opacity(0.85))
+                            .frame(width: 1.5, height: trackHeight)
+                            .offset(x: Self.inset + CGFloat(item.element) * travel - width / 2)
+                    }
+                    Rectangle()
+                        .fill(.white)
+                        .frame(width: 2, height: trackHeight)
+                        .offset(x: Self.inset + CGFloat(clamped) * travel - width / 2)
+                }
+
+                Circle()
+                    .fill(Color.primary.opacity(0.60))
+                    .frame(width: 10, height: 10)
+                    .opacity(isScrubbing ? 0 : 1)
+                    .offset(x: pointerX - width / 2)
+
+                Text(label)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.primary.opacity(0.72))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .offset(y: labelOffsetY)
+
+                if isScrubbing {
+                    callout(pointerX: pointerX, width: width, allowance: allowance)
+                        .offset(y: isCompact ? -40 : -46)
+                        .allowsHitTesting(false)
+                        .transition(.opacity.combined(with: .scale(scale: 0.92)))
+                }
+            }
+            .frame(width: width, height: proxy.size.height)
+            .contentShape(Rectangle())
+            .gesture(scrubGesture(width: width))
+        }
+    }
+
+    /// 拖动气泡：第一行章节名，第二行目标位置；气泡贴边时整体内收，尖角仍指向拖动位置。
+    private func callout(pointerX: CGFloat, width: CGFloat, allowance: CGFloat) -> some View {
+        let half = calloutWidth / 2
+        let minCenter = half - allowance
+        let maxCenter = width + allowance - half
+        let center = min(max(pointerX, minCenter), max(minCenter, maxCenter))
+        let limit = max(0, half - 16)
+        let pointerOffset = min(max(pointerX - center, -limit), limit)
+        let title = previewTitle(displayProgress) ?? ""
+        return VStack(spacing: 0) {
+            VStack(spacing: 2) {
+                if !title.isEmpty {
+                    Text(title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                Text(previewPosition(displayProgress))
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+            .frame(maxWidth: 240)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+
+            PointerTriangle()
+                .fill(.regularMaterial)
+                .frame(width: 16, height: 9)
+                .offset(x: pointerOffset, y: -1)
+        }
+        .background {
+            GeometryReader { proxy in
+                Color.clear
+                    .onAppear { calloutWidth = proxy.size.width }
+                    .onChange(of: proxy.size.width) { _, newValue in calloutWidth = newValue }
+            }
+        }
+        .offset(x: center - width / 2)
+    }
+
+    private func scrubGesture(width: CGFloat) -> some Gesture {
+        LongPressGesture(minimumDuration: 0.2, maximumDistance: 14)
+            .sequenced(before: DragGesture(minimumDistance: 0))
+            .updating($scrubState) { value, state, _ in
+                switch value {
+                case .first(true):
+                    state = .pressing
+                case .second(true, let drag):
+                    state = .scrubbing(drag.map { seekValue(x: $0.location.x, width: width) })
+                default:
+                    state = .inactive
+                }
+            }
+            .onEnded { value in
+                if case .second(true, let drag?) = value {
+                    onSeek(seekValue(x: drag.location.x, width: width))
+                }
+            }
+    }
+
+    private func seekValue(x: CGFloat, width: CGFloat) -> Double {
+        let travel = max(1, width - Self.inset * 2)
+        return Double(min(1, max(0, (x - Self.inset) / travel)))
+    }
+}
+
+/// 气泡下方的尖角。
+private struct PointerTriangle: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.midX, y: rect.maxY))
+        path.closeSubpath()
+        return path
+    }
+}

@@ -297,8 +297,6 @@ private struct ReadingBar: View {
     let onSettings: () -> Void
 
     @Environment(\.verticalSizeClass) private var verticalSizeClass
-    /// 拖动中的进度：松手后提交跳转，模型进度到位后清空；空闲时显示实际进度。
-    @State private var draggingProgress: Double?
 
     private var progress: Double { min(1, max(0, viewModel.totalProgression)) }
 
@@ -352,34 +350,16 @@ private struct ReadingBar: View {
         .accessibilityLabel(offset < 0 ? "上一章" : "下一章")
     }
 
-    /// 系统滑块（与「图书」同款）：只有按住滑块拖动才会改变进度，松手后跳转；轻点不会弹出页码输入。
+    /// 阅读进度滑轨：空闲是细轨道 + 小圆点，按住拖动时切成「图书」样式。
     private var scrubber: some View {
-        let isCompact = verticalSizeClass == .compact
-        let step = viewModel.positionCount > 0 ? 1.0 / Double(viewModel.positionCount) : 0.01
-        let shown = draggingProgress ?? progress
-        return ZStack {
-            Slider(
-                value: Binding(get: { shown }, set: { draggingProgress = $0 }),
-                in: 0...1,
-                step: step
-            ) { editing in
-                guard !editing, let value = draggingProgress else { return }
-                viewModel.seek(toProgression: value)
-                // 目标与当前位置相同时模型进度不会变化，这里立即清空，避免预览文案滞留。
-                if abs(value - progress) < 0.0001 { draggingProgress = nil }
-            }
-            .tint(Color.primary.opacity(0.55))
-
-            Text(draggingProgress.map { viewModel.scrubPreviewLabel($0) } ?? viewModel.compactProgressLabel())
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.primary.opacity(0.72))
-                .monospacedDigit()
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-                .offset(y: isCompact ? 24 : 25)
-                .allowsHitTesting(false)
-        }
-        .frame(height: isCompact ? 46 : 52)
-        .onChange(of: progress) { _, _ in draggingProgress = nil }
+        ReadingScrubber(
+            progress: progress,
+            label: viewModel.compactProgressLabel(),
+            chapterStarts: viewModel.chapterStarts,
+            accessibilityStep: viewModel.positionCount > 0 ? 1.0 / Double(viewModel.positionCount) : 0.01,
+            previewTitle: { viewModel.scrubPreviewChapterTitle($0) },
+            previewPosition: { viewModel.scrubPreviewPositionLabel($0) },
+            onSeek: { viewModel.seek(toProgression: $0) }
+        )
     }
 }

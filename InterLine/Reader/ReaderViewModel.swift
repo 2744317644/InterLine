@@ -55,6 +55,8 @@ final class ReaderViewModel: ObservableObject {
     @Published var isChromeVisible = true
     @Published var footnote: Footnote?
     @Published private(set) var positionCount = 0
+    /// 各章节起点在全书的进度（0...1），供进度条在拖动时绘制刻度。
+    @Published private(set) var chapterStarts: [Double] = []
     @Published private(set) var chapterRemainingPages = 0
     @Published private(set) var pagination: ChapterPagination?
     /// 当前页面若声明了整页底色（如简介红底、扉页黑底），用于让 HUD 与工具栏自适应明暗对比度。
@@ -391,6 +393,16 @@ final class ReaderViewModel: ObservableObject {
         guard positionCount == 0, let positions = try? await publication.positions().get() else { return }
         publicationPositions = positions
         positionCount = positions.count
+        var starts: [Double] = []
+        var lastHref: String?
+        for position in positions {
+            guard let total = position.locations.totalProgression else { continue }
+            if position.href.string != lastHref {
+                if total > 0 { starts.append(total) }
+                lastHref = position.href.string
+            }
+        }
+        chapterStarts = starts
         if tocEntries.isEmpty {
             tocEntries = await tableOfContents()
         }
@@ -516,6 +528,29 @@ final class ReaderViewModel: ObservableObject {
             return "\(title) · \(percent)"
         }
         return percent
+    }
+
+    /// 拖动预览第一行：目标章节名。
+    func scrubPreviewChapterTitle(_ progression: Double) -> String? {
+        chapterTitle(atProgression: min(1, max(0, progression)))
+    }
+
+    /// 拖动预览第二行：目标位置（与底栏页码同一口径）。
+    func scrubPreviewPositionLabel(_ progression: Double) -> String {
+        let value = min(1, max(0, progression))
+        guard positionCount > 0 else { return value.formatted(.percent.precision(.fractionLength(1))) }
+        return "位置 \(scrubPreviewPosition(value))/\(positionCount)"
+    }
+
+    /// 目标进度对应的位置编号：按阅读位置表就近取整，位置表缺失时按比例估算。
+    private func scrubPreviewPosition(_ progression: Double) -> Int {
+        let estimate = max(1, min(positionCount, Int(progression * Double(positionCount)) + 1))
+        var match: Locator?
+        for position in publicationPositions {
+            guard let total = position.locations.totalProgression else { continue }
+            if total <= progression { match = position } else { break }
+        }
+        return match?.locations.position ?? estimate
     }
 
     private func chapterTitle(atProgression progression: Double) -> String? {
