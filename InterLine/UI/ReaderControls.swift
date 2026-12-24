@@ -260,34 +260,28 @@ struct ReadingScrubber: View {
         let minCenter = half - allowance
         let maxCenter = width + allowance - half
         let center = min(max(pointerX, minCenter), max(minCenter, maxCenter))
-        let limit = max(0, half - 16)
+        let limit = max(0, half - 20)
         let pointerOffset = min(max(pointerX - center, -limit), limit)
         let title = previewTitle(displayProgress) ?? ""
-        return VStack(spacing: 0) {
-            VStack(spacing: 2) {
-                if !title.isEmpty {
-                    Text(title)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
-                Text(previewPosition(displayProgress))
-                    .font(.footnote.weight(.medium))
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
+        return VStack(spacing: 2) {
+            if !title.isEmpty {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
                     .lineLimit(1)
+                    .truncationMode(.tail)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 9)
-            .frame(maxWidth: 240)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-
-            PointerTriangle()
-                .fill(.regularMaterial)
-                .frame(width: 16, height: 9)
-                .offset(x: pointerOffset, y: -1)
+            Text(previewPosition(displayProgress))
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+                .lineLimit(1)
         }
+        .padding(.horizontal, 14)
+        .padding(.top, 9)
+        .padding(.bottom, 9 + CalloutBubble.pointerHeight)
+        .frame(maxWidth: 240)
+        .adaptiveGlass(in: CalloutBubble(pointerOffset: pointerOffset), interactive: false)
         .background {
             GeometryReader { proxy in
                 Color.clear
@@ -324,14 +318,32 @@ struct ReadingScrubber: View {
     }
 }
 
-/// 气泡下方的尖角。
-private struct PointerTriangle: Shape {
+/// 气泡外形：圆角矩形 + 底部尖角，整块作为一块液态玻璃（与工具栏按钮同一材质）。
+private struct CalloutBubble: InsettableShape {
+    static let pointerHeight: CGFloat = 9
+
+    /// 尖角相对气泡中心的水平偏移。
+    var pointerOffset: CGFloat
+    var pointerWidth: CGFloat = 16
+    var cornerRadius: CGFloat = 16
+    var insetAmount: CGFloat = 0
+
     func path(in rect: CGRect) -> Path {
+        let body = rect.insetBy(dx: insetAmount, dy: insetAmount)
+        let bodyRect = CGRect(x: body.minX, y: body.minY, width: body.width, height: max(0, body.height - Self.pointerHeight))
         var path = Path()
-        path.move(to: CGPoint(x: rect.minX, y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.midX, y: rect.maxY))
+        path.addRoundedRect(in: bodyRect, cornerSize: CGSize(width: cornerRadius, height: cornerRadius))
+        let tipX = min(max(bodyRect.midX + pointerOffset, bodyRect.minX + cornerRadius), bodyRect.maxX - cornerRadius)
+        path.move(to: CGPoint(x: tipX - pointerWidth / 2, y: bodyRect.maxY - 0.5))
+        path.addLine(to: CGPoint(x: tipX, y: body.maxY))
+        path.addLine(to: CGPoint(x: tipX + pointerWidth / 2, y: bodyRect.maxY - 0.5))
         path.closeSubpath()
         return path
+    }
+
+    func inset(by amount: CGFloat) -> CalloutBubble {
+        var copy = self
+        copy.insetAmount += amount
+        return copy
     }
 }
