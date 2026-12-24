@@ -149,6 +149,8 @@ struct ReadingScrubber: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @GestureState private var scrubState: ScrubState = .inactive
+    /// 拖动态的视觉展开：与手势状态同步，但用独立状态驱动，保证轨道加粗、刻度出现与滑块淡出都有明确动画。
+    @State private var isExpanded = false
 
     init(
         progress: Double,
@@ -176,7 +178,11 @@ struct ReadingScrubber: View {
         let isCompact = verticalSizeClass == .compact
         scrubberTrack(isCompact: isCompact)
             .frame(height: isCompact ? 46 : 52)
-            .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.8), value: isScrubbing)
+            .onChange(of: isScrubbing) { _, active in
+                withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.82)) {
+                    isExpanded = active
+                }
+            }
             .appSensoryFeedback(.impact(weight: .light), trigger: isScrubbing) { _, active in active }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("阅读进度")
@@ -198,7 +204,7 @@ struct ReadingScrubber: View {
         return GeometryReader { proxy in
             let width = max(1, proxy.size.width)
             let travel = max(1, width - Self.inset * 2)
-            let trackHeight: CGFloat = isScrubbing ? 10 : 6
+            let trackHeight: CGFloat = isExpanded ? 10 : 6
             let pointerX = Self.inset + CGFloat(displayProgress) * travel
 
             ZStack {
@@ -206,13 +212,13 @@ struct ReadingScrubber: View {
                     .fill(.primary.opacity(0.16))
                     .overlay(alignment: .leading) {
                         Rectangle()
-                            .fill(.primary.opacity(isScrubbing ? 0.72 : 0.50))
+                            .fill(.primary.opacity(isExpanded ? 0.72 : 0.50))
                             .frame(width: min(width, max(Self.inset, pointerX)))
                     }
                     .clipShape(Capsule())
                     .frame(height: trackHeight)
 
-                if isScrubbing {
+                if isExpanded {
                     ForEach(Array(chapterStarts.enumerated()), id: \.offset) { item in
                         Rectangle()
                             .fill(.white.opacity(0.85))
@@ -228,7 +234,7 @@ struct ReadingScrubber: View {
                 Circle()
                     .fill(Color.primary.opacity(0.60))
                     .frame(width: 10, height: 10)
-                    .opacity(isScrubbing ? 0 : 1)
+                    .opacity(isExpanded ? 0 : 1)
                     .offset(x: pointerX - width / 2)
 
                 Text(label)
