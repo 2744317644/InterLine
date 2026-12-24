@@ -71,6 +71,8 @@ final class ReaderViewModel: ObservableObject {
     private var publicationPositions: [Locator] = []
     /// 目录缓存，供拖动预览按位置匹配章节名。
     private var tocEntries: [TOCEntry] = []
+    /// 目录条目按起始进度排序的索引：拖动预览用它定位「所在章节」，任何位置都能给出章节名。
+    private var chapterIndex: [(title: String, start: Double)] = []
     @Published private(set) var bookmarks: [Locator] = []
     @Published var bookmarkError: String?
     private var canSaveBookmarks = true
@@ -406,6 +408,7 @@ final class ReaderViewModel: ObservableObject {
         if tocEntries.isEmpty {
             tocEntries = await tableOfContents()
         }
+        chapterIndex = buildChapterIndex()
         updateChapterRemaining()
     }
 
@@ -553,18 +556,64 @@ final class ReaderViewModel: ObservableObject {
         return match?.locations.position ?? estimate
     }
 
+    /// 拖动预览的章节名：优先按目录条目的起始进度定位所在章节，任何位置都能命中；
+    /// 目录不可用时回退到位置自身、所在资源首个位置或目录匹配。
     private func chapterTitle(atProgression progression: Double) -> String? {
+        let value = min(1, max(0, progression))
+        if let hit = chapterIndex.last(where: { $0.start <= value }) ?? chapterIndex.first {
+            return hit.title
+        }
         guard !publicationPositions.isEmpty else { return nil }
         var match: Locator?
         for position in publicationPositions {
             guard let total = position.locations.totalProgression else { continue }
-            if total <= progression { match = position } else { break }
+            if total <= value { match = position } else { break }
         }
         guard let locator = match ?? publicationPositions.first else { return nil }
         let title = locator.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if !title.isEmpty { return title }
-        // 位置本身常不带标题，回退到同一资源下的目录条目。
+        // 同一资源（章节文件）的首个位置常带资源标题。
+        let resource = Self.resourcePath(locator.href.string)
+        if let first = publicationPositions.first(where: { Self.resourcePath($0.href.string) == resource }),
+           let firstTitle = first.title?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !firstTitle.isEmpty {
+            return firstTitle
+        }
         return ReaderContentsIndex.currentEntry(in: tocEntries, locator: locator)?.title
+    }
+
+    /// 目录条目 → 起始进度：取条目所在资源（带锚点时要求命中锚点）的首个位置。
+    private func buildChapterIndex() -> [(title: String, start: Double)] {
+        guard !publicationPositions.isEmpty, !tocEntries.isEmpty else { return [] }
+        var result: [(title: String, start: Double)] = []
+        for entry in tocEntries {
+            let title = entry.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !title.isEmpty else { continue }
+            let href = entry.link.url().string
+            let resource = Self.resourcePath(href)
+            let anchor = Self.fragment(of: href)
+            var start: Double?
+            for position in publicationPositions {
+                guard Self.resourcePath(position.href.string) == resource else { continue }
+                if let anchor, !position.locations.fragments.contains(anchor) { continue }
+                start = position.locations.totalProgression
+                break
+            }
+            guard let start else { continue }
+            result.append((title, start))
+        }
+        return result.sorted { $0.start < $1.start }
+    }
+
+    private static func resourcePath(_ href: String) -> String {
+        let value = href.components(separatedBy: "#").first ?? ""
+        return value.removingPercentEncoding ?? value
+    }
+
+    private static func fragment(of href: String) -> String? {
+        guard let index = href.firstIndex(of: "#") else { return nil }
+        let value = String(href[href.index(after: index)...])
+        return value.removingPercentEncoding ?? value
     }
 
     /// 按 EPUB 阅读顺序定位相邻章节，也能到达目录未列出的插图和番外。

@@ -330,13 +330,30 @@ private struct CalloutBubble: InsettableShape {
 
     func path(in rect: CGRect) -> Path {
         let body = rect.insetBy(dx: insetAmount, dy: insetAmount)
-        let bodyRect = CGRect(x: body.minX, y: body.minY, width: body.width, height: max(0, body.height - Self.pointerHeight))
+        let bodyRect = CGRect(x: body.minX, y: body.minY, width: body.width,
+                              height: max(0, body.height - Self.pointerHeight))
+        let radius = max(0, min(cornerRadius, min(bodyRect.width / 2, bodyRect.height / 2)))
+        let minTip = bodyRect.minX + radius + pointerWidth / 2
+        let maxTip = bodyRect.maxX - radius - pointerWidth / 2
+        let tipX = min(max(bodyRect.midX + pointerOffset, minTip), max(minTip, maxTip))
+        // 单一闭合轮廓：圆角矩形与尖角连成一条路径，避免两个子路径重叠处在玻璃渲染下出现内部边缘。
         var path = Path()
-        path.addRoundedRect(in: bodyRect, cornerSize: CGSize(width: cornerRadius, height: cornerRadius))
-        let tipX = min(max(bodyRect.midX + pointerOffset, bodyRect.minX + cornerRadius), bodyRect.maxX - cornerRadius)
-        path.move(to: CGPoint(x: tipX - pointerWidth / 2, y: bodyRect.maxY - 0.5))
+        path.move(to: CGPoint(x: bodyRect.minX + radius, y: bodyRect.minY))
+        path.addLine(to: CGPoint(x: bodyRect.maxX - radius, y: bodyRect.minY))
+        path.addQuadCurve(to: CGPoint(x: bodyRect.maxX, y: bodyRect.minY + radius),
+                          control: CGPoint(x: bodyRect.maxX, y: bodyRect.minY))
+        path.addLine(to: CGPoint(x: bodyRect.maxX, y: bodyRect.maxY - radius))
+        path.addQuadCurve(to: CGPoint(x: bodyRect.maxX - radius, y: bodyRect.maxY),
+                          control: CGPoint(x: bodyRect.maxX, y: bodyRect.maxY))
+        path.addLine(to: CGPoint(x: tipX + pointerWidth / 2, y: bodyRect.maxY))
         path.addLine(to: CGPoint(x: tipX, y: body.maxY))
-        path.addLine(to: CGPoint(x: tipX + pointerWidth / 2, y: bodyRect.maxY - 0.5))
+        path.addLine(to: CGPoint(x: tipX - pointerWidth / 2, y: bodyRect.maxY))
+        path.addLine(to: CGPoint(x: bodyRect.minX + radius, y: bodyRect.maxY))
+        path.addQuadCurve(to: CGPoint(x: bodyRect.minX, y: bodyRect.maxY - radius),
+                          control: CGPoint(x: bodyRect.minX, y: bodyRect.maxY))
+        path.addLine(to: CGPoint(x: bodyRect.minX, y: bodyRect.minY + radius))
+        path.addQuadCurve(to: CGPoint(x: bodyRect.minX + radius, y: bodyRect.minY),
+                          control: CGPoint(x: bodyRect.minX, y: bodyRect.minY))
         path.closeSubpath()
         return path
     }
