@@ -1,36 +1,32 @@
 import SwiftUI
 
-/// 网格统一预留两行标题、一行说明和进度条的位置，避免内容差异改变卡片高度。
+/// 书架列表模式的右侧标题、副标题与进度条布局。
 struct ShelfCardDetails: View {
     let title: String
     let subtitle: String
     var progression: Double = 0
-    let isList: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(title.isEmpty ? " " : title)
-                .font(isList ? .body : .caption)
+                .font(.body)
                 .fontWeight(.medium)
-                .lineLimit(2, reservesSpace: !isList)
+                .lineLimit(2)
                 .accessibilityHidden(title.isEmpty)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
 
-            if !isList || !subtitle.isEmpty {
-                Text(subtitle.isEmpty ? " " : subtitle)
+            if !subtitle.isEmpty {
+                Text(subtitle)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                    .accessibilityHidden(subtitle.isEmpty)
             }
 
-            if !isList || progression > 0 {
+            if progression > 0 {
                 ProgressView(value: progression)
                     .progressViewStyle(.linear)
                     .frame(height: 4)
-                    .opacity(progression > 0 ? 1 : 0)
-                    .accessibilityHidden(progression <= 0)
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)

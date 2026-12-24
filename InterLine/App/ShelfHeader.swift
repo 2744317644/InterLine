@@ -52,32 +52,20 @@ enum ShelfReadingFilter: String, CaseIterable, Identifiable {
     }
 }
 
+/// 系列详情页的排序菜单。
 struct ShelfSortMenu: View {
-    /// 系列详情页只有排序，没有状态筛选（筛选只作用于书架根目录）。
-    var showsFilter = true
     @AppStorage("shelf.sort") private var sort: ShelfSort = .title
-    @AppStorage("shelf.filter") private var filter: ShelfReadingFilter = .all
-
-    private var filtering: Bool { showsFilter && filter != .all }
 
     var body: some View {
         Menu {
             Picker("排序方式", selection: $sort) {
                 ForEach(ShelfSort.allCases) { item in Text(item.rawValue).tag(item) }
             }
-            if showsFilter {
-                Picker("阅读状态", selection: $filter) {
-                    ForEach(ShelfReadingFilter.allCases) { item in Text(item.rawValue).tag(item) }
-                }
-            }
         } label: {
-            Label(
-                showsFilter ? "排序与筛选" : "排序方式",
-                systemImage: filtering ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease"
-            )
+            Label("排序方式", systemImage: "line.3.horizontal.decrease")
         }
-        .accessibilityLabel(showsFilter ? "排序与筛选" : "排序方式")
-        .accessibilityValue(filtering ? "\(sort.rawValue)，\(filter.rawValue)" : sort.rawValue)
+        .accessibilityLabel("排序方式")
+        .accessibilityValue(sort.rawValue)
     }
 }
 

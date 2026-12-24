@@ -3,8 +3,6 @@ import SwiftUI
 extension EnvironmentValues {
     // 仅阅读器内的面板覆盖行底色，独立的「设置」页保留系统表单样式。
     @Entry var readingPanelRow: Color? = nil
-    // 面板只在阅读器内弹出，用于区分「设置」页里的同名表单。
-    @Entry var readingPanel: Bool = false
 }
 
 /// 阅读器所有半屏/大屏弹窗共用的材质背景：iOS 26 使用系统玻璃，低版本使用细磨砂，降低透明度时回退实色。
@@ -45,7 +43,6 @@ struct ReadingSettingsPanel<Content: View>: View {
                 }
         }
         .environment(\.readingPanelRow, ReadingSheetBackground.rowColor(reduceTransparency: reduceTransparency))
-        .environment(\.readingPanel, true)
         .modifier(PanelDetents(selection: selectedDetent))
         .presentationDragIndicator(.visible)
         .presentationBackground {
@@ -84,7 +81,6 @@ struct ReaderSheetStyle: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .environment(\.readingPanel, true)
             .environment(\.readingPanelRow, ReadingSheetBackground.rowColor(reduceTransparency: reduceTransparency))
             .presentationBackground {
                 ReadingSheetBackground()

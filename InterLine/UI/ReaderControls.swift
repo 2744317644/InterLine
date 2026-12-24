@@ -4,7 +4,6 @@ import UIKit
 /// 仅覆盖工具栏区域，保留正文中央的点击、翻页和缩放手势。
 struct ReaderControls<BottomBar: View>: View {
     let isVisible: Bool
-    var centerText: String? = nil
     let onBack: () -> Void
     var trailingLabel: String = ""
     var trailingIcon: String? = nil
@@ -38,21 +37,7 @@ struct ReaderControls<BottomBar: View>: View {
     private var topBar: some View {
         HStack(spacing: 10) {
             control("返回", icon: "chevron.backward", action: onBack)
-            if let centerText {
-                Spacer(minLength: 0)
-                Text(centerText)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.primary)
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                    .padding(.horizontal, 14)
-                    .frame(minHeight: 36)
-                    .toolbarGlass(in: Capsule())
-                Spacer(minLength: 0)
-            } else {
-                Spacer(minLength: 0)
-            }
+            Spacer(minLength: 0)
             if let trailingIcon {
                 control(trailingLabel, icon: trailingIcon, action: onTrailing)
                     .disabled(!trailingEnabled)

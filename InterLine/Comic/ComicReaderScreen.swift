@@ -352,7 +352,6 @@ private struct ComicReaderHUD: View {
         let remaining = viewModel.remainingLabel
         ReadingHUD(
             content: ReadingHUDContent(
-                title: viewModel.book.title,
                 pageLabel: "\(viewModel.rangeLabel)/\(count)",
                 percent: progress,
                 remainingLabel: remaining
@@ -504,6 +503,7 @@ private struct ComicVerticalView: View {
     let onToggleChrome: () -> Void
     let onHideChrome: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("comic.doubleTapZoom") private var doubleTapZoom = false
     @AppStorage("comic.zoom") private var doubleZoom = 2.0
 
@@ -527,7 +527,7 @@ private struct ComicVerticalView: View {
                 ComicVerticalRepresentable(
                     source: viewModel.source,
                     pageIndex: viewModel.currentPageIndex,
-                    lastChangeAnimated: viewModel.lastChangeAnimated,
+                    lastChangeAnimated: viewModel.lastChangeAnimated && !reduceMotion,
                     config: verticalConfig,
                     onPageChanged: { page in
                         if page != viewModel.currentPageIndex {

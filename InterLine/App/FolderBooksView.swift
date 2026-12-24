@@ -340,7 +340,7 @@ struct FolderBooksView: View {
             }
         } else {
             ToolbarItemGroup(placement: .topBarTrailing) {
-                ShelfSortMenu(showsFilter: false)
+                ShelfSortMenu()
                 Button {
                     withAnimation(selectionAnimation) {
                         isSelecting = true

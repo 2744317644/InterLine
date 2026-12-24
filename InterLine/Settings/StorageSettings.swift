@@ -8,6 +8,7 @@ struct StorageSettings: View {
     @EnvironmentObject private var reader: ReaderSettingsStore
     @EnvironmentObject private var comics: ComicSettingsStore
     @EnvironmentObject private var interaction: ReaderInteractionStore
+    @EnvironmentObject private var highRefresh: HighRefreshManager
     @State private var breakdown: StorageBreakdown?
     @State private var exporting: BackupFolder?
     @State private var restoring = false
@@ -91,7 +92,8 @@ struct StorageSettings: View {
                     container: context.container,
                     readerStore: reader,
                     comicStore: comics,
-                    interactionStore: interaction
+                    interactionStore: interaction,
+                    highRefreshManager: highRefresh
                 )
             }
         }

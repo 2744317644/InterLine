@@ -287,30 +287,28 @@ final class ReaderViewModel: ObservableObject {
     }
 
     /// 根据沉浸状态栏开关计算顶部/底部正文基础留白：
-    /// 工具栏悬浮叠加在正文上方，沉浸阅读时只需避开 32pt 的顶部章节栏与底部状态行（关闭对应 HUD 时缩至 8pt）。
+    /// 工具栏悬浮叠加在正文上方，沉浸阅读时底部避开 32pt 状态行（关闭全部 HUD 时缩至 8pt）。
     static func verticalHUDInsets(
-        showChapter: Bool,
         showProgress: Bool,
         showBattery: Bool,
         showTime: Bool
     ) -> (top: CGFloat, bottom: CGFloat) {
         let hasBottomHUD = showProgress || showBattery || showTime
-        return (top: showChapter ? 32 : 8, bottom: hasBottomHUD ? 32 : 8)
+        return (top: 8, bottom: hasBottomHUD ? 32 : 8)
     }
 
     private var currentVerticalHUDInsets: (top: CGFloat, bottom: CGFloat) {
         let defaults = UserDefaults.standard
         return Self.verticalHUDInsets(
-            showChapter: false,
             showProgress: defaults.object(forKey: "hud.showProgress") as? Bool ?? true,
             showBattery: defaults.object(forKey: "hud.showBattery") as? Bool ?? true,
             showTime: defaults.object(forKey: "hud.showTime") as? Bool ?? true
         )
     }
 
-    /// Readium 仅在安全区变化时重算正文内边距；上下边距设置变化时通过
+    /// Readium 仅在安全区变化时重算正文内边距；上下边距或 HUD 开关变化时通过
     /// additionalSafeAreaInsets 触发一次刷新，避免重建整个 navigator。
-    private func syncContentInsets() {
+    func syncContentInsets() {
         guard publication.metadata.layout != .fixed else { return }
         let hud = currentVerticalHUDInsets
         let gap = CGFloat(settingsStore.settings.verticalMarginPoints)
@@ -565,11 +563,6 @@ final class ReaderViewModel: ObservableObject {
             updated.sort { ($0.locations.totalProgression ?? 0) < ($1.locations.totalProgression ?? 0) }
         }
         saveBookmarks(updated)
-    }
-
-    func deleteBookmarks(at offsets: IndexSet) {
-        let remaining = bookmarks.enumerated().compactMap { offsets.contains($0.offset) ? nil : $0.element }
-        saveBookmarks(remaining)
     }
 
     func deleteBookmark(_ mark: Locator) {

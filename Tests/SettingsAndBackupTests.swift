@@ -139,20 +139,20 @@ final class SettingsAndBackupTests: XCTestCase {
     }
 
     func testVerticalHUDInsetsAreSymmetricAndShrinkWhenHidden() {
-        let allVisible = ReaderViewModel.verticalHUDInsets(
-            showChapter: true, showProgress: true, showBattery: true, showTime: true
+        let bottomVisible = ReaderViewModel.verticalHUDInsets(
+            showProgress: true, showBattery: true, showTime: true
         )
-        XCTAssertEqual(allVisible.top, 32)
-        XCTAssertEqual(allVisible.bottom, 32)
+        XCTAssertEqual(bottomVisible.top, 8)
+        XCTAssertEqual(bottomVisible.bottom, 32)
 
-        let topHidden = ReaderViewModel.verticalHUDInsets(
-            showChapter: false, showProgress: true, showBattery: false, showTime: false
+        let onlyProgress = ReaderViewModel.verticalHUDInsets(
+            showProgress: true, showBattery: false, showTime: false
         )
-        XCTAssertEqual(topHidden.top, 8)
-        XCTAssertEqual(topHidden.bottom, 32)
+        XCTAssertEqual(onlyProgress.top, 8)
+        XCTAssertEqual(onlyProgress.bottom, 32)
 
         let allHidden = ReaderViewModel.verticalHUDInsets(
-            showChapter: false, showProgress: false, showBattery: false, showTime: false
+            showProgress: false, showBattery: false, showTime: false
         )
         XCTAssertEqual(allHidden.top, 8)
         XCTAssertEqual(allHidden.bottom, 8)
@@ -267,6 +267,7 @@ final class SettingsAndBackupTests: XCTestCase {
         sourceDefaults.set(45, forKey: "stats.dailyGoalMinutes")
         sourceDefaults.set(true, forKey: "reading.lockPortrait")
         sourceDefaults.set(true, forKey: "comic.doubleTapZoom")
+        sourceDefaults.set(false, forKey: "display.highRefreshLock")
 
         try FileManager.default.createDirectory(at: ImportedFont.directory, withIntermediateDirectories: true)
         let fontFilename = "test-\(UUID().uuidString).ttf"
@@ -296,6 +297,7 @@ final class SettingsAndBackupTests: XCTestCase {
         XCTAssertEqual(targetDefaults.object(forKey: "stats.dailyGoalMinutes") as? Int, 45)
         XCTAssertEqual(targetDefaults.object(forKey: "reading.lockPortrait") as? Bool, true)
         XCTAssertEqual(targetDefaults.object(forKey: "comic.doubleTapZoom") as? Bool, true)
+        XCTAssertEqual(targetDefaults.object(forKey: "display.highRefreshLock") as? Bool, false)
     }
 
     func testComicThumbnailScrubberSampling() {

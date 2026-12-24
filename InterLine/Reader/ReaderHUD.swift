@@ -3,7 +3,6 @@ import SwiftUI
 import UIKit
 
 struct ReadingHUDContent {
-    let title: String
     let pageLabel: String
     let percent: Double
     let remainingLabel: String
@@ -82,14 +81,12 @@ struct ReadingHUD: View {
     }
 }
 
-/// 电子书 HUD：章节名与本章剩余页数来自当前 Locator。
+/// 电子书 HUD：展示当前页码/位置、百分比、电量与时间。
 struct ReaderHUD: View {
     @ObservedObject var viewModel: ReaderViewModel
 
     var body: some View {
-        let chapter = viewModel.chapterTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return ReadingHUD(content: ReadingHUDContent(
-            title: chapter.isEmpty ? viewModel.book.title : chapter,
+        ReadingHUD(content: ReadingHUDContent(
             pageLabel: viewModel.progressLabel(),
             percent: viewModel.totalProgression,
             remainingLabel: viewModel.chapterRemainingLabel

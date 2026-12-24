@@ -82,13 +82,13 @@ struct LibraryBackup: Codable, Sendable {
         var readingAwake: Bool?
         var readingVolumeKeys: Bool?
         var readingLockPortrait: Bool?
-        var hudShowChapter: Bool?
         var hudShowProgress: Bool?
         var hudShowBattery: Bool?
         var hudShowTime: Bool?
         var hudBatteryStyle: String?
         var hudProgressStyle: String?
         var statusBarMode: String?
+        var displayHighRefreshLock: Bool?
         var comicAutoDouble: Bool?
         var comicDoubleTapZoom: Bool?
         var comicZoom: Double?
@@ -113,13 +113,13 @@ struct LibraryBackup: Codable, Sendable {
                 readingAwake: defaults.object(forKey: "reading.awake") as? Bool,
                 readingVolumeKeys: defaults.object(forKey: "reading.volumeKeys") as? Bool,
                 readingLockPortrait: defaults.object(forKey: "reading.lockPortrait") as? Bool,
-                hudShowChapter: defaults.object(forKey: "hud.showChapter") as? Bool,
                 hudShowProgress: defaults.object(forKey: "hud.showProgress") as? Bool,
                 hudShowBattery: defaults.object(forKey: "hud.showBattery") as? Bool,
                 hudShowTime: defaults.object(forKey: "hud.showTime") as? Bool,
                 hudBatteryStyle: defaults.string(forKey: "hud.batteryStyle"),
                 hudProgressStyle: defaults.string(forKey: "hud.progressStyle"),
                 statusBarMode: defaults.string(forKey: "reader.statusBarMode"),
+                displayHighRefreshLock: defaults.object(forKey: "display.highRefreshLock") as? Bool,
                 comicAutoDouble: defaults.object(forKey: "comic.autoDouble") as? Bool,
                 comicDoubleTapZoom: defaults.object(forKey: "comic.doubleTapZoom") as? Bool,
                 comicZoom: defaults.object(forKey: "comic.zoom") as? Double,
@@ -145,13 +145,13 @@ struct LibraryBackup: Codable, Sendable {
             if let readingAwake { defaults.set(readingAwake, forKey: "reading.awake") }
             if let readingVolumeKeys { defaults.set(readingVolumeKeys, forKey: "reading.volumeKeys") }
             if let readingLockPortrait { defaults.set(readingLockPortrait, forKey: "reading.lockPortrait") }
-            if let hudShowChapter { defaults.set(hudShowChapter, forKey: "hud.showChapter") }
             if let hudShowProgress { defaults.set(hudShowProgress, forKey: "hud.showProgress") }
             if let hudShowBattery { defaults.set(hudShowBattery, forKey: "hud.showBattery") }
             if let hudShowTime { defaults.set(hudShowTime, forKey: "hud.showTime") }
             if let hudBatteryStyle { defaults.set(hudBatteryStyle, forKey: "hud.batteryStyle") }
             if let hudProgressStyle { defaults.set(hudProgressStyle, forKey: "hud.progressStyle") }
             if let statusBarMode { defaults.set(statusBarMode, forKey: "reader.statusBarMode") }
+            if let displayHighRefreshLock { defaults.set(displayHighRefreshLock, forKey: "display.highRefreshLock") }
             if let comicAutoDouble { defaults.set(comicAutoDouble, forKey: "comic.autoDouble") }
             if let comicDoubleTapZoom { defaults.set(comicDoubleTapZoom, forKey: "comic.doubleTapZoom") }
             if let comicZoom { defaults.set(comicZoom, forKey: "comic.zoom") }
@@ -273,6 +273,7 @@ struct LibraryBackup: Codable, Sendable {
         readerStore: ReaderSettingsStore? = nil,
         comicStore: ComicSettingsStore? = nil,
         interactionStore: ReaderInteractionStore? = nil,
+        highRefreshManager: HighRefreshManager? = nil,
         commit: (ModelContext) throws -> Void = { try $0.save() }
     ) async throws -> String {
         try LibraryChanges.begin()
@@ -354,6 +355,7 @@ struct LibraryBackup: Codable, Sendable {
             readerStore?.reloadFromDefaults()
             comicStore?.reloadFromDefaults()
             interactionStore?.reloadFromDefaults()
+            highRefreshManager?.reloadFromDefaults()
         }
         var summary = "恢复 \(newItems.count) 本，修复 \(repaired) 本，跳过 \(backup.entries.count - newItems.count - repaired) 本"
         if restoredFonts > 0 {

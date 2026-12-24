@@ -10,20 +10,6 @@ final class ShelfCardLayoutTests: XCTestCase {
         return controller.sizeThatFits(in: CGSize(width: width, height: 2000))
     }
 
-    func testGridDetailsReserveEqualSpaceForShortAndLongTitlesAtDynamicSizes() {
-        for width: CGFloat in [80, 110, 138] {
-            for fontSize: DynamicTypeSize in [.small, .large, .xxxLarge, .accessibility3] {
-                let short = size(ShelfCardDetails(title: "短标题", subtitle: "", isList: false)
-                    .dynamicTypeSize(fontSize), width: width)
-                for title in ["我的女性朋友意外地有求必应 01", "第一行\n第二行", ""] {
-                    let long = size(ShelfCardDetails(title: title, subtitle: "镜游", progression: 0.5, isList: false)
-                        .dynamicTypeSize(fontSize), width: width)
-                    XCTAssertEqual(short.height, long.height, accuracy: 0.5, "\(width), \(fontSize), \(title)")
-                }
-            }
-        }
-    }
-
     func testBookFolderAndComicCardsHaveTheSameHeight() {
         let originalStyle = UserDefaults.standard.object(forKey: "shelf.style")
         defer { UserDefaults.standard.set(originalStyle, forKey: "shelf.style") }
@@ -48,8 +34,8 @@ final class ShelfCardLayoutTests: XCTestCase {
     }
 
     func testListDetailsKeepNaturalTitleHeight() {
-        let short = size(ShelfCardDetails(title: "短标题", subtitle: "", isList: true), width: 200)
-        let long = size(ShelfCardDetails(title: "第一行\n第二行", subtitle: "", isList: true), width: 200)
+        let short = size(ShelfCardDetails(title: "短标题", subtitle: ""), width: 200)
+        let long = size(ShelfCardDetails(title: "第一行\n第二行", subtitle: ""), width: 200)
         XCTAssertGreaterThan(long.height, short.height)
     }
 

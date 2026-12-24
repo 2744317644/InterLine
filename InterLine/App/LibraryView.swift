@@ -693,7 +693,7 @@ struct FolderCell: View {
                     .shelfCoverStyle()
                     .accessibilityHidden(true)
 
-                ShelfCardDetails(title: folder.name, subtitle: "\(books.count) 本", isList: true)
+                ShelfCardDetails(title: folder.name, subtitle: "\(books.count) 本")
             }
             .frame(maxWidth: .infinity)
         } else {

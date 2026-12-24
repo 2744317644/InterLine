@@ -60,6 +60,14 @@ final class HighRefreshManager: NSObject, ObservableObject {
         updateDisplayLink()
     }
 
+    func reloadFromDefaults() {
+        if UserDefaults.standard.object(forKey: Self.defaultsKey) == nil {
+            isEnabled = true
+        } else {
+            isEnabled = UserDefaults.standard.bool(forKey: Self.defaultsKey)
+        }
+    }
+
     private func updateDisplayLink() {
         guard Thread.isMainThread else {
             DispatchQueue.main.async { [weak self] in self?.updateDisplayLink() }

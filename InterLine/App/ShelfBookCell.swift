@@ -64,7 +64,7 @@ struct ShelfBookCell: View {
                     .shelfCoverStyle()
 
                 ShelfCardDetails(title: book.title, subtitle: subtitle,
-                                 progression: book.readingStatus == .unread ? 0 : book.totalProgression, isList: true)
+                                 progression: book.readingStatus == .unread ? 0 : book.totalProgression)
             }
             .frame(maxWidth: .infinity)
         } else {

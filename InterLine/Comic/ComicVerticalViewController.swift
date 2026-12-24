@@ -314,6 +314,7 @@ final class ComicVerticalHostController: UIViewController,
         let targetY = min(frame.minY, maxY)
         let targetOffset = CGPoint(x: collectionView.contentOffset.x, y: targetY)
         if abs(targetOffset.y - collectionView.contentOffset.y) < 0.5 {
+            isApplyingProgrammaticScroll = false
             updateBottomState()
             return
         }

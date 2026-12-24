@@ -77,6 +77,11 @@ private struct ReaderContent: View {
     @AppStorage("reader.statusBarMode") private var statusBarMode: ReaderStatusBarMode = .immersive
     @AppStorage("reading.volumeKeys") private var volumeKeys = false
     @AppStorage("reading.edge") private var edgeWidth = 0.3
+    @AppStorage("hud.showProgress") private var hudShowProgress = true
+    @AppStorage("hud.showBattery") private var hudShowBattery = true
+    @AppStorage("hud.showTime") private var hudShowTime = true
+
+    private var hasBottomHUD: Bool { hudShowProgress || hudShowBattery || hudShowTime }
 
     private var canvas: some View {
         ZStack {
@@ -140,6 +145,9 @@ private struct ReaderContent: View {
         }
         .onChange(of: edgeWidth) { _, _ in
             viewModel.applyInteractionSettings()
+        }
+        .onChange(of: hasBottomHUD) { _, _ in
+            viewModel.syncContentInsets()
         }
         .onChange(of: colorScheme) { _, scheme in
             viewModel.updateSystemAppearance(isDark: scheme == .dark)

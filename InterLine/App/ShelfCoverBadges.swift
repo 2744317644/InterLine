@@ -10,7 +10,7 @@ struct ShelfCoverBadges: View {
     var body: some View {
         ZStack {
             if showFormatBadge {
-                badge(book.fileFormat.uppercased(), emphasized: false)
+                badge(book.fileFormat.uppercased())
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
             if book.readingStatus == .finished {
@@ -21,7 +21,7 @@ struct ShelfCoverBadges: View {
                     .shadow(color: .black.opacity(0.3), radius: 2, y: 1)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: progressAlignment)
             } else if showProgressBadge, let percent = percentText {
-                badge(percent, emphasized: false)
+                badge(percent)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: progressAlignment)
             }
         }
@@ -36,15 +36,12 @@ struct ShelfCoverBadges: View {
         return "\(Int((progress * 100).rounded()))%"
     }
 
-    private func badge(_ text: String, emphasized: Bool) -> some View {
+    private func badge(_ text: String) -> some View {
         Text(text)
             .font(.system(size: 10, weight: .bold))
             .foregroundStyle(.white)
             .padding(.horizontal, 4)
             .padding(.vertical, 2)
-            .background(
-                emphasized ? Color.accentColor.opacity(0.9) : Color.black.opacity(0.55),
-                in: RoundedRectangle(cornerRadius: 3)
-            )
+            .background(Color.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 3))
     }
 }
