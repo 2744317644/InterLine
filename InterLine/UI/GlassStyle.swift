@@ -14,16 +14,21 @@ struct GlassToolbar<Content: View>: View {
 }
 
 extension View {
+    @ViewBuilder
     func toolbarGlass<S: InsettableShape>(in shape: S, interactive: Bool = false) -> some View {
-        adaptiveGlass(in: shape, interactive: interactive)
-            .overlay {
-                shape.strokeBorder(
-                    LinearGradient(colors: [.white.opacity(0.55), .clear, .white.opacity(0.14)],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing),
-                    lineWidth: 0.75
-                )
-                .allowsHitTesting(false)
-            }
+        if #available(iOS 26.0, *) {
+            self.glassEffect(glassEffectValue(interactive: interactive), in: shape)
+        } else {
+            adaptiveGlass(in: shape, interactive: interactive)
+                .overlay {
+                    shape.strokeBorder(
+                        LinearGradient(colors: [.white.opacity(0.55), .clear, .white.opacity(0.14)],
+                                       startPoint: .topLeading, endPoint: .bottomTrailing),
+                        lineWidth: 0.75
+                    )
+                    .allowsHitTesting(false)
+                }
+        }
     }
 
     /// iOS 26+ 使用系统 Liquid Glass；旧版本回退为系统材质卡片样式。

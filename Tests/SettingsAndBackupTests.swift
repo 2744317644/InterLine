@@ -363,6 +363,28 @@ final class SettingsAndBackupTests: XCTestCase {
         XCTAssertEqual(fitHeight.width, 533.33, accuracy: 0.5)
         XCTAssertEqual(fitHeight.height, 800, accuracy: 0.5)
     }
+
+    func testComicVerticalLayoutGeometry() {
+        let layout = ComicVerticalLayout()
+        layout.pageCount = 3
+        layout.spacing = 10
+        layout.zoomScale = 1.0
+        layout.aspectRatio = { _ in 1.5 }
+
+        let collection = UICollectionView(frame: CGRect(x: 0, y: 0, width: 400, height: 800), collectionViewLayout: layout)
+        layout.prepare()
+
+        XCTAssertEqual(collection.collectionViewLayout.collectionViewContentSize.width, 400, accuracy: 0.5)
+        XCTAssertEqual(collection.collectionViewLayout.collectionViewContentSize.height, 1820, accuracy: 0.5)
+        XCTAssertEqual(layout.indexOfPage(atOffsetY: 0), 0)
+        XCTAssertEqual(layout.indexOfPage(atOffsetY: 615), 1)
+        XCTAssertEqual(layout.indexOfPage(atOffsetY: 1300), 2)
+
+        layout.zoomScale = 2.0
+        layout.prepare()
+        XCTAssertEqual(layout.collectionViewContentSize.width, 800, accuracy: 0.5)
+        XCTAssertEqual(layout.frameForPage(1)?.minY ?? -1, 1210, accuracy: 0.5)
+    }
 }
 
 private final class DummyComicSource: ComicPageSource {

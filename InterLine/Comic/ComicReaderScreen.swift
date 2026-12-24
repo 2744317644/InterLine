@@ -493,12 +493,7 @@ private struct ComicPagedView: View {
     }
 }
 
-// MARK: - 连续纵向滚动（条漫）
-
-private struct ComicBottom: PreferenceKey {
-    static let defaultValue: CGFloat = .infinity
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = min(value, nextValue()) }
-}
+// MARK: - 连续纵向滚动（条漫，UIKit 原生 UICollectionView + 双指/双击缩放）
 
 private struct ComicVerticalView: View {
     @ObservedObject var viewModel: ComicReaderViewModel
@@ -507,173 +502,45 @@ private struct ComicVerticalView: View {
     let onToggleChrome: () -> Void
     let onHideChrome: () -> Void
 
-    @Environment(\.displayScale) private var displayScale
-    @State private var scrolledID: Int?
+    @AppStorage("comic.zoom") private var doubleZoom = 2.0
+
+    private var verticalConfig: ComicVerticalConfig {
+        ComicVerticalConfig(
+            pageCount: viewModel.pageCount,
+            spacing: settings.verticalSpacingPoints,
+            renderOptions: settings.renderOptions,
+            background: settings.resolvedBackground,
+            doubleZoom: CGFloat(doubleZoom)
+        )
+    }
 
     var body: some View {
-        ScrollView(.vertical) {
-            LazyVStack(spacing: settings.verticalSpacingPoints) {
-                ForEach(0 ..< max(viewModel.pageCount, 0), id: \.self) { index in
-                    let aspect = pageAspect(index)
-                    ComicPageImageView(
-                        source: viewModel.source,
-                        index: index,
-                        targetSize: CGSize(width: size.width * displayScale, height: size.width * aspect * displayScale),
-                        options: settings.renderOptions,
-                        isDarkBackground: settings.resolvedBackground.isDark
-                    )
-                    .frame(width: size.width, height: size.width * aspect)
-                    .background(settings.resolvedBackground.color)
-                    .id(index)
-                }
-            }
-            .scrollTargetLayout()
-            .background {
-                GeometryReader { proxy in
-                    Color.clear.preference(key: ComicBottom.self, value: proxy.frame(in: .named("comicViewport")).maxY)
-                }
+        Group {
+            if viewModel.pageCount == 0 {
+                Text("没有可显示的页面")
+                    .foregroundStyle(.secondary)
+            } else {
+                ComicVerticalRepresentable(
+                    source: viewModel.source,
+                    pageIndex: viewModel.currentPageIndex,
+                    lastChangeAnimated: viewModel.lastChangeAnimated,
+                    config: verticalConfig,
+                    onPageChanged: { page in
+                        if page != viewModel.currentPageIndex {
+                            viewModel.setPage(page, animated: false)
+                        }
+                    },
+                    onBottomChanged: { reached in
+                        viewModel.setBottom(reached)
+                    },
+                    onToggleChrome: onToggleChrome,
+                    onHideChrome: onHideChrome
+                )
             }
         }
-        .background(settings.resolvedBackground.color)
-        .coordinateSpace(name: "comicViewport")
-        .onPreferenceChange(ComicBottom.self) { bottom in
-            // 避免首帧视口尚未布局（size.height == 0 或 LazyVStack 高度未展开）时误判已触底。
-            guard size.height > 1, bottom.isFinite, bottom > 0 else { return }
-            guard viewModel.pageCount <= 1 || scrolledID != nil else { return }
-            viewModel.setBottom(bottom <= size.height + 1)
-        }
-        .scrollPosition(id: $scrolledID, anchor: .top)
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 12).onChanged { _ in
-                onHideChrome()
-            }
-        )
-        .simultaneousGesture(
-            SpatialTapGesture().onEnded { _ in
-                onToggleChrome()
-            }
-        )
+        .frame(width: size.width, height: size.height)
         .onAppear {
             viewModel.configure(ComicSpread(count: viewModel.pageCount, double: false, coverAlone: false))
-            let target = viewModel.currentPageIndex
-            prefetchWindow(around: target)
-            DispatchQueue.main.async {
-                scrolledID = target
-            }
-        }
-        .onChange(of: scrolledID) { _, newValue in
-            if let newValue {
-                viewModel.setPage(newValue)
-                prefetchWindow(around: newValue)
-            }
-        }
-        .onChange(of: viewModel.currentPageIndex) { _, newValue in
-            if scrolledID != newValue {
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    scrolledID = newValue
-                }
-            }
-        }
-        .onChange(of: settings.renderOptions) { _, _ in
-            prefetchWindow(around: viewModel.currentPageIndex)
-        }
-    }
-
-    private func pageAspect(_ index: Int) -> CGFloat {
-        let pageSize = viewModel.source.pageSize(at: index)
-        guard pageSize.width > 0, pageSize.height > 0 else { return 1.4 }
-        return pageSize.height / pageSize.width
-    }
-
-    /// 纵向滚动时提前解码当前页附近若干页，避免快速滑动出现黑屏。
-    private func prefetchWindow(around index: Int) {
-        let count = viewModel.pageCount
-        guard count > 0 else { return }
-        let highQuality = settings.resolvedImageQuality == .high
-        let lower = max(index - (highQuality ? 1 : 4), 0)
-        let upper = min(index + (highQuality ? 2 : 6), count - 1)
-        guard lower <= upper else { return }
-        let options = settings.renderOptions
-        for i in lower ... upper {
-            let aspect = pageAspect(i)
-            viewModel.source.prefetch(
-                indices: [i],
-                targetSize: CGSize(width: size.width * displayScale, height: size.width * aspect * displayScale),
-                options: options
-            )
-        }
-    }
-}
-
-// MARK: - 单页图片视图
-
-private struct ComicPageImageView: View {
-    let source: ComicPageSource
-    let index: Int
-    let targetSize: CGSize
-    let options: ComicPageRenderOptions
-    let isDarkBackground: Bool
-
-    @State private var image: UIImage?
-    @State private var failed = false
-
-    init(
-        source: ComicPageSource,
-        index: Int,
-        targetSize: CGSize,
-        options: ComicPageRenderOptions,
-        isDarkBackground: Bool
-    ) {
-        self.source = source
-        self.index = index
-        self.targetSize = targetSize
-        self.options = options
-        self.isDarkBackground = isDarkBackground
-        _image = State(initialValue: source.cachedImage(at: index, targetSize: targetSize, options: options))
-    }
-
-    private var taskKey: String {
-        "\(index)-\(Int(targetSize.width))x\(Int(targetSize.height))-\(options.quality.rawValue)-\(options.trimWhiteBorders ? 1 : 0)"
-    }
-
-    var body: some View {
-        let displayed = image ?? source.cachedImage(at: index, targetSize: targetSize, options: options)
-        Group {
-            if let displayed {
-                Image(uiImage: displayed)
-                    .resizable()
-                    .interpolation(.high)
-                    .aspectRatio(contentMode: .fit)
-            } else if failed {
-                Image(systemName: "photo")
-                    .font(.largeTitle)
-                    .foregroundStyle(isDarkBackground ? Color.white.opacity(0.55) : Color.secondary)
-            } else {
-                ProgressView()
-                    .tint(isDarkBackground ? .white : .gray)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .task(id: taskKey) {
-            if let cached = source.cachedImage(at: index, targetSize: targetSize, options: options) {
-                image = cached
-                failed = false
-                return
-            }
-            let width = targetSize.width
-            let height = targetSize.height
-            let loaded = await source.image(
-                at: index,
-                targetSize: CGSize(width: width, height: height),
-                options: options
-            )
-            guard !Task.isCancelled else { return }
-            if let loaded {
-                image = loaded
-                failed = false
-            } else {
-                failed = true
-            }
         }
     }
 }

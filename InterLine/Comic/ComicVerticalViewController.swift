@@ -1,0 +1,591 @@
+import SwiftUI
+import UIKit
+
+/// 连续纵向（条漫）模式的不可变配置快照。
+struct ComicVerticalConfig: Equatable {
+    let pageCount: Int
+    let spacing: CGFloat
+    let renderOptions: ComicPageRenderOptions
+    let background: ComicBackground
+    let doubleZoom: CGFloat
+}
+
+/// 连续纵向条漫自定义垂直流式布局：预计算所有页的精确几何位置，支持 O(log N) 可见页查询与 1x–3x 缩放。
+final class ComicVerticalLayout: UICollectionViewLayout {
+    var pageCount: Int = 0
+    var spacing: CGFloat = 0
+    var zoomScale: CGFloat = 1.0
+    var aspectRatio: (Int) -> CGFloat = { _ in 1.4 }
+
+    private var itemAttributes: [UICollectionViewLayoutAttributes] = []
+    private var cachedContentSize: CGSize = .zero
+
+    override var collectionViewContentSize: CGSize {
+        cachedContentSize
+    }
+
+    override func prepare() {
+        super.prepare()
+        guard let collectionView else { return }
+        let viewportWidth = collectionView.bounds.width
+        guard viewportWidth > 0, pageCount > 0 else {
+            itemAttributes = []
+            cachedContentSize = .zero
+            return
+        }
+        let scale = max(zoomScale, 1.0)
+        let itemWidth = viewportWidth * scale
+        var attributes: [UICollectionViewLayoutAttributes] = []
+        attributes.reserveCapacity(pageCount)
+
+        var y: CGFloat = 0
+        for index in 0..<pageCount {
+            let ratio = max(0.1, aspectRatio(index))
+            let height = max(1, (itemWidth * ratio).rounded(.toNearestOrAwayFromZero))
+            let attr = UICollectionViewLayoutAttributes(forCellWith: IndexPath(item: index, section: 0))
+            attr.frame = CGRect(x: 0, y: y, width: itemWidth, height: height)
+            attributes.append(attr)
+            y += height + spacing
+        }
+        itemAttributes = attributes
+        cachedContentSize = CGSize(width: itemWidth, height: max(0, y - spacing))
+    }
+
+    override func layoutAttributesForElements(in rect: CGRect) -> [UICollectionViewLayoutAttributes]? {
+        guard !itemAttributes.isEmpty else { return [] }
+        let start = firstIndex(maxYAtLeast: rect.minY)
+        guard start < itemAttributes.count else { return [] }
+        var visible: [UICollectionViewLayoutAttributes] = []
+        var i = start
+        while i < itemAttributes.count {
+            let attr = itemAttributes[i]
+            if attr.frame.minY > rect.maxY { break }
+            visible.append(attr)
+            i += 1
+        }
+        return visible
+    }
+
+    override func layoutAttributesForItem(at indexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
+        guard indexPath.item >= 0, indexPath.item < itemAttributes.count else { return nil }
+        return itemAttributes[indexPath.item]
+    }
+
+    override func shouldInvalidateLayout(forBoundsChange newBounds: CGRect) -> Bool {
+        guard let collectionView else { return false }
+        return abs(newBounds.width - collectionView.bounds.width) > 0.5
+    }
+
+    func frameForPage(_ index: Int) -> CGRect? {
+        guard index >= 0, index < itemAttributes.count else { return nil }
+        return itemAttributes[index].frame
+    }
+
+    func indexOfPage(atOffsetY y: CGFloat) -> Int {
+        guard !itemAttributes.isEmpty else { return 0 }
+        let clamped = max(0, y)
+        let idx = firstIndex(maxYAtLeast: clamped)
+        return min(max(idx, 0), itemAttributes.count - 1)
+    }
+
+    private func firstIndex(maxYAtLeast y: CGFloat) -> Int {
+        var low = 0
+        var high = itemAttributes.count
+        while low < high {
+            let mid = (low + high) / 2
+            if itemAttributes[mid].frame.maxY < y {
+                low = mid + 1
+            } else {
+                high = mid
+            }
+        }
+        return low
+    }
+}
+
+/// 原生 UIKit `UICollectionView` 连续纵向条漫视图：
+/// 提供 120Hz 单元格复用、原生滚动代理收起工具栏、原生触底检测、`UICollectionViewDataSourcePrefetching` 以及双指/双击焦点缩放。
+struct ComicVerticalRepresentable: UIViewControllerRepresentable {
+    let source: ComicPageSource
+    let pageIndex: Int
+    let lastChangeAnimated: Bool
+    let config: ComicVerticalConfig
+    let onPageChanged: (Int) -> Void
+    let onBottomChanged: (Bool) -> Void
+    let onToggleChrome: () -> Void
+    let onHideChrome: () -> Void
+
+    func makeUIViewController(context: Context) -> ComicVerticalHostController {
+        ComicVerticalHostController(
+            source: source,
+            initialPage: pageIndex,
+            config: config,
+            onPageChanged: onPageChanged,
+            onBottomChanged: onBottomChanged,
+            onToggleChrome: onToggleChrome,
+            onHideChrome: onHideChrome
+        )
+    }
+
+    func updateUIViewController(_ controller: ComicVerticalHostController, context: Context) {
+        controller.update(
+            pageIndex: pageIndex,
+            lastChangeAnimated: lastChangeAnimated,
+            config: config,
+            onPageChanged: onPageChanged,
+            onBottomChanged: onBottomChanged,
+            onToggleChrome: onToggleChrome,
+            onHideChrome: onHideChrome
+        )
+    }
+}
+
+final class ComicVerticalHostController: UIViewController,
+    UICollectionViewDataSource,
+    UICollectionViewDelegate,
+    UICollectionViewDataSourcePrefetching
+{
+    private let source: ComicPageSource
+    private var config: ComicVerticalConfig
+    private var currentPage: Int
+    private var lastReportedBottom = false
+    private var onPageChanged: (Int) -> Void
+    private var onBottomChanged: (Bool) -> Void
+    private var onToggleChrome: () -> Void
+    private var onHideChrome: () -> Void
+
+    private let layout = ComicVerticalLayout()
+    private lazy var collectionView = UICollectionView(frame: .zero, collectionViewLayout: layout)
+    private var hasPositionedInitialPage = false
+    private var lastViewportWidth: CGFloat = 0
+    private var isApplyingProgrammaticScroll = false
+    private var pinchStartScale: CGFloat = 1.0
+    private var pinchAnchorContent: CGPoint = .zero
+    private let maxZoomScale: CGFloat = 3.0
+
+    init(
+        source: ComicPageSource,
+        initialPage: Int,
+        config: ComicVerticalConfig,
+        onPageChanged: @escaping (Int) -> Void,
+        onBottomChanged: @escaping (Bool) -> Void,
+        onToggleChrome: @escaping () -> Void,
+        onHideChrome: @escaping () -> Void
+    ) {
+        self.source = source
+        self.config = config
+        self.currentPage = min(max(initialPage, 0), max(config.pageCount - 1, 0))
+        self.onPageChanged = onPageChanged
+        self.onBottomChanged = onBottomChanged
+        self.onToggleChrome = onToggleChrome
+        self.onHideChrome = onHideChrome
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = UIColor(config.background.color)
+
+        layout.pageCount = config.pageCount
+        layout.spacing = config.spacing
+        layout.aspectRatio = { [weak self] index in
+            self?.pageAspect(index) ?? 1.4
+        }
+
+        collectionView.frame = view.bounds
+        collectionView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        collectionView.backgroundColor = UIColor(config.background.color)
+        collectionView.contentInsetAdjustmentBehavior = .never
+        collectionView.showsHorizontalScrollIndicator = false
+        collectionView.showsVerticalScrollIndicator = true
+        collectionView.alwaysBounceVertical = true
+        collectionView.alwaysBounceHorizontal = false
+        collectionView.dataSource = self
+        collectionView.delegate = self
+        collectionView.prefetchDataSource = self
+        collectionView.register(ComicVerticalPageCell.self, forCellWithReuseIdentifier: ComicVerticalPageCell.reuseID)
+        view.addSubview(collectionView)
+
+        let doubleTap = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTap(_:)))
+        doubleTap.numberOfTapsRequired = 2
+        collectionView.addGestureRecognizer(doubleTap)
+
+        let singleTap = UITapGestureRecognizer(target: self, action: #selector(handleSingleTap(_:)))
+        singleTap.numberOfTapsRequired = 1
+        singleTap.require(toFail: doubleTap)
+        collectionView.addGestureRecognizer(singleTap)
+
+        let pinch = UIPinchGestureRecognizer(target: self, action: #selector(handlePinch(_:)))
+        collectionView.addGestureRecognizer(pinch)
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let width = collectionView.bounds.width
+        guard width > 0 else { return }
+        if !hasPositionedInitialPage {
+            lastViewportWidth = width
+            layout.invalidateLayout()
+            collectionView.layoutIfNeeded()
+            scrollToPage(currentPage, animated: false)
+            hasPositionedInitialPage = true
+            prefetchAround(currentPage)
+            updateBottomState()
+        } else if abs(width - lastViewportWidth) > 0.5 {
+            lastViewportWidth = width
+            let anchorPage = currentPage
+            layout.zoomScale = 1.0
+            layout.invalidateLayout()
+            collectionView.layoutIfNeeded()
+            scrollToPage(anchorPage, animated: false)
+            prefetchAround(anchorPage)
+        }
+    }
+
+    // MARK: - SwiftUI 状态同步
+
+    func update(
+        pageIndex: Int,
+        lastChangeAnimated: Bool,
+        config newConfig: ComicVerticalConfig,
+        onPageChanged: @escaping (Int) -> Void,
+        onBottomChanged: @escaping (Bool) -> Void,
+        onToggleChrome: @escaping () -> Void,
+        onHideChrome: @escaping () -> Void
+    ) {
+        self.onPageChanged = onPageChanged
+        self.onBottomChanged = onBottomChanged
+        self.onToggleChrome = onToggleChrome
+        self.onHideChrome = onHideChrome
+
+        let oldConfig = self.config
+        self.config = newConfig
+        let bgColor = UIColor(newConfig.background.color)
+        view.backgroundColor = bgColor
+        collectionView.backgroundColor = bgColor
+
+        let clampedPage = min(max(pageIndex, 0), max(newConfig.pageCount - 1, 0))
+        let countChanged = oldConfig.pageCount != newConfig.pageCount
+        let spacingChanged = abs(oldConfig.spacing - newConfig.spacing) > 0.01
+        let visualChanged = oldConfig.renderOptions != newConfig.renderOptions
+            || oldConfig.background != newConfig.background
+
+        if countChanged {
+            layout.pageCount = newConfig.pageCount
+            layout.spacing = newConfig.spacing
+            collectionView.reloadData()
+        } else if spacingChanged {
+            layout.spacing = newConfig.spacing
+            layout.invalidateLayout()
+            collectionView.layoutIfNeeded()
+        }
+
+        if visualChanged {
+            for cell in collectionView.visibleCells {
+                guard let pageCell = cell as? ComicVerticalPageCell,
+                      let indexPath = collectionView.indexPath(for: cell) else { continue }
+                configure(cell: pageCell, at: indexPath.item)
+            }
+            prefetchAround(currentPage)
+        }
+
+        if hasPositionedInitialPage, clampedPage != currentPage {
+            currentPage = clampedPage
+            scrollToPage(clampedPage, animated: lastChangeAnimated)
+            prefetchAround(clampedPage)
+        }
+    }
+
+    // MARK: - 滚动与缩放
+
+    private func scrollToPage(_ page: Int, animated: Bool) {
+        guard let frame = layout.frameForPage(page) else { return }
+        let maxY = max(0, layout.collectionViewContentSize.height - collectionView.bounds.height)
+        let targetY = min(frame.minY, maxY)
+        let targetOffset = CGPoint(x: collectionView.contentOffset.x, y: targetY)
+        if abs(targetOffset.y - collectionView.contentOffset.y) < 0.5 {
+            updateBottomState()
+            return
+        }
+        isApplyingProgrammaticScroll = true
+        collectionView.setContentOffset(targetOffset, animated: animated)
+        if !animated {
+            isApplyingProgrammaticScroll = false
+            updateBottomState()
+        }
+    }
+
+    private func applyZoomScale(_ newScale: CGFloat, anchorInView: CGPoint, animated: Bool) {
+        let clamped = min(max(newScale, 1.0), maxZoomScale)
+        let oldScale = layout.zoomScale
+        guard abs(clamped - oldScale) > 0.001 else { return }
+
+        let oldOffset = collectionView.contentOffset
+        let contentX = oldOffset.x + anchorInView.x
+        let contentY = oldOffset.y + anchorInView.y
+        let ratio = clamped / max(oldScale, 0.01)
+
+        let updateBlock = {
+            self.layout.zoomScale = clamped
+            self.layout.invalidateLayout()
+            self.collectionView.layoutIfNeeded()
+            let size = self.layout.collectionViewContentSize
+            let bounds = self.collectionView.bounds.size
+            let maxX = max(0, size.width - bounds.width)
+            let maxY = max(0, size.height - bounds.height)
+            let targetX = clamped <= 1.001 ? 0 : min(max(contentX * ratio - anchorInView.x, 0), maxX)
+            let targetY = min(max(contentY * ratio - anchorInView.y, 0), maxY)
+            self.collectionView.contentOffset = CGPoint(x: targetX, y: targetY)
+        }
+
+        if animated {
+            UIView.animate(withDuration: 0.22, delay: 0, options: [.curveEaseInOut, .allowUserInteraction], animations: updateBlock)
+        } else {
+            updateBlock()
+        }
+    }
+
+    @objc private func handleSingleTap(_ recognizer: UITapGestureRecognizer) {
+        guard recognizer.state == .ended else { return }
+        onToggleChrome()
+    }
+
+    @objc private func handleDoubleTap(_ recognizer: UITapGestureRecognizer) {
+        guard recognizer.state == .ended else { return }
+        onHideChrome()
+        let anchor = recognizer.location(in: view)
+        let target: CGFloat = layout.zoomScale > 1.05 ? 1.0 : min(max(config.doubleZoom, 1.5), maxZoomScale)
+        applyZoomScale(target, anchorInView: anchor, animated: true)
+    }
+
+    @objc private func handlePinch(_ recognizer: UIPinchGestureRecognizer) {
+        let anchorInView = recognizer.location(in: view)
+        switch recognizer.state {
+        case .began:
+            onHideChrome()
+            pinchStartScale = layout.zoomScale
+            pinchAnchorContent = CGPoint(
+                x: collectionView.contentOffset.x + anchorInView.x,
+                y: collectionView.contentOffset.y + anchorInView.y
+            )
+        case .changed:
+            let proposed = min(max(pinchStartScale * recognizer.scale, 1.0), maxZoomScale)
+            let ratio = proposed / max(pinchStartScale, 0.01)
+            layout.zoomScale = proposed
+            layout.invalidateLayout()
+            collectionView.layoutIfNeeded()
+            let size = layout.collectionViewContentSize
+            let bounds = collectionView.bounds.size
+            let maxX = max(0, size.width - bounds.width)
+            let maxY = max(0, size.height - bounds.height)
+            let targetX = proposed <= 1.001 ? 0 : min(max(pinchAnchorContent.x * ratio - anchorInView.x, 0), maxX)
+            let targetY = min(max(pinchAnchorContent.y * ratio - anchorInView.y, 0), maxY)
+            collectionView.contentOffset = CGPoint(x: targetX, y: targetY)
+        case .ended, .cancelled:
+            if layout.zoomScale < 1.04 {
+                applyZoomScale(1.0, anchorInView: anchorInView, animated: true)
+            }
+        default:
+            break
+        }
+    }
+
+    // MARK: - UIScrollViewDelegate
+
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        isApplyingProgrammaticScroll = false
+        onHideChrome()
+    }
+
+    func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
+        isApplyingProgrammaticScroll = false
+        updateBottomState()
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard hasPositionedInitialPage, !isApplyingProgrammaticScroll, config.pageCount > 0 else { return }
+        let topPage = layout.indexOfPage(atOffsetY: scrollView.contentOffset.y + 8)
+        if topPage != currentPage {
+            currentPage = topPage
+            onPageChanged(topPage)
+            prefetchAround(topPage)
+        }
+        updateBottomState()
+    }
+
+    private func updateBottomState() {
+        let contentHeight = layout.collectionViewContentSize.height
+        let viewportHeight = collectionView.bounds.height
+        guard viewportHeight > 1, contentHeight > 0 else { return }
+        let reached = (collectionView.contentOffset.y + viewportHeight) >= (contentHeight - 2)
+        if reached != lastReportedBottom {
+            lastReportedBottom = reached
+            onBottomChanged(reached)
+        }
+    }
+
+    // MARK: - UICollectionViewDataSource & Prefetching
+
+    func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
+        config.pageCount
+    }
+
+    func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
+        let cell = collectionView.dequeueReusableCell(
+            withReuseIdentifier: ComicVerticalPageCell.reuseID,
+            for: indexPath
+        ) as! ComicVerticalPageCell
+        configure(cell: cell, at: indexPath.item)
+        return cell
+    }
+
+    func collectionView(_ collectionView: UICollectionView, prefetchItemsAt indexPaths: [IndexPath]) {
+        guard collectionView.bounds.width > 0 else { return }
+        for indexPath in indexPaths where indexPath.item >= 0 && indexPath.item < config.pageCount {
+            let target = targetPixelSize(for: indexPath.item)
+            source.prefetch(indices: [indexPath.item], targetSize: target, options: config.renderOptions)
+        }
+    }
+
+    // MARK: - 辅助
+
+    private func configure(cell: ComicVerticalPageCell, at index: Int) {
+        cell.configure(
+            source: source,
+            index: index,
+            targetSize: targetPixelSize(for: index),
+            options: config.renderOptions,
+            background: config.background
+        )
+    }
+
+    private func pageAspect(_ index: Int) -> CGFloat {
+        let pageSize = source.pageSize(at: index)
+        guard pageSize.width > 0, pageSize.height > 0 else { return 1.4 }
+        return pageSize.height / pageSize.width
+    }
+
+    private func targetPixelSize(for index: Int) -> CGSize {
+        let width = max(collectionView.bounds.width, 1)
+        let scale = traitCollection.displayScale > 0 ? traitCollection.displayScale : 3
+        let aspect = pageAspect(index)
+        return CGSize(width: width * scale, height: width * aspect * scale)
+    }
+
+    private func prefetchAround(_ index: Int) {
+        let count = config.pageCount
+        guard count > 0, collectionView.bounds.width > 0 else { return }
+        let highQuality = config.renderOptions.quality == .high
+        let lower = max(index - (highQuality ? 1 : 3), 0)
+        let upper = min(index + (highQuality ? 2 : 5), count - 1)
+        guard lower <= upper else { return }
+        for i in lower...upper {
+            source.prefetch(indices: [i], targetSize: targetPixelSize(for: i), options: config.renderOptions)
+        }
+    }
+}
+
+private final class ComicVerticalPageCell: UICollectionViewCell {
+    static let reuseID = "ComicVerticalPageCell"
+
+    private let imageView = UIImageView()
+    private let spinner = UIActivityIndicatorView(style: .medium)
+    private let errorImageView = UIImageView(image: UIImage(systemName: "photo"))
+    private var loadTask: Task<Void, Never>?
+    private var currentKey: String?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        imageView.contentMode = .scaleAspectFit
+        imageView.clipsToBounds = true
+        imageView.frame = contentView.bounds
+        imageView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        contentView.addSubview(imageView)
+
+        spinner.hidesWhenStopped = true
+        spinner.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(spinner)
+
+        errorImageView.contentMode = .scaleAspectFit
+        errorImageView.isHidden = true
+        errorImageView.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(errorImageView)
+
+        NSLayoutConstraint.activate([
+            spinner.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
+            spinner.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
+            errorImageView.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
+            errorImageView.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
+            errorImageView.widthAnchor.constraint(equalToConstant: 44),
+            errorImageView.heightAnchor.constraint(equalToConstant: 44)
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    deinit {
+        loadTask?.cancel()
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        loadTask?.cancel()
+        loadTask = nil
+        currentKey = nil
+        imageView.image = nil
+        spinner.stopAnimating()
+        errorImageView.isHidden = true
+    }
+
+    func configure(
+        source: ComicPageSource,
+        index: Int,
+        targetSize: CGSize,
+        options: ComicPageRenderOptions,
+        background: ComicBackground
+    ) {
+        contentView.backgroundColor = UIColor(background.color)
+        let isDark = background.isDark
+        spinner.color = isDark ? .white : .gray
+        errorImageView.tintColor = isDark ? UIColor.white.withAlphaComponent(0.55) : .secondaryLabel
+
+        let key = "\(index)-\(Int(targetSize.width))x\(Int(targetSize.height))-\(options.quality.rawValue)-\(options.trimWhiteBorders ? 1 : 0)"
+        if key == currentKey, imageView.image != nil {
+            spinner.stopAnimating()
+            errorImageView.isHidden = true
+            return
+        }
+        loadTask?.cancel()
+        currentKey = key
+
+        if let cached = source.cachedImage(at: index, targetSize: targetSize, options: options) {
+            imageView.image = cached
+            spinner.stopAnimating()
+            errorImageView.isHidden = true
+            return
+        }
+
+        imageView.image = nil
+        errorImageView.isHidden = true
+        spinner.startAnimating()
+        loadTask = Task { [weak self] in
+            let loaded = await source.image(at: index, targetSize: targetSize, options: options)
+            guard !Task.isCancelled, let self, self.currentKey == key else { return }
+            self.spinner.stopAnimating()
+            if let loaded {
+                self.imageView.image = loaded
+                self.errorImageView.isHidden = true
+            } else {
+                self.errorImageView.isHidden = false
+            }
+        }
+    }
+}
