@@ -345,7 +345,7 @@ struct ScrubPopover: UIViewControllerRepresentable {
     }
 }
 
-private struct ScrubPopoverContent: View {
+struct ScrubPopoverContent: View {
     let title: String
     let subtitle: String
 
