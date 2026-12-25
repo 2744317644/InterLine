@@ -132,6 +132,8 @@ struct ReaderQuickMenu: View {
 
 private enum ReaderSettingsRoute: Hashable {
     case customize(ReaderSettingsCategory)
+    case fontPicker
+    case hudSettings
 }
 
 /// 阅读界面二级「主题与设置」面板：1:1 复刻 Apple Books 样式——
@@ -152,15 +154,27 @@ struct ReaderSettingsFlow: View {
     @State private var themeTapTick = 0
     @State private var path: [ReaderSettingsRoute]
     @State private var sheetDetent: PresentationDetent
+    @State private var previewText: String?
 
+    private let openedDirectly: Bool
+    private let previewTextProvider: (() async -> String?)?
     private static let compactHeight: PresentationDetent = .height(478)
     private let fontRange: ClosedRange<Double> = 0.6...2.4
 
-    init(initialCategory: ReaderSettingsCategory? = nil) {
+    init(
+        initialCategory: ReaderSettingsCategory? = nil,
+        previewTextProvider: (() async -> String?)? = nil
+    ) {
+        self.previewTextProvider = previewTextProvider
         if let initialCategory {
+            self.openedDirectly = true
             _path = State(initialValue: [.customize(initialCategory)])
-            _sheetDetent = State(initialValue: .large)
+            _sheetDetent = State(initialValue: AdaptiveSheetDetent.expanded(
+                reduceTransparency: UIAccessibility.isReduceTransparencyEnabled,
+                verticalSizeClass: nil
+            ))
         } else {
+            self.openedDirectly = false
             _path = State(initialValue: [])
             _sheetDetent = State(initialValue: Self.compactHeight)
         }
@@ -208,15 +222,32 @@ struct ReaderSettingsFlow: View {
                 .glassNavigationContainer()
                 .navigationDestination(for: ReaderSettingsRoute.self) { route in
                     switch route {
-                    case .customize(let category):
-                        ReaderCustomizeSettingsView(initialCategory: category)
+                    case .customize:
+                        ReaderCustomizeSettingsView(
+                            previewText: previewText,
+                            brightnessValue: brightnessValue,
+                            onClose: closeCustomize
+                        )
+                    case .fontPicker:
+                        ReaderFontPickerView()
+                            .toolbar(.visible, for: .navigationBar)
+                    case .hudSettings:
+                        ReadingHUDSettings()
+                            .navigationTitle("HUD 与状态栏")
+                            .navigationBarTitleDisplayMode(.inline)
+                            .toolbar(.visible, for: .navigationBar)
                     }
                 }
         }
         .environment(\.readingPanelRow, ReadingSheetBackground.rowColor(reduceTransparency: reduceTransparency))
         .presentationDetents(activeDetents, selection: $sheetDetent)
-        .presentationDragIndicator(path.isEmpty ? .hidden : .visible)
+        .presentationDragIndicator(.hidden)
         .modifier(LegacyThemesSheetBackground())
+        .task {
+            if previewText == nil, let provider = previewTextProvider {
+                previewText = await provider()
+            }
+        }
         .onAppear {
             syncBrightness()
             if !path.isEmpty {
@@ -241,6 +272,16 @@ struct ReaderSettingsFlow: View {
             if storedBrightness < 0 {
                 brightnessValue = min(max(Double(UIScreen.main.brightness), 0.05), 1)
             }
+        }
+    }
+
+    private func closeCustomize() {
+        if openedDirectly {
+            dismiss()
+        } else if !path.isEmpty {
+            path.removeAll()
+        } else {
+            dismiss()
         }
     }
 
@@ -520,107 +561,739 @@ private struct LegacyThemesSheetBackground: ViewModifier {
     }
 }
 
-/// 二级「自定义」详细设置视图（保留原有完整分类设置，后续按新设计迭代）。
+/// 二级「自定义主题」视图：1:1 复刻 Apple Books 样式——
+/// 顶部固定实时预览区（× / 自定义主题 / ✓ + 当前阅读页正文实时渲染与底部渐隐），
+/// 下方合并原「外观」「排版」「页面」中与上一级不重复的设置项，手势移至全局「设置 → 手势与操作」。
 private struct ReaderCustomizeSettingsView: View {
     @EnvironmentObject private var store: ReaderSettingsStore
-    @EnvironmentObject private var interaction: ReaderInteractionStore
-    @AppStorage("reading.edge") private var edge = 0.3
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @AppStorage("reading.volumeKeys") private var volumeKeys = false
-    @AppStorage("reading.lockPortrait") private var lockPortrait = false
-    @AppStorage("reading.awake") private var awake = false
     @Environment(\.colorScheme) private var scheme
-    @State private var selectedTab: ReaderSettingsCategory
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let previewText: String?
+    let brightnessValue: Double
+    let onClose: () -> Void
+
+    @State private var initialSettings: ReaderSettings?
+    @State private var initialIndependent: Bool?
+    @State private var customLayoutExpanded = false
     @State private var resetKind: ReaderSettingsResetKind?
+    @State private var showResetChooser = false
     @State private var useDefaults = false
-    @State private var pickingFont = false
-    @State private var fontFailed = false
-    @Environment(\.dynamicTypeSize) private var typeSize
 
-    private var panelRow: Color? {
-        ReadingSheetBackground.rowColor(reduceTransparency: reduceTransparency)
-    }
-
-    init(initialCategory: ReaderSettingsCategory? = nil) {
-        _selectedTab = State(initialValue: initialCategory ?? .appearance)
-    }
+    private static let fallbackPreviewText =
+        "风从半开的窗子吹进来，桌上的书轻轻翻过一页。远处传来一声清脆的车铃，街灯顺着长街一盏盏亮起来。\n" +
+        "夜色慢慢落进檐角，纸页间留着微温的余光。他合上手里的笔记，望向窗外静静流动的灯火，仿佛刚才那一页里藏着的细微声响仍在耳畔回荡。"
 
     var body: some View {
-        settingsBody
-            .toolbarBackground(.hidden, for: .navigationBar)
-            .glassNavigationContainer()
-            .navigationTitle("自定义")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { dismiss() } label: {
-                        Label("关闭", systemImage: "xmark")
-                    }
+        TimelineView(.everyMinute) { timeline in
+            let palette = resolvedPreviewPalette(at: timeline.date)
+            VStack(spacing: 0) {
+                previewHeader(palette: palette)
+                Rectangle()
+                    .fill(Color.primary.opacity(0.08))
+                    .frame(height: 0.5)
+                settingsScrollView
+            }
+            .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
+        }
+        .toolbar(.hidden, for: .navigationBar)
+        .onAppear {
+            if initialSettings == nil {
+                initialSettings = store.settings
+                initialIndependent = store.isIndependent
+                customLayoutExpanded = hasCustomSpacing
+            }
+        }
+        .confirmationDialog("恢复默认设置", isPresented: $showResetChooser, titleVisibility: .visible) {
+            Button("恢复排版", role: .destructive) { resetKind = .typography }
+            Button("恢复外观", role: .destructive) { resetKind = .appearance }
+            Button("恢复全部阅读设置", role: .destructive) { resetKind = .all }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("\(resetScopeText)。请选择需要重置的范围。")
+        }
+        .confirmationDialog(
+            "确认恢复默认",
+            isPresented: Binding(get: { resetKind != nil }, set: { if !$0 { resetKind = nil } }),
+            titleVisibility: .visible,
+            presenting: resetKind
+        ) { kind in
+            Button(kind.actionTitle, role: .destructive) {
+                switch kind {
+                case .typography:
+                    store.settings.resetTypography()
+                    customLayoutExpanded = false
+                case .appearance:
+                    store.settings.resetAppearance()
+                case .all:
+                    store.settings = ReaderSettings()
+                    customLayoutExpanded = false
                 }
             }
-            .fileImporter(isPresented: $pickingFont, allowedContentTypes: [.font]) { result in
-                Task { @MainActor in
-                    do {
-                        let font = try await ImportedFont.install(result.get())
-                        font.registerPreview()
-                        store.settings.importedFont = font
-                    } catch {
-                        fontFailed = true
-                    }
-                }
-            }
-            .alert("无法读取字体，请选择有效的 TTF 或 OTF 文件。", isPresented: $fontFailed) {
-                Button("好", role: .cancel) {}
-            }
-            .confirmationDialog(
-                "恢复默认设置",
-                isPresented: Binding(get: { resetKind != nil }, set: { if !$0 { resetKind = nil } }),
-                titleVisibility: .visible,
-                presenting: resetKind
-            ) { kind in
-                Button(kind.actionTitle, role: .destructive) {
-                    switch kind {
-                    case .typography: store.settings.resetTypography()
-                    case .appearance: store.settings.resetAppearance()
-                    case .all: store.settings = ReaderSettings()
-                    }
-                }
-                Button("取消", role: .cancel) {}
-            } message: { kind in
-                Text("\(resetScopeText)。\(kind.affectedItems)")
-            }
-            .confirmationDialog("清除本书的外观、排版和翻页偏好，改用全局设置？", isPresented: $useDefaults, titleVisibility: .visible) {
-                Button("使用全局设置", role: .destructive) { store.setIndependent(false) }
-            }
+            Button("取消", role: .cancel) {}
+        } message: { kind in
+            Text("\(resetScopeText)。\(kind.affectedItems)")
+        }
+        .confirmationDialog("清除本书的外观、排版和翻页偏好，改用全局设置？", isPresented: $useDefaults, titleVisibility: .visible) {
+            Button("使用全局设置", role: .destructive) { store.setIndependent(false) }
+            Button("取消", role: .cancel) {}
+        }
     }
 
-    private var settingsBody: some View {
-        VStack(spacing: 0) {
-            Picker("设置分类", selection: $selectedTab) {
-                ForEach(ReaderSettingsCategory.allCases, id: \.self) { category in
-                    Text(category.displayName).tag(category)
-                }
-            }
-            .pickerStyle(.segmented)
-            .appSensoryFeedback(.selection, trigger: selectedTab)
-            .padding(.horizontal, 16)
-            .padding(.top, 4)
-            .padding(.bottom, 8)
+    // MARK: - 顶部固定实时预览区（1:1 Apple Books 比例）
 
-            Form {
-                Group {
-                    switch selectedTab {
-                    case .appearance: appearanceTab
-                    case .typography: typographyTab
-                    case .page: pageTab
-                    case .gesture: gestureTab
+    private var previewTextHeight: CGFloat {
+        verticalSizeClass == .compact ? 110 : 210
+    }
+
+    private func previewHeader(palette: (paper: Color, ink: Color, isDark: Bool)) -> some View {
+        let sideInset = CGFloat(max(20, min(52, 32 * store.settings.pageMargins)))
+
+        return VStack(alignment: .leading, spacing: 0) {
+            // 顶栏：左玻璃 ×、居中「自定义主题」、右实底 ✓
+            HStack {
+                Button(action: cancelAndClose) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 17, weight: .medium))
+                        .foregroundStyle(palette.ink)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .adaptiveGlass(in: Circle(), interactive: true)
+                .accessibilityLabel("取消")
+
+                Spacer(minLength: 8)
+
+                Text("自定义主题")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(palette.ink)
+
+                Spacer(minLength: 8)
+
+                Button(action: onClose) {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(palette.paper)
+                        .frame(width: 44, height: 44)
+                        .background(palette.ink, in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("完成")
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 14)
+            .padding(.bottom, 12)
+
+            // 预览区：「大小」字样 + 当前页正文（7-8 行 + 底部柔和渐隐）
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .firstTextBaseline, spacing: 2) {
+                    Text("大").font(specimenSwiftUIFont(size: 32))
+                    Text("小").font(specimenSwiftUIFont(size: 16))
+                }
+                .foregroundStyle(palette.ink)
+
+                CustomizePreviewParagraph(
+                    text: resolvedPreviewString,
+                    settings: store.settings,
+                    ink: UIColor(palette.ink)
+                )
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+                .frame(height: previewTextHeight, alignment: .top)
+                .clipped()
+                .mask(
+                    LinearGradient(
+                        stops: [
+                            .init(color: .black, location: 0.0),
+                            .init(color: .black, location: 0.58),
+                            .init(color: .clear, location: 1.0),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+            }
+            .padding(.horizontal, sideInset)
+            .padding(.bottom, 10)
+            .accessibilityIdentifier("reading.preview")
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(palette.paper)
+    }
+
+    // MARK: - 可滚动分组设置区（Apple Books 卡片样式）
+
+    private var settingsScrollView: some View {
+        ScrollView(.vertical, showsIndicators: true) {
+            VStack(alignment: .leading, spacing: 24) {
+                textSection
+                accessibilityAndLayoutSection
+                pageAndDisplaySection
+                resetCard
+            }
+            .padding(.top, 20)
+            .padding(.bottom, 32)
+        }
+        .scrollContentBackground(.hidden)
+    }
+
+    /// 1:1 复刻 Apple Books「文本」卡片：仅「字体 >」与「粗体文本」两行。
+    private var textSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            sectionTitle("文本")
+
+            groupedCard {
+                NavigationLink(value: ReaderSettingsRoute.fontPicker) {
+                    HStack(spacing: 12) {
+                        HStack(alignment: .firstTextBaseline, spacing: 0) {
+                            Text("大").font(.system(size: 18, weight: .medium))
+                            Text("小").font(.system(size: 11, weight: .medium))
+                        }
+                        .foregroundStyle(.primary)
+                        .frame(width: 30, alignment: .center)
+
+                        Text("字体")
+                            .font(.system(size: 17))
+                            .foregroundStyle(.primary)
+
+                        Spacer(minLength: 8)
+
+                        Text(currentFontLabel)
+                            .font(.system(size: 17))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .padding(.horizontal, 20)
+                    .frame(minHeight: 56)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                cardDivider(leading: 62)
+
+                HStack(spacing: 12) {
+                    Text("B")
+                        .font(.system(size: 19, weight: .bold))
+                        .foregroundStyle(.primary)
+                        .frame(width: 30, alignment: .center)
+
+                    Text("粗体文本")
+                        .font(.system(size: 17))
+                        .foregroundStyle(.primary)
+
+                    Spacer(minLength: 8)
+
+                    Toggle("", isOn: boldTextBinding)
+                        .labelsHidden()
+                        .accessibilityLabel("粗体文本")
+                }
+                .padding(.horizontal, 20)
+                .frame(minHeight: 56)
+            }
+            .disabled(store.settings.usePublisherStyles)
+            .opacity(store.settings.usePublisherStyles ? 0.45 : 1)
+        }
+    }
+
+    /// 1:1 复刻 Apple Books「无障碍与布局选项」卡片。
+    private var accessibilityAndLayoutSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            sectionTitle("无障碍与布局选项")
+
+            groupedCard {
+                // 总开关「自定义」
+                HStack {
+                    Text("自定义")
+                        .font(.system(size: 17))
+                        .foregroundStyle(.primary)
+                    Spacer(minLength: 8)
+                    Toggle("", isOn: customLayoutBinding)
+                        .labelsHidden()
+                        .accessibilityLabel("自定义布局选项")
+                }
+                .padding(.horizontal, 20)
+                .frame(minHeight: 56)
+                .disabled(store.settings.usePublisherStyles)
+                .opacity(store.settings.usePublisherStyles ? 0.45 : 1)
+
+                if customLayoutExpanded {
+                    Group {
+                        cardDivider()
+                        appleBooksSliderRow(
+                            title: "行间距",
+                            valueText: lineHeightValue.formatted(.number.precision(.fractionLength(2))),
+                            value: lineHeightBinding,
+                            range: 1.2...2.2,
+                            step: 0.05
+                        ) {
+                            LineSpacingGlyph()
+                        }
+
+                        cardDivider()
+                        appleBooksSliderRow(
+                            title: "字符间距",
+                            valueText: "\(Int((letterSpacingValue * 100).rounded()))%",
+                            value: letterSpacingBinding,
+                            range: 0...0.3,
+                            step: 0.02
+                        ) {
+                            CharacterSpacingGlyph()
+                        }
+
+                        cardDivider()
+                        appleBooksSliderRow(
+                            title: "段落间距",
+                            valueText: paragraphSpacingValue.formatted(.number.precision(.fractionLength(2))),
+                            value: paragraphSpacingBinding,
+                            range: 0...1.5,
+                            step: 0.05
+                        ) {
+                            ParagraphSpacingGlyph()
+                        }
+
+                        cardDivider()
+                        appleBooksSliderRow(
+                            title: "左右页边距",
+                            valueText: "\(store.settings.pageMargins.formatted(.number.precision(.fractionLength(1)))) 倍",
+                            value: $store.settings.pageMargins,
+                            range: 0.5...2.5,
+                            step: 0.1
+                        ) {
+                            HorizontalMarginGlyph()
+                        }
+
+                        cardDivider()
+                        appleBooksSliderRow(
+                            title: "上下边距",
+                            valueText: "\(Int(store.settings.verticalMarginPoints.rounded())) pt",
+                            value: verticalMarginsBinding,
+                            range: 0...64,
+                            step: 2
+                        ) {
+                            VerticalMarginGlyph()
+                        }
+                    }
+                    .disabled(store.settings.usePublisherStyles)
+                    .opacity(store.settings.usePublisherStyles ? 0.45 : 1)
+                }
+
+                cardDivider()
+                menuPickerRow(
+                    title: "对齐方式",
+                    selection: textAlignBinding,
+                    options: ReaderTextAlign.allCases,
+                    label: { $0.displayName }
+                )
+                .disabled(store.settings.usePublisherStyles)
+                .opacity(store.settings.usePublisherStyles ? 0.45 : 1)
+
+                cardDivider()
+                menuPickerRow(
+                    title: "首行缩进",
+                    selection: indentBinding,
+                    options: ReaderParagraphIndent.allCases,
+                    label: { $0.displayName }
+                )
+                .disabled(store.settings.usePublisherStyles)
+                .opacity(store.settings.usePublisherStyles ? 0.45 : 1)
+
+                cardDivider()
+                toggleRow("横屏双栏", isOn: landscapeBinding)
+                    .disabled(store.settings.scroll)
+                    .opacity(store.settings.scroll ? 0.45 : 1)
+
+                cardDivider()
+                toggleRow("东亚排版优化", isOn: $store.settings.cjkEnhancement)
+                    .disabled(store.settings.usePublisherStyles)
+                    .opacity(store.settings.usePublisherStyles ? 0.45 : 1)
+
+                cardDivider()
+                toggleRow("原始排版", isOn: $store.settings.usePublisherStyles)
+            }
+
+            if store.settings.usePublisherStyles {
+                Text("已启用出版商原始样式，自定义字体、字重与间距调整已暂停。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 32)
+            }
+        }
+    }
+
+    /// 合并原「外观」与「页面」中未重复的高级显示选项。
+    private var pageAndDisplaySection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            sectionTitle("页面与显示")
+
+            groupedCard {
+                if store.supportsOverride {
+                    toggleRow("本书独立样式", isOn: bookScopeBinding)
+                    cardDivider()
+                }
+
+                menuPickerRow(
+                    title: "进度单位",
+                    selection: progressUnitBinding,
+                    options: ReaderProgressUnit.allCases,
+                    label: { $0.label }
+                )
+
+                cardDivider()
+                toggleRow("自定义配色", isOn: $store.settings.customColorsEnabled)
+
+                if store.settings.customColorsEnabled {
+                    cardDivider()
+                    ColorPicker(selection: hexBinding(\.customBackgroundHex, fallback: "#FBF6EA")) {
+                        Text("背景颜色")
+                            .font(.system(size: 17))
+                            .foregroundStyle(.primary)
+                    }
+                    .padding(.horizontal, 20)
+                    .frame(minHeight: 54)
+
+                    cardDivider()
+                    ColorPicker(selection: hexBinding(\.customTextColorHex, fallback: "#2B2B2B")) {
+                        Text("文字颜色")
+                            .font(.system(size: 17))
+                            .foregroundStyle(.primary)
+                    }
+                    .padding(.horizontal, 20)
+                    .frame(minHeight: 54)
+                }
+
+                cardDivider()
+                toggleRow("自动夜间", isOn: autoNightBinding)
+
+                if store.settings.isAutoNightEnabled {
+                    cardDivider()
+                    DatePicker(selection: minuteBinding(\.nightStartMinutes, fallback: 22 * 60), displayedComponents: .hourAndMinute) {
+                        Text("开始时间")
+                            .font(.system(size: 17))
+                            .foregroundStyle(.primary)
+                    }
+                    .padding(.horizontal, 20)
+                    .frame(minHeight: 54)
+
+                    cardDivider()
+                    DatePicker(selection: minuteBinding(\.nightEndMinutes, fallback: 7 * 60), displayedComponents: .hourAndMinute) {
+                        Text("结束时间")
+                            .font(.system(size: 17))
+                            .foregroundStyle(.primary)
+                    }
+                    .padding(.horizontal, 20)
+                    .frame(minHeight: 54)
+                }
+
+                if store.settings.isAutoTurnEnabled {
+                    cardDivider()
+                    appleBooksSliderRow(
+                        title: "自动翻页间隔",
+                        valueText: "\(Int(store.settings.autoTurnSeconds.rounded())) 秒",
+                        value: autoTurnBindingValue,
+                        range: 2...30,
+                        step: 1
+                    ) {
+                        Image(systemName: "timer")
+                            .font(.system(size: 18, weight: .medium))
+                            .foregroundStyle(.primary)
                     }
                 }
-                .listItemTint(.fixed(.primary))
+
+                cardDivider()
+                NavigationLink(value: ReaderSettingsRoute.hudSettings) {
+                    HStack {
+                        Text("HUD 与状态栏")
+                            .font(.system(size: 17))
+                            .foregroundStyle(.primary)
+                        Spacer(minLength: 8)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .padding(.horizontal, 20)
+                    .frame(minHeight: 56)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
-            .scrollContentBackground(panelRow == nil ? .automatic : .hidden)
+
+            if store.supportsOverride {
+                Text(store.isIndependent
+                     ? "当前修改仅保存在本书，不影响其他电子书。"
+                     : "当前修改将同步应用到所有使用默认设置的电子书。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 32)
+            }
         }
+    }
+
+    private var resetCard: some View {
+        groupedCard {
+            Button(role: .destructive) {
+                showResetChooser = true
+            } label: {
+                Text("还原主题与设置")
+                    .font(.system(size: 17, weight: .regular))
+                    .foregroundStyle(.red)
+                    .frame(maxWidth: .infinity)
+                    .frame(minHeight: 54)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    // MARK: - Apple Books 卡片与行组件
+
+    private func sectionTitle(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 18, weight: .bold))
+            .foregroundStyle(.primary)
+            .padding(.leading, 32)
+    }
+
+    private func groupedCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        VStack(spacing: 0) {
+            content()
+        }
+        .background(
+            Color(uiColor: .secondarySystemGroupedBackground),
+            in: RoundedRectangle(cornerRadius: 26, style: .continuous)
+        )
+        .padding(.horizontal, 16)
+    }
+
+    private func cardDivider(leading: CGFloat = 20) -> some View {
+        Rectangle()
+            .fill(Color.primary.opacity(0.08))
+            .frame(height: 0.5)
+            .padding(.leading, leading)
+            .padding(.trailing, 20)
+    }
+
+    private func toggleRow(_ title: String, isOn: Binding<Bool>) -> some View {
+        HStack {
+            Text(title)
+                .font(.system(size: 17))
+                .foregroundStyle(.primary)
+            Spacer(minLength: 8)
+            Toggle("", isOn: isOn)
+                .labelsHidden()
+                .accessibilityLabel(title)
+        }
+        .padding(.horizontal, 20)
+        .frame(minHeight: 56)
+    }
+
+    private func menuPickerRow<Option: Identifiable & Hashable>(
+        title: String,
+        selection: Binding<Option>,
+        options: [Option],
+        label: @escaping (Option) -> String
+    ) -> some View {
+        HStack {
+            Text(title)
+                .font(.system(size: 17))
+                .foregroundStyle(.primary)
+            Spacer(minLength: 8)
+            Menu {
+                Picker(title, selection: selection) {
+                    ForEach(options) { option in
+                        Text(label(option)).tag(option)
+                    }
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Text(label(selection.wrappedValue))
+                        .font(.system(size: 17))
+                        .foregroundStyle(.secondary)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .appSensoryFeedback(.selection, trigger: selection.wrappedValue)
+        }
+        .padding(.horizontal, 20)
+        .frame(minHeight: 56)
+    }
+
+    private func appleBooksSliderRow<Icon: View>(
+        title: String,
+        valueText: String,
+        value: Binding<Double>,
+        range: ClosedRange<Double>,
+        step: Double,
+        @ViewBuilder icon: () -> Icon
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(.system(size: 15))
+                .foregroundStyle(.secondary)
+
+            HStack(spacing: 14) {
+                icon()
+                    .frame(width: 28, height: 24, alignment: .center)
+                    .accessibilityHidden(true)
+
+                Slider(value: value, in: range, step: step)
+                    .tint(.primary)
+                    .accessibilityLabel(title)
+                    .appSliderBoundaryHaptics(value: value.wrappedValue, in: range)
+
+                Text(valueText)
+                    .font(.system(size: 15))
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+                    .frame(minWidth: 52, alignment: .trailing)
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 14)
+    }
+
+    // MARK: - 状态与绑定
+
+    private var resolvedPreviewString: String {
+        if let previewText, !previewText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return previewText
+        }
+        return Self.fallbackPreviewText
+    }
+
+    private var currentFontLabel: String {
+        if store.settings.usePublisherStyles { return "原始" }
+        if let imported = store.settings.importedFont { return imported.name }
+        return store.settings.font.displayName
+    }
+
+    private var hasCustomSpacing: Bool {
+        store.settings.isLineHeightEnabled
+            || store.settings.isLetterSpacingEnabled
+            || store.settings.isParagraphSpacingEnabled
+            || abs(store.settings.pageMargins - 1.0) > 0.01
+            || abs(store.settings.verticalMarginPoints - 24) > 0.5
+    }
+
+    private var lineHeightValue: Double {
+        store.settings.activeLineHeight ?? store.settings.lineHeight ?? 1.5
+    }
+
+    private var letterSpacingValue: Double {
+        store.settings.activeLetterSpacing ?? store.settings.letterSpacing ?? 0
+    }
+
+    private var paragraphSpacingValue: Double {
+        store.settings.resolvedParagraphSpacing ?? store.settings.paragraphSpacing ?? 0.35
+    }
+
+    private func resolvedPreviewPalette(at date: Date) -> (paper: Color, ink: Color, isDark: Bool) {
+        if store.settings.customColorsEnabled,
+           let bgHex = store.settings.customBackgroundHex,
+           let fgHex = store.settings.customTextColorHex {
+            let dark = store.settings.isDarkAppearance(
+                systemIsDark: scheme == .dark,
+                screenBrightness: brightnessValue,
+                at: date
+            )
+            return (Color(readerHex: bgHex), Color(readerHex: fgHex), dark)
+        }
+        let dark = store.settings.effectiveColorModeIsDark(
+            systemIsDark: scheme == .dark,
+            screenBrightness: brightnessValue,
+            at: date
+        )
+        let preset = store.settings.resolvedThemePreset
+        let palette = preset.palette(isDark: dark)
+        return (
+            Color(readerHex: palette.backgroundHex),
+            Color(readerHex: palette.textHex),
+            preset.isDarkPalette(isDark: dark)
+        )
+    }
+
+    private func specimenSwiftUIFont(size: CGFloat) -> Font {
+        let style = store.settings.usePublisherStyles ? ReaderSettings() : store.settings
+        let weight: Font.Weight
+        switch style.fontWeight ?? .regular {
+        case .light: weight = .light
+        case .regular: weight = .regular
+        case .medium: weight = .medium
+        case .bold: weight = .bold
+        }
+        if let local = style.importedFont, local.url != nil {
+            local.registerPreview()
+            return .custom(local.name, size: size).weight(weight)
+        }
+        switch style.font {
+        case .serif: return .system(size: size, weight: weight, design: .serif)
+        case .sansSerif: return .system(size: size, weight: weight)
+        case .pingFang: return .custom("PingFang SC", size: size).weight(weight)
+        case .songti: return .custom("Songti SC", size: size).weight(weight)
+        }
+    }
+
+    private func cancelAndClose() {
+        if let initialIndependent, store.isIndependent != initialIndependent {
+            store.setIndependent(initialIndependent)
+        }
+        if let initialSettings, store.settings != initialSettings {
+            store.settings = initialSettings
+        }
+        onClose()
+    }
+
+    private var resetScopeText: String {
+        if store.supportsOverride {
+            return store.isIndependent ? "仅作用于本书" : "作用于全局默认设置，影响所有使用默认设置的电子书"
+        }
+        return "作用于全局阅读设置"
+    }
+
+    private var boldTextBinding: Binding<Bool> {
+        Binding(
+            get: { store.settings.fontWeight == .bold || store.settings.fontWeight == .medium },
+            set: { enabled in
+                store.settings.fontWeight = enabled ? .bold : .regular
+            }
+        )
+    }
+
+    private var customLayoutBinding: Binding<Bool> {
+        Binding(
+            get: { customLayoutExpanded },
+            set: { enabled in
+                withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.86)) {
+                    customLayoutExpanded = enabled
+                    var next = store.settings
+                    if enabled {
+                        next.usePublisherStyles = false
+                        next.isLineHeightEnabled = true
+                        if next.lineHeight == nil { next.lineHeight = 1.5 }
+                        next.isLetterSpacingEnabled = true
+                        if next.letterSpacing == nil { next.letterSpacing = 0 }
+                        next.isParagraphSpacingEnabled = true
+                        if next.paragraphSpacing == nil { next.paragraphSpacing = 0.35 }
+                    } else {
+                        next.isLineHeightEnabled = false
+                        next.isLetterSpacingEnabled = false
+                        next.isParagraphSpacingEnabled = false
+                        next.pageMargins = 1.0
+                        next.verticalMargins = nil
+                    }
+                    store.settings = next
+                }
+            }
+        )
     }
 
     private var bookScopeBinding: Binding<Bool> {
@@ -635,370 +1308,6 @@ private struct ReaderCustomizeSettingsView: View {
             }
         )
     }
-
-    private var followSystemBinding: Binding<Bool> {
-        Binding(
-            get: { !store.settings.customColorsEnabled && store.settings.theme == .auto },
-            set: { enabled in
-                var next = store.settings
-                next.customColorsEnabled = false
-                next.theme = enabled ? .auto : (scheme == .dark ? .dark : .light)
-                store.settings = next
-            }
-        )
-    }
-
-    private var modePicker: some View {
-        let layout = typeSize > .xLarge
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
-            : AnyLayout(HStackLayout(spacing: 12))
-        return layout {
-            Label("翻页方式", systemImage: "book.pages").font(.subheadline)
-            Picker("翻页方式", selection: $store.settings.scroll) {
-                Text("分页").tag(false)
-                Text("连续滚动").tag(true)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .accessibilityLabel("翻页方式")
-            .appSensoryFeedback(.selection, trigger: store.settings.scroll)
-        }
-    }
-
-    private var themeBinding: Binding<ReaderTheme> {
-        Binding(get: { store.settings.theme }, set: { theme in
-            var next = store.settings
-            next.customColorsEnabled = false
-            next.theme = theme
-            store.settings = next
-        })
-    }
-
-    private func previewSection(compact: Bool = false) -> some View {
-        Section {
-            ReadingSample(settings: store.settings, compact: compact, showsHeading: false)
-                .accessibilityIdentifier("reading.preview")
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
-                }
-        }
-        .listRowInsets(EdgeInsets())
-        .listRowBackground(Color.clear)
-    }
-
-    @ViewBuilder
-    private var appearanceTab: some View {
-        if store.supportsOverride {
-            Section {
-                Toggle(isOn: bookScopeBinding) {
-                    Label("本书独立样式", systemImage: "book")
-                }
-            } footer: {
-                Text(store.isIndependent
-                     ? "外观、排版与翻页偏好仅保存在本书，不影响其他电子书。"
-                     : "当前修改同步应用于所有使用全局默认设置的电子书。")
-            }
-            .listRowBackground(panelRow)
-        }
-
-        Section {
-            VStack(alignment: .leading, spacing: 12) {
-                Label("阅读主题色", systemImage: "paintbrush")
-                    .font(.subheadline)
-                ReaderThemeSwatches(
-                    selection: themeBinding,
-                    overridden: store.settings.customColorsEnabled,
-                    includesAuto: false
-                )
-            }
-            .padding(.vertical, 4)
-        } footer: {
-            if store.settings.customColorsEnabled || store.settings.isNight(at: .now) {
-                Text("当前使用\(store.settings.themeDescription(systemIsDark: scheme == .dark))。")
-            }
-        }
-        .listRowBackground(panelRow)
-
-        Section {
-            ReadingBrightnessControls()
-        } footer: {
-            Text("拖动滑杆即可启用独立阅读亮度，退出阅读后自动恢复系统亮度。")
-        }
-        .listRowBackground(panelRow)
-
-        Section {
-            Toggle(isOn: followSystemBinding) {
-                Label("主题跟随系统", systemImage: "arrow.triangle.2.circlepath")
-            }
-            Toggle(isOn: autoNightBinding) {
-                Label("自动夜间", systemImage: "moon")
-            }
-            if store.settings.isAutoNightEnabled {
-                DatePicker(selection: minuteBinding(\.nightStartMinutes, fallback: 22 * 60), displayedComponents: .hourAndMinute) {
-                    Label("开始时间", systemImage: "sunset")
-                }
-                DatePicker(selection: minuteBinding(\.nightEndMinutes, fallback: 7 * 60), displayedComponents: .hourAndMinute) {
-                    Label("结束时间", systemImage: "sunrise")
-                }
-            }
-        } footer: {
-            Text("自动夜间在设定时间段内切换为深色主题。")
-        }
-        .listRowBackground(panelRow)
-
-        Section {
-            Toggle(isOn: $store.settings.customColorsEnabled) {
-                Label("自定义配色", systemImage: "square.on.square")
-            }
-            if store.settings.customColorsEnabled {
-                ColorPicker(selection: hexBinding(\.customBackgroundHex, fallback: "#FBF6EA")) {
-                    Label("背景颜色", systemImage: "rectangle.fill")
-                }
-                ColorPicker(selection: hexBinding(\.customTextColorHex, fallback: "#2B2B2B")) {
-                    Label("文字颜色", systemImage: "character")
-                }
-            }
-        } footer: {
-            Text("开启后以自定义背景与文字颜色为准，不影响已保存的主题选择。")
-        }
-        .listRowBackground(panelRow)
-
-        Section {
-            NavigationLink {
-                ReadingHUDSettings()
-                    .navigationTitle("HUD 与状态栏")
-                    .environment(\.readingPanelRow, panelRow)
-            } label: {
-                Label("HUD 与状态栏", systemImage: "rectangle.grid.1x2")
-            }
-        }
-        .listRowBackground(panelRow)
-    }
-
-    @ViewBuilder
-    private var typographyTab: some View {
-        previewSection(compact: true)
-
-        Section {
-            Toggle(isOn: $store.settings.usePublisherStyles) {
-                Label("原始排版", systemImage: "doc.plaintext")
-            }
-        } footer: {
-            Text("使用书内出版商样式，停用下方的字号、字体、行距与段落调整。")
-        }
-        .listRowBackground(panelRow)
-
-        Section {
-            let layout = typeSize > .xLarge
-                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
-                : AnyLayout(HStackLayout(spacing: 10))
-            layout {
-                Text("字号").font(.subheadline).fixedSize()
-                ReaderFontSizeControl(value: $store.settings.fontSize)
-            }
-            layout {
-                Text("字体").font(.subheadline).fixedSize()
-                ReaderFontChips(settings: $store.settings)
-            }
-        }
-        .disabled(store.settings.usePublisherStyles)
-        .listRowBackground(panelRow)
-
-        Section {
-            Toggle(isOn: $store.settings.isLineHeightEnabled) {
-                Label("自定义行距", systemImage: "text.alignleft")
-            }
-            if let height = store.settings.activeLineHeight {
-                HStack {
-                    Slider(value: lineHeightBinding, in: 1.2...2.2, step: 0.05)
-                        .appSliderBoundaryHaptics(value: height, in: 1.2...2.2)
-                    Text("\(height.formatted()) 倍")
-                        .monospacedDigit()
-                        .font(.subheadline)
-                }
-            }
-            Toggle(isOn: $store.settings.isLetterSpacingEnabled) {
-                Label("自定义字间距", systemImage: "arrow.left.and.right")
-            }
-            if let spacing = store.settings.activeLetterSpacing {
-                HStack {
-                    Slider(value: letterSpacingBinding, in: 0...0.3, step: 0.02)
-                        .appSliderBoundaryHaptics(value: spacing, in: 0...0.3)
-                    Text("\(spacing.formatted(.number.precision(.fractionLength(2)))) em")
-                        .monospacedDigit()
-                        .font(.subheadline)
-                }
-            }
-            ReadingOptionPicker(title: "首行缩进", selection: indentBinding)
-            Toggle(isOn: $store.settings.isParagraphSpacingEnabled) {
-                Label("自定义段落间距", systemImage: "arrow.up.and.down.text.horizontal")
-            }
-            if let spacing = store.settings.resolvedParagraphSpacing {
-                HStack {
-                    Slider(value: paragraphSpacingBinding, in: 0...1.5, step: 0.05)
-                        .appSliderBoundaryHaptics(value: spacing, in: 0...1.5)
-                    Text(spacing.formatted(.number.precision(.fractionLength(2))))
-                        .monospacedDigit()
-                        .font(.subheadline)
-                }
-            }
-            ReadingOptionPicker(title: "对齐方式", selection: textAlignBinding)
-            ReadingOptionPicker(title: "字重", selection: fontWeightBinding)
-            Toggle(isOn: $store.settings.cjkEnhancement) {
-                Label("东亚排版优化", systemImage: "character.book.closed")
-            }
-        }
-        .disabled(store.settings.usePublisherStyles)
-        .listRowBackground(panelRow)
-
-        Section {
-            if let custom = store.settings.importedFont {
-                HStack(spacing: 8) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("当前导入字体")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Text(custom.url == nil ? "请重新导入" : custom.name)
-                            .font(.subheadline)
-                    }
-                    Spacer(minLength: 8)
-                    Button("切换到内置字体") {
-                        store.settings.importedFont = nil
-                    }
-                    .font(.footnote)
-                }
-            }
-            Button {
-                pickingFont = true
-            } label: {
-                Label("从文件导入字体（TTF / OTF）", systemImage: "plus.circle")
-            }
-            NavigationLink {
-                ImportedFontsView()
-                    .environment(\.readingPanelRow, panelRow)
-            } label: {
-                LabeledContent {
-                    Text("\(ImportedFont.installed().count) 个")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                } label: {
-                    Label("管理导入字体", systemImage: "textformat")
-                }
-            }
-        }
-        .listRowBackground(panelRow)
-    }
-
-    @ViewBuilder
-    private var pageTab: some View {
-        Section {
-            modePicker
-            VStack(alignment: .leading, spacing: 4) {
-                Text("页边距 \(store.settings.pageMargins.formatted()) 倍").font(.subheadline)
-                Slider(value: $store.settings.pageMargins, in: 0.5...2.5, step: 0.1)
-                    .appSliderBoundaryHaptics(value: store.settings.pageMargins, in: 0.5...2.5)
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                Text("上下边距 \(Int(store.settings.verticalMarginPoints.rounded())) pt").font(.subheadline)
-                Slider(value: verticalMarginsBinding, in: 0...64, step: 2)
-                    .appSliderBoundaryHaptics(value: store.settings.verticalMarginPoints, in: 0...64)
-            }
-            Toggle(isOn: landscapeBinding) {
-                Label("横屏双栏", systemImage: "rectangle.split.2x1")
-            }
-            .disabled(store.settings.scroll)
-        } footer: {
-            Text("横屏双栏仅在分页阅读时生效。")
-        }
-        .listRowBackground(panelRow)
-
-        Section {
-            Toggle(isOn: animateBinding) {
-                Label("翻页动画", systemImage: "rectangle.on.rectangle")
-            }
-            ReadingOptionPicker(title: "进度单位", selection: progressUnitBinding)
-            Toggle(isOn: autoTurnBinding) {
-                Label("自动翻页 · \(Int(store.settings.autoTurnSeconds.rounded())) 秒", systemImage: "timer")
-            }
-            if store.settings.isAutoTurnEnabled {
-                Slider(value: autoTurnBindingValue, in: 2...30, step: 1)
-                    .accessibilityLabel("自动翻页间隔")
-                    .appSliderBoundaryHaptics(value: store.settings.autoTurnSeconds, in: 2...30)
-            }
-        } footer: {
-            Text("位置编号与字号无关；本章页码按当前版式计算。自动翻页在隐藏工具栏后开始，页末停止；连续滚动模式下每次前进一屏。")
-        }
-        .listRowBackground(panelRow)
-
-        Section {
-            Button {
-                resetKind = .typography
-            } label: {
-                Label("恢复排版", systemImage: "textformat")
-            }
-            Button {
-                resetKind = .appearance
-            } label: {
-                Label("恢复外观", systemImage: "paintbrush")
-            }
-            Button(role: .destructive) {
-                resetKind = .all
-            } label: {
-                Label("恢复全部阅读设置", systemImage: "arrow.counterclockwise")
-            }
-        }
-        .listRowBackground(panelRow)
-    }
-
-    private var resetScopeText: String {
-        if store.supportsOverride {
-            return store.isIndependent ? "仅作用于本书" : "作用于全局默认设置，影响所有使用默认设置的电子书"
-        }
-        return "作用于全局阅读设置"
-    }
-
-    @ViewBuilder
-    private var gestureTab: some View {
-        Section {
-            ReaderTapZonePickerRow(preset: $interaction.layout.preset)
-            if interaction.layout.preset == .standard {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("左右翻页区域 \(Int((edge * 100).rounded()))%")
-                        .font(.subheadline)
-                    Slider(value: $edge, in: 0.15...0.4, step: 0.05)
-                        .appSliderBoundaryHaptics(value: edge, in: 0.15...0.4)
-                }
-            } else {
-                ReaderTapZoneGridEditor(layout: $interaction.layout)
-            }
-        } header: {
-            Text("点击区域")
-        } footer: {
-            Text(interaction.layout.preset == .standard
-                 ? "左右边缘翻页，中间区域切换工具栏。\(interaction.hasComicOverride ? "点击区域仅用于电子书，边缘宽度与漫画共用。" : "电子书与漫画共用点击区域。")"
-                 : (store.settings.scroll ? "当前为连续滚动，点击仍只切换工具栏。" : "点击对应区域执行所选操作，分页阅读时生效。"))
-        }
-        .listRowBackground(panelRow)
-
-        Section {
-            Toggle(isOn: $volumeKeys) {
-                Label("音量键翻页", systemImage: "speaker.wave.2")
-            }
-            Toggle(isOn: $lockPortrait) {
-                Label("阅读时锁定竖屏", systemImage: "lock.rotation")
-            }
-            Toggle(isOn: $awake) {
-                Label("阅读时保持屏幕常亮", systemImage: "sun.max")
-            }
-        } footer: {
-            Text("音量键、锁定竖屏与屏幕常亮与漫画共用，仅在阅读时生效。")
-        }
-        .listRowBackground(panelRow)
-    }
-
-    // MARK: - 绑定
 
     private var verticalMarginsBinding: Binding<Double> {
         Binding(
@@ -1016,15 +1325,25 @@ private struct ReaderCustomizeSettingsView: View {
 
     private var lineHeightBinding: Binding<Double> {
         Binding(
-            get: { store.settings.lineHeight ?? 1.6 },
-            set: { store.settings.lineHeight = $0 }
+            get: { lineHeightValue },
+            set: {
+                var next = store.settings
+                next.isLineHeightEnabled = true
+                next.lineHeight = $0
+                store.settings = next
+            }
         )
     }
 
     private var letterSpacingBinding: Binding<Double> {
         Binding(
-            get: { store.settings.letterSpacing ?? 0.05 },
-            set: { store.settings.letterSpacing = $0 }
+            get: { letterSpacingValue },
+            set: {
+                var next = store.settings
+                next.isLetterSpacingEnabled = true
+                next.letterSpacing = $0
+                store.settings = next
+            }
         )
     }
 
@@ -1037,8 +1356,13 @@ private struct ReaderCustomizeSettingsView: View {
 
     private var paragraphSpacingBinding: Binding<Double> {
         Binding(
-            get: { store.settings.paragraphSpacing ?? 0.35 },
-            set: { store.settings.paragraphSpacing = $0 }
+            get: { paragraphSpacingValue },
+            set: {
+                var next = store.settings
+                next.isParagraphSpacingEnabled = true
+                next.paragraphSpacing = $0
+                store.settings = next
+            }
         )
     }
 
@@ -1049,36 +1373,10 @@ private struct ReaderCustomizeSettingsView: View {
         )
     }
 
-    private var fontWeightBinding: Binding<ReaderFontWeight> {
-        Binding(
-            get: { store.settings.fontWeight ?? .regular },
-            set: { store.settings.fontWeight = $0 }
-        )
-    }
-
     private var autoNightBinding: Binding<Bool> {
         Binding(
             get: { store.settings.isAutoNightEnabled },
             set: { store.settings.autoNight = $0 }
-        )
-    }
-
-    private var animateBinding: Binding<Bool> {
-        Binding(
-            get: { store.settings.isPageTurnAnimated },
-            set: { store.settings.animatePageTurn = $0 }
-        )
-    }
-
-    private var autoTurnBinding: Binding<Bool> {
-        Binding(
-            get: { store.settings.isAutoTurnEnabled },
-            set: { enabled in
-                store.settings.autoTurnEnabled = enabled
-                if enabled, store.settings.autoTurnInterval == nil {
-                    store.settings.autoTurnInterval = 8
-                }
-            }
         )
     }
 
@@ -1118,3 +1416,245 @@ private struct ReaderCustomizeSettingsView: View {
         )
     }
 }
+
+// MARK: - 顶部当前页正文实时渲染（原生 UILabel + NSParagraphStyle）
+
+private struct CustomizePreviewParagraph: UIViewRepresentable {
+    let text: String
+    let settings: ReaderSettings
+    let ink: UIColor
+
+    func makeUIView(context: Context) -> UILabel {
+        let label = UILabel()
+        label.numberOfLines = 0
+        label.lineBreakMode = .byTruncatingTail
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return label
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UILabel, context: Context) -> CGSize? {
+        guard let width = proposal.width, width > 0 else { return nil }
+        let fitted = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+        return CGSize(width: width, height: fitted.height)
+    }
+
+    func updateUIView(_ label: UILabel, context: Context) {
+        let style = settings.usePublisherStyles ? ReaderSettings(cjkEnhancement: false) : settings
+        let size = CGFloat(17 * min(1.35, max(0.8, style.fontSize)))
+        let weight: UIFont.Weight
+        switch style.fontWeight ?? .regular {
+        case .light: weight = .light
+        case .regular: weight = .regular
+        case .medium: weight = .medium
+        case .bold: weight = .bold
+        }
+        let base = UIFont.systemFont(ofSize: size, weight: weight)
+        var font = base
+        if let local = style.importedFont, local.url != nil {
+            local.registerPreview()
+            font = UIFont(name: local.name, size: size) ?? base
+        } else {
+            switch style.font {
+            case .serif:
+                if let descriptor = base.fontDescriptor.withDesign(.serif) {
+                    font = UIFont(descriptor: descriptor, size: size)
+                }
+            case .sansSerif: break
+            case .pingFang, .songti:
+                let family = style.font == .pingFang ? "PingFang SC" : "Songti SC"
+                font = UIFont(descriptor: base.fontDescriptor.withFamily(family), size: size)
+            }
+        }
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = style.textAlign == .left ? .left : .justified
+        paragraph.firstLineHeadIndent = size * CGFloat(style.paragraphIndent?.rem ?? (style.isCJKStyleEnabled ? 2 : 0))
+        paragraph.paragraphSpacing = size * CGFloat(style.resolvedParagraphSpacing ?? (style.isCJKStyleEnabled ? 0.35 : 0))
+        paragraph.minimumLineHeight = size * CGFloat(style.activeLineHeight ?? 1.45)
+        paragraph.maximumLineHeight = paragraph.minimumLineHeight
+        var attributes: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .paragraphStyle: paragraph,
+            .foregroundColor: ink,
+        ]
+        if let letterSpacing = style.activeLetterSpacing, letterSpacing > 0 {
+            attributes[.kern] = size * CGFloat(letterSpacing)
+        }
+        label.attributedText = NSAttributedString(string: text, attributes: attributes)
+    }
+}
+
+// MARK: - Apple Books 风格滑块前置图标
+
+private struct LineSpacingGlyph: View {
+    var body: some View {
+        HStack(spacing: 3) {
+            Image(systemName: "arrow.up.and.down")
+                .font(.system(size: 11, weight: .bold))
+            Image(systemName: "text.alignleft")
+                .font(.system(size: 13, weight: .semibold))
+        }
+        .foregroundStyle(.primary)
+    }
+}
+
+private struct CharacterSpacingGlyph: View {
+    var body: some View {
+        VStack(spacing: 1) {
+            Text("甲乙丙")
+                .font(.system(size: 9, weight: .semibold))
+                .tracking(0.5)
+            Image(systemName: "arrow.left.and.right")
+                .font(.system(size: 10, weight: .bold))
+        }
+        .foregroundStyle(.primary)
+    }
+}
+
+private struct ParagraphSpacingGlyph: View {
+    var body: some View {
+        Image(systemName: "arrow.up.and.down.text.horizontal")
+            .font(.system(size: 17, weight: .medium))
+            .foregroundStyle(.primary)
+    }
+}
+
+private struct HorizontalMarginGlyph: View {
+    var body: some View {
+        Image(systemName: "arrow.left.and.right.square")
+            .font(.system(size: 18, weight: .medium))
+            .foregroundStyle(.primary)
+    }
+}
+
+private struct VerticalMarginGlyph: View {
+    var body: some View {
+        Image(systemName: "arrow.up.and.down.square")
+            .font(.system(size: 18, weight: .medium))
+            .foregroundStyle(.primary)
+    }
+}
+
+// MARK: - 统一「字体」二级选择页（内置字体 + 导入字体）
+
+private struct ReaderFontPickerView: View {
+    @EnvironmentObject private var store: ReaderSettingsStore
+    @Environment(\.readingPanelRow) private var panelRow
+    @State private var installedFonts: [ImportedFont] = []
+    @State private var pickingFont = false
+    @State private var fontFailed = false
+
+    var body: some View {
+        Form {
+            Section("内置字体") {
+                ForEach(ReaderFont.allCases) { font in
+                    let selected = store.settings.importedFont == nil && store.settings.font == font
+                    Button {
+                        var next = store.settings
+                        next.importedFont = nil
+                        next.font = font
+                        store.settings = next
+                    } label: {
+                        HStack {
+                            Text(font.displayName)
+                                .font(previewFont(for: font))
+                                .foregroundStyle(.primary)
+                            Spacer()
+                            if selected {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(.primary)
+                            }
+                        }
+                    }
+                    .buttonStyle(NoFlashButtonStyle())
+                }
+            }
+            .listRowBackground(panelRow)
+
+            Section {
+                ForEach(installedFonts, id: \.file) { font in
+                    let selected = store.settings.importedFont == font
+                    Button {
+                        font.registerPreview()
+                        store.settings.importedFont = font
+                    } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(font.name)
+                                    .foregroundStyle(.primary)
+                                Text(font.file)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer()
+                            if selected {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(.primary)
+                            }
+                        }
+                    }
+                    .buttonStyle(NoFlashButtonStyle())
+                }
+                .onDelete(perform: deleteImportedFonts)
+
+                Button {
+                    pickingFont = true
+                } label: {
+                    Label("从文件导入字体（TTF / OTF）", systemImage: "plus.circle")
+                }
+            } header: {
+                Text("导入字体")
+            } footer: {
+                if !installedFonts.isEmpty {
+                    Text("左滑已导入字体可删除。")
+                }
+            }
+            .listRowBackground(panelRow)
+        }
+        .navigationTitle("字体")
+        .navigationBarTitleDisplayMode(.inline)
+        .scrollContentBackground(panelRow == nil ? .automatic : .hidden)
+        .toolbarBackground(panelRow == nil ? .automatic : .hidden, for: .navigationBar)
+        .glassNavigationContainer(enabled: panelRow != nil)
+        .appSensoryFeedback(.selection, trigger: store.settings.importedFont?.file ?? store.settings.font.rawValue)
+        .onAppear { installedFonts = ImportedFont.installed() }
+        .fileImporter(isPresented: $pickingFont, allowedContentTypes: [.font]) { result in
+            Task { @MainActor in
+                do {
+                    let font = try await ImportedFont.install(result.get())
+                    font.registerPreview()
+                    store.settings.importedFont = font
+                    installedFonts = ImportedFont.installed()
+                } catch {
+                    fontFailed = true
+                }
+            }
+        }
+        .alert("无法读取字体，请选择有效的 TTF 或 OTF 文件。", isPresented: $fontFailed) {
+            Button("好", role: .cancel) {}
+        }
+    }
+
+    private func previewFont(for font: ReaderFont) -> Font {
+        switch font {
+        case .serif: return .system(size: 17, design: .serif)
+        case .sansSerif: return .system(size: 17)
+        case .pingFang: return .custom("PingFang SC", size: 17)
+        case .songti: return .custom("Songti SC", size: 17)
+        }
+    }
+
+    private func deleteImportedFonts(at offsets: IndexSet) {
+        for index in offsets {
+            let font = installedFonts[index]
+            if store.settings.importedFont == font {
+                store.settings.importedFont = nil
+            }
+            font.delete()
+        }
+        installedFonts = ImportedFont.installed()
+    }
+}
+

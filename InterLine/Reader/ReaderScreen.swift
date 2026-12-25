@@ -206,8 +206,10 @@ private struct ReaderContent: View {
             .preferredColorScheme(controlsScheme)
         }
         .sheet(isPresented: $isSettingsPresented) {
-            ReaderSettingsFlow()
-                .preferredColorScheme(controlsScheme)
+            ReaderSettingsFlow(previewTextProvider: {
+                await viewModel.currentPagePreviewText()
+            })
+            .preferredColorScheme(controlsScheme)
         }
     }
 

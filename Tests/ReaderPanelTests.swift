@@ -22,7 +22,7 @@ final class ReaderPanelTests: XCTestCase {
                 settings.font = .pingFang
                 book.readingPreferences = try JSONEncoder().encode(settings)
                 let store = ReaderSettingsStore(book: book, shared: ReaderSettingsStore())
-                let category: ReaderSettingsCategory? = dark && expanded ? .typography : nil
+                let category: ReaderSettingsCategory? = expanded ? .typography : nil
                 let sample = PanelFixture(dark: dark, category: category)
                     .environmentObject(store)
                     .environmentObject(ReaderInteractionStore())

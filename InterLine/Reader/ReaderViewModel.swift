@@ -495,6 +495,74 @@ final class ReaderViewModel: ObservableObject {
         }
     }
 
+    /// 提取当前可见页面的正文片段，供「自定义主题」顶部预览区实时渲染（与 Apple Books 一致）。
+    func currentPagePreviewText() async -> String? {
+        guard publication.metadata.layout != .fixed else { return nil }
+        let script = """
+        (() => {
+          const vw = window.innerWidth || 0;
+          const vh = window.innerHeight || 0;
+          if (!vw || !vh) return '';
+          const intersects = (r) => r.width > 0 && r.height > 0 && r.right > 2 && r.left < vw - 2 && r.bottom > 2 && r.top < vh - 2;
+          const blocks = document.querySelectorAll('p, blockquote, li, h1, h2, h3, h4, div');
+          const lines = [];
+          let total = 0;
+          for (const el of blocks) {
+            if (el.tagName === 'DIV' && el.querySelector('p, blockquote, li, div, h1, h2, h3, h4')) continue;
+            const raw = (el.innerText || '').replace(/[ \\t]+/g, ' ').replace(/\\n+/g, '\\n').trim();
+            if (!raw) continue;
+            const rects = el.getClientRects();
+            let anyVisible = false;
+            for (const r of rects) { if (intersects(r)) { anyVisible = true; break; } }
+            if (!anyVisible) continue;
+            if (lines.length === 0 && rects.length > 1 && !intersects(rects[0])) {
+              const range = document.createRange();
+              const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+              let slice = '';
+              let node;
+              while ((node = walker.nextNode())) {
+                const str = node.nodeValue || '';
+                if (!str.trim()) continue;
+                range.selectNodeContents(node);
+                const nr = range.getClientRects();
+                let nodeVis = false;
+                for (const r of nr) { if (intersects(r)) { nodeVis = true; break; } }
+                if (!nodeVis) continue;
+                let lo = 0, hi = str.length;
+                range.setStart(node, 0);
+                range.setEnd(node, Math.min(1, str.length));
+                if (!intersects(range.getBoundingClientRect())) {
+                  while (lo < hi) {
+                    const mid = (lo + hi) >> 1;
+                    range.setStart(node, mid);
+                    range.setEnd(node, Math.min(mid + 1, str.length));
+                    const b = range.getBoundingClientRect();
+                    if (b.right <= 2 || b.bottom <= 2) lo = mid + 1; else hi = mid;
+                  }
+                }
+                slice += str.slice(lo);
+              }
+              const cleaned = slice.replace(/[ \\t]+/g, ' ').trim();
+              if (cleaned) {
+                lines.push(cleaned);
+                total += cleaned.length;
+              }
+            } else {
+              lines.push(raw);
+              total += raw.length;
+            }
+            if (total >= 320) break;
+          }
+          if (lines.length > 0) return lines.join('\\n');
+          return (document.body ? (document.body.innerText || '') : '').replace(/[ \\t]+/g, ' ').trim().slice(0, 320);
+        })()
+        """
+        guard case let .success(result) = await navigator.evaluateJavaScript(script),
+              let raw = result as? String else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
     private func updateChapterRemaining() {
         guard let current = currentLocator else { chapterRemainingPages = 0; return }
         chapterRemainingPages = publicationPositions.lazy.filter {
