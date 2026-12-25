@@ -173,9 +173,7 @@ struct LibraryView: View {
         .alert("操作未完成", isPresented: Binding(
             get: { deletionError != nil }, set: { if !$0 { deletionError = nil } }
         )) { Button("好", role: .cancel) {} } message: { Text(deletionError ?? "") }
-        .fullScreenCover(item: $selectedBook) { book in
-            BookOpenDestination(book: book)
-        }
+        .bookOpenPresenter(selectedBook: $selectedBook)
         .sheet(item: $editingBook) { book in
             BookMetadataEditor(book: book)
         }

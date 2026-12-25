@@ -1,0 +1,451 @@
+import SwiftUI
+
+/// Bangumi 元数据刮削弹窗：自动以清洗后的书名搜索书籍条目，选中后勾选需要写入的字段（简介、作者、出版信息、封面等）。
+struct BangumiScraperSheet: View {
+    let initialQuery: String
+    let currentDraft: BookMetadataDraft
+    let hasExistingCover: Bool
+    let onApply: (BookMetadataDraft) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var query: String
+    @State private var results: [BangumiSubjectSummary] = []
+    @State private var isSearching = false
+    @State private var hasSearched = false
+    @State private var errorMessage: String?
+    @State private var searchTask: Task<Void, Never>?
+
+    init(
+        initialQuery: String,
+        currentDraft: BookMetadataDraft,
+        hasExistingCover: Bool,
+        onApply: @escaping (BookMetadataDraft) -> Void
+    ) {
+        self.initialQuery = initialQuery
+        self.currentDraft = currentDraft
+        self.hasExistingCover = hasExistingCover
+        self.onApply = onApply
+        _query = State(initialValue: BangumiQueryNormalizer.normalizedQuery(from: initialQuery))
+    }
+
+    var body: some View {
+        NavigationStack {
+            content
+                .navigationTitle("Bangumi 刮削")
+                .navigationBarTitleDisplayMode(.inline)
+                .searchable(
+                    text: $query,
+                    placement: .navigationBarDrawer(displayMode: .always),
+                    prompt: "输入书名或关键词搜索"
+                )
+                .onSubmit(of: .search) {
+                    runSearch(query)
+                }
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("取消") { dismiss() }
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("搜索") { runSearch(query) }
+                            .disabled(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSearching)
+                    }
+                }
+                .navigationDestination(for: BangumiSubjectSummary.self) { subject in
+                    BangumiApplyView(
+                        subject: subject,
+                        currentDraft: currentDraft,
+                        hasExistingCover: hasExistingCover
+                    ) { updatedDraft in
+                        onApply(updatedDraft)
+                        dismiss()
+                    }
+                }
+        }
+        .presentationDragIndicator(.visible)
+        .onAppear {
+            guard !hasSearched else { return }
+            runSearch(query)
+        }
+        .onDisappear {
+            searchTask?.cancel()
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if isSearching && results.isEmpty {
+            VStack(spacing: 12) {
+                ProgressView()
+                Text("正在从 Bangumi 检索…")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if let errorMessage, results.isEmpty {
+            ContentUnavailableView {
+                Label("搜索失败", systemImage: "wifi.exclamationmark")
+            } description: {
+                Text(errorMessage)
+            } actions: {
+                Button("重试") { runSearch(query) }
+                    .buttonStyle(.borderedProminent)
+            }
+        } else if hasSearched && results.isEmpty {
+            ContentUnavailableView(
+                "未找到匹配条目",
+                systemImage: "magnifyingglass",
+                description: Text("可尝试缩短关键词、去掉卷号或改用原版日文书名重新搜索。")
+            )
+        } else {
+            List {
+                Section {
+                    ForEach(results) { item in
+                        NavigationLink(value: item) {
+                            BangumiResultRow(item: item)
+                        }
+                    }
+                } header: {
+                    Text("匹配结果（\(results.count)）")
+                } footer: {
+                    Text("数据来自 Bangumi 番组计划公开接口，点击条目后可自由勾选要填充的字段。")
+                }
+            }
+            .listStyle(.insetGrouped)
+            .overlay(alignment: .top) {
+                if isSearching {
+                    ProgressView()
+                        .padding(10)
+                        .background(.regularMaterial, in: Circle())
+                        .padding(.top, 8)
+                }
+            }
+        }
+    }
+
+    private func runSearch(_ keyword: String) {
+        let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        searchTask?.cancel()
+        isSearching = true
+        errorMessage = nil
+
+        searchTask = Task {
+            do {
+                let items = try await BangumiClient.shared.searchBooks(keyword: trimmed)
+                guard !Task.isCancelled else { return }
+                results = items
+                hasSearched = true
+                isSearching = false
+            } catch {
+                guard !Task.isCancelled else { return }
+                errorMessage = error.localizedDescription
+                hasSearched = true
+                isSearching = false
+            }
+        }
+    }
+}
+
+private struct BangumiResultRow: View {
+    let item: BangumiSubjectSummary
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            AsyncImage(url: item.imageURL) { phase in
+                switch phase {
+                case .success(let image):
+                    image
+                        .resizable()
+                        .scaledToFill()
+                case .failure:
+                    coverPlaceholder
+                default:
+                    coverPlaceholder
+                }
+            }
+            .frame(width: 50, height: 70)
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+            )
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(item.displayTitle)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(2)
+
+                if let secondary = item.secondaryTitle {
+                    Text(secondary)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+
+                HStack(spacing: 6) {
+                    if !item.platform.isEmpty {
+                        Text(item.platform)
+                            .font(.caption2.weight(.medium))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color.accentColor.opacity(0.14), in: Capsule())
+                            .foregroundStyle(Color.accentColor)
+                    }
+                    if let score = item.score, score > 0 {
+                        Label(String(format: "%.1f", score), systemImage: "star.fill")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.orange)
+                    }
+                    if !item.date.isEmpty {
+                        Text(item.date)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    }
+                }
+
+                if !item.summary.isEmpty {
+                    Text(item.summary)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .padding(.top, 1)
+                }
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    private var coverPlaceholder: some View {
+        ZStack {
+            Color(.secondarySystemFill)
+            Image(systemName: "book.closed")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// 选中条目后的字段确认页：拉取完整详情，让用户自由勾选需要写入的字段。
+private struct BangumiApplyView: View {
+    let subject: BangumiSubjectSummary
+    let currentDraft: BookMetadataDraft
+    let hasExistingCover: Bool
+    let onConfirm: (BookMetadataDraft) -> Void
+
+    @State private var detail: BangumiSubjectDetail?
+    @State private var isLoading = true
+    @State private var isApplying = false
+    @State private var errorMessage: String?
+
+    @State private var applySummary = true
+    @State private var applyAuthor = false
+    @State private var applyPublisher = false
+    @State private var applyPublishDate = false
+    @State private var applyISBN = false
+    @State private var applyTitle = false
+    @State private var applyCover = false
+
+    private var hasAnySelection: Bool {
+        guard let detail else { return false }
+        return (applySummary && detail.summary != nil)
+            || (applyAuthor && detail.author != nil)
+            || (applyPublisher && detail.publisher != nil)
+            || (applyPublishDate && detail.publishDate != nil)
+            || (applyISBN && detail.isbn != nil)
+            || (applyTitle && !detail.displayTitle.isEmpty)
+            || (applyCover && detail.coverURL != nil)
+    }
+
+    var body: some View {
+        Group {
+            if isLoading {
+                VStack(spacing: 12) {
+                    ProgressView()
+                    Text("正在拉取条目详情…")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let errorMessage, detail == nil {
+                ContentUnavailableView {
+                    Label("加载详情失败", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(errorMessage)
+                } actions: {
+                    Button("重试") { Task { await loadDetail() } }
+                        .buttonStyle(.borderedProminent)
+                }
+            } else if let detail {
+                Form {
+                    Section {
+                        HStack(alignment: .top, spacing: 14) {
+                            AsyncImage(url: detail.coverURL ?? subject.imageURL) { phase in
+                                switch phase {
+                                case .success(let image):
+                                    image.resizable().scaledToFill()
+                                default:
+                                    Color(.secondarySystemFill)
+                                }
+                            }
+                            .frame(width: 72, height: 102)
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(detail.displayTitle)
+                                    .font(.headline)
+                                if !detail.originalTitle.isEmpty, detail.originalTitle != detail.displayTitle {
+                                    Text(detail.originalTitle)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                HStack(spacing: 8) {
+                                    if let platform = detail.platform {
+                                        Text(platform)
+                                            .font(.caption2.weight(.medium))
+                                            .padding(.horizontal, 7)
+                                            .padding(.vertical, 2)
+                                            .background(Color.accentColor.opacity(0.14), in: Capsule())
+                                            .foregroundStyle(Color.accentColor)
+                                    }
+                                    if let score = detail.score, score > 0 {
+                                        Label(String(format: "%.1f", score), systemImage: "star.fill")
+                                            .font(.caption.weight(.medium))
+                                            .foregroundStyle(.orange)
+                                    }
+                                }
+                                if let author = detail.author {
+                                    Text(author)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+
+                    Section {
+                        if let summary = detail.summary {
+                            fieldToggle("简介", preview: summary, lineLimit: 4, isOn: $applySummary)
+                        }
+                        if let author = detail.author {
+                            fieldToggle("作者", preview: author, isOn: $applyAuthor)
+                        }
+                        if let publisher = detail.publisher {
+                            fieldToggle("出版社", preview: publisher, isOn: $applyPublisher)
+                        }
+                        if let publishDate = detail.publishDate {
+                            fieldToggle("出版日期", preview: publishDate, isOn: $applyPublishDate)
+                        }
+                        if let isbn = detail.isbn {
+                            fieldToggle("ISBN", preview: isbn, isOn: $applyISBN)
+                        }
+                        if !detail.displayTitle.isEmpty {
+                            fieldToggle("书名", preview: detail.displayTitle, isOn: $applyTitle)
+                        }
+                        if detail.coverURL != nil {
+                            Toggle(isOn: $applyCover) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("封面图片")
+                                    Text(hasExistingCover ? "将替换当前本地封面" : "当前缺少封面，建议开启")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    } header: {
+                        Text("勾选要写入的字段")
+                    } footer: {
+                        Text("默认优先勾选简介与本地尚未填写的字段，避免误覆盖已有书名或本地高清封面。")
+                    }
+                }
+            }
+        }
+        .navigationTitle("确认刮削内容")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                if isApplying {
+                    ProgressView()
+                } else {
+                    Button("应用") { applySelection() }
+                        .fontWeight(.semibold)
+                        .disabled(!hasAnySelection || isLoading)
+                }
+            }
+        }
+        .alert("应用失败", isPresented: Binding(
+            get: { errorMessage != nil && detail != nil },
+            set: { if !$0 { errorMessage = nil } }
+        )) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text(errorMessage ?? "")
+        }
+        .task {
+            await loadDetail()
+        }
+    }
+
+    private func fieldToggle(_ title: String, preview: String, lineLimit: Int = 2, isOn: Binding<Bool>) -> some View {
+        Toggle(isOn: isOn) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.subheadline.weight(.medium))
+                Text(preview)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(lineLimit)
+            }
+        }
+    }
+
+    private func loadDetail() async {
+        isLoading = true
+        errorMessage = nil
+        do {
+            let fetched = try await BangumiClient.shared.fetchDetail(id: subject.id)
+            detail = fetched
+            // 智能默认勾选：简介默认勾选，本地空白字段自动勾选，已有书名与封面默认不覆盖。
+            applySummary = fetched.summary != nil
+            applyAuthor = fetched.author != nil && currentDraft.trimmedAuthor.isEmpty
+            applyPublisher = fetched.publisher != nil && BookMetadataDraft.clean(currentDraft.publisher) == nil
+            applyPublishDate = fetched.publishDate != nil && BookMetadataDraft.clean(currentDraft.publishDate) == nil
+            applyISBN = fetched.isbn != nil && BookMetadataDraft.clean(currentDraft.isbn) == nil
+            applyTitle = currentDraft.trimmedTitle.isEmpty && !fetched.displayTitle.isEmpty
+            applyCover = !hasExistingCover && fetched.coverURL != nil
+            isLoading = false
+        } catch {
+            errorMessage = error.localizedDescription
+            isLoading = false
+        }
+    }
+
+    private func applySelection() {
+        guard let detail else { return }
+        isApplying = true
+        Task { @MainActor in
+            var next = currentDraft
+            if applySummary, let summary = detail.summary { next.summary = summary }
+            if applyAuthor, let author = detail.author { next.author = author }
+            if applyPublisher, let publisher = detail.publisher { next.publisher = publisher }
+            if applyPublishDate, let publishDate = detail.publishDate { next.publishDate = publishDate }
+            if applyISBN, let isbn = detail.isbn { next.isbn = isbn }
+            if applyTitle, !detail.displayTitle.isEmpty { next.title = detail.displayTitle }
+
+            if applyCover, let coverURL = detail.coverURL {
+                do {
+                    next.coverData = try await BangumiClient.shared.downloadCover(from: coverURL)
+                } catch {
+                    errorMessage = error.localizedDescription
+                    isApplying = false
+                    return
+                }
+            }
+            isApplying = false
+            onConfirm(next)
+        }
+    }
+}

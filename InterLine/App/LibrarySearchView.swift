@@ -65,9 +65,7 @@ struct LibrarySearchView: View {
                     FolderBooksView(folderID: route.id, folderName: route.name, section: route.section)
                 }
         }
-        .fullScreenCover(item: $selectedBook) { book in
-            BookOpenDestination(book: book)
-        }
+        .bookOpenPresenter(selectedBook: $selectedBook)
     }
 
     @ViewBuilder

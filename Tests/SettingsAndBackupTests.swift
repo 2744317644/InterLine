@@ -405,6 +405,40 @@ final class SettingsAndBackupTests: XCTestCase {
         XCTAssertFalse(multiTerm.isEmpty)
         XCTAssertTrue(multiTerm.allSatisfy { $0.destination == .ebook })
     }
+
+    func testBangumiQueryNormalizerAndDetailDecoding() throws {
+        XCTAssertEqual(BangumiQueryNormalizer.normalizedQuery(from: "[轻之国度]败犬女主太多了！_01"), "败犬女主太多了！")
+        XCTAssertEqual(BangumiQueryNormalizer.normalizedQuery(from: "安可短篇集 第02卷 (EPUB)"), "安可短篇集")
+        XCTAssertEqual(BangumiQueryNormalizer.normalizedQuery(from: "青春猪头少年 Vol.3"), "青春猪头少年")
+
+        let detailJSON = Data(#"""
+        {
+          "id": 456789,
+          "name": "負けヒロインが多すぎる! SSS",
+          "name_cn": "败犬女主太多了！安可短篇集",
+          "summary": "收录正篇未提及的日常短篇故事。",
+          "date": "2024-03-18",
+          "platform": "轻小说",
+          "rating": { "score": 7.9 },
+          "images": { "large": "http://lain.bgm.tv/pic/cover/l/demo.jpg" },
+          "infobox": [
+            { "key": "作者", "value": "雨森焚火" },
+            { "key": "出版社", "value": [{ "v": "小学馆" }, { "v": "东立出版社" }] },
+            { "key": "ISBN", "value": "978-4-09-453180-0" }
+          ]
+        }
+        """#.utf8)
+
+        let detail = try BangumiClient.decodeDetailResponse(detailJSON)
+        XCTAssertEqual(detail.id, 456789)
+        XCTAssertEqual(detail.displayTitle, "败犬女主太多了！安可短篇集")
+        XCTAssertEqual(detail.author, "雨森焚火")
+        XCTAssertEqual(detail.publisher, "小学馆 / 东立出版社")
+        XCTAssertEqual(detail.publishDate, "2024-03-18")
+        XCTAssertEqual(detail.isbn, "978-4-09-453180-0")
+        XCTAssertEqual(detail.summary, "收录正篇未提及的日常短篇故事。")
+        XCTAssertEqual(detail.coverURL?.absoluteString, "https://lain.bgm.tv/pic/cover/l/demo.jpg")
+    }
 }
 
 private final class DummyComicSource: ComicPageSource {

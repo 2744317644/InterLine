@@ -1,15 +1,12 @@
 import SwiftData
 import SwiftUI
 
-/// 打开书籍的统一入口：开启「打开书籍时先显示详情页」时先展示详情页，否则直接进入阅读器。
-struct BookOpenDestination: View {
+/// 直接进入阅读器（电子书或漫画）的统一分发视图。
+struct BookReaderDestination: View {
     let book: Book
-    @AppStorage("library.detailOnOpen") private var detailOnOpen = true
 
     var body: some View {
-        if detailOnOpen {
-            BookDetailScreen(book: book)
-        } else if book.contentKind == "book" && book.fileFormat.lowercased() == "epub" {
+        if book.contentKind == "book" && book.fileFormat.lowercased() == "epub" {
             ReaderScreen(book: book)
         } else {
             ComicReaderScreen(book: book)
@@ -17,13 +14,52 @@ struct BookOpenDestination: View {
     }
 }
 
-/// 书籍详情页：封面、书名作者、阅读进度与开始阅读入口、阅读统计与简介。
+/// 统一的书籍打开呈现器：开启「打开书籍时先显示详情页」时以原生 `.sheet` 大卡片弹出详情页（非全屏），
+/// 关闭时直接以 `.fullScreenCover` 进入沉浸阅读器。
+private struct BookOpenPresenterModifier: ViewModifier {
+    @Binding var selectedBook: Book?
+    @AppStorage("library.detailOnOpen") private var detailOnOpen = true
+
+    private var sheetBook: Binding<Book?> {
+        Binding(
+            get: { detailOnOpen ? selectedBook : nil },
+            set: { if $0 == nil { selectedBook = nil } }
+        )
+    }
+
+    private var directReaderBook: Binding<Book?> {
+        Binding(
+            get: { detailOnOpen ? nil : selectedBook },
+            set: { if $0 == nil { selectedBook = nil } }
+        )
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(item: sheetBook) { book in
+                BookDetailScreen(book: book)
+            }
+            .fullScreenCover(item: directReaderBook) { book in
+                BookReaderDestination(book: book)
+            }
+    }
+}
+
+extension View {
+    func bookOpenPresenter(selectedBook: Binding<Book?>) -> some View {
+        modifier(BookOpenPresenterModifier(selectedBook: selectedBook))
+    }
+}
+
+/// 书籍详情页（原生 `.sheet` 大卡片 + 原生 `.toolbar` 液态玻璃按钮）：
+/// 封面取色顶部柔和氛围光、Hero 封面与主阅读按钮、紧凑 4 列横向数据条、可展开简介卡（内置 Bangumi 刮削）与书籍信息卡。
 struct BookDetailScreen: View {
     let book: Book
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Query private var folders: [BookFolder]
 
     @State private var accent: UIColor?
@@ -31,6 +67,8 @@ struct BookDetailScreen: View {
     @State private var isReading = false
     @State private var isEditing = false
     @State private var isMoving = false
+    @State private var isScraping = false
+    @State private var isSummaryExpanded = false
     @State private var errorMessage: String?
 
     private var isComic: Bool { book.contentKind == "comic" }
@@ -38,226 +76,346 @@ struct BookDetailScreen: View {
     private var sectionFolders: [BookFolder] { folders.filter { $0.contentKind == book.contentKind } }
     private var folder: BookFolder? { sectionFolders.first { $0.id == book.folderID } }
     private var author: String { book.author.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var trimmedSummary: String? {
+        guard let raw = book.summary?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return nil
+        }
+        return raw
+    }
+
+    private var progressFraction: Double {
+        if book.readingStatus == .finished { return 1 }
+        if book.readingStatus == .unread { return 0 }
+        return min(1, max(0, book.totalProgression))
+    }
+
+    private var infoRows: [(label: String, value: String)] {
+        var rows: [(String, String)] = []
+        if let publisher = cleaned(book.publisher) { rows.append(("出版社", publisher)) }
+        if let publishDate = cleaned(book.publishDate) { rows.append(("出版日期", publishDate)) }
+        if let isbn = cleaned(book.isbn) { rows.append(("ISBN", isbn)) }
+        if let series = cleaned(book.series), folder == nil { rows.append(("系列", series)) }
+        return rows
+    }
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 18) {
-                    cover
-                    header
-                    progressCard
-                    statsGrid
-                    if let summary = book.summary?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty {
-                        summaryCard(summary)
+                VStack(spacing: 16) {
+                    heroSection
+                    metricsStripCard
+                    summarySectionCard
+                    if !infoRows.isEmpty {
+                        bookInfoCard
                     }
                 }
                 .padding(.horizontal, 20)
-                .padding(.top, 64)
+                .padding(.top, 10)
                 .padding(.bottom, 32)
             }
             .scrollIndicators(.hidden)
-            .toolbar(.hidden, for: .navigationBar)
-            .background { background }
+            .background { ambientBackground }
+            .navigationTitle("书籍详情")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(.hidden, for: .navigationBar)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { dismiss() } label: {
+                        Label("关闭", systemImage: "xmark")
+                    }
+                }
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button { isEditing = true } label: {
+                        Label("编辑信息", systemImage: "square.and.pencil")
+                    }
+                    Button { isMoving = true } label: {
+                        Label("移动至系列", systemImage: "folder")
+                    }
+                }
+            }
             .navigationDestination(for: FolderRoute.self) { route in
                 FolderBooksView(folderID: route.id, folderName: route.name, section: route.section)
             }
-            .overlay(alignment: .top) { topBar }
         }
-        .fullScreenCover(isPresented: $isReading) { reader }
-        .sheet(isPresented: $isEditing) { BookMetadataEditor(book: book) }
-        .sheet(isPresented: $isMoving) { moveSheet }
+        .presentationDragIndicator(.visible)
+        .fullScreenCover(isPresented: $isReading) {
+            BookReaderDestination(book: book)
+        }
+        .sheet(isPresented: $isEditing) {
+            BookMetadataEditor(book: book)
+        }
+        .sheet(isPresented: $isMoving) {
+            moveSheet
+        }
+        .sheet(isPresented: $isScraping) {
+            BangumiScraperSheet(
+                initialQuery: book.title,
+                currentDraft: BookMetadataDraft(book: book),
+                hasExistingCover: book.hasCover
+            ) { updatedDraft in
+                applyScrapedDraft(updatedDraft)
+            }
+        }
         .alert("操作未完成", isPresented: Binding(
-            get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } }
-        )) { Button("好", role: .cancel) {} } message: { Text(errorMessage ?? "") }
+            get: { errorMessage != nil },
+            set: { if !$0 { errorMessage = nil } }
+        )) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text(errorMessage ?? "")
+        }
         .task { await loadAccent() }
         .task { await loadReadingSeconds() }
         .task { await backfillWordCount() }
-    }
-
-    // MARK: - 顶栏
-
-    private var topBar: some View {
-        HStack(spacing: 0) {
-            Button { dismiss() } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 16, weight: .medium))
-                    .frame(width: 44, height: 44)
-                    .contentShape(Circle())
+        .onChange(of: isReading) { _, active in
+            if !active {
+                Task { await loadReadingSeconds() }
             }
-            .buttonStyle(.plain)
-            .toolbarGlass(in: Circle(), interactive: true)
-            .accessibilityLabel("关闭")
-
-            Spacer(minLength: 0)
-
-            HStack(spacing: 2) {
-                iconButton("square.and.pencil", label: "编辑信息") { isEditing = true }
-                iconButton("folder", label: "移动至系列") { isMoving = true }
-            }
-            .padding(3)
-            .toolbarGlass(in: Capsule(), interactive: true)
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 6)
     }
 
-    private func iconButton(_ icon: String, label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: icon)
-                .font(.system(size: 16, weight: .medium))
-                .frame(width: 40, height: 40)
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label)
-    }
+    // MARK: - 顶部封面、标题、进度与主按钮
 
-    // MARK: - 主体
+    private var heroSection: some View {
+        VStack(spacing: 14) {
+            ShelfCover(book: book, width: 176, icon: isComic ? "photo" : "book.closed")
+                .frame(width: 176, height: 256)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .shadow(color: .black.opacity(colorScheme == .dark ? 0.45 : 0.22), radius: 18, y: 10)
+                .padding(.top, 4)
 
-    private var cover: some View {
-        ShelfCover(book: book, width: 200, icon: isComic ? "photo" : "book.closed")
-            .frame(width: 200, height: 290)
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .shadow(color: .black.opacity(0.24), radius: 20, y: 12)
-    }
-
-    private var header: some View {
-        VStack(spacing: 8) {
-            if let folder {
-                NavigationLink(value: FolderRoute(id: folder.id, name: folder.name, section: section)) {
-                    HStack(spacing: 4) {
-                        Text(folder.name)
-                            .font(.subheadline)
-                            .underline()
-                        Image(systemName: "chevron.right")
-                            .font(.caption2)
+            VStack(spacing: 6) {
+                if let folder {
+                    NavigationLink(value: FolderRoute(id: folder.id, name: folder.name, section: section)) {
+                        HStack(spacing: 3) {
+                            Text(folder.name)
+                                .font(.subheadline.weight(.medium))
+                            Image(systemName: "chevron.right")
+                                .font(.caption2.weight(.semibold))
+                        }
+                        .foregroundStyle(Color.accentColor)
                     }
-                    .foregroundStyle(.secondary)
+                    .buttonStyle(.plain)
+                } else if let series = cleaned(book.series) {
+                    Text(series)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
                 }
-                .buttonStyle(.plain)
-            } else if let series = book.series?.trimmingCharacters(in: .whitespacesAndNewlines), !series.isEmpty {
-                Text(series)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+
+                Text(book.title)
+                    .font(.title2.weight(.bold))
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if !author.isEmpty {
+                    Text(author)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
             }
 
-            Text(book.title)
-                .font(.title2.weight(.bold))
-                .multilineTextAlignment(.center)
-
-            if !author.isEmpty {
-                Text(author)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    private var progressCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("阅读进度")
-                    .font(.headline)
+            VStack(spacing: 6) {
+                ProgressView(value: progressFraction)
+                    .progressViewStyle(.linear)
+                    .tint(Color.accentColor)
                 Text(progressLine)
-                    .font(.subheadline)
+                    .font(.caption)
                     .foregroundStyle(.secondary)
+                    .monospacedDigit()
             }
+            .padding(.horizontal, 8)
+            .padding(.top, 2)
 
             Button { isReading = true } label: {
-                Text(primaryActionTitle)
+                Label(primaryActionTitle, systemImage: "book.pages.fill")
                     .font(.headline)
-                    .foregroundStyle(Color.accentColor)
-                    .frame(maxWidth: .infinity, minHeight: 52)
-                    .background(Color(.systemBackground).opacity(0.92), in: Capsule())
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.borderedProminent)
+            .buttonBorderShape(.capsule)
+            .controlSize(.large)
+            .padding(.top, 2)
         }
-        .padding(18)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .adaptiveGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
     }
 
-    private var statsGrid: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                statCell("阅读时间", icon: "clock", value: ReadingTimeFormat.string(from: readingSeconds))
-                Divider().frame(height: 46)
-                statCell("书籍格式", icon: "doc", value: book.fileFormat.uppercased())
+    // MARK: - 4 列横向元数据条
+
+    private var metricsStripCard: some View {
+        HStack(spacing: 0) {
+            metricColumn(title: "格式", value: book.fileFormat.uppercased())
+            metricDivider
+            if isComic {
+                metricColumn(title: "页数", value: book.pageCount > 0 ? "\(book.pageCount)页" : "—")
+            } else {
+                metricColumn(title: "总字数", value: wordCountText)
             }
-            Divider()
-            HStack(spacing: 0) {
-                if isComic {
-                    statCell("页数", icon: "book.pages", value: book.pageCount > 0 ? "\(book.pageCount) 页" : "—")
-                } else {
-                    statCell("总字数", icon: "textformat.size", value: wordCountText)
-                }
-                Divider().frame(height: 46)
-                statCell("阅读状态", icon: "book", value: statusText)
-            }
+            metricDivider
+            metricColumn(title: "阅读时间", value: ReadingTimeFormat.string(from: readingSeconds))
+            metricDivider
+            metricColumn(title: "状态", value: statusText)
         }
-        .padding(.vertical, 6)
-        .adaptiveGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .padding(.vertical, 14)
+        .padding(.horizontal, 6)
+        .contentCard(cornerRadius: 20)
     }
 
-    private func statCell(_ title: String, icon: String, value: String) -> some View {
-        VStack(spacing: 6) {
+    private func metricColumn(title: String, value: String) -> some View {
+        VStack(spacing: 4) {
             Text(title)
-                .font(.footnote)
+                .font(.caption2)
                 .foregroundStyle(.secondary)
-            Image(systemName: icon)
-                .font(.system(size: 18, weight: .light))
-            Text(value)
-                .font(.subheadline.weight(.medium))
                 .lineLimit(1)
-                .minimumScaleFactor(0.7)
+            Text(value)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.primary)
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.72)
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 12)
-        .padding(.horizontal, 8)
+        .padding(.horizontal, 4)
     }
 
-    private func summaryCard(_ text: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("简介")
-                .font(.headline)
-            Text(text)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
+    private var metricDivider: some View {
+        Rectangle()
+            .fill(Color.primary.opacity(0.10))
+            .frame(width: 0.5, height: 28)
+    }
+
+    // MARK: - 简介卡（内置 Bangumi 刮削入口）
+
+    private var summarySectionCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("简介")
+                    .font(.headline)
+                Spacer()
+                Button {
+                    isScraping = true
+                } label: {
+                    Label("Bangumi 刮削", systemImage: "sparkles")
+                        .font(.caption.weight(.medium))
+                }
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .controlSize(.small)
+            }
+
+            if let summary = trimmedSummary {
+                let expandable = summary.count > 95 || summary.filter({ $0 == "\n" }).count >= 3
+                Text(summary)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineSpacing(3)
+                    .lineLimit(isSummaryExpanded ? nil : 4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                if expandable {
+                    HStack {
+                        Spacer()
+                        Button {
+                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                                isSummaryExpanded.toggle()
+                            }
+                        } label: {
+                            HStack(spacing: 3) {
+                                Text(isSummaryExpanded ? "收起" : "展开")
+                                Image(systemName: isSummaryExpanded ? "chevron.up" : "chevron.down")
+                                    .font(.caption2.weight(.semibold))
+                            }
+                            .font(.subheadline.weight(.medium))
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(Color.accentColor)
+                    }
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("这本书还没有简介，可从 Bangumi 一键刮削简介与出版信息。")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Button {
+                        isScraping = true
+                    } label: {
+                        Label("从 Bangumi 刮削简介", systemImage: "sparkles")
+                            .font(.subheadline.weight(.medium))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .buttonBorderShape(.capsule)
+                    .controlSize(.regular)
+                }
+                .padding(.top, 2)
+            }
         }
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .adaptiveGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .contentCard(cornerRadius: 20)
     }
 
-    private var background: some View {
-        Group {
+    // MARK: - 书籍信息卡
+
+    private var bookInfoCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("书籍信息")
+                .font(.headline)
+
+            VStack(spacing: 0) {
+                ForEach(Array(infoRows.enumerated()), id: \.offset) { idx, row in
+                    LabeledContent {
+                        Text(row.value)
+                            .font(.subheadline)
+                            .foregroundStyle(.primary)
+                            .multilineTextAlignment(.trailing)
+                    } label: {
+                        Text(row.label)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 8)
+                    if idx < infoRows.count - 1 {
+                        Divider()
+                    }
+                }
+            }
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentCard(cornerRadius: 20)
+    }
+
+    // MARK: - 柔和顶部封面取色氛围光
+
+    private var ambientBackground: some View {
+        ZStack(alignment: .top) {
+            Color(.systemGroupedBackground)
             if let accent {
-                LinearGradient(colors: backgroundColors(for: accent), startPoint: .top, endPoint: .bottom)
-            } else {
-                Color(.systemBackground)
+                LinearGradient(
+                    stops: [
+                        .init(color: topGlowColor(for: accent), location: 0),
+                        .init(color: topGlowColor(for: accent).opacity(0.45), location: 0.45),
+                        .init(color: Color(.systemGroupedBackground).opacity(0), location: 1)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 360)
             }
         }
         .ignoresSafeArea()
     }
 
-    /// 与「继续阅读」卡片同一套主色渐变口径：按浅色/深色模式压低饱和度与亮度，保证文字对比度。
-    private func backgroundColors(for accent: UIColor) -> [Color] {
+    private func topGlowColor(for accent: UIColor) -> Color {
         var h: CGFloat = 0
         var s: CGFloat = 0
         var b: CGFloat = 0
         accent.getHue(&h, saturation: &s, brightness: &b, alpha: nil)
         if colorScheme == .dark {
-            let sat = min(s, 0.80)
-            return [
-                Color(hue: Double(h), saturation: Double(sat * 0.70), brightness: 0.22),
-                Color(hue: Double(h), saturation: Double(sat * 0.85), brightness: 0.12)
-            ]
+            return Color(hue: Double(h), saturation: Double(min(s, 0.72) * 0.75), brightness: 0.34).opacity(0.85)
         }
-        let sat = min(s, 0.72)
-        return [
-            Color(hue: Double(h), saturation: Double(sat * 0.50), brightness: 0.93),
-            Color(hue: Double(h), saturation: Double(sat * 0.66), brightness: 0.82)
-        ]
+        return Color(hue: Double(h), saturation: Double(min(s, 0.70) * 0.65), brightness: 0.94).opacity(0.75)
     }
 
     // MARK: - 文案
@@ -295,14 +453,24 @@ struct BookDetailScreen: View {
         }
     }
 
-    /// 中文习惯的字数：85000 → 8万5千字，1234 → 1234字。
+    /// 中文习惯的字数：85000 → 8.5万字 / 8万字，1234 → 1234字。
     private var wordCountText: String {
         let count = book.wordCount
         guard count > 0 else { return "—" }
         guard count >= 10_000 else { return "\(count)字" }
-        let wan = count / 10_000
-        let qian = (count % 10_000) / 1000
-        return qian > 0 ? "\(wan)万\(qian)千字" : "\(wan)万字"
+        let value = Double(count) / 10_000.0
+        let rounded = (value * 10).rounded() / 10
+        if rounded.truncatingRemainder(dividingBy: 1) == 0 {
+            return "\(Int(rounded))万字"
+        }
+        return String(format: "%.1f万字", rounded)
+    }
+
+    private func cleaned(_ raw: String?) -> String? {
+        guard let value = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else {
+            return nil
+        }
+        return value
     }
 
     private static let dateFormatter: DateFormatter = {
@@ -313,15 +481,6 @@ struct BookDetailScreen: View {
     }()
 
     // MARK: - 行为
-
-    @ViewBuilder
-    private var reader: some View {
-        if book.contentKind == "book" && book.fileFormat.lowercased() == "epub" {
-            ReaderScreen(book: book)
-        } else {
-            ComicReaderScreen(book: book)
-        }
-    }
 
     private var moveSheet: some View {
         MoveToFolderSheet(
@@ -343,6 +502,17 @@ struct BookDetailScreen: View {
                 }
             }
         )
+    }
+
+    private func applyScrapedDraft(_ draft: BookMetadataDraft) {
+        do {
+            try BookMetadataChanges.save(bookID: book.id, draft: draft, in: context.container)
+            if draft.coverData != nil {
+                Task { await loadAccent() }
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
     }
 
     private func loadAccent() async {

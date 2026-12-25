@@ -111,9 +111,7 @@ struct StatsView: View {
                     selectedBook = book
                 }
             }
-            .fullScreenCover(item: $selectedBook) { book in
-                BookOpenDestination(book: book)
-            }
+            .bookOpenPresenter(selectedBook: $selectedBook)
         }
     }
 

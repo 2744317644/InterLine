@@ -17,6 +17,7 @@ struct BookMetadataEditor: View {
     @State private var pickerItem: PhotosPickerItem?
     @State private var isLoadingCover = false
     @State private var isSaving = false
+    @State private var isScraping = false
     @State private var errorMessage: String?
 
     private enum Field: Hashable {
@@ -64,7 +65,14 @@ struct BookMetadataEditor: View {
                     Button("取消") { dismiss() }
                         .disabled(isSaving)
                 }
-                ToolbarItem(placement: .confirmationAction) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button {
+                        focusedField = nil
+                        isScraping = true
+                    } label: {
+                        Label("Bangumi 刮削", systemImage: "sparkles")
+                    }
+                    .disabled(isSaving)
                     Button("保存") { save() }
                         .fontWeight(.semibold)
                         .disabled(!canSave)
@@ -72,6 +80,18 @@ struct BookMetadataEditor: View {
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
                     Button("完成") { focusedField = nil }
+                }
+            }
+            .sheet(isPresented: $isScraping) {
+                BangumiScraperSheet(
+                    initialQuery: draft.trimmedTitle.isEmpty ? book.title : draft.trimmedTitle,
+                    currentDraft: draft,
+                    hasExistingCover: newCover != nil || existingCover != nil || book.hasCover
+                ) { updated in
+                    draft = updated
+                    if let data = updated.coverData, let image = UIImage(data: data) {
+                        newCover = image
+                    }
                 }
             }
             .alert("保存失败", isPresented: Binding(
