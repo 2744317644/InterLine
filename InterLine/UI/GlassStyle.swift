@@ -43,6 +43,32 @@ extension View {
             self.modifier(LegacyGlassModifier(shape: shape))
         }
     }
+
+    /// iOS 26+ 绑定弹窗的非线性液态玻璃展开源（从底部圆形玻璃按钮向上平滑形变展开）。
+    @ViewBuilder
+    func adaptiveMatchedTransitionSource<ID: Hashable>(
+        id: ID,
+        in namespace: Namespace.ID
+    ) -> some View {
+        if #available(iOS 26.0, *) {
+            self.matchedTransitionSource(id: id, in: namespace)
+        } else {
+            self
+        }
+    }
+
+    /// iOS 26+ 为 `.sheet` 应用原生非线性缩放形变展开动画；旧系统回退标准弹窗动效。
+    @ViewBuilder
+    func adaptiveZoomSheetTransition<ID: Hashable>(
+        sourceID: ID,
+        in namespace: Namespace.ID
+    ) -> some View {
+        if #available(iOS 26.0, *) {
+            self.navigationTransition(.zoom(sourceID: sourceID, in: namespace))
+        } else {
+            self
+        }
+    }
 }
 
 private struct LegacyGlassModifier<S: InsettableShape>: ViewModifier {

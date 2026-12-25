@@ -1,6 +1,7 @@
 import Foundation
 import ReadiumNavigator
 import ReadiumShared
+import UIKit
 
 enum ReaderTheme: String, Codable, CaseIterable, Identifiable {
     case auto, light, sepia, dark
@@ -575,6 +576,48 @@ struct ReaderSettings: Codable, Equatable {
         case .light, .sepia: return false
         case .auto: return systemIsDark
         }
+    }
+
+    /// 当前阅读主题对应的整页画布底色十六进制值，与 Readium `preferences(...)` 口径一致。
+    func effectiveCanvasBackgroundHex(
+        systemIsDark: Bool,
+        screenBrightness: Double = 0.5,
+        at date: Date = .now
+    ) -> String {
+        if customColorsEnabled, let background = customBackgroundHex {
+            return background
+        }
+        if let preset = themePreset {
+            let dark = effectiveColorModeIsDark(
+                systemIsDark: systemIsDark,
+                screenBrightness: screenBrightness,
+                at: date
+            )
+            return preset.palette(isDark: dark).backgroundHex
+        }
+        switch readiumTheme(systemIsDark: systemIsDark, screenBrightness: screenBrightness, at: date) {
+        case .dark: return "#000000"
+        case .sepia: return "#FAF4E8"
+        case .light: return "#FFFFFF"
+        }
+    }
+
+    func effectiveCanvasUIColor(
+        systemIsDark: Bool,
+        screenBrightness: Double = 0.5,
+        at date: Date = .now
+    ) -> UIColor {
+        let cleaned = effectiveCanvasBackgroundHex(
+            systemIsDark: systemIsDark,
+            screenBrightness: screenBrightness,
+            at: date
+        ).trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+        var value: UInt64 = 0
+        Scanner(string: cleaned).scanHexInt64(&value)
+        let r = CGFloat((value >> 16) & 0xFF) / 255
+        let g = CGFloat((value >> 8) & 0xFF) / 255
+        let b = CGFloat(value & 0xFF) / 255
+        return UIColor(red: r, green: g, blue: b, alpha: 1)
     }
 
     private static func hexLuminance(_ hex: String) -> Double? {

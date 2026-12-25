@@ -28,6 +28,7 @@ final class NavigatorHostController: UIViewController, UIGestureRecognizerDelega
         addChild(navigator)
         navigator.view.frame = view.bounds
         navigator.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.backgroundColor = navigator.view.backgroundColor
         view.addSubview(navigator.view)
         navigator.didMove(toParent: self)
         current = navigator

@@ -129,6 +129,7 @@ final class ReaderViewModel: ObservableObject {
         )
         bind(navigator)
         syncContentInsets()
+        syncCanvasBackgroundColor()
         navigationAdapter.animatedTransition = settingsStore.settings.isPageTurnAnimated
         lastAutoNight = settingsStore.settings.isNight(at: .now)
         if let data = book.bookmarkData {
@@ -233,10 +234,54 @@ final class ReaderViewModel: ObservableObject {
         )
     }
 
+    /// 当前页面的有效整页底色：单页装帧底色优先，否则与当前阅读主题背景色一致。
+    var effectiveCanvasUIColor: UIColor {
+        if let pageBackground {
+            return pageBackground.uiColor
+        }
+        return settingsStore.settings.effectiveCanvasUIColor(
+            systemIsDark: systemIsDark,
+            screenBrightness: Double(UIScreen.main.brightness),
+            at: .now
+        )
+    }
+
+    /// 同步更新 navigator 与各层 UIKit 容器背景色，消除切换主题时正文与上下留白不同步变色的延迟。
+    func syncCanvasBackgroundColor() {
+        let canvasColor = effectiveCanvasUIColor
+        let preservesPublisherCanvas = pageBackground != nil
+        UIView.performWithoutAnimation {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            defer { CATransaction.commit() }
+            navigator.view.backgroundColor = canvasColor
+            navigator.view.superview?.backgroundColor = canvasColor
+            Self.applyCanvasColor(canvasColor, in: navigator.view, preservesPublisherCanvas: preservesPublisherCanvas)
+        }
+    }
+
+    private static func applyCanvasColor(_ color: UIColor, in root: UIView, preservesPublisherCanvas: Bool) {
+        for child in root.subviews {
+            if let webView = child as? WKWebView {
+                if !preservesPublisherCanvas {
+                    webView.superview?.backgroundColor = color
+                    webView.scrollView.backgroundColor = color
+                    webView.underPageBackgroundColor = color
+                }
+            } else {
+                if !preservesPublisherCanvas || child is UIScrollView {
+                    child.backgroundColor = color
+                }
+                applyCanvasColor(color, in: child, preservesPublisherCanvas: preservesPublisherCanvas)
+            }
+        }
+    }
+
     func applyPreferences() {
         applyInteractionSettings()
         navigationAdapter.animatedTransition = settingsStore.settings.isPageTurnAnimated
             && settingsStore.settings.resolvedPageTurnStyle == .slide
+        syncCanvasBackgroundColor()
         navigator.submitPreferences(currentPreferences())
         refreshPagination()
         syncContentInsets()
@@ -434,6 +479,7 @@ final class ReaderViewModel: ObservableObject {
         navigator = rebuilt
         bind(rebuilt)
         syncContentInsets()
+        syncCanvasBackgroundColor()
     }
 
     // MARK: - 阅读位置与书签
@@ -727,6 +773,36 @@ final class ReaderViewModel: ObservableObject {
         return result.sorted { $0.start < $1.start }
     }
 
+    /// 返回目录条目对应的起始页码/位置编号（用于章节列表右侧页码显示）。
+    func startingPosition(for entry: TOCEntry) -> Int? {
+        guard !publicationPositions.isEmpty else { return nil }
+        let href = entry.link.url().string
+        let resource = Self.resourcePath(href)
+        let anchor = Self.fragment(of: href)
+        if let anchor,
+           let exact = publicationPositions.first(where: {
+               Self.resourcePath($0.href.string) == resource && $0.locations.fragments.contains(anchor)
+           }),
+           let pos = exact.locations.position {
+            return pos
+        }
+        if let first = publicationPositions.first(where: { Self.resourcePath($0.href.string) == resource }),
+           let pos = first.locations.position {
+            return pos
+        }
+        return nil
+    }
+
+    /// 目录顶部副标题（如「第 268/347 页」；位置表未就绪时回退百分比）。
+    var headerPageSummary: String {
+        if positionCount > 0 {
+            let estimate = max(1, min(positionCount, Int(min(1, max(0, totalProgression)) * Double(positionCount)) + 1))
+            let current = currentLocator?.locations.position ?? estimate
+            return "第 \(current)/\(positionCount) 页"
+        }
+        return totalProgression.formatted(.percent.precision(.fractionLength(1)))
+    }
+
     private static func resourcePath(_ href: String) -> String {
         let value = href.components(separatedBy: "#").first ?? ""
         return value.removingPercentEncoding ?? value
@@ -949,6 +1025,7 @@ extension ReaderViewModel: EPUBNavigatorDelegate {
         let next = currentLocator.flatMap { pageBackgrounds[PublisherPanel.normalizedHref($0.href.string)] }
         if pageBackground != next {
             pageBackground = next
+            syncCanvasBackgroundColor()
         }
     }
 
