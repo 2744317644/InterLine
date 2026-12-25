@@ -132,12 +132,12 @@ struct GlobalEbookSettingsView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     LabeledContent("页边距", value: "\(store.settings.pageMargins.formatted()) 倍")
                     Slider(value: $store.settings.pageMargins, in: 0.5...2.5, step: 0.1)
-                        .appSensoryFeedback(.selection, trigger: store.settings.pageMargins)
+                        .appSliderBoundaryHaptics(value: store.settings.pageMargins, in: 0.5...2.5)
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     LabeledContent("上下边距", value: "\(Int(store.settings.verticalMarginPoints.rounded())) pt")
                     Slider(value: verticalMarginsBinding, in: 0...64, step: 2)
-                        .appSensoryFeedback(.selection, trigger: store.settings.verticalMarginPoints)
+                        .appSliderBoundaryHaptics(value: store.settings.verticalMarginPoints, in: 0...64)
                 }
                 Toggle("横屏双栏", isOn: landscapeBinding)
                     .disabled(store.settings.scroll)
@@ -148,7 +148,7 @@ struct GlobalEbookSettingsView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         LabeledContent("翻页间隔", value: "\(Int(store.settings.autoTurnSeconds.rounded())) 秒")
                         Slider(value: autoTurnValueBinding, in: 2...30, step: 1)
-                            .appSensoryFeedback(.selection, trigger: store.settings.autoTurnSeconds)
+                            .appSliderBoundaryHaptics(value: store.settings.autoTurnSeconds, in: 2...30)
                     }
                 }
             } header: {
@@ -335,7 +335,7 @@ private struct EbookAdvancedTypographyView: View {
                 if let height = store.settings.activeLineHeight {
                     HStack {
                         Slider(value: lineHeightBinding, in: 1.2...2.2, step: 0.05)
-                            .appSensoryFeedback(.selection, trigger: height)
+                            .appSliderBoundaryHaptics(value: height, in: 1.2...2.2)
                         Text("\(height.formatted()) 倍")
                             .monospacedDigit()
                             .font(.subheadline)
@@ -346,7 +346,7 @@ private struct EbookAdvancedTypographyView: View {
                 if let spacing = store.settings.activeLetterSpacing {
                     HStack {
                         Slider(value: letterSpacingBinding, in: 0...0.3, step: 0.02)
-                            .appSensoryFeedback(.selection, trigger: spacing)
+                            .appSliderBoundaryHaptics(value: spacing, in: 0...0.3)
                         Text("\(spacing.formatted(.number.precision(.fractionLength(2)))) em")
                             .monospacedDigit()
                             .font(.subheadline)
@@ -357,7 +357,7 @@ private struct EbookAdvancedTypographyView: View {
                 if let spacing = store.settings.resolvedParagraphSpacing {
                     HStack {
                         Slider(value: paragraphSpacingBinding, in: 0...1.5, step: 0.05)
-                            .appSensoryFeedback(.selection, trigger: spacing)
+                            .appSliderBoundaryHaptics(value: spacing, in: 0...1.5)
                         Text(spacing.formatted(.number.precision(.fractionLength(2))))
                             .monospacedDigit()
                             .font(.subheadline)
@@ -433,7 +433,7 @@ struct GlobalComicSettingsView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         LabeledContent("页间距", value: "\(Int(settings.verticalSpacingPoints.rounded())) pt")
                         Slider(value: verticalSpacingBinding, in: 0...24, step: 2)
-                            .appSensoryFeedback(.selection, trigger: settings.verticalSpacingPoints)
+                            .appSliderBoundaryHaptics(value: settings.verticalSpacingPoints, in: 0...24)
                     }
                 }
             } header: {
@@ -491,7 +491,7 @@ struct GlobalComicSettingsView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         LabeledContent("翻页间隔", value: "\(Int(settings.autoTurnSeconds.rounded())) 秒")
                         Slider(value: autoTurnValueBinding, in: 2...30, step: 1)
-                            .appSensoryFeedback(.selection, trigger: settings.autoTurnSeconds)
+                            .appSliderBoundaryHaptics(value: settings.autoTurnSeconds, in: 2...30)
                     }
                 }
             } header: {

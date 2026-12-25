@@ -92,12 +92,14 @@ struct ReaderThemeSwatches: View {
 struct ReaderFontSizeControl: View {
     @Binding var value: Double
     private let range: ClosedRange<Double> = 0.6...2.4
+    @State private var stepTapTick = 0
 
     var body: some View {
         HStack(spacing: 8) {
             stepButton("减小字号", size: 15, delta: -0.1)
             Slider(value: $value, in: range, step: 0.1)
                 .accessibilityLabel("字号")
+                .appSliderBoundaryHaptics(value: value, in: range)
             stepButton("增大字号", size: 21, delta: 0.1)
             Text(value.formatted(.percent.precision(.fractionLength(0))))
                 .font(.subheadline)
@@ -107,13 +109,17 @@ struct ReaderFontSizeControl: View {
                 .minimumScaleFactor(0.75)
                 .frame(minWidth: 46, alignment: .trailing)
         }
-        .appSensoryFeedback(.selection, trigger: value)
+        .appSensoryFeedback(.selection, trigger: stepTapTick)
     }
 
     private func stepButton(_ label: String, size: CGFloat, delta: Double) -> some View {
         Button {
             let stepped = ((value + delta) * 10).rounded() / 10
-            value = min(range.upperBound, max(range.lowerBound, stepped))
+            let next = min(range.upperBound, max(range.lowerBound, stepped))
+            if next != value {
+                value = next
+                stepTapTick += 1
+            }
         } label: {
             Text("A")
                 .font(.system(size: size, weight: .medium))

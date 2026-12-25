@@ -131,6 +131,35 @@ extension View {
         modifier(ConditionalHapticModifier(feedback: feedback, trigger: trigger, condition: condition))
     }
 
+    /// 滑块端点触觉反馈：仅在值从区间内部到达最左端（`lowerBound`）或最右端（`upperBound`）时轻震一下，
+    /// 避免在滑块拖动过程中每一格连续抖动。
+    func appSliderBoundaryHaptics<V: BinaryFloatingPoint>(
+        value: V,
+        in range: ClosedRange<V>,
+        isActive: Bool = true,
+        tolerance: V = 0.0001
+    ) -> some View {
+        let edge: SliderBoundaryEdge = {
+            if value <= range.lowerBound + tolerance { return .min }
+            if value >= range.upperBound - tolerance { return .max }
+            return .middle
+        }()
+        return appSensoryFeedback(.impact(weight: .light), trigger: edge) { old, new in
+            isActive && old != new && new != .middle
+        }
+    }
+
+    /// 在半屏液态玻璃弹窗内的 `NavigationStack`（含二级推入页）中清除导航容器默认纯白底色，
+    /// 让系统原生液态玻璃完整透出；开启「降低透明度」或普通全屏设置页保持系统默认实底。
+    @ViewBuilder
+    func glassNavigationContainer(enabled: Bool = true) -> some View {
+        if enabled {
+            modifier(GlassNavigationContainerModifier())
+        } else {
+            self
+        }
+    }
+
     /// 可展开半屏弹窗的统一档位：
     /// iOS 26+ 在未开启「降低透明度」且非横屏紧凑高度时，将展开上限设为 `.fraction(0.88)` 而非 `.large`，
     /// 避免在半屏液态玻璃与全屏实底之间上下拖动切换时触发材质与列表行底色瞬切闪烁。
@@ -146,6 +175,24 @@ extension View {
                 selection: selection
             )
         )
+    }
+}
+
+private enum SliderBoundaryEdge: Equatable {
+    case min
+    case middle
+    case max
+}
+
+private struct GlassNavigationContainerModifier: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *), !reduceTransparency {
+            content.containerBackground(.clear, for: .navigation)
+        } else {
+            content
+        }
     }
 }
 

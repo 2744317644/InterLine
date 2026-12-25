@@ -51,6 +51,7 @@ struct ImportedFontsView: View {
         .onAppear { fonts = ImportedFont.installed() }
         .scrollContentBackground(panelRow == nil ? .automatic : .hidden)
         .toolbarBackground(panelRow == nil ? .automatic : .hidden, for: .navigationBar)
+        .glassNavigationContainer(enabled: panelRow != nil)
     }
 
     private func delete(at offsets: IndexSet) {

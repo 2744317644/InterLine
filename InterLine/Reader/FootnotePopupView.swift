@@ -15,6 +15,7 @@ struct FootnotePopupView: View {
                 .ignoresSafeArea(edges: .bottom)
             .navigationTitle("脚注")
             .navigationBarTitleDisplayMode(.inline)
+            .glassNavigationContainer()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("关闭") { dismiss() }

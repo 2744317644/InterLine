@@ -54,6 +54,7 @@ struct CloudAuthSheet: View {
             }
             .navigationTitle("\(provider.displayName)授权")
             .navigationBarTitleDisplayMode(.inline)
+            .glassNavigationContainer()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { dismiss() }

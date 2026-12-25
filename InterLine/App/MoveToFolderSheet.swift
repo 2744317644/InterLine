@@ -62,6 +62,7 @@ struct MoveToFolderSheet: View {
             }
             .navigationTitle(showsRemoveOption ? "移动至" : "移入\(folderLabel)")
             .navigationBarTitleDisplayMode(.inline)
+            .glassNavigationContainer()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { dismiss() }

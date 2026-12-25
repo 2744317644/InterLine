@@ -367,7 +367,7 @@ private struct GesturesAndActionsSettings: View {
                     }
                     .frame(height: 50)
                     Slider(value: $edge, in: 0.15...0.4, step: 0.05)
-                        .appSensoryFeedback(.selection, trigger: edge)
+                        .appSliderBoundaryHaptics(value: edge, in: 0.15...0.4)
                     Text("左右各 \(Int((edge * 100).rounded()))%，电子书与漫画分页阅读时生效。")
                         .foregroundStyle(.secondary)
                         .font(.footnote)

@@ -534,6 +534,7 @@ private struct ReadingDayDetailView: View {
             }
             .navigationTitle(date.formatted(date: .abbreviated, time: .omitted))
             .navigationBarTitleDisplayMode(.inline)
+            .glassNavigationContainer()
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成") { dismiss() }
@@ -676,6 +677,7 @@ private struct DailyGoalEditorSheet: View {
             }
             .navigationTitle("每日阅读目标")
             .navigationBarTitleDisplayMode(.inline)
+            .glassNavigationContainer()
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成") { dismiss() }
@@ -683,5 +685,6 @@ private struct DailyGoalEditorSheet: View {
             }
         }
         .presentationDetents([.medium])
+        .presentationDragIndicator(.visible)
     }
 }

@@ -105,5 +105,6 @@ struct ReadingHUDSettings: View {
         }
         .scrollContentBackground(panelRow == nil ? .automatic : .hidden)
         .toolbarBackground(panelRow == nil ? .automatic : .hidden, for: .navigationBar)
+        .glassNavigationContainer(enabled: panelRow != nil)
     }
 }

@@ -343,17 +343,23 @@ private struct TapZoneRatioSlider: View {
         ReaderTapZoneLayout.bandRatios(for: splits)
     }
 
-    private var dragHapticStep: Int? {
-        guard let activeThumb else { return nil }
+    private var activeBoundaryHit: Int {
+        guard let activeThumb else { return 0 }
         let current = ReaderTapZoneLayout.normalizedSplits(splits)
-        return Int((current[activeThumb] * 20).rounded())
-    }
-
-    private var isSnappedToDefault: Bool {
-        guard let activeThumb else { return false }
-        let current = ReaderTapZoneLayout.normalizedSplits(splits)
-        let target = activeThumb == 0 ? (1.0 / 3.0) : (2.0 / 3.0)
-        return abs(current[activeThumb] - target) < 0.0005
+        let tolerance = 0.001
+        if activeThumb == 0 {
+            let minVal = ReaderTapZoneLayout.minBandRatio
+            let maxVal = current[1] - ReaderTapZoneLayout.minMiddleRatio
+            if current[0] <= minVal + tolerance { return -1 }
+            if current[0] >= maxVal - tolerance { return 1 }
+            return 0
+        } else {
+            let minVal = current[0] + ReaderTapZoneLayout.minMiddleRatio
+            let maxVal = 1.0 - ReaderTapZoneLayout.minBandRatio
+            if current[1] <= minVal + tolerance { return -2 }
+            if current[1] >= maxVal - tolerance { return 2 }
+            return 0
+        }
     }
 
     var body: some View {
@@ -404,12 +410,8 @@ private struct TapZoneRatioSlider: View {
                 )
             }
             .frame(height: 38)
-            .appSensoryFeedback(.selection, trigger: activeThumb != nil)
-            .appSensoryFeedback(.selection, trigger: dragHapticStep) { old, new in
-                old != nil && new != nil
-            }
-            .appSensoryFeedback(.impact(weight: .light), trigger: isSnappedToDefault) { old, new in
-                !old && new
+            .appSensoryFeedback(.impact(weight: .light), trigger: activeBoundaryHit) { old, new in
+                old != new && new != 0
             }
 
             HStack(spacing: 0) {
@@ -497,7 +499,7 @@ struct ComicTapZoneSettings: View {
                 Text("左右边缘各 \(Int((edge * 100).rounded()))% · 宽度与电子书共用").font(.footnote)
                 Slider(value: $edge, in: 0.15...0.4, step: 0.05)
                     .accessibilityLabel("左右翻页区域")
-                    .appSensoryFeedback(.selection, trigger: edge)
+                    .appSliderBoundaryHaptics(value: edge, in: 0.15...0.4)
             }
         }
     }

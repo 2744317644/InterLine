@@ -115,8 +115,6 @@ struct ReadingBrightnessRow: View {
     @State private var value: Double = 0.5
     @State private var isDragging = false
 
-    private var hapticStep: Int { Int((value * 20).rounded()) }
-
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: "sun.min.fill")
@@ -139,7 +137,7 @@ struct ReadingBrightnessRow: View {
                 }
             )
             .accessibilityLabel("屏幕亮度")
-            .appSensoryFeedback(.selection, trigger: hapticStep) { _, _ in isDragging }
+            .appSliderBoundaryHaptics(value: value, in: 0.05 ... 1, isActive: isDragging)
             Image(systemName: "sun.max.fill")
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)

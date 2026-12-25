@@ -47,6 +47,7 @@ struct ReadingSettingsPanel<Content: View>: View {
             content()
                 .navigationTitle(title)
                 .navigationBarTitleDisplayMode(.inline)
+                .glassNavigationContainer()
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {
                         Button("完成") { dismiss() }

@@ -562,6 +562,7 @@ struct CloudSelectionSummaryView: View {
             }
             .navigationTitle("已选 \(selection.count) 项")
             .navigationBarTitleDisplayMode(.inline)
+            .glassNavigationContainer()
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("关闭") { dismiss() }

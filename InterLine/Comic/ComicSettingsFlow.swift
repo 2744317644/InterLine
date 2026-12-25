@@ -164,6 +164,7 @@ struct ComicSettingsFlow: View {
         NavigationStack {
             settingsBody
                 .toolbarBackground(.hidden, for: .navigationBar)
+                .glassNavigationContainer()
                 .navigationTitle("漫画设置")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -347,7 +348,7 @@ struct ComicSettingsFlow: View {
                     Label("页间距 \(Int(settings.verticalSpacingPoints.rounded())) pt", systemImage: "arrow.up.and.down")
                         .font(.subheadline)
                     Slider(value: verticalSpacingBinding, in: 0...24, step: 2)
-                        .appSensoryFeedback(.selection, trigger: settings.verticalSpacingPoints)
+                        .appSliderBoundaryHaptics(value: settings.verticalSpacingPoints, in: 0...24)
                 }
             }
         } footer: {
@@ -369,7 +370,7 @@ struct ComicSettingsFlow: View {
             if settings.isAutoTurnEnabled {
                 Slider(value: autoTurnBindingValue, in: 2...30, step: 1)
                     .accessibilityLabel("自动翻页间隔")
-                    .appSensoryFeedback(.selection, trigger: settings.autoTurnSeconds)
+                    .appSliderBoundaryHaptics(value: settings.autoTurnSeconds, in: 2...30)
             }
         } footer: {
             Text("自动翻页在隐藏工具栏后开始，到达末尾停止。")
