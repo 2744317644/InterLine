@@ -54,12 +54,38 @@ struct LibraryView: View {
         )
     }
 
+    @GestureState private var isHorizontalSwiping = false
+    @State private var lastHorizontalSwipeAt: Date = .distantPast
+
+    private var shouldSuppressTapAfterSwipe: Bool {
+        isHorizontalSwiping || Date().timeIntervalSince(lastHorizontalSwipeAt) < 0.25
+    }
+
     private var sectionSwipeGesture: some Gesture {
-        DragGesture(minimumDistance: 28, coordinateSpace: .local)
+        DragGesture(minimumDistance: 14, coordinateSpace: .local)
+            .updating($isHorizontalSwiping) { value, state, _ in
+                guard !isSelecting, path.isEmpty else { return }
+                let dx = abs(value.translation.width)
+                let dy = abs(value.translation.height)
+                if dx > 14 && dx > dy * 1.2 {
+                    state = true
+                }
+            }
+            .onChanged { value in
+                guard !isSelecting, path.isEmpty else { return }
+                let dx = abs(value.translation.width)
+                let dy = abs(value.translation.height)
+                if dx > 14 && dx > dy * 1.2 {
+                    lastHorizontalSwipeAt = Date()
+                }
+            }
             .onEnded { value in
                 guard !isSelecting, path.isEmpty else { return }
                 let dx = value.translation.width
                 let dy = value.translation.height
+                if abs(dx) > 14 && abs(dx) > abs(dy) * 1.2 {
+                    lastHorizontalSwipeAt = Date()
+                }
                 guard abs(dx) > 54, abs(dx) > abs(dy) * 1.4 else { return }
                 if dx < 0, shelf.section == .books {
                     shelf.section = .comics
@@ -355,6 +381,7 @@ struct LibraryView: View {
 
     private func lastReadCard(_ book: Book) -> some View {
         LastReadCard(book: book) {
+            guard !shouldSuppressTapAfterSwipe else { return }
             selectedBook = book
         }
     }
@@ -569,6 +596,7 @@ struct LibraryView: View {
     // MARK: - 选择
 
     private func tapBook(_ book: Book) {
+        guard !shouldSuppressTapAfterSwipe else { return }
         if isSelecting {
             toggleBookSelection(book.id)
         } else {
@@ -577,7 +605,7 @@ struct LibraryView: View {
     }
 
     private func tapFolder(_ folder: BookFolder) {
-        guard !isSelecting else { return }
+        guard !isSelecting, !shouldSuppressTapAfterSwipe else { return }
         path.append(FolderRoute(id: folder.id, name: folder.name, section: shelf.section))
     }
 
