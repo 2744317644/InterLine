@@ -1,0 +1,34 @@
+# 全局设置、统计与整库备份（`InterLine/Settings/` & `InterLine/Stats/`）
+
+> **返回总文档**：[DEVELOPMENT.md](../DEVELOPMENT.md)
+
+本文档说明 iOS 系统设置风格的全局设置架构、新增偏好的联动检查清单、存储分析与整库备份恢复机制，以及阅读统计与月历模块。
+
+---
+
+## 1. 全局设置架构（`InterLine/Settings/`）
+
+全局「设置」页对齐 **iOS 18/26 系统设置** 规范，与阅读器内半屏面板职责彻底解耦：
+
+| 文件 | 职责说明 |
+| --- | --- |
+| `SettingsView.swift` | 设置首页（`.large` 导航标题 + `.searchable` 全局检索 + 顶部「行间书库」概览卡），以及「显示与外观」「书架」「手势与操作」「阅读目标」「关于与帮助」各二级页。 |
+| `SettingsComponents.swift` | 系统设置通用视觉原语：29×29 圆角彩色图标徽章 `SettingsIconBadge`、二级页顶部大说明卡 `SettingsHeaderCard`、设置行对齐辅助、全局检索索引 `SettingsSearchIndex` 与异步磁盘体积测算。 |
+| `GlobalReadingSettings.swift` | 全局「电子书」（`GlobalEbookSettingsView` + 高级排版三级页 `EbookAdvancedTypographyView`）与全局「漫画」（`GlobalComicSettingsView`）纯多级 `Form` 设置页。 |
+| `StorageSettings.swift` | 「数据与存储」页：彩色分段存储空间条 `StorageUsageCard`、一键清理漫画缓存、整库导出（`UIDocumentPickerViewController` 导出文件夹）与整库恢复。 |
+| `LibraryBackup.swift` | 整库未加密备份与恢复引擎：打包/恢复原书、封面、系列、书签、进度、单书排版、阅读记录、导入字体与 `PreferencesSnapshot`（全部全局偏好）。 |
+
+### 新增偏好设置三处联动检查清单（强制规范）
+每次新增 `@AppStorage` / `UserDefaults` 或 `ReaderSettings` / `ComicReaderSettings` 字段时，**必须同步检查以下三处**：
+1. **整库备份与恢复（`LibraryBackup.swift`）**：纳入 `PreferencesSnapshot`，恢复完成后确认对应 `ObservableObject`（`ReaderSettingsStore`、`ComicSettingsStore`、`ReaderInteractionStore`、`HighRefreshManager`）均调用 `reloadFromDefaults()` 即时刷新内存状态。
+2. **设置全文搜索（`SettingsComponents.swift`）**：将新设置项及常用中英文关键词补充至 `SettingsSearchIndex.allItems`，确保用户搜索直达目标子页。
+3. **阅读器热更新**：若该偏好影响正在阅读的画面（如 HUD、亮度、点击区域、翻页动画等），确认阅读器视图监听变化并立即生效，不得要求退出重进书籍。
+
+---
+
+## 2. 阅读统计与月历（`InterLine/Stats/`）
+
+| 文件 | 职责说明 |
+| --- | --- |
+| `StatsView.swift` | 统计主页：书籍概览指标（总藏书 / 在读 / 已读 / 书签 / 累计时长 / 日均时长）、每日阅读目标进度与快捷编辑器（`DailyGoalEditor`，预设按钮与设置页统一采用 `Capsule` + `NoFlashButtonStyle`）、可翻月阅读月历（辅助功能超大字号自动退化为按日列表）与单日阅读明细弹窗。 |
+| `StatsCharts.swift` | 基于原生 **Swift Charts** 的阅读趋势柱状/折线图卡片与交互标注胶囊（使用语义实底避免深色模式透色）。 |

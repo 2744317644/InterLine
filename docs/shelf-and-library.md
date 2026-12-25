@@ -1,0 +1,53 @@
+# 书架、详情与数据层（`InterLine/App/` & `InterLine/Library/`）
+
+> **返回总文档**：[DEVELOPMENT.md](../DEVELOPMENT.md)
+
+本文档说明应用入口、根导航、书架/系列/搜索/书籍详情界面、Bangumi 元数据刮削，以及 SwiftData 模型与本地文件系统原子化管理机制。
+
+---
+
+## 1. 数据模型与持久化约定（`InterLine/Library/`）
+
+### 1.1 SwiftData 核心模型
+- **`Book.swift`**：书籍主模型，记录 `id`、`fileHash`（SHA-256）、`contentKind`（`"book"` / `"comic"`）、`fileFormat`（`epub` / `pdf` / `mobi`）、元数据（`title`、`author`、`summary`、`publisher`、`publishDate`、`isbn`、`series`）、阅读状态（`locatorJSON`、`totalProgression`、`currentPageIndex`、`pageCount`、`wordCount`、`lastOpenedAt`、`readingStatus`）、`folderID`、书签列表与单书覆盖配置（`readingPreferences`、`comicPreferences`）。
+- **`BookFolder.swift`**：系列/文件夹模型，按 `contentKind` 区分书库与漫画分区；删除系列时仅清空成员书的 `folderID`，不删除原书。
+- **`ReadingRecord.swift` & `ReadingSession.swift`**：按「书籍 + 自然日」累计阅读时长并落盘，进度达 99% 记为已读完。
+
+### 1.2 文件沙盒与原子化变更规则
+- **`BookStorage.swift`**：统一管理原书文件（按扩展名存储）、封面 JPEG 与漫画解包缓存（`Caches/ComicPages/<sha256>/`）路径；删除书籍时同步清理所有关联缓存。
+- **原子变更与回滚（强制规范）**：
+  - `LibraryChanges.swift`：书籍入库、删除与启动垃圾回收（`collect(in:)`）。
+  - `FolderChanges.swift`：系列创建、重命名、批量移入/移出、删除。
+  - `BookMetadata.swift`：`BookMetadataDraft` 与 `BookMetadataChanges`（修改书名/作者/简介/封面时的并发锁与失败回滚）。
+  - **规则**：禁止在 SwiftUI View 中直接散落 `FileManager` 写/删操作，凡涉及「文件 + SwiftData」联动变更必须经过上述协调器。
+
+### 1.3 导入与封面管线
+- **`ReadiumService.swift` & `BookImporter.swift` & `ImportDiagnostics.swift`**：EPUB 2/3 解析（`AssetRetriever` + `PublicationOpener`）、封面提取、按分区 SHA-256 秒传去重、失败诊断与批量汇总。
+- **`EPUBWordCounter.swift`**：后台异步统计 EPUB 有效字数，供书籍详情页回填展示。
+- **`CoverImages.swift`**：封面缩略图缓存与主色提取（供首页「继续阅读」顶卡底色与书籍详情页顶部氛围光使用）。
+
+---
+
+## 2. 应用入口与书架界面（`InterLine/App/`）
+
+| 文件 | 职责说明 |
+| --- | --- |
+| `InterLineApp.swift` | 应用入口、SwiftData `ModelContainer` 初始化与全局环境注入（`ShelfModel`、`ReaderSettingsStore`、`ComicSettingsStore`、`ReaderInteractionStore`、`CloudDriveStore`、`PendingDeletionStore`、`HighRefreshManager`）。 |
+| `RootTabView.swift` | 根标签栏（书架 / 统计 / 设置 + iOS 18+ 原生底部 `.search` 搜索页签）、全局导入进度浮层与完成弹窗、`onOpenURL` 外部文件接收。 |
+| `ShelfView.swift` | 书架根容器：托管 `ShelfModel`、文档选择器 `EpubDocumentPicker`、网盘导入弹窗、底部 Toast 与延迟撤销提示、导入结果汇总页。 |
+| `LibraryView.swift` | 书库/漫画双分区主界面（记忆上次退出分区）、封面取色「继续阅读」卡片、左上角分区切换菜单、右上角导入/多选/更多工具栏、网格/列表布局与底部多选悬浮条（文件夹不参与多选）。 |
+| `FolderBooksView.swift` | 系列详情页：顶部扇形封面轮播（`SeriesCoverFan`）、与书籍详情页一致的原生胶囊主按钮、卷册网格与多选管理。 |
+| `ShelfHeader.swift` | 导航栏排序菜单 `ShelfSortMenu`、「更多」菜单 `ShelfMoreMenu`（排序/筛选/布局 + 触觉反馈）与状态行 `ShelfStatusBar`。 |
+| `ShelfBookCell.swift` / `ShelfCardDetails.swift` / `ShelfCoverBadges.swift` / `FolderCover.swift` / `SeriesCoverFan.swift` | 书架卡片组件：封面叠层书名、底部进度细条、可选格式/百分比角标、多选蒙版（配合 `NoFlashButtonStyle` 防止按压闪变）、文件夹封面自动轮换与数量角标。 |
+| `LibrarySearchView.swift` | 底部独立搜索页签，支持书名/作者实时检索，默认展开搜索框，点击后走统一的 `bookOpenPresenter`。 |
+| `MoveToFolderSheet.swift` | 批量移动书籍到已有系列或新建系列的原生弹窗。 |
+
+---
+
+## 3. 书籍详情页与 Bangumi 元数据刮削
+
+| 文件 | 职责说明 |
+| --- | --- |
+| `BookDetailScreen.swift` | 通过 `bookOpenPresenter(selectedBook:)` 统一承接书架、系列、搜索、统计页的开书动作：当 `library.detailOnOpen` 开启时以原生 `.sheet` 弹出大卡片（柔和封面氛围光、居中精巧胶囊「开始/继续阅读」主按钮、4 列元数据条、可展开简介卡、书籍信息卡、原生 `.toolbar` 关闭/编辑/移入系列），点击阅读后再以 `.fullScreenCover` 进入全屏阅读器；关闭 `detailOnOpen` 时直达阅读器。 |
+| `BookMetadataEditor.swift` | 书籍元数据编辑 `.sheet`（书名、作者、系列、出版社、出版日期、ISBN、简介、本地/相册换封面，顶部内置 Bangumi 一键刮削入口）。 |
+| `BangumiClient.swift` & `BangumiScraperSheet.swift` | 对接 Bangumi 公开 v0 API（无须登录或密钥）：自动清洗书名卷号/括号后缀发起搜索，解析条目详情与 infobox（作者/出版社/出版日期/ISBN），提供字段级勾选预览（默认优先填补简介与本地空白字段，不误覆盖已有封面），在详情页无简介时仅展示卡片内单一主入口，有简介时展示右上角小胶囊。 |
