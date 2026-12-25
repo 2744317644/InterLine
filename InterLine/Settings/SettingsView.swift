@@ -1,82 +1,247 @@
+import SwiftData
 import SwiftUI
 
 struct SettingsView: View {
+    @Query private var allBooks: [Book]
     @EnvironmentObject private var reader: ReaderSettingsStore
     @EnvironmentObject private var comics: ComicSettingsStore
     @EnvironmentObject private var interaction: ReaderInteractionStore
     @EnvironmentObject private var cloud: CloudDriveStore
+    @EnvironmentObject private var pendingDeletion: PendingDeletion
     @Environment(\.colorScheme) private var colorScheme
-    @AppStorage("shelf.style") private var shelf = "标准"
+    @AppStorage("app.theme") private var appTheme = "auto"
+    @AppStorage("shelf.style") private var shelfStyle = "标准"
     @AppStorage("reader.statusBarMode") private var statusBarMode: ReaderStatusBarMode = .immersive
+    @AppStorage("stats.dailyGoalMinutes") private var dailyGoalMinutes = 0
+
+    @State private var path = NavigationPath()
+    @State private var searchText = ""
+    @State private var storage: StorageBreakdown?
+
+    private var visibleBooks: [Book] {
+        allBooks.filter { !pendingDeletion.hiddenBookIDs.contains($0.id) }
+    }
+
+    private var bookCount: Int {
+        visibleBooks.filter { $0.contentKind == "book" }.count
+    }
+
+    private var comicCount: Int {
+        visibleBooks.filter { $0.contentKind == "comic" }.count
+    }
+
+    private var appearanceSummary: String {
+        switch appTheme {
+        case "light": return "浅色"
+        case "dark": return "深色"
+        default: return "跟随系统"
+        }
+    }
+
+    private var goalSummary: String {
+        dailyGoalMinutes > 0 ? "\(dailyGoalMinutes) 分钟/天" : "关闭"
+    }
 
     private var signedInProviders: String {
-        CloudProvider.allCases.filter { cloud.isSignedIn($0) }.map(\.displayName).joined(separator: "、")
+        let names = CloudProvider.allCases.filter { cloud.isSignedIn($0) }.map(\.displayName)
+        return names.isEmpty ? "未登录" : names.joined(separator: "、")
+    }
+
+    private var storageSummary: String {
+        guard let storage else { return "" }
+        return storage.formatted(storage.total)
+    }
+
+    private var overviewSubtitle: String {
+        var parts = ["\(bookCount) 本书", "\(comicCount) 部漫画"]
+        if let storage {
+            parts.append(storage.formatted(storage.total))
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private var appVersion: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+    }
+
+    private var searchResults: [SettingsSearchItem] {
+        SettingsSearchIndex.search(searchText)
+    }
+
+    private var isSearching: Bool {
+        !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    NavigationLink { AppearanceSettings() } label: {
-                        row("外观与书架", "paintpalette.fill", .indigo, shelf)
-                    }
-                }
-                Section("阅读") {
-                    NavigationLink { ReaderSettingsFlow(embedded: true) } label: {
-                        row("电子书阅读", "book.fill", .blue, reader.settings.themeDescription(systemIsDark: colorScheme == .dark))
-                    }
-                    NavigationLink { InteractionSettings() } label: {
-                        row("翻页与操作", "hand.tap.fill", .teal, interaction.layout.preset.displayName)
-                    }
-                    NavigationLink { ReadingHUDSettings().navigationTitle("HUD 与状态栏") } label: {
-                        row("HUD 与状态栏", "rectangle.grid.1x2.fill", .purple, statusBarMode.displayName)
-                    }
-                    NavigationLink { ComicSettingsFlow(settingsStore: comics, embedded: true) } label: {
-                        row("漫画阅读", "rectangle.split.2x1.fill", .orange, comics.settings.layout.displayName)
-                    }
-                }
-                Section {
-                    NavigationLink { CloudAccountsView() } label: {
-                        row("网盘导入", "icloud.and.arrow.down.fill", .cyan, signedInProviders)
-                    }
-                } footer: {
-                    Text("支持内置应用直接扫码授权，也可改用你自己的百度网盘或阿里云盘开放平台凭证，把网盘里的书籍下载到本机。")
-                }
-                Section {
-                    NavigationLink { StorageSettings() } label: {
-                        row("数据与存储", "externaldrive.fill", .green)
-                    }
-                    NavigationLink { AboutView() } label: {
-                        row("关于与帮助", "info.circle.fill", .gray, Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
-                    }
-                } footer: {
-                    Text("书籍、进度、书签和设置保存在本机。换机或卸载前，请先导出备份。")
+        NavigationStack(path: $path) {
+            Group {
+                if isSearching {
+                    searchResultList
+                } else {
+                    mainSettingsList
                 }
             }
             .navigationTitle("设置")
+            .searchable(text: $searchText, prompt: "搜索")
+            .navigationDestination(for: SettingsDestination.self) { destination in
+                destinationView(for: destination)
+            }
+        }
+        .task {
+            storage = await StorageBreakdown.measure()
+        }
+        .onChange(of: allBooks.count) { _, _ in
+            Task { storage = await StorageBreakdown.measure() }
         }
     }
 
-    private func row(_ title: String, _ icon: String, _ color: Color, _ detail: String = "") -> some View {
-        LabeledContent {
-            if !detail.isEmpty {
-                Text(detail)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+    // MARK: - 一级设置首页
+
+    private var mainSettingsList: some View {
+        List {
+            // 顶部概览头卡（对标 iOS 系统设置首卡）
+            Section {
+                NavigationLink(value: SettingsDestination.storage) {
+                    HStack(spacing: 14) {
+                        SettingsIconBadge(icon: "books.vertical.fill", color: .accentColor, size: 52)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("行间书库")
+                                .font(.title3.weight(.semibold))
+                                .foregroundStyle(.primary)
+                            Text(overviewSubtitle)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                                .lineLimit(1)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
             }
-        } label: {
-            HStack(spacing: 12) {
-                Image(systemName: icon)
-                    .font(.system(size: 16, weight: .medium)).foregroundStyle(.white)
-                    .frame(width: 32, height: 32)
-                    .background(color.gradient, in: RoundedRectangle(cornerRadius: 9))
-                Text(title)
+
+            Section {
+                NavigationLink(value: SettingsDestination.display) {
+                    SettingsRow(title: "显示与外观", icon: "sun.max.fill", color: .blue, detail: appearanceSummary)
+                }
+                NavigationLink(value: SettingsDestination.shelf) {
+                    SettingsRow(title: "书架", icon: "books.vertical.fill", color: .indigo, detail: shelfStyle)
+                }
+            }
+
+            Section {
+                NavigationLink(value: SettingsDestination.ebook) {
+                    SettingsRow(
+                        title: "电子书",
+                        icon: "book.fill",
+                        color: .blue,
+                        detail: reader.settings.themeDescription(systemIsDark: colorScheme == .dark)
+                    )
+                }
+                NavigationLink(value: SettingsDestination.comic) {
+                    SettingsRow(
+                        title: "漫画",
+                        icon: "rectangle.split.2x1.fill",
+                        color: .orange,
+                        detail: comics.settings.layout.displayName
+                    )
+                }
+                NavigationLink(value: SettingsDestination.gestures) {
+                    SettingsRow(
+                        title: "手势与操作",
+                        icon: "hand.tap.fill",
+                        color: .teal,
+                        detail: interaction.layout.preset.displayName
+                    )
+                }
+                NavigationLink(value: SettingsDestination.hud) {
+                    SettingsRow(
+                        title: "HUD 与状态栏",
+                        icon: "rectangle.grid.1x2.fill",
+                        color: .purple,
+                        detail: statusBarMode.displayName
+                    )
+                }
+            }
+
+            Section {
+                NavigationLink(value: SettingsDestination.goal) {
+                    SettingsRow(title: "阅读目标", icon: "flame.fill", color: .pink, detail: goalSummary)
+                }
+                NavigationLink(value: SettingsDestination.cloud) {
+                    SettingsRow(title: "网盘导入", icon: "icloud.and.arrow.down.fill", color: .cyan, detail: signedInProviders)
+                }
+            }
+
+            Section {
+                NavigationLink(value: SettingsDestination.storage) {
+                    SettingsRow(title: "数据与存储", icon: "externaldrive.fill", color: .gray, detail: storageSummary)
+                }
+                NavigationLink(value: SettingsDestination.about) {
+                    SettingsRow(title: "关于行间", icon: "info.circle.fill", color: .gray, detail: appVersion)
+                }
             }
         }
-        .padding(.vertical, 3)
+        .listStyle(.insetGrouped)
+    }
+
+    // MARK: - 设置搜索结果
+
+    @ViewBuilder
+    private var searchResultList: some View {
+        if searchResults.isEmpty {
+            ContentUnavailableView.search(text: searchText.trimmingCharacters(in: .whitespacesAndNewlines))
+        } else {
+            List {
+                ForEach(searchResults) { item in
+                    NavigationLink(value: item.destination) {
+                        HStack(spacing: 12) {
+                            SettingsIconBadge(icon: item.icon, color: item.tintColor)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.title)
+                                    .foregroundStyle(.primary)
+                                Text(item.path)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .alignmentGuide(.listRowSeparatorLeading) { d in d[.leading] }
+                        }
+                    }
+                }
+            }
+            .listStyle(.insetGrouped)
+        }
+    }
+
+    @ViewBuilder
+    private func destinationView(for destination: SettingsDestination) -> some View {
+        switch destination {
+        case .display:
+            DisplayAppearanceSettings()
+        case .shelf:
+            ShelfSettingsView()
+        case .ebook:
+            GlobalEbookSettingsView()
+        case .comic:
+            GlobalComicSettingsView(settingsStore: comics)
+        case .gestures:
+            GesturesAndActionsSettings()
+        case .hud:
+            ReadingHUDSettings(showsHeader: true)
+                .navigationTitle("HUD 与状态栏")
+                .navigationBarTitleDisplayMode(.inline)
+        case .goal:
+            ReadingGoalSettingsView()
+        case .cloud:
+            CloudAccountsView()
+        case .storage:
+            StorageSettings()
+        case .about:
+            AboutView()
+        }
     }
 }
+
+// MARK: - 全局外观工具
 
 enum AppAppearance {
     static let tints = ["默认", "海蓝", "松绿", "琥珀", "紫藤", "玫瑰"]
@@ -105,121 +270,78 @@ enum AppAppearance {
     }
 }
 
-private struct AppearanceSettings: View {
+// MARK: - 显示与外观（仿 iOS「显示与亮度」）
+
+private struct DisplayAppearanceSettings: View {
     @EnvironmentObject private var highRefresh: HighRefreshManager
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("app.theme") private var theme = "auto"
     @AppStorage("app.tint") private var tint = "默认"
-    @AppStorage("shelf.style") private var style = "标准"
-    @AppStorage("shelf.lastReadCard") private var lastReadCard = true
-    @AppStorage("shelf.showFormatBadge") private var showFormatBadge = true
-    @AppStorage("shelf.showProgressBadge") private var showProgressBadge = false
-    @AppStorage("library.detailOnOpen") private var detailOnOpen = true
-    @AppStorage("shelf.rotateFolderCover") private var rotateFolderCover = true
-    @AppStorage("stats.dailyGoalMinutes") private var dailyGoalMinutes = 0
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var dailyGoalEnabled: Binding<Bool> {
+    private var isAutomatic: Binding<Bool> {
         Binding(
-            get: { dailyGoalMinutes > 0 },
-            set: { enabled in
-                dailyGoalMinutes = enabled ? max(dailyGoalMinutes, 30) : 0
+            get: { theme == "auto" },
+            set: { auto in
+                theme = auto ? "auto" : (colorScheme == .dark ? "dark" : "light")
             }
         )
     }
 
-    var body: some View {
-        Form {
-            Section("应用外观") {
-                Picker("外观", selection: $theme) {
-                    Text("跟随系统").tag("auto")
-                    Text("浅色").tag("light")
-                    Text("深色").tag("dark")
-                }.pickerStyle(.segmented)
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("主题色")
-                    HStack {
-                        ForEach(AppAppearance.tints, id: \.self) { name in
-                            let isSelected = name == tint
-                            Button {
-                                tint = name
-                            } label: {
-                                Circle().fill(AppAppearance.color(name).gradient)
-                                    .frame(width: 30, height: 30)
-                                    .overlay {
-                                        Image(systemName: "checkmark")
-                                            .bold()
-                                            .foregroundStyle(.white)
-                                            .scaleEffect(isSelected ? 1 : 0.6)
-                                            .opacity(isSelected ? 1 : 0)
-                                            .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: isSelected)
-                                    }
-                                    .frame(maxWidth: .infinity, minHeight: 44)
-                            }
-                            .buttonStyle(NoFlashButtonStyle())
-                            .accessibilityLabel(name)
-                            .accessibilityAddTraits(isSelected ? .isSelected : [])
-                        }
-                    }
-                }
-            }
-            Section {
-                Toggle(isOn: $highRefresh.isEnabled) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("高刷锁定")
-                        Text("仅限阅读时以外")
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
-                }
-            } header: {
-                Text("刷新率")
-            } footer: {
-                Text("开启后，书架、系列和设置等非阅读界面会尽量锁定在 ProMotion 最高刷新率；进入电子书或漫画阅读时自动暂停。仅支持 ProMotion 屏幕的设备生效，低电量模式或系统“限制帧速率”开启时由系统接管。")
-            }
-            Section("书架布局") {
-                Picker("书架布局", selection: $style) {
-                    ForEach(["紧凑", "标准", "大图", "列表"], id: \.self) { Text($0) }
-                }.pickerStyle(.segmented)
-                Text("同时应用于书库、系列和漫画。").font(.footnote).foregroundStyle(.secondary)
-            }
-            Section {
-                Toggle("显示上次阅读卡片", isOn: $lastReadCard)
-                Toggle("文件夹封面自动轮换", isOn: $rotateFolderCover)
-                Toggle("封面格式角标", isOn: $showFormatBadge)
-                Toggle("封面百分比角标", isOn: $showProgressBadge)
-                Toggle("打开书籍时先显示详情页", isOn: $detailOnOpen)
-            } header: {
-                Text("书架显示")
-            } footer: {
-                Text("阅读进度默认以卡片细进度条展示，读完显示勾选标记；开启百分比角标后封面额外显示数字进度。关闭「打开书籍时先显示详情页」后，点击书籍会直接进入阅读器。")
-            }
-            Section {
-                Toggle("开启每日阅读目标", isOn: dailyGoalEnabled)
-                if dailyGoalMinutes > 0 {
-                    Stepper(value: $dailyGoalMinutes, in: 5...240, step: 5) {
-                        LabeledContent("每日目标", value: "\(dailyGoalMinutes) 分钟")
-                    }
-                }
-            } header: {
-                Text("阅读目标")
-            } footer: {
-                Text("开启后，统计页会显示今日阅读目标的完成进度。")
-            }
-        }.navigationTitle("外观与书架")
+    private var effectiveIsDark: Bool {
+        theme == "dark" || (theme == "auto" && colorScheme == .dark)
     }
-}
 
-private struct InteractionSettings: View {
-    @EnvironmentObject private var interaction: ReaderInteractionStore
-    @AppStorage("reading.awake") private var awake = false
-    @AppStorage("reading.edge") private var edge = 0.3
-    @AppStorage("reading.volumeKeys") private var volumeKeys = false
-    @AppStorage("app.haptics") private var haptics = true
     var body: some View {
         Form {
-            Section("屏幕") {
-                Toggle("阅读时保持屏幕常亮", isOn: $awake)
-                ReadingPortraitLockToggle()
+            SettingsHeaderCard(
+                icon: "sun.max.fill",
+                color: .blue,
+                title: "显示与外观",
+                description: "调整应用的明暗外观、主题色、阅读独立亮度与 ProMotion 刷新率策略。"
+            )
+
+            Section("外观") {
+                HStack(spacing: 24) {
+                    appearanceCard(title: "浅色", dark: false, selected: !effectiveIsDark) {
+                        theme = "light"
+                    }
+                    appearanceCard(title: "深色", dark: true, selected: effectiveIsDark) {
+                        theme = "dark"
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 8)
+
+                Toggle("跟随系统", isOn: isAutomatic)
             }
+
+            Section("主题色") {
+                HStack {
+                    ForEach(AppAppearance.tints, id: \.self) { name in
+                        let isSelected = name == tint
+                        Button {
+                            tint = name
+                        } label: {
+                            Circle().fill(AppAppearance.color(name).gradient)
+                                .frame(width: 30, height: 30)
+                                .overlay {
+                                    Image(systemName: "checkmark")
+                                        .font(.caption.bold())
+                                        .foregroundStyle(.white)
+                                        .scaleEffect(isSelected ? 1 : 0.6)
+                                        .opacity(isSelected ? 1 : 0)
+                                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: isSelected)
+                                }
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                        }
+                        .buttonStyle(NoFlashButtonStyle())
+                        .accessibilityLabel(name)
+                        .accessibilityAddTraits(isSelected ? .isSelected : [])
+                    }
+                }
+            }
+
             Section {
                 ReadingBrightnessControls(livePreview: false)
             } header: {
@@ -227,20 +349,137 @@ private struct InteractionSettings: View {
             } footer: {
                 Text("关闭跟随系统或拖动滑杆即可启用独立阅读亮度，仅在阅读时生效，退出阅读后自动恢复系统亮度。")
             }
+
             Section {
-                Toggle("音量键翻页", isOn: $volumeKeys)
+                Toggle(isOn: $highRefresh.isEnabled) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("高刷锁定")
+                        Text("仅限非阅读界面")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
             } header: {
-                Text("实体按键")
+                Text("刷新率")
             } footer: {
-                Text("音量减为下一页，音量加为上一页；电子书与漫画阅读时生效，停止阅读后恢复系统音量。")
+                Text("开启后，书架、系列与设置等非阅读界面尽量锁定在 ProMotion 最高刷新率；进入电子书或漫画阅读时自动暂停。低电量模式或系统「限制帧速率」开启时由系统接管。")
             }
+        }
+        .navigationTitle("显示与外观")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func appearanceCard(title: String, dark: Bool, selected: Bool, action: @escaping () -> Void) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        return Button(action: action) {
+            VStack(spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(dark ? Color(red: 0.11, green: 0.11, blue: 0.13) : Color(red: 0.95, green: 0.95, blue: 0.97))
+
+                    VStack(spacing: 6) {
+                        HStack(spacing: 5) {
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .fill(Color.accentColor.opacity(dark ? 0.85 : 0.78))
+                                .frame(width: 22, height: 30)
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .fill(dark ? Color.white.opacity(0.18) : Color.black.opacity(0.10))
+                                .frame(width: 22, height: 30)
+                        }
+                        RoundedRectangle(cornerRadius: 3, style: .continuous)
+                            .fill(dark ? Color.white.opacity(0.14) : Color.black.opacity(0.08))
+                            .frame(width: 49, height: 10)
+                    }
+                }
+                .frame(width: 72, height: 104)
+                .clipShape(shape)
+                .overlay {
+                    shape.strokeBorder(
+                        selected ? Color.accentColor : Color.primary.opacity(0.14),
+                        lineWidth: selected ? 2.5 : 1
+                    )
+                }
+
+                Text(title)
+                    .font(.subheadline)
+                    .foregroundStyle(.primary)
+
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                    .font(.title3)
+                    .foregroundStyle(selected ? Color.accentColor : Color.secondary.opacity(0.45))
+            }
+        }
+        .buttonStyle(NoFlashButtonStyle())
+        .accessibilityLabel("\(title)外观")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+// MARK: - 书架设置
+
+private struct ShelfSettingsView: View {
+    @AppStorage("shelf.style") private var style = "标准"
+    @AppStorage("shelf.lastReadCard") private var lastReadCard = true
+    @AppStorage("shelf.showFormatBadge") private var showFormatBadge = true
+    @AppStorage("shelf.showProgressBadge") private var showProgressBadge = false
+    @AppStorage("shelf.rotateFolderCover") private var rotateFolderCover = true
+    @AppStorage("library.detailOnOpen") private var detailOnOpen = true
+
+    var body: some View {
+        Form {
+            SettingsHeaderCard(
+                icon: "books.vertical.fill",
+                color: .indigo,
+                title: "书架",
+                description: "控制书库、系列与漫画书架的网格密度、封面角标与继续阅读卡片。"
+            )
+
             Section {
-                Toggle("触觉反馈", isOn: $haptics)
+                Picker("书架布局", selection: $style) {
+                    ForEach(["紧凑", "标准", "大图", "列表"], id: \.self) { Text($0) }
+                }
+                .pickerStyle(.segmented)
             } header: {
-                Text("反馈")
+                Text("布局")
             } footer: {
-                Text("控制书架操作、书签切换与进度条拖动时的轻微震动反馈。")
+                Text("同时应用于书库、系列和漫画。")
             }
+
+            Section {
+                Toggle("显示上次阅读卡片", isOn: $lastReadCard)
+                Toggle("文件夹封面自动轮换", isOn: $rotateFolderCover)
+                Toggle("封面格式角标", isOn: $showFormatBadge)
+                Toggle("封面百分比角标", isOn: $showProgressBadge)
+                Toggle("打开书籍时先显示详情页", isOn: $detailOnOpen)
+            } header: {
+                Text("显示内容")
+            } footer: {
+                Text("阅读进度默认以封面底部细进度条展示，读完显示勾选标记；开启百分比角标后会在封面额外显示数字进度。关闭「打开书籍时先显示详情页」后，点击书籍会直接进入阅读器。")
+            }
+        }
+        .navigationTitle("书架")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+// MARK: - 手势与操作（全局统一入口，消除重复）
+
+private struct GesturesAndActionsSettings: View {
+    @EnvironmentObject private var interaction: ReaderInteractionStore
+    @AppStorage("reading.awake") private var awake = false
+    @AppStorage("reading.edge") private var edge = 0.3
+    @AppStorage("reading.volumeKeys") private var volumeKeys = false
+    @AppStorage("app.haptics") private var haptics = true
+
+    var body: some View {
+        Form {
+            SettingsHeaderCard(
+                icon: "hand.tap.fill",
+                color: .teal,
+                title: "手势与操作",
+                description: "统一配置电子书与漫画的点击热区、实体音量键翻页、屏幕常亮、方向锁定与触觉反馈。"
+            )
+
             Section {
                 Picker("点击区域", selection: $interaction.layout.preset) {
                     ForEach(ReaderTapZonePreset.allCases) { option in
@@ -254,27 +493,135 @@ private struct InteractionSettings: View {
                             Text("工具栏").frame(maxWidth: .infinity).background(.background)
                             Text("翻页").frame(width: g.size.width * CGFloat(edge))
                         }
-                        .font(.caption).padding(.vertical, 16)
+                        .font(.caption)
+                        .padding(.vertical, 16)
                         .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 12))
-                    }.frame(height: 50)
+                    }
+                    .frame(height: 50)
                     Slider(value: $edge, in: 0.15...0.4, step: 0.05)
-                    Text("左右各 \(Int((edge * 100).rounded()))%，电子书与漫画分页阅读时生效。").foregroundStyle(.secondary).font(.footnote)
+                    Text("左右各 \(Int((edge * 100).rounded()))%，电子书与漫画分页阅读时生效。")
+                        .foregroundStyle(.secondary)
+                        .font(.footnote)
                 } else {
                     ReaderTapZoneGridEditor(layout: $interaction.layout)
                         .padding(.vertical, 4)
                         .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
-                    Text("点击对应区域执行所选操作；连续滚动或纵向阅读时点击仍只切换工具栏。")
+                    Text("点击对应区域执行所选操作；连续滚动或条漫阅读时点击仍只切换工具栏。")
                         .foregroundStyle(.secondary)
                         .font(.footnote)
+                }
+                NavigationLink {
+                    ComicTapZoneDetailView()
+                } label: {
+                    LabeledContent("漫画点击区域", value: interaction.hasComicOverride ? "独立配置" : "与电子书共用")
                 }
             } header: {
                 Text("点击区域")
             } footer: {
-                Text(interaction.hasComicOverride ? "九宫格仅用于电子书，边缘宽度与漫画共用。" : "电子书与漫画分页阅读时共用，可在漫画设置中单独配置。")
+                Text(interaction.hasComicOverride ? "当前九宫格仅用于电子书，漫画使用独立配置；左右边缘宽度仍共用。" : "电子书与漫画分页阅读时共用当前点击区域。")
             }
-        }.navigationTitle("翻页与操作")
+
+            Section {
+                Toggle("音量键翻页", isOn: $volumeKeys)
+            } header: {
+                Text("实体按键")
+            } footer: {
+                Text("音量减为下一页，音量加为上一页；电子书与漫画阅读时生效，停止阅读后恢复系统音量。")
+            }
+
+            Section("屏幕") {
+                Toggle("阅读时保持屏幕常亮", isOn: $awake)
+                ReadingPortraitLockToggle()
+            }
+
+            Section {
+                Toggle("触觉反馈", isOn: $haptics)
+            } header: {
+                Text("反馈")
+            } footer: {
+                Text("控制书架操作、书签切换与进度条拖动时的轻微震动反馈。")
+            }
+        }
+        .navigationTitle("手势与操作")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
+
+private struct ComicTapZoneDetailView: View {
+    var body: some View {
+        Form {
+            Section {
+                ComicTapZoneSettings()
+            } header: {
+                Text("漫画点击区域")
+            }
+        }
+        .navigationTitle("漫画点击区域")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+// MARK: - 每日阅读目标
+
+private struct ReadingGoalSettingsView: View {
+    @AppStorage("stats.dailyGoalMinutes") private var dailyGoalMinutes = 0
+    private let presets = [15, 30, 45, 60]
+
+    private var dailyGoalEnabled: Binding<Bool> {
+        Binding(
+            get: { dailyGoalMinutes > 0 },
+            set: { enabled in
+                dailyGoalMinutes = enabled ? max(dailyGoalMinutes, 30) : 0
+            }
+        )
+    }
+
+    var body: some View {
+        Form {
+            SettingsHeaderCard(
+                icon: "flame.fill",
+                color: .pink,
+                title: "阅读目标",
+                description: "设定每日阅读时长目标，并在「统计」页追踪每日达成情况与连续阅读天数。"
+            )
+
+            Section {
+                Toggle("开启每日阅读目标", isOn: dailyGoalEnabled)
+                if dailyGoalMinutes > 0 {
+                    Stepper(value: $dailyGoalMinutes, in: 5...240, step: 5) {
+                        LabeledContent("每日目标", value: "\(dailyGoalMinutes) 分钟")
+                    }
+                    HStack(spacing: 8) {
+                        ForEach(presets, id: \.self) { minutes in
+                            let selected = dailyGoalMinutes == minutes
+                            Button {
+                                dailyGoalMinutes = minutes
+                            } label: {
+                                Text("\(minutes) 分钟")
+                                    .font(.footnote.weight(.medium))
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 8)
+                                    .background(
+                                        selected ? Color.accentColor : Color.primary.opacity(0.08),
+                                        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    )
+                                    .foregroundStyle(selected ? .white : .primary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+            } footer: {
+                Text("电子书与漫画的阅读时长都会计入今日进度。")
+            }
+        }
+        .navigationTitle("阅读目标")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+// MARK: - 阅读常亮修饰器
 
 private struct ReadingAwake: ViewModifier {
     @AppStorage("reading.awake") private var awake = false
@@ -292,13 +639,27 @@ extension View {
     func readingAwake() -> some View { modifier(ReadingAwake()) }
 }
 
+// MARK: - 关于行间
+
 private struct AboutView: View {
+    private var version: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+    }
+
     var body: some View {
         Form {
+            SettingsHeaderCard(
+                icon: "book.pages.fill",
+                color: .accentColor,
+                title: "行间 · InterLine",
+                description: "面向 iOS 的本地 EPUB 与漫画阅读器，所有书籍、进度与设置均保存在本机。"
+            )
+
             Section {
-                LabeledContent("行间 · InterLine", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
-                LabeledContent("阅读引擎", value: "Readium Swift Toolkit")
+                LabeledContent("版本", value: version)
+                LabeledContent("电子书引擎", value: "Readium Swift Toolkit")
             }
+
             Section("使用帮助") {
                 DisclosureGroup("如何批量导入？") {
                     Text("在书架左上角切换书库或漫画，点右上角的加号，再从文件中选择多本书。EPUB 图片包请从漫画导入。导入时会自动复制所选文件到应用内以保证离线稳定读取。")
@@ -309,12 +670,12 @@ private struct AboutView: View {
                 DisclosureGroup("如何从网盘导入？") {
                     Text("在「设置 → 网盘导入」选择百度网盘或阿里云盘登录授权；显示「内置应用」的平台无需填写凭证，直接扫码授权即可，也可以按需改用你自己的开放平台凭证。授权后回到书架点右上角加号选择对应网盘，勾选 EPUB、PDF 或 MOBI 文件并点底部「导入」即可。凭证与登录状态仅保存在本机钥匙串，下载通过官方接口直连各网盘，不经过第三方服务器。")
                 }
+                DisclosureGroup("换机前如何备份？") {
+                    Text("在「设置 → 数据与存储」选择「导出书架备份」，将生成的整个文件夹保存到 iCloud 云盘或其他位置；换机后在同页面选择「从备份文件夹恢复」即可。")
+                }
             }
-            Section("外部链接") {
-                Link("版本更新说明", destination: URL(string: "https://github.com/2744317644/InterLine/releases")!)
-                Link("问题反馈", destination: URL(string: "https://github.com/2744317644/InterLine/issues")!)
-                Link("Readium 开源许可", destination: URL(string: "https://github.com/readium/swift-toolkit/blob/3.11.1/LICENSE")!)
-            }
-        }.navigationTitle("关于与帮助")
+        }
+        .navigationTitle("关于行间")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }

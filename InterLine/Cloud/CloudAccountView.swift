@@ -205,18 +205,21 @@ struct CloudAccountsView: View {
     @EnvironmentObject private var cloud: CloudDriveStore
 
     var body: some View {
-        List {
+        Form {
+            SettingsHeaderCard(
+                icon: "icloud.and.arrow.down.fill",
+                color: .cyan,
+                title: "网盘导入",
+                description: "通过官方开放接口直连百度网盘与阿里云盘，将电子书与漫画下载到本机书架。"
+            )
+
             Section {
                 ForEach(CloudProvider.allCases) { provider in
                     NavigationLink {
                         CloudProviderAccountView(provider: provider)
                     } label: {
                         HStack(spacing: 12) {
-                            Image(systemName: provider.symbolName)
-                                .font(.system(size: 16, weight: .medium))
-                                .foregroundStyle(.white)
-                                .frame(width: 32, height: 32)
-                                .background(provider.accentColor.gradient, in: RoundedRectangle(cornerRadius: 9))
+                            SettingsIconBadge(icon: provider.symbolName, color: provider.accentColor)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(provider.displayName)
                                 Text(statusText(for: provider))
@@ -224,17 +227,18 @@ struct CloudAccountsView: View {
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
                             }
+                            .alignmentGuide(.listRowSeparatorLeading) { d in d[.leading] }
                         }
-                        .padding(.vertical, 2)
                     }
                 }
             } header: {
-                Text("网盘导入")
+                Text("网盘账号")
             } footer: {
-                Text("从网盘导入会通过各平台官方开放接口读取目录，并下载所选书籍到本机导入，不会修改或删除网盘里的文件。凭证与登录状态仅保存在本机钥匙串；若某个平台显示「内置应用」，说明无需填写凭证，直接登录授权即可，也可在该平台设置里改用你自己的开放平台凭证。")
+                Text("从网盘导入只读取目录并下载所选书籍到本机，不会修改或删除网盘里的文件。凭证与登录状态仅保存在本机钥匙串；显示「内置应用」的平台无需填写凭证，直接扫码授权即可，也可改用你自己的开放平台凭证。")
             }
         }
         .navigationTitle("网盘导入")
+        .navigationBarTitleDisplayMode(.inline)
     }
 
     private func statusText(for provider: CloudProvider) -> String {

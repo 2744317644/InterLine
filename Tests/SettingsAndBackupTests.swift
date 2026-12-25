@@ -389,6 +389,22 @@ final class SettingsAndBackupTests: XCTestCase {
         XCTAssertEqual(layout.collectionViewContentSize.width, 800, accuracy: 0.5)
         XCTAssertEqual(layout.frameForPage(1)?.minY ?? -1, 1210, accuracy: 0.5)
     }
+
+    func testSettingsSearchIndexMatchesKeywordsAndAliases() {
+        XCTAssertTrue(SettingsSearchIndex.search("").isEmpty)
+        XCTAssertTrue(SettingsSearchIndex.search("   ").isEmpty)
+
+        XCTAssertEqual(SettingsSearchIndex.search("120hz").first?.destination, .display)
+        XCTAssertEqual(SettingsSearchIndex.search("日漫").first?.destination, .comic)
+        XCTAssertEqual(SettingsSearchIndex.search("白边").first?.destination, .comic)
+        XCTAssertEqual(SettingsSearchIndex.search("九宫格").first?.destination, .gestures)
+        XCTAssertEqual(SettingsSearchIndex.search("备份").first?.destination, .storage)
+        XCTAssertEqual(SettingsSearchIndex.search("百度").first?.destination, .cloud)
+
+        let multiTerm = SettingsSearchIndex.search("电子书 字体")
+        XCTAssertFalse(multiTerm.isEmpty)
+        XCTAssertTrue(multiTerm.allSatisfy { $0.destination == .ebook })
+    }
 }
 
 private final class DummyComicSource: ComicPageSource {
