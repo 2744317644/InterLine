@@ -278,6 +278,7 @@ private struct DisplayAppearanceSettings: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("app.theme") private var theme = "auto"
     @AppStorage("app.tint") private var tint = "默认"
+    @State private var appearanceTapTick = 0
 
     private var isAutomatic: Binding<Bool> {
         Binding(
@@ -304,14 +305,17 @@ private struct DisplayAppearanceSettings: View {
             Section("外观") {
                 HStack(spacing: 24) {
                     appearanceCard(title: "浅色", dark: false, selected: !effectiveIsDark) {
+                        if effectiveIsDark || theme == "auto" { appearanceTapTick += 1 }
                         theme = "light"
                     }
                     appearanceCard(title: "深色", dark: true, selected: effectiveIsDark) {
+                        if !effectiveIsDark || theme == "auto" { appearanceTapTick += 1 }
                         theme = "dark"
                     }
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 8)
+                .appSensoryFeedback(.selection, trigger: appearanceTapTick)
 
                 Toggle("跟随系统", isOn: isAutomatic)
             }
@@ -340,6 +344,7 @@ private struct DisplayAppearanceSettings: View {
                         .accessibilityAddTraits(isSelected ? .isSelected : [])
                     }
                 }
+                .appSensoryFeedback(.selection, trigger: tint)
             }
 
             Section {
@@ -439,6 +444,7 @@ private struct ShelfSettingsView: View {
                     ForEach(["紧凑", "标准", "大图", "列表"], id: \.self) { Text($0) }
                 }
                 .pickerStyle(.segmented)
+                .appSensoryFeedback(.selection, trigger: style)
             } header: {
                 Text("布局")
             } footer: {
@@ -486,6 +492,7 @@ private struct GesturesAndActionsSettings: View {
                         Text(option.displayName).tag(option)
                     }
                 }
+                .appSensoryFeedback(.selection, trigger: interaction.layout.preset)
                 if interaction.layout.preset == .standard {
                     GeometryReader { g in
                         HStack(spacing: 0) {
@@ -499,6 +506,7 @@ private struct GesturesAndActionsSettings: View {
                     }
                     .frame(height: 50)
                     Slider(value: $edge, in: 0.15...0.4, step: 0.05)
+                        .appSensoryFeedback(.selection, trigger: edge)
                     Text("左右各 \(Int((edge * 100).rounded()))%，电子书与漫画分页阅读时生效。")
                         .foregroundStyle(.secondary)
                         .font(.footnote)
@@ -539,7 +547,7 @@ private struct GesturesAndActionsSettings: View {
             } header: {
                 Text("反馈")
             } footer: {
-                Text("控制书架操作、书签切换与进度条拖动时的轻微震动反馈。")
+                Text("控制书架操作、设置选项切换、滑杆调节、书签与进度条拖动时的轻微震动反馈。")
             }
         }
         .navigationTitle("手势与操作")
@@ -614,6 +622,9 @@ private struct ReadingGoalSettingsView: View {
                 }
             } footer: {
                 Text("电子书与漫画的阅读时长都会计入今日进度。")
+            }
+            .appSensoryFeedback(.selection, trigger: dailyGoalMinutes) { old, new in
+                old > 0 && new > 0
             }
         }
         .navigationTitle("阅读目标")

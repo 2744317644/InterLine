@@ -229,13 +229,13 @@ struct BookDetailScreen: View {
 
             Button { isReading = true } label: {
                 Label(primaryActionTitle, systemImage: "book.pages.fill")
-                    .font(.headline)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6)
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: 220)
+                    .padding(.vertical, 4)
             }
             .buttonStyle(.borderedProminent)
             .buttonBorderShape(.capsule)
-            .controlSize(.large)
+            .controlSize(.regular)
             .padding(.top, 2)
         }
     }
@@ -292,15 +292,17 @@ struct BookDetailScreen: View {
                 Text("简介")
                     .font(.headline)
                 Spacer()
-                Button {
-                    isScraping = true
-                } label: {
-                    Label("Bangumi 刮削", systemImage: "sparkles")
-                        .font(.caption.weight(.medium))
+                if trimmedSummary != nil {
+                    Button {
+                        isScraping = true
+                    } label: {
+                        Label("Bangumi 刮削", systemImage: "sparkles")
+                            .font(.caption.weight(.medium))
+                    }
+                    .buttonStyle(.bordered)
+                    .buttonBorderShape(.capsule)
+                    .controlSize(.small)
                 }
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.capsule)
-                .controlSize(.small)
             }
 
             if let summary = trimmedSummary {

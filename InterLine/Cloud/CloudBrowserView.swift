@@ -37,6 +37,7 @@ struct CloudBrowserView: View {
                     }
                 }
                 .pickerStyle(.segmented)
+                .appSensoryFeedback(.selection, trigger: provider)
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
                 .padding(.bottom, 4)

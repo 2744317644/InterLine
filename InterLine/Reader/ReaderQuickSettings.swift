@@ -7,6 +7,7 @@ struct ReaderThemeSwatches: View {
     var overridden = false
     var includesAuto = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var tapTick = 0
 
     private var themes: [ReaderTheme] {
         includesAuto ? ReaderTheme.allCases : [.light, .sepia, .dark]
@@ -17,6 +18,7 @@ struct ReaderThemeSwatches: View {
             ForEach(themes) { theme in
                 let isSelected = !overridden && selection == theme
                 Button {
+                    if !isSelected { tapTick += 1 }
                     selection = theme
                 } label: {
                     VStack(spacing: 6) {
@@ -32,6 +34,7 @@ struct ReaderThemeSwatches: View {
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
+        .appSensoryFeedback(.selection, trigger: tapTick)
     }
 
     private func tile(_ theme: ReaderTheme, isSelected: Bool) -> some View {
@@ -104,6 +107,7 @@ struct ReaderFontSizeControl: View {
                 .minimumScaleFactor(0.75)
                 .frame(minWidth: 46, alignment: .trailing)
         }
+        .appSensoryFeedback(.selection, trigger: value)
     }
 
     private func stepButton(_ label: String, size: CGFloat, delta: Double) -> some View {
@@ -128,6 +132,7 @@ struct ReaderFontSizeControl: View {
 struct ReaderFontChips: View {
     @Binding var settings: ReaderSettings
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var tapTick = 0
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -136,7 +141,9 @@ struct ReaderFontChips: View {
                     chip(imported.name, font: .custom(imported.name, size: 15), isSelected: true) {}
                 }
                 ForEach(ReaderFont.allCases) { font in
-                    chip(font.displayName, font: previewFont(font), isSelected: settings.importedFont == nil && settings.font == font) {
+                    let selected = settings.importedFont == nil && settings.font == font
+                    chip(font.displayName, font: previewFont(font), isSelected: selected) {
+                        if !selected { tapTick += 1 }
                         var updated = settings
                         updated.importedFont = nil
                         updated.font = font
@@ -146,6 +153,7 @@ struct ReaderFontChips: View {
             }
             .padding(.vertical, 1)
         }
+        .appSensoryFeedback(.selection, trigger: tapTick)
     }
 
     private func chip(_ title: String, font: Font, isSelected: Bool, action: @escaping () -> Void) -> some View {

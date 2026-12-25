@@ -336,12 +336,15 @@ struct ScrubPopover: UIViewControllerRepresentable {
         }
 
         let hosting = UIHostingController(rootView: content)
+        // 清空 UIHostingController 默认不透明底色，让系统 UIPopoverPresentationController 原生液态玻璃与系统透明度设置完整透出。
+        hosting.view.backgroundColor = .clear
         hosting.sizingOptions = .preferredContentSize
         hosting.modalPresentationStyle = .popover
         if let popover = hosting.popoverPresentationController {
             // 按 Apple 官方文档（iOS 13.2+）：sourceRect 设为 .null 时，UIKit 会持续监听 sourceView.frame 变化并同步移动气泡与箭头。
             popover.sourceView = coordinator.anchorView ?? controller.view
             popover.sourceRect = .null
+            popover.backgroundColor = nil
             popover.permittedArrowDirections = [.down]
             popover.delegate = coordinator
         }

@@ -115,7 +115,7 @@ struct BangumiScraperSheet: View {
                 if isSearching {
                     ProgressView()
                         .padding(10)
-                        .background(.regularMaterial, in: Circle())
+                        .adaptiveGlass(in: Circle())
                         .padding(.top, 8)
                 }
             }

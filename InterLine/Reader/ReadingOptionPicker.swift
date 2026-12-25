@@ -39,5 +39,6 @@ struct ReadingOptionPicker<Option: ReadingOption>: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .appSensoryFeedback(.selection, trigger: selection)
     }
 }

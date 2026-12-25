@@ -209,6 +209,7 @@ struct ReaderTapZonePickerRow: View {
             }
             .pickerStyle(.menu)
             .labelsHidden()
+            .appSensoryFeedback(.selection, trigger: preset)
         }
     }
 }
@@ -251,6 +252,7 @@ struct ReaderTapZoneGridEditor: View {
                     cell(index)
                 }
             }
+            .appSensoryFeedback(.selection, trigger: layout.cells)
             TapZoneRatioSlider(title: "行高比例", splits: rowSplitsBinding)
             TapZoneRatioSlider(title: "列宽比例", splits: columnSplitsBinding)
             Text("至少保留一个「菜单」格，用于唤出工具栏。")
@@ -341,6 +343,19 @@ private struct TapZoneRatioSlider: View {
         ReaderTapZoneLayout.bandRatios(for: splits)
     }
 
+    private var dragHapticStep: Int? {
+        guard let activeThumb else { return nil }
+        let current = ReaderTapZoneLayout.normalizedSplits(splits)
+        return Int((current[activeThumb] * 20).rounded())
+    }
+
+    private var isSnappedToDefault: Bool {
+        guard let activeThumb else { return false }
+        let current = ReaderTapZoneLayout.normalizedSplits(splits)
+        let target = activeThumb == 0 ? (1.0 / 3.0) : (2.0 / 3.0)
+        return abs(current[activeThumb] - target) < 0.0005
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title)
@@ -390,6 +405,12 @@ private struct TapZoneRatioSlider: View {
             }
             .frame(height: 38)
             .appSensoryFeedback(.selection, trigger: activeThumb != nil)
+            .appSensoryFeedback(.selection, trigger: dragHapticStep) { old, new in
+                old != nil && new != nil
+            }
+            .appSensoryFeedback(.impact(weight: .light), trigger: isSnappedToDefault) { old, new in
+                !old && new
+            }
 
             HStack(spacing: 0) {
                 ForEach(0..<3, id: \.self) { index in
@@ -476,6 +497,7 @@ struct ComicTapZoneSettings: View {
                 Text("左右边缘各 \(Int((edge * 100).rounded()))% · 宽度与电子书共用").font(.footnote)
                 Slider(value: $edge, in: 0.15...0.4, step: 0.05)
                     .accessibilityLabel("左右翻页区域")
+                    .appSensoryFeedback(.selection, trigger: edge)
             }
         }
     }

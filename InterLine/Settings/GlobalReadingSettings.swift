@@ -135,13 +135,16 @@ struct GlobalEbookSettingsView: View {
                     Text("分页").tag(false)
                     Text("连续滚动").tag(true)
                 }
+                .appSensoryFeedback(.selection, trigger: store.settings.scroll)
                 VStack(alignment: .leading, spacing: 4) {
                     LabeledContent("页边距", value: "\(store.settings.pageMargins.formatted()) 倍")
                     Slider(value: $store.settings.pageMargins, in: 0.5...2.5, step: 0.1)
+                        .appSensoryFeedback(.selection, trigger: store.settings.pageMargins)
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     LabeledContent("上下边距", value: "\(Int(store.settings.verticalMarginPoints.rounded())) pt")
                     Slider(value: verticalMarginsBinding, in: 0...64, step: 2)
+                        .appSensoryFeedback(.selection, trigger: store.settings.verticalMarginPoints)
                 }
                 Toggle("横屏双栏", isOn: landscapeBinding)
                     .disabled(store.settings.scroll)
@@ -152,6 +155,7 @@ struct GlobalEbookSettingsView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         LabeledContent("翻页间隔", value: "\(Int(store.settings.autoTurnSeconds.rounded())) 秒")
                         Slider(value: autoTurnValueBinding, in: 2...30, step: 1)
+                            .appSensoryFeedback(.selection, trigger: store.settings.autoTurnSeconds)
                     }
                 }
             } header: {
@@ -338,6 +342,7 @@ private struct EbookAdvancedTypographyView: View {
                 if let height = store.settings.activeLineHeight {
                     HStack {
                         Slider(value: lineHeightBinding, in: 1.2...2.2, step: 0.05)
+                            .appSensoryFeedback(.selection, trigger: height)
                         Text("\(height.formatted()) 倍")
                             .monospacedDigit()
                             .font(.subheadline)
@@ -348,6 +353,7 @@ private struct EbookAdvancedTypographyView: View {
                 if let spacing = store.settings.activeLetterSpacing {
                     HStack {
                         Slider(value: letterSpacingBinding, in: 0...0.3, step: 0.02)
+                            .appSensoryFeedback(.selection, trigger: spacing)
                         Text("\(spacing.formatted(.number.precision(.fractionLength(2)))) em")
                             .monospacedDigit()
                             .font(.subheadline)
@@ -358,6 +364,7 @@ private struct EbookAdvancedTypographyView: View {
                 if let spacing = store.settings.resolvedParagraphSpacing {
                     HStack {
                         Slider(value: paragraphSpacingBinding, in: 0...1.5, step: 0.05)
+                            .appSensoryFeedback(.selection, trigger: spacing)
                         Text(spacing.formatted(.number.precision(.fractionLength(2))))
                             .monospacedDigit()
                             .font(.subheadline)
@@ -426,6 +433,7 @@ struct GlobalComicSettingsView: View {
                 Picker("阅读模式", selection: $settingsStore.settings.layout) {
                     ForEach(ComicLayoutMode.allCases) { Text($0.displayName).tag($0) }
                 }
+                .appSensoryFeedback(.selection, trigger: settings.layout)
                 if settings.layout != .vertical {
                     Toggle("从右到左（日漫）", isOn: $settingsStore.settings.rightToLeft)
                 }
@@ -439,6 +447,7 @@ struct GlobalComicSettingsView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         LabeledContent("页间距", value: "\(Int(settings.verticalSpacingPoints.rounded())) pt")
                         Slider(value: verticalSpacingBinding, in: 0...24, step: 2)
+                            .appSensoryFeedback(.selection, trigger: settings.verticalSpacingPoints)
                     }
                 }
             } header: {
@@ -453,9 +462,11 @@ struct GlobalComicSettingsView: View {
                 Picker("背景颜色", selection: backgroundBinding) {
                     ForEach(ComicBackground.allCases) { Text($0.displayName).tag($0) }
                 }
+                .appSensoryFeedback(.selection, trigger: settings.background)
                 Picker("图片清晰度", selection: imageQualityBinding) {
                     ForEach(ComicImageQuality.allCases) { Text($0.displayName).tag($0) }
                 }
+                .appSensoryFeedback(.selection, trigger: settings.resolvedImageQuality)
                 Toggle("自动裁白边", isOn: trimWhiteBordersBinding)
             } header: {
                 Text("画面")
@@ -469,12 +480,14 @@ struct GlobalComicSettingsView: View {
                         Picker("单页适配", selection: $fit) {
                             ForEach(["完整显示", "适宽", "适高"], id: \.self) { Text($0) }
                         }
+                        .appSensoryFeedback(.selection, trigger: fit)
                     }
                     Toggle("双击放大", isOn: $doubleTapZoom)
                     if doubleTapZoom {
                         Stepper(value: $zoom, in: 1.5...4, step: 0.5) {
                             LabeledContent("放大倍数", value: "\(zoom.formatted())×")
                         }
+                        .appSensoryFeedback(.selection, trigger: zoom)
                     }
                 } header: {
                     Text("适配与缩放")
@@ -492,6 +505,7 @@ struct GlobalComicSettingsView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         LabeledContent("翻页间隔", value: "\(Int(settings.autoTurnSeconds.rounded())) 秒")
                         Slider(value: autoTurnValueBinding, in: 2...30, step: 1)
+                            .appSensoryFeedback(.selection, trigger: settings.autoTurnSeconds)
                     }
                 }
             } header: {

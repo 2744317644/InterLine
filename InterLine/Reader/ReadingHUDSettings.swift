@@ -87,6 +87,7 @@ struct ReadingHUDSettings: View {
                     }
                 }
                 .disabled(!showProgress)
+                .appSensoryFeedback(.selection, trigger: progressStyle)
                 Picker("电量显示", selection: $batteryStyle) {
                     ForEach(HUDBatteryStyle.allCases) { style in
                         Text(style.displayName).tag(style)
@@ -94,6 +95,7 @@ struct ReadingHUDSettings: View {
                 }
                 .pickerStyle(.segmented)
                 .disabled(!showBattery)
+                .appSensoryFeedback(.selection, trigger: batteryStyle)
             }
             .listRowBackground(panelRow)
 
@@ -103,6 +105,7 @@ struct ReadingHUDSettings: View {
                         Text(mode.displayName).tag(mode)
                     }
                 }
+                .appSensoryFeedback(.selection, trigger: statusBarMode)
             } header: {
                 Text("系统状态栏")
             } footer: {

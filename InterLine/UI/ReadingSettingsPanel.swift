@@ -5,7 +5,7 @@ extension EnvironmentValues {
     @Entry var readingPanelRow: Color? = nil
 }
 
-/// 阅读器所有半屏/大屏弹窗共用的材质背景：iOS 26 使用系统玻璃，低版本使用细磨砂，降低透明度时回退实色。
+/// 旧系统（iOS 17–25）半屏弹窗共用的材质背景；iOS 26+ 交由系统原生 `.sheet` 渲染液态玻璃以跟随系统透明度设置。
 struct ReadingSheetBackground: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
@@ -16,10 +16,21 @@ struct ReadingSheetBackground: View {
     var body: some View {
         if reduceTransparency {
             Color(uiColor: .systemGroupedBackground)
-        } else if #available(iOS 26.0, *) {
-            Color.clear.glassEffect(.regular, in: ContainerRelativeShape())
         } else {
             Rectangle().fill(.thinMaterial)
+        }
+    }
+}
+
+private struct LegacySheetBackgroundModifier: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            // iOS 26+ 原生 .sheet 自带液态玻璃，覆盖 presentationBackground 会叠加/屏蔽系统液态玻璃透明度设置。
+            content
+        } else {
+            content.presentationBackground {
+                ReadingSheetBackground()
+            }
         }
     }
 }
@@ -45,9 +56,7 @@ struct ReadingSettingsPanel<Content: View>: View {
         .environment(\.readingPanelRow, ReadingSheetBackground.rowColor(reduceTransparency: reduceTransparency))
         .modifier(PanelDetents(selection: selectedDetent))
         .presentationDragIndicator(.visible)
-        .presentationBackground {
-            ReadingSheetBackground()
-        }
+        .modifier(LegacySheetBackgroundModifier())
     }
 }
 
@@ -82,9 +91,7 @@ struct ReaderSheetStyle: ViewModifier {
     func body(content: Content) -> some View {
         content
             .environment(\.readingPanelRow, ReadingSheetBackground.rowColor(reduceTransparency: reduceTransparency))
-            .presentationBackground {
-                ReadingSheetBackground()
-            }
+            .modifier(LegacySheetBackgroundModifier())
             .presentationDetents(verticalSizeClass == .compact ? [.large] : [quickHeight, expandedHeight], selection: Binding(
                 get: { verticalSizeClass == .compact ? .large : (expanded ? expandedHeight : quickHeight) },
                 set: { if verticalSizeClass != .compact { expanded = $0 == expandedHeight } }

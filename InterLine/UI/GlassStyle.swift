@@ -31,7 +31,7 @@ extension View {
         }
     }
 
-    /// iOS 26+ 使用系统 Liquid Glass；旧版本回退为系统材质卡片样式。
+    /// iOS 26+ 使用系统 Liquid Glass（自动跟随系统透明度与降低透明度设置）；旧版本回退为系统材质或实底。
     @ViewBuilder
     func adaptiveGlass<S: InsettableShape>(
         in shape: S,
@@ -40,7 +40,23 @@ extension View {
         if #available(iOS 26.0, *) {
             self.glassEffect(glassEffectValue(interactive: interactive), in: shape)
         } else {
-            self
+            self.modifier(LegacyGlassModifier(shape: shape))
+        }
+    }
+}
+
+private struct LegacyGlassModifier<S: InsettableShape>: ViewModifier {
+    let shape: S
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    func body(content: Content) -> some View {
+        if reduceTransparency {
+            content
+                .background(Color(uiColor: .secondarySystemGroupedBackground), in: shape)
+                .overlay(shape.strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.75))
+                .shadow(color: .black.opacity(0.06), radius: 12, y: 4)
+        } else {
+            content
                 .background(.regularMaterial, in: shape)
                 .overlay(shape.strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.5))
                 .shadow(color: .black.opacity(0.06), radius: 12, y: 4)

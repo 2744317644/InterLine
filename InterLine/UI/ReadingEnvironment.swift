@@ -113,23 +113,33 @@ struct ReadingBrightnessRow: View {
     var livePreview = true
     @AppStorage("reading.brightness") private var stored: Double = -1
     @State private var value: Double = 0.5
+    @State private var isDragging = false
+
+    private var hapticStep: Int { Int((value * 20).rounded()) }
 
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: "sun.min.fill")
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
-            Slider(value: Binding(
-                get: { value },
-                set: {
-                    value = $0
-                    stored = $0
-                    if livePreview {
-                        UIScreen.main.brightness = CGFloat($0)
+            Slider(
+                value: Binding(
+                    get: { value },
+                    set: {
+                        value = $0
+                        stored = $0
+                        if livePreview {
+                            UIScreen.main.brightness = CGFloat($0)
+                        }
                     }
+                ),
+                in: 0.05 ... 1,
+                onEditingChanged: { editing in
+                    isDragging = editing
                 }
-            ), in: 0.05 ... 1)
+            )
             .accessibilityLabel("屏幕亮度")
+            .appSensoryFeedback(.selection, trigger: hapticStep) { _, _ in isDragging }
             Image(systemName: "sun.max.fill")
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)

@@ -214,6 +214,7 @@ struct ComicSettingsFlow: View {
                 }
             }
             .pickerStyle(.segmented)
+            .appSensoryFeedback(.selection, trigger: selectedTab)
             .padding(.horizontal, 16)
             .padding(.top, 4)
             .padding(.bottom, 8)
@@ -266,6 +267,7 @@ struct ComicSettingsFlow: View {
             } label: {
                 Label("背景颜色", systemImage: "circle.lefthalf.filled")
             }
+            .appSensoryFeedback(.selection, trigger: settings.background)
             Picker(selection: imageQualityBinding) {
                 ForEach(ComicImageQuality.allCases) { option in
                     Text(option.displayName).tag(option)
@@ -273,6 +275,7 @@ struct ComicSettingsFlow: View {
             } label: {
                 Label("图片清晰度", systemImage: "sparkles")
             }
+            .appSensoryFeedback(.selection, trigger: settings.resolvedImageQuality)
             Toggle(isOn: trimWhiteBordersBinding) {
                 Label("自动裁白边", systemImage: "crop")
             }
@@ -298,6 +301,7 @@ struct ComicSettingsFlow: View {
                     } label: {
                         Label("单页适配", systemImage: "arrow.up.left.and.arrow.down.right")
                     }
+                    .appSensoryFeedback(.selection, trigger: fit)
                 }
                 Toggle(isOn: $doubleTapZoom) {
                     Label("双击放大", systemImage: "plus.magnifyingglass")
@@ -306,6 +310,7 @@ struct ComicSettingsFlow: View {
                     Stepper(value: $zoom, in: 1.5...4, step: 0.5) {
                         Label("放大倍数 \(zoom.formatted())×", systemImage: "magnifyingglass")
                     }
+                    .appSensoryFeedback(.selection, trigger: zoom)
                 }
             } footer: {
                 Text("关闭双击放大时，点按屏幕中央呼出工具栏零延迟；双指捏合缩放始终可用。")
@@ -335,6 +340,7 @@ struct ComicSettingsFlow: View {
             } label: {
                 Label("阅读模式", systemImage: "book.pages")
             }
+            .appSensoryFeedback(.selection, trigger: settings.layout)
             if settings.layout != .vertical {
                 Toggle(isOn: $settingsStore.settings.rightToLeft) {
                     Label("从右到左（日漫）", systemImage: "arrow.left.to.line")
@@ -355,6 +361,7 @@ struct ComicSettingsFlow: View {
                     Label("页间距 \(Int(settings.verticalSpacingPoints.rounded())) pt", systemImage: "arrow.up.and.down")
                         .font(.subheadline)
                     Slider(value: verticalSpacingBinding, in: 0...24, step: 2)
+                        .appSensoryFeedback(.selection, trigger: settings.verticalSpacingPoints)
                 }
             }
         } footer: {
@@ -376,6 +383,7 @@ struct ComicSettingsFlow: View {
             if settings.isAutoTurnEnabled {
                 Slider(value: autoTurnBindingValue, in: 2...30, step: 1)
                     .accessibilityLabel("自动翻页间隔")
+                    .appSensoryFeedback(.selection, trigger: settings.autoTurnSeconds)
             }
         } footer: {
             Text("自动翻页在隐藏工具栏后开始，到达末尾停止。")

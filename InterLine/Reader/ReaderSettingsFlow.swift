@@ -213,6 +213,7 @@ struct ReaderSettingsFlow: View {
                 }
             }
             .pickerStyle(.segmented)
+            .appSensoryFeedback(.selection, trigger: selectedTab)
             .padding(.horizontal, 16)
             .padding(.top, 4)
             .padding(.bottom, 8)
@@ -270,6 +271,7 @@ struct ReaderSettingsFlow: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             .accessibilityLabel("翻页方式")
+            .appSensoryFeedback(.selection, trigger: store.settings.scroll)
         }
     }
 
@@ -425,6 +427,7 @@ struct ReaderSettingsFlow: View {
             if let height = store.settings.activeLineHeight {
                 HStack {
                     Slider(value: lineHeightBinding, in: 1.2...2.2, step: 0.05)
+                        .appSensoryFeedback(.selection, trigger: height)
                     Text("\(height.formatted()) 倍")
                         .monospacedDigit()
                         .font(.subheadline)
@@ -436,6 +439,7 @@ struct ReaderSettingsFlow: View {
             if let spacing = store.settings.activeLetterSpacing {
                 HStack {
                     Slider(value: letterSpacingBinding, in: 0...0.3, step: 0.02)
+                        .appSensoryFeedback(.selection, trigger: spacing)
                     Text("\(spacing.formatted(.number.precision(.fractionLength(2)))) em")
                         .monospacedDigit()
                         .font(.subheadline)
@@ -448,6 +452,7 @@ struct ReaderSettingsFlow: View {
             if let spacing = store.settings.resolvedParagraphSpacing {
                 HStack {
                     Slider(value: paragraphSpacingBinding, in: 0...1.5, step: 0.05)
+                        .appSensoryFeedback(.selection, trigger: spacing)
                     Text(spacing.formatted(.number.precision(.fractionLength(2))))
                         .monospacedDigit()
                         .font(.subheadline)
@@ -507,10 +512,12 @@ struct ReaderSettingsFlow: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("页边距 \(store.settings.pageMargins.formatted()) 倍").font(.subheadline)
                 Slider(value: $store.settings.pageMargins, in: 0.5...2.5, step: 0.1)
+                    .appSensoryFeedback(.selection, trigger: store.settings.pageMargins)
             }
             VStack(alignment: .leading, spacing: 4) {
                 Text("上下边距 \(Int(store.settings.verticalMarginPoints.rounded())) pt").font(.subheadline)
                 Slider(value: verticalMarginsBinding, in: 0...64, step: 2)
+                    .appSensoryFeedback(.selection, trigger: store.settings.verticalMarginPoints)
             }
             Toggle(isOn: landscapeBinding) {
                 Label("横屏双栏", systemImage: "rectangle.split.2x1")
@@ -532,6 +539,7 @@ struct ReaderSettingsFlow: View {
             if store.settings.isAutoTurnEnabled {
                 Slider(value: autoTurnBindingValue, in: 2...30, step: 1)
                     .accessibilityLabel("自动翻页间隔")
+                    .appSensoryFeedback(.selection, trigger: store.settings.autoTurnSeconds)
             }
         } footer: {
             Text("位置编号与字号无关；本章页码按当前版式计算。自动翻页在隐藏工具栏后开始，页末停止；连续滚动模式下每次前进一屏。")
@@ -574,6 +582,7 @@ struct ReaderSettingsFlow: View {
                     Text("左右翻页区域 \(Int((edge * 100).rounded()))%")
                         .font(.subheadline)
                     Slider(value: $edge, in: 0.15...0.4, step: 0.05)
+                        .appSensoryFeedback(.selection, trigger: edge)
                 }
             } else {
                 ReaderTapZoneGridEditor(layout: $interaction.layout)

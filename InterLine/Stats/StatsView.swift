@@ -642,7 +642,7 @@ private struct DailyGoalEditorSheet: View {
                         }
                     }
                 } footer: {
-                    Text("也可以在「设置 → 外观与书架」中随时调整或关闭。")
+                    Text("也可以在「设置 → 阅读目标」中随时调整或关闭。")
                 }
                 if minutes > 0 {
                     Section("常用目标") {
@@ -666,6 +666,9 @@ private struct DailyGoalEditorSheet: View {
                         .padding(.vertical, 2)
                     }
                 }
+            }
+            .appSensoryFeedback(.selection, trigger: minutes) { old, new in
+                old > 0 && new > 0
             }
             .navigationTitle("每日阅读目标")
             .navigationBarTitleDisplayMode(.inline)

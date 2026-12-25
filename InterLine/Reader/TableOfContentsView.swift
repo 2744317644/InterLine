@@ -149,6 +149,7 @@ struct TableOfContentsView: View {
             Text("书签 · \(viewModel.bookmarks.count)").tag(true)
         }
         .pickerStyle(.segmented)
+        .appSensoryFeedback(.selection, trigger: showingBookmarks)
         .padding(.horizontal, 20).padding(.bottom, 12)
     }
 

@@ -301,34 +301,36 @@ private struct ReadingBar: View {
     private var progress: Double { min(1, max(0, viewModel.totalProgression)) }
 
     var body: some View {
-        VStack(spacing: 8) {
-            if viewModel.jumpBackLocator != nil {
-                Button {
-                    viewModel.jumpBack()
-                } label: {
-                    Label("返回原位置", systemImage: "arrow.uturn.backward")
-                        .font(.caption.weight(.medium))
-                        .padding(.horizontal, 12)
-                        .frame(minHeight: 30)
-                        .contentShape(Capsule())
+        GlassToolbar {
+            VStack(spacing: 8) {
+                if viewModel.jumpBackLocator != nil {
+                    Button {
+                        viewModel.jumpBack()
+                    } label: {
+                        Label("返回原位置", systemImage: "arrow.uturn.backward")
+                            .font(.caption.weight(.medium))
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 30)
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .adaptiveGlass(in: Capsule(), interactive: true)
+                    .transition(.opacity)
                 }
-                .buttonStyle(.plain)
-                .adaptiveGlass(in: Capsule(), interactive: true)
-                .transition(.opacity)
-            }
-            HStack(spacing: 0) {
-                ReadingCircleButton(label: "目录与书签", icon: "list.bullet", action: onContents)
-                sectionButton(-1)
-                    .padding(.leading, verticalSizeClass == .compact ? 2 : 4)
-                scrubber
-                    .padding(.horizontal, 2)
-                sectionButton(1)
-                    .padding(.trailing, verticalSizeClass == .compact ? 2 : 4)
-                ReaderQuickMenu(
-                    store: viewModel.settingsStore,
-                    systemIsDark: systemIsDark,
-                    onOpenSettings: onSettings
-                )
+                HStack(spacing: 0) {
+                    ReadingCircleButton(label: "目录与书签", icon: "list.bullet", action: onContents)
+                    sectionButton(-1)
+                        .padding(.leading, verticalSizeClass == .compact ? 2 : 4)
+                    scrubber
+                        .padding(.horizontal, 2)
+                    sectionButton(1)
+                        .padding(.trailing, verticalSizeClass == .compact ? 2 : 4)
+                    ReaderQuickMenu(
+                        store: viewModel.settingsStore,
+                        systemIsDark: systemIsDark,
+                        onOpenSettings: onSettings
+                    )
+                }
             }
         }
         .animation(.easeInOut(duration: 0.2), value: viewModel.jumpBackLocator != nil)
