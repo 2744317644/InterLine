@@ -116,21 +116,21 @@ struct ReadingCircleMenu<Content: View>: View {
     }
 }
 
-/// 阅读进度滑轨：空闲时是细轨道 + 小圆点 + 下方页码；按住拖动时切成「图书」样式——
-/// 轨道加粗、显示章节起点刻度与当前阅读位置标记，并在拖动位置上方弹出「章节名 + 目标位置」气泡。
+/// 阅读进度滑轨：空闲时居中显示细轨道 + 小圆点 + 下方页码；手指放上左右滑动即立刻进入 Apple Books 样式——
+/// 轨道横向拉满并明显加粗，显示章节起点刻度与原阅读位置标记，上方由系统原生 Popover 实时跟随（贴边时气泡停住、底部三角形随手指移动）。
 struct ReadingScrubber: View {
-    private enum ScrubState: Equatable {
+    private enum ScrubSession: Equatable {
         case inactive
-        case pressing
-        case scrubbing(Double?)
+        case rejected
+        case active(startX: CGFloat, startProgress: Double, preview: Double)
 
-        var isScrubbing: Bool {
-            if case .scrubbing = self { return true }
+        var isActive: Bool {
+            if case .active = self { return true }
             return false
         }
 
         var preview: Double? {
-            if case .scrubbing(let value) = self { return value }
+            if case .active(_, _, let value) = self { return value }
             return nil
         }
     }
@@ -142,21 +142,29 @@ struct ReadingScrubber: View {
     let label: String
     let chapterStarts: [Double]
     let accessibilityStep: Double
+    let idleSideInset: CGFloat
+    @Binding var isScrubbing: Bool
     let previewTitle: (Double) -> String?
     let previewPosition: (Double) -> String
     let onSeek: (Double) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.verticalSizeClass) private var verticalSizeClass
-    @GestureState private var scrubState: ScrubState = .inactive
-    /// 拖动态的视觉展开：与手势状态同步，但用独立状态驱动，保证轨道加粗、刻度出现与滑块淡出都有明确动画。
+    @GestureState private var scrubSession: ScrubSession = .inactive
+    /// 拖动态的视觉展开：与手势状态同步，用独立状态驱动，保证横向展开、轨道加粗、刻度出现与滑块淡出都有明确弹簧动画。
     @State private var isExpanded = false
+    /// 记录当前有效拖动的最新进度，确保在 `.onEnded` 时（`@GestureState` 已重置）准确提交跳转。
+    @State private var activeDragOrigin: (startX: CGFloat, startProgress: Double)?
+    @State private var latestPreview: Double?
+    @State private var isGestureRejected = false
 
     init(
         progress: Double,
         label: String,
         chapterStarts: [Double] = [],
         accessibilityStep: Double = 0.01,
+        idleSideInset: CGFloat = 0,
+        isScrubbing: Binding<Bool> = .constant(false),
         previewTitle: @escaping (Double) -> String?,
         previewPosition: @escaping (Double) -> String,
         onSeek: @escaping (Double) -> Void
@@ -165,29 +173,41 @@ struct ReadingScrubber: View {
         self.label = label
         self.chapterStarts = chapterStarts
         self.accessibilityStep = accessibilityStep
+        self.idleSideInset = idleSideInset
+        self._isScrubbing = isScrubbing
         self.previewTitle = previewTitle
         self.previewPosition = previewPosition
         self.onSeek = onSeek
     }
 
     private var clamped: Double { min(1, max(0, progress)) }
-    private var isScrubbing: Bool { scrubState.isScrubbing }
-    private var displayProgress: Double { min(1, max(0, scrubState.preview ?? clamped)) }
+    private var isDragging: Bool { scrubSession.isActive }
+    private var displayProgress: Double { min(1, max(0, scrubSession.preview ?? latestPreview ?? clamped)) }
 
     var body: some View {
         let isCompact = verticalSizeClass == .compact
         scrubberTrack(isCompact: isCompact)
-            .frame(height: isCompact ? 46 : 52)
-            .onChange(of: isScrubbing) { _, active in
-                withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.82)) {
+            .frame(height: isCompact ? 46 : 56)
+            .onChange(of: isDragging) { _, active in
+                isScrubbing = active
+                withAnimation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.84)) {
                     isExpanded = active
                 }
+                if !active {
+                    activeDragOrigin = nil
+                    latestPreview = nil
+                }
             }
-            .appSensoryFeedback(.impact(weight: .light), trigger: isScrubbing) { _, active in active }
+            .onChange(of: scrubSession) { _, session in
+                if session == .inactive {
+                    isGestureRejected = false
+                }
+            }
+            .appSensoryFeedback(.impact(weight: .light), trigger: isDragging) { _, active in active }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("阅读进度")
             .accessibilityValue(label)
-            .accessibilityHint("按住后左右拖动可预览并跳转")
+            .accessibilityHint("左右滑动可预览并跳转章节与页码")
             .accessibilityAdjustableAction { direction in
                 let step = max(0.0001, accessibilityStep)
                 switch direction {
@@ -199,43 +219,54 @@ struct ReadingScrubber: View {
     }
 
     private func scrubberTrack(isCompact: Bool) -> some View {
-        let labelOffsetY: CGFloat = isCompact ? 15 : 17
+        let trackCenterY: CGFloat = isCompact ? 16 : 21
+        let labelCenterY: CGFloat = isCompact ? 37 : 44
 
         return GeometryReader { proxy in
-            let width = max(1, proxy.size.width)
-            let travel = max(1, width - Self.inset * 2)
-            let trackHeight: CGFloat = isExpanded ? 10 : 6
-            let pointerX = Self.inset + CGFloat(displayProgress) * travel
+            let fullWidth = max(1, proxy.size.width)
+            let sidePadding: CGFloat = isExpanded ? 0 : min(idleSideInset, fullWidth * 0.35)
+            let trackWidth = max(1, fullWidth - sidePadding * 2)
+            let trackTravel = max(1, trackWidth - Self.inset * 2)
+            let trackHeight: CGFloat = isExpanded ? 16 : 6
+            let pointerInTrack = Self.inset + CGFloat(displayProgress) * trackTravel
+
+            // Popover 锚点始终对齐展开后的全宽轨道，避免展开动画首帧偏移；靠边时由 UIPopoverPresentationController 自动钳制气泡并移动三角形。
+            let fullTravel = max(1, fullWidth - Self.inset * 2)
+            let popoverAnchorX = Self.inset + CGFloat(displayProgress) * fullTravel
+            let popoverAnchorY = max(2, trackCenterY - 12)
 
             ZStack {
-                Capsule()
-                    .fill(.primary.opacity(0.16))
-                    .overlay(alignment: .leading) {
-                        Rectangle()
-                            .fill(.primary.opacity(isExpanded ? 0.72 : 0.50))
-                            .frame(width: min(width, max(Self.inset, pointerX)))
-                    }
-                    .clipShape(Capsule())
-                    .frame(height: trackHeight)
+                ZStack {
+                    Capsule()
+                        .fill(.primary.opacity(isExpanded ? 0.14 : 0.16))
+                        .overlay(alignment: .leading) {
+                            Rectangle()
+                                .fill(.primary.opacity(isExpanded ? 0.78 : 0.52))
+                                .frame(width: min(trackWidth, max(isExpanded ? 0 : Self.inset, pointerInTrack)))
+                        }
+                        .clipShape(Capsule())
+                        .frame(width: trackWidth, height: trackHeight)
 
-                if isExpanded {
-                    ForEach(Array(chapterStarts.enumerated()), id: \.offset) { item in
+                    if isExpanded {
+                        ForEach(Array(chapterStarts.enumerated()), id: \.offset) { item in
+                            Rectangle()
+                                .fill(Color(uiColor: .systemBackground).opacity(0.85))
+                                .frame(width: 1.5, height: trackHeight)
+                                .offset(x: Self.inset + CGFloat(item.element) * trackTravel - trackWidth / 2)
+                        }
                         Rectangle()
-                            .fill(.white.opacity(0.85))
-                            .frame(width: 1.5, height: trackHeight)
-                            .offset(x: Self.inset + CGFloat(item.element) * travel - width / 2)
+                            .fill(Color(uiColor: .systemBackground))
+                            .frame(width: 2.5, height: trackHeight)
+                            .offset(x: Self.inset + CGFloat(clamped) * trackTravel - trackWidth / 2)
                     }
-                    Rectangle()
-                        .fill(.white)
-                        .frame(width: 2, height: trackHeight)
-                        .offset(x: Self.inset + CGFloat(clamped) * travel - width / 2)
+
+                    Circle()
+                        .fill(Color.primary.opacity(0.62))
+                        .frame(width: 10, height: 10)
+                        .opacity(isExpanded ? 0 : 1)
+                        .offset(x: pointerInTrack - trackWidth / 2)
                 }
-
-                Circle()
-                    .fill(Color.primary.opacity(0.60))
-                    .frame(width: 10, height: 10)
-                    .opacity(isExpanded ? 0 : 1)
-                    .offset(x: pointerX - width / 2)
+                .position(x: fullWidth / 2, y: trackCenterY)
 
                 Text(label)
                     .font(.caption.weight(.medium))
@@ -243,51 +274,154 @@ struct ReadingScrubber: View {
                     .monospacedDigit()
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
-                    .offset(y: labelOffsetY)
+                    .position(x: fullWidth / 2, y: labelCenterY)
 
                 ScrubPopover(
-                    isPresented: isScrubbing,
-                    anchor: CGPoint(x: pointerX, y: proxy.size.height / 2),
+                    isPresented: isDragging,
+                    anchor: CGPoint(x: popoverAnchorX, y: popoverAnchorY),
                     title: previewTitle(displayProgress) ?? "",
                     subtitle: previewPosition(displayProgress)
                 )
-                .frame(width: width, height: proxy.size.height)
+                .frame(width: fullWidth, height: proxy.size.height)
                 .allowsHitTesting(false)
             }
-            .frame(width: width, height: proxy.size.height)
+            .frame(width: fullWidth, height: proxy.size.height)
             .contentShape(Rectangle())
-            .gesture(scrubGesture(width: width))
+            .gesture(scrubGesture(fullWidth: fullWidth))
         }
     }
 
-    private func scrubGesture(width: CGFloat) -> some Gesture {
-        LongPressGesture(minimumDuration: 0.2, maximumDistance: 14)
-            .sequenced(before: DragGesture(minimumDistance: 0))
-            .updating($scrubState) { value, state, _ in
-                switch value {
-                case .first(true):
-                    state = .pressing
-                case .second(true, let drag):
-                    state = .scrubbing(drag.map { seekValue(x: $0.location.x, width: width) })
-                default:
-                    state = .inactive
+    private func scrubGesture(fullWidth: CGFloat) -> some Gesture {
+        let clampedIdleInset = min(idleSideInset, fullWidth * 0.35)
+
+        return DragGesture(minimumDistance: 4, coordinateSpace: .local)
+            .updating($scrubSession) { value, state, _ in
+                switch state {
+                case .rejected:
+                    return
+                case .inactive:
+                    let startX = value.startLocation.x
+                    guard startX >= clampedIdleInset - 6, startX <= fullWidth - clampedIdleInset + 6 else {
+                        state = .rejected
+                        return
+                    }
+                    let dx = abs(value.translation.width)
+                    let dy = abs(value.translation.height)
+                    guard dx >= dy * 0.7 else {
+                        state = .rejected
+                        return
+                    }
+                    let startProgress = initialProgress(
+                        forStartX: startX,
+                        fullWidth: fullWidth,
+                        idleInset: clampedIdleInset
+                    )
+                    let preview = anchoredSeek(
+                        x: value.location.x,
+                        startX: startX,
+                        startProgress: startProgress,
+                        fullWidth: fullWidth
+                    )
+                    state = .active(startX: startX, startProgress: startProgress, preview: preview)
+                case .active(let startX, let startProgress, _):
+                    let preview = anchoredSeek(
+                        x: value.location.x,
+                        startX: startX,
+                        startProgress: startProgress,
+                        fullWidth: fullWidth
+                    )
+                    state = .active(startX: startX, startProgress: startProgress, preview: preview)
+                }
+            }
+            .onChanged { value in
+                guard !isGestureRejected else { return }
+                let startX = value.startLocation.x
+                if let origin = activeDragOrigin {
+                    latestPreview = anchoredSeek(
+                        x: value.location.x,
+                        startX: origin.startX,
+                        startProgress: origin.startProgress,
+                        fullWidth: fullWidth
+                    )
+                } else {
+                    guard startX >= clampedIdleInset - 6, startX <= fullWidth - clampedIdleInset + 6 else {
+                        isGestureRejected = true
+                        return
+                    }
+                    let dx = abs(value.translation.width)
+                    let dy = abs(value.translation.height)
+                    guard dx >= dy * 0.7 else {
+                        isGestureRejected = true
+                        return
+                    }
+                    let startProgress = initialProgress(
+                        forStartX: startX,
+                        fullWidth: fullWidth,
+                        idleInset: clampedIdleInset
+                    )
+                    activeDragOrigin = (startX, startProgress)
+                    latestPreview = anchoredSeek(
+                        x: value.location.x,
+                        startX: startX,
+                        startProgress: startProgress,
+                        fullWidth: fullWidth
+                    )
                 }
             }
             .onEnded { value in
-                if case .second(true, let drag?) = value {
-                    onSeek(seekValue(x: drag.location.x, width: width))
+                isGestureRejected = false
+                if let origin = activeDragOrigin {
+                    let finalValue = anchoredSeek(
+                        x: value.location.x,
+                        startX: origin.startX,
+                        startProgress: origin.startProgress,
+                        fullWidth: fullWidth
+                    )
+                    activeDragOrigin = nil
+                    latestPreview = nil
+                    onSeek(finalValue)
                 }
             }
     }
 
-    private func seekValue(x: CGFloat, width: CGFloat) -> Double {
-        let travel = max(1, width - Self.inset * 2)
-        return Double(min(1, max(0, (x - Self.inset) / travel)))
+    /// 触碰起滑位置映射：若落点靠近当前滑块（28pt 内），直接锚定当前进度避免展开瞬间跳动；否则按空闲轨道比例定位。
+    private func initialProgress(forStartX startX: CGFloat, fullWidth: CGFloat, idleInset: CGFloat) -> Double {
+        let idleLeft = idleInset + Self.inset
+        let idleRight = max(idleLeft + 1, fullWidth - idleInset - Self.inset)
+        let idleTravel = idleRight - idleLeft
+        let thumbX = idleLeft + CGFloat(clamped) * idleTravel
+        if abs(startX - thumbX) <= 28 {
+            return clamped
+        }
+        return Double(min(1, max(0, (startX - idleLeft) / idleTravel)))
+    }
+
+    /// 分段线性映射：起滑点 `startX` 精确对应 `startProgress`（轨道由窄变宽时零跳变），
+    /// 同时向左滑到轨道左端精确到达 `0%`，向右滑到轨道右端精确到达 `100%`。
+    private func anchoredSeek(
+        x: CGFloat,
+        startX: CGFloat,
+        startProgress: Double,
+        fullWidth: CGFloat
+    ) -> Double {
+        let left = Self.inset
+        let right = max(left + 1, fullWidth - Self.inset)
+        let clampedX = min(right, max(left, x))
+        let anchorX = min(right, max(left, startX))
+        if clampedX >= anchorX {
+            let span = right - anchorX
+            guard span > 0.5 else { return 1 }
+            return min(1, max(0, startProgress + (1 - startProgress) * Double((clampedX - anchorX) / span)))
+        } else {
+            let span = anchorX - left
+            guard span > 0.5 else { return 0 }
+            return min(1, max(0, startProgress * Double((clampedX - left) / span)))
+        }
     }
 }
 
-/// 拖动气泡：交给系统 popover 绘制（箭头、圆角、材质与阴影都由系统负责），
-/// 通过更新独立 1×1 锚点视图的 frame（配合 `sourceRect = .null`）让 UIKit 原生实时跟随拖动位置。
+/// 拖动气泡：交给系统 popover 绘制（箭头、圆角、材质、边缘停靠与三角形滑动全部由 UIKit 原生负责），
+/// 通过更新独立 1×1 锚点视图的 frame（配合 `sourceRect = .null`）让气泡与箭头实时跟随拖动位置。
 struct ScrubPopover: UIViewControllerRepresentable {
     let isPresented: Bool
     /// 箭头尖端指向的位置（本视图坐标系，原点在左上）。
@@ -346,6 +480,8 @@ struct ScrubPopover: UIViewControllerRepresentable {
             popover.sourceRect = .null
             popover.backgroundColor = nil
             popover.permittedArrowDirections = [.down]
+            // 与进度条左右 16pt 屏幕边距对齐：靠近边缘时气泡主体停在边距处，仅底部三角形继续随锚点左右移动。
+            popover.popoverLayoutMargins = UIEdgeInsets(top: 12, left: 16, bottom: 12, right: 16)
             popover.delegate = coordinator
         }
         coordinator.presented = hosting
@@ -364,6 +500,7 @@ struct ScrubPopover: UIViewControllerRepresentable {
     private static func reposition(_ hosting: UIHostingController<ScrubPopoverContent>) {
         guard let popover = hosting.popoverPresentationController else { return }
         UIView.performWithoutAnimation {
+            hosting.view.invalidateIntrinsicContentSize()
             popover.containerView?.setNeedsLayout()
             popover.containerView?.layoutIfNeeded()
         }
@@ -388,21 +525,21 @@ struct ScrubPopoverContent: View {
     let subtitle: String
 
     var body: some View {
-        VStack(spacing: 2) {
+        VStack(spacing: 4) {
             if !title.isEmpty {
                 Text(title)
-                    .font(.subheadline.weight(.semibold))
+                    .font(.headline)
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
             Text(subtitle)
-                .font(.footnote.weight(.medium))
+                .font(.subheadline.weight(.medium))
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
                 .lineLimit(1)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .frame(maxWidth: 240)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 13)
+        .frame(minWidth: 140, maxWidth: 260)
     }
 }

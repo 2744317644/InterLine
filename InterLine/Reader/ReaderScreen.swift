@@ -296,14 +296,18 @@ private struct ReadingBar: View {
     let onContents: () -> Void
     let onSettings: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @State private var isScrubbing = false
 
     private var progress: Double { min(1, max(0, viewModel.totalProgression)) }
+    private var buttonDiameter: CGFloat { verticalSizeClass == .compact ? 46 : 56 }
+    private var idleSideInset: CGFloat { buttonDiameter + 12 }
 
     var body: some View {
         GlassToolbar {
             VStack(spacing: 8) {
-                if viewModel.jumpBackLocator != nil {
+                if viewModel.jumpBackLocator != nil && !isScrubbing {
                     Button {
                         viewModel.jumpBack()
                     } label: {
@@ -317,51 +321,40 @@ private struct ReadingBar: View {
                     .adaptiveGlass(in: Capsule(), interactive: true)
                     .transition(.opacity)
                 }
-                HStack(spacing: 0) {
-                    ReadingCircleButton(label: "目录与书签", icon: "list.bullet", action: onContents)
-                    sectionButton(-1)
-                        .padding(.leading, verticalSizeClass == .compact ? 2 : 4)
-                    scrubber
-                        .padding(.horizontal, 2)
-                    sectionButton(1)
-                        .padding(.trailing, verticalSizeClass == .compact ? 2 : 4)
-                    ReaderQuickMenu(
-                        store: viewModel.settingsStore,
-                        systemIsDark: systemIsDark,
-                        onOpenSettings: onSettings
+
+                ZStack {
+                    ReadingScrubber(
+                        progress: progress,
+                        label: viewModel.compactProgressLabel(),
+                        chapterStarts: viewModel.chapterStarts,
+                        accessibilityStep: viewModel.positionCount > 0 ? 1.0 / Double(viewModel.positionCount) : 0.01,
+                        idleSideInset: idleSideInset,
+                        isScrubbing: $isScrubbing,
+                        previewTitle: { viewModel.scrubPreviewChapterTitle($0) },
+                        previewPosition: { viewModel.scrubPreviewPositionLabel($0) },
+                        onSeek: { viewModel.seek(toProgression: $0) }
                     )
+
+                    HStack(spacing: 0) {
+                        ReadingCircleButton(label: "目录与书签", icon: "list.bullet", action: onContents)
+                        Spacer(minLength: 0)
+                        ReaderQuickMenu(
+                            store: viewModel.settingsStore,
+                            systemIsDark: systemIsDark,
+                            onOpenSettings: onSettings
+                        )
+                    }
+                    .opacity(isScrubbing ? 0 : 1)
+                    .scaleEffect(isScrubbing && !reduceMotion ? 0.88 : 1)
+                    .allowsHitTesting(!isScrubbing)
                 }
+                .frame(height: buttonDiameter)
+                .animation(
+                    reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.84),
+                    value: isScrubbing
+                )
             }
         }
         .animation(.easeInOut(duration: 0.2), value: viewModel.jumpBackLocator != nil)
-    }
-
-    private func sectionButton(_ offset: Int) -> some View {
-        let link = viewModel.adjacentSection(offset)
-        return Button {
-            if let link { viewModel.go(to: link) }
-        } label: {
-            Image(systemName: offset < 0 ? "backward.end.fill" : "forward.end.fill")
-                .font(.system(size: 16, weight: .semibold))
-                .frame(width: 40, height: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(.primary.opacity(0.72))
-        .disabled(link == nil)
-        .accessibilityLabel(offset < 0 ? "上一章" : "下一章")
-    }
-
-    /// 阅读进度滑轨：空闲是细轨道 + 小圆点，按住拖动时切成「图书」样式。
-    private var scrubber: some View {
-        ReadingScrubber(
-            progress: progress,
-            label: viewModel.compactProgressLabel(),
-            chapterStarts: viewModel.chapterStarts,
-            accessibilityStep: viewModel.positionCount > 0 ? 1.0 / Double(viewModel.positionCount) : 0.01,
-            previewTitle: { viewModel.scrubPreviewChapterTitle($0) },
-            previewPosition: { viewModel.scrubPreviewPositionLabel($0) },
-            onSeek: { viewModel.seek(toProgression: $0) }
-        )
     }
 }
