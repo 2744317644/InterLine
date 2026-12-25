@@ -149,6 +149,21 @@ extension View {
     }
 }
 
+enum AdaptiveSheetDetent {
+    static func expanded(
+        reduceTransparency: Bool,
+        verticalSizeClass: UserInterfaceSizeClass?
+    ) -> PresentationDetent {
+        if verticalSizeClass == .compact {
+            return .large
+        }
+        if #available(iOS 26.0, *), !reduceTransparency {
+            return .fraction(0.88)
+        }
+        return .large
+    }
+}
+
 private struct AdaptiveSheetDetentsModifier: ViewModifier {
     let collapsed: PresentationDetent
     let includeCompact: PresentationDetent?
@@ -157,17 +172,14 @@ private struct AdaptiveSheetDetentsModifier: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
-    private var expanded: PresentationDetent {
-        if #available(iOS 26.0, *), !reduceTransparency {
-            return .fraction(0.88)
-        }
-        return .large
-    }
-
     private var detents: Set<PresentationDetent> {
         if verticalSizeClass == .compact {
             return [.large]
         }
+        let expanded = AdaptiveSheetDetent.expanded(
+            reduceTransparency: reduceTransparency,
+            verticalSizeClass: verticalSizeClass
+        )
         var set: Set<PresentationDetent> = [collapsed, expanded]
         if let includeCompact {
             set.insert(includeCompact)

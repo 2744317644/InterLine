@@ -4,6 +4,8 @@ import SwiftUI
 struct TableOfContentsView: View {
     @ObservedObject var viewModel: ReaderViewModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var entries: [TOCEntry] = []
     @State private var isLoading = true
     @State private var showingBookmarks = false
@@ -138,7 +140,12 @@ struct TableOfContentsView: View {
 
     private func setInfoExpanded(_ expanded: Bool) {
         infoExpanded = expanded
-        detent = expanded ? .large : .medium
+        detent = expanded
+            ? AdaptiveSheetDetent.expanded(
+                reduceTransparency: reduceTransparency,
+                verticalSizeClass: verticalSizeClass
+            )
+            : .medium
     }
 
     // MARK: - 导航与搜索
