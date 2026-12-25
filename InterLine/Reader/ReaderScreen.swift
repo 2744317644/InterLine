@@ -335,18 +335,18 @@ private struct ReadingBar: View {
                         onSeek: { viewModel.seek(toProgression: $0) }
                     )
 
-                    HStack(spacing: 0) {
-                        ReadingCircleButton(label: "目录与书签", icon: "list.bullet", action: onContents)
-                        Spacer(minLength: 0)
-                        ReaderQuickMenu(
-                            store: viewModel.settingsStore,
-                            systemIsDark: systemIsDark,
-                            onOpenSettings: onSettings
-                        )
+                    if !isScrubbing {
+                        HStack(spacing: 0) {
+                            ReadingCircleButton(label: "目录与书签", icon: "list.bullet", action: onContents)
+                            Spacer(minLength: 0)
+                            ReaderQuickMenu(
+                                store: viewModel.settingsStore,
+                                systemIsDark: systemIsDark,
+                                onOpenSettings: onSettings
+                            )
+                        }
+                        .transition(reduceMotion ? .opacity : .scale(scale: 0.85).combined(with: .opacity))
                     }
-                    .opacity(isScrubbing ? 0 : 1)
-                    .scaleEffect(isScrubbing && !reduceMotion ? 0.88 : 1)
-                    .allowsHitTesting(!isScrubbing)
                 }
                 .frame(height: buttonDiameter)
                 .animation(

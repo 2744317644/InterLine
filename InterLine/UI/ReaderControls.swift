@@ -189,8 +189,8 @@ struct ReadingScrubber: View {
         scrubberTrack(isCompact: isCompact)
             .frame(height: isCompact ? 46 : 56)
             .onChange(of: isDragging) { _, active in
-                isScrubbing = active
                 withAnimation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.84)) {
+                    isScrubbing = active
                     isExpanded = active
                 }
                 if !active {
