@@ -98,12 +98,15 @@ struct ReaderSettingsFlow: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     @AppStorage("reading.brightness") private var storedBrightness: Double = -1
     @State private var brightnessValue: Double = 0.5
     @State private var isDraggingBrightness = false
     @State private var fontSizeTick = 0
+    @State private var showsFontSizeDots = false
+    @State private var fontDotsHideTask: Task<Void, Never>?
     @State private var themeTapTick = 0
     @State private var showingCustomize = false
     @State private var previewText: String?
@@ -181,6 +184,9 @@ struct ReaderSettingsFlow: View {
         }
         .onAppear {
             syncBrightness()
+        }
+        .onDisappear {
+            fontDotsHideTask?.cancel()
         }
         .onChange(of: storedBrightness) { _, newValue in
             if newValue >= 0 {
@@ -276,6 +282,11 @@ struct ReaderSettingsFlow: View {
             .frame(maxWidth: .infinity)
             .frame(height: 48)
             .background(Color.primary.opacity(0.08), in: Capsule())
+            .overlay(alignment: .bottom) {
+                fontSizeDotsIndicator
+                    .offset(y: 12)
+                    .allowsHitTesting(false)
+            }
 
             // 右胶囊：翻页动画 Menu + 颜色模式匹配 Menu
             HStack(spacing: 0) {
@@ -429,12 +440,41 @@ struct ReaderSettingsFlow: View {
         .buttonStyle(.plain)
     }
 
+    private var fontSizeDotsIndicator: some View {
+        let dotCount = 15
+        let ratio = (store.settings.fontSize - fontRange.lowerBound)
+            / (fontRange.upperBound - fontRange.lowerBound)
+        let activeIndex = Int((min(1, max(0, ratio)) * Double(dotCount - 1)).rounded())
+
+        return HStack(spacing: 6) {
+            ForEach(0..<dotCount, id: \.self) { index in
+                Circle()
+                    .fill(index <= activeIndex ? Color.primary : Color.primary.opacity(0.24))
+                    .frame(width: 4, height: 4)
+            }
+        }
+        .opacity(showsFontSizeDots ? 1 : 0)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: showsFontSizeDots)
+        .accessibilityHidden(true)
+    }
+
     private func stepFontSize(by delta: Double) {
         let stepped = ((store.settings.fontSize + delta) * 10).rounded() / 10
         let next = min(fontRange.upperBound, max(fontRange.lowerBound, stepped))
         if next != store.settings.fontSize {
             store.settings.fontSize = next
             fontSizeTick += 1
+        }
+        revealFontSizeDots()
+    }
+
+    private func revealFontSizeDots() {
+        showsFontSizeDots = true
+        fontDotsHideTask?.cancel()
+        fontDotsHideTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(1600))
+            guard !Task.isCancelled else { return }
+            showsFontSizeDots = false
         }
     }
 
@@ -1154,8 +1194,15 @@ private struct ReaderCustomizeSettingsView: View {
         )
         let preset = store.settings.resolvedThemePreset
         let palette = preset.palette(isDark: dark)
+        // 深色模式下 Apple Books 的「自定义主题」预览区采用抬升炭黑而非 OLED 纯黑，与底部分组层形成自然层级。
+        let previewBackgroundHex: String
+        if dark && (preset == .original || preset == .bold) {
+            previewBackgroundHex = "#141414"
+        } else {
+            previewBackgroundHex = palette.backgroundHex
+        }
         return (
-            Color(readerHex: palette.backgroundHex),
+            Color(readerHex: previewBackgroundHex),
             Color(readerHex: palette.textHex),
             preset.isDarkPalette(isDark: dark)
         )
