@@ -287,7 +287,7 @@ struct ReadingScrubber: View {
 }
 
 /// 拖动气泡：交给系统 popover 绘制（箭头、圆角、材质与阴影都由系统负责），
-/// 拖动时实时更新箭头指向的位置。
+/// 通过更新独立 1×1 锚点视图的 frame（配合 `sourceRect = .null`）让 UIKit 原生实时跟随拖动位置。
 struct ScrubPopover: UIViewControllerRepresentable {
     let isPresented: Bool
     /// 箭头尖端指向的位置（本视图坐标系，原点在左上）。
@@ -300,11 +300,21 @@ struct ScrubPopover: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> UIViewController {
         let controller = UIViewController()
         controller.view.backgroundColor = .clear
+        let anchorView = UIView(frame: CGRect(x: anchor.x, y: anchor.y, width: 1, height: 1))
+        anchorView.backgroundColor = .clear
+        anchorView.isUserInteractionEnabled = false
+        controller.view.addSubview(anchorView)
+        context.coordinator.anchorView = anchorView
         return controller
     }
 
     func updateUIViewController(_ controller: UIViewController, context: Context) {
         let coordinator = context.coordinator
+        let anchorRect = CGRect(x: anchor.x, y: anchor.y, width: 1, height: 1)
+        UIView.performWithoutAnimation {
+            coordinator.anchorView?.frame = anchorRect
+        }
+
         guard isPresented else {
             if let presented = coordinator.presented {
                 coordinator.presented = nil
@@ -312,28 +322,53 @@ struct ScrubPopover: UIViewControllerRepresentable {
             }
             return
         }
+
         let content = ScrubPopoverContent(title: title, subtitle: subtitle)
-        let rect = CGRect(x: anchor.x, y: anchor.y, width: 1, height: 1)
         if let hosting = coordinator.presented {
             hosting.rootView = content
-            hosting.popoverPresentationController?.sourceRect = rect
+            Self.reposition(hosting)
             return
         }
+
+        // 若上一次收起动画尚未结束，先无动画清理旧弹窗，避免 UIKit 静默丢弃本次 present。
+        if let stale = controller.presentedViewController {
+            stale.dismiss(animated: false)
+        }
+
         let hosting = UIHostingController(rootView: content)
         hosting.sizingOptions = .preferredContentSize
         hosting.modalPresentationStyle = .popover
         if let popover = hosting.popoverPresentationController {
-            popover.sourceView = controller.view
-            popover.sourceRect = rect
+            // 按 Apple 官方文档（iOS 13.2+）：sourceRect 设为 .null 时，UIKit 会持续监听 sourceView.frame 变化并同步移动气泡与箭头。
+            popover.sourceView = coordinator.anchorView ?? controller.view
+            popover.sourceRect = .null
             popover.permittedArrowDirections = [.down]
             popover.delegate = coordinator
         }
         coordinator.presented = hosting
-        controller.present(hosting, animated: true)
+        controller.present(hosting, animated: true) {
+            if coordinator.presented === hosting {
+                Self.reposition(hosting)
+            }
+        }
+    }
+
+    static func dismantleUIViewController(_ controller: UIViewController, coordinator: Coordinator) {
+        coordinator.presented?.dismiss(animated: false)
+        coordinator.presented = nil
+    }
+
+    private static func reposition(_ hosting: UIHostingController<ScrubPopoverContent>) {
+        guard let popover = hosting.popoverPresentationController else { return }
+        UIView.performWithoutAnimation {
+            popover.containerView?.setNeedsLayout()
+            popover.containerView?.layoutIfNeeded()
+        }
     }
 
     final class Coordinator: NSObject, UIPopoverPresentationControllerDelegate {
         var presented: UIHostingController<ScrubPopoverContent>?
+        weak var anchorView: UIView?
 
         /// iPhone 上也保持 popover 形态，不自适应成 sheet。
         func adaptivePresentationStyle(for controller: UIPresentationController) -> UIModalPresentationStyle { .none }
