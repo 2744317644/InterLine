@@ -226,6 +226,7 @@ struct FolderBooksView: View {
                 }
                 grid
             }
+            .animation(reduceMotion ? nil : .snappy(duration: 0.28, extraBounce: 0), value: isSummaryExpanded)
         }
         .scrollIndicators(.hidden)
         .shelfDynamicType()
@@ -337,19 +338,26 @@ struct FolderBooksView: View {
         if let folder = currentFolder {
             let summary = folder.trimmedSummary
             let publisher = folder.trimmedPublisher
+            let expandable = summary.map { $0.count > 68 || $0.filter({ $0 == "\n" }).count >= 2 } ?? false
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Label("系列简介", systemImage: "text.alignleft")
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(.secondary)
                     Spacer()
-                    if let summary, summary.count > 68 {
-                        Button(isSummaryExpanded ? "收起" : "展开") {
-                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
-                                isSummaryExpanded.toggle()
+                    if expandable {
+                        Button {
+                            isSummaryExpanded.toggle()
+                        } label: {
+                            HStack(spacing: 3) {
+                                Text(isSummaryExpanded ? "收起" : "展开")
+                                Image(systemName: isSummaryExpanded ? "chevron.up" : "chevron.down")
+                                    .font(.caption2.weight(.semibold))
                             }
+                            .font(.caption.weight(.medium))
                         }
-                        .font(.caption.weight(.medium))
+                        .buttonStyle(.plain)
+                        .foregroundStyle(Color.accentColor)
                     }
                 }
                 if let summary {
@@ -358,7 +366,7 @@ struct FolderBooksView: View {
                         .foregroundStyle(.primary.opacity(0.88))
                         .lineSpacing(4)
                         .lineLimit(isSummaryExpanded ? nil : 3)
-                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
                 }
                 if let publisher {
                     Text("出版社：\(publisher)")
@@ -368,14 +376,13 @@ struct FolderBooksView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(14)
-            .background(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(Color(.secondarySystemGroupedBackground))
-            )
+            .background(Color(.secondarySystemGroupedBackground))
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
                     .strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.5)
             )
+            .geometryGroup()
         }
     }
 
@@ -421,9 +428,11 @@ struct FolderBooksView: View {
                 bookCell(book)
             }
         }
+        .animation(nil, value: isSummaryExpanded)
         .padding(.horizontal, 14)
         .padding(.top, 16)
         .padding(.bottom, 40)
+        .geometryGroup()
     }
 
     private var emptyState: some View {

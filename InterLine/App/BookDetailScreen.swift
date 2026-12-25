@@ -105,10 +105,13 @@ struct BookDetailScreen: View {
                     heroSection
                     metricsStripCard
                     summarySectionCard
+                        .geometryGroup()
                     if !infoRows.isEmpty {
                         bookInfoCard
+                            .geometryGroup()
                     }
                 }
+                .animation(reduceMotion ? nil : .snappy(duration: 0.28, extraBounce: 0), value: isSummaryExpanded)
                 .padding(.horizontal, 20)
                 .padding(.top, 10)
                 .padding(.bottom, 32)
@@ -318,9 +321,7 @@ struct BookDetailScreen: View {
                     HStack {
                         Spacer()
                         Button {
-                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
-                                isSummaryExpanded.toggle()
-                            }
+                            isSummaryExpanded.toggle()
                         } label: {
                             HStack(spacing: 3) {
                                 Text(isSummaryExpanded ? "收起" : "展开")
@@ -355,6 +356,7 @@ struct BookDetailScreen: View {
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentCard(cornerRadius: 20)
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
     }
 
     // MARK: - 书籍信息卡
