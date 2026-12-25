@@ -108,7 +108,7 @@ struct SettingsView: View {
         case .gestures:
             GesturesAndActionsSettings()
         case .hud:
-            ReadingHUDSettings(showsHeader: true)
+            ReadingHUDSettings()
                 .navigationTitle("HUD 与状态栏")
                 .navigationBarTitleDisplayMode(.inline)
         case .goal:
@@ -177,12 +177,6 @@ private struct DisplayAppearanceSettings: View {
 
     var body: some View {
         Form {
-            SettingsHeaderCard(
-                destination: .display,
-                title: "外观",
-                description: "调整应用的明暗外观、主题色、阅读独立亮度与 ProMotion 刷新率策略。"
-            )
-
             Section("外观") {
                 HStack(spacing: 24) {
                     appearanceCard(title: "浅色", dark: false, selected: !effectiveIsDark) {
@@ -313,12 +307,6 @@ private struct ShelfSettingsView: View {
 
     var body: some View {
         Form {
-            SettingsHeaderCard(
-                destination: .shelf,
-                title: "书架",
-                description: "控制书库、系列与漫画书架的网格密度、封面角标与继续阅读卡片。"
-            )
-
             Section {
                 Picker("书架布局", selection: $style) {
                     ForEach(["紧凑", "标准", "大图", "列表"], id: \.self) { Text($0) }
@@ -359,12 +347,6 @@ private struct GesturesAndActionsSettings: View {
 
     var body: some View {
         Form {
-            SettingsHeaderCard(
-                destination: .gestures,
-                title: "手势与操作",
-                description: "统一配置电子书与漫画的点击热区、实体音量键翻页、屏幕常亮、方向锁定与触觉反馈。"
-            )
-
             Section {
                 Picker("点击区域", selection: $interaction.layout.preset) {
                     ForEach(ReaderTapZonePreset.allCases) { option in
@@ -465,12 +447,6 @@ private struct ReadingGoalSettingsView: View {
 
     var body: some View {
         Form {
-            SettingsHeaderCard(
-                destination: .goal,
-                title: "阅读目标",
-                description: "设定每日阅读时长目标，并在「统计」页追踪每日达成情况与连续阅读天数。"
-            )
-
             Section {
                 Toggle("开启每日阅读目标", isOn: dailyGoalEnabled)
                 if dailyGoalMinutes > 0 {
@@ -537,13 +513,6 @@ private struct AboutView: View {
 
     var body: some View {
         Form {
-            SettingsHeaderCard(
-                icon: "book.pages.fill",
-                color: .accentColor,
-                title: "行间 · InterLine",
-                description: "面向 iOS 的本地 EPUB 与漫画阅读器，所有书籍、进度与设置均保存在本机。"
-            )
-
             Section {
                 LabeledContent("版本", value: version)
                 LabeledContent("电子书引擎", value: "Readium Swift Toolkit")

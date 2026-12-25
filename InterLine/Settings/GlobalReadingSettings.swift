@@ -34,12 +34,6 @@ struct GlobalEbookSettingsView: View {
 
     var body: some View {
         Form {
-            SettingsHeaderCard(
-                destination: .ebook,
-                title: "电子书",
-                description: "配置全局电子书的默认外观、排版样式与翻页方式。单本书可在阅读器内单独覆盖。"
-            )
-
             // MARK: 外观
             Section {
                 VStack(alignment: .leading, spacing: 12) {
@@ -421,12 +415,6 @@ struct GlobalComicSettingsView: View {
 
     var body: some View {
         Form {
-            SettingsHeaderCard(
-                destination: .comic,
-                title: "漫画",
-                description: "配置漫画的默认阅读模式、画面清晰度、缩放方式与翻页行为。单部漫画可在阅读器内单独覆盖。"
-            )
-
             Section {
                 Picker("阅读模式", selection: $settingsStore.settings.layout) {
                     ForEach(ComicLayoutMode.allCases) { Text($0.displayName).tag($0) }

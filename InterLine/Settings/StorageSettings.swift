@@ -41,12 +41,6 @@ struct StorageSettings: View {
 
     var body: some View {
         Form {
-            SettingsHeaderCard(
-                destination: .storage,
-                title: "数据与存储",
-                description: "查看本机书籍、封面、漫画缓存与导入字体的占用情况，并支持批量元数据刮削与整库备份恢复。"
-            )
-
             Section("本机存储") {
                 if let breakdown {
                     StorageUsageCard(breakdown: breakdown)

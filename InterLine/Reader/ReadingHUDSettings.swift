@@ -49,7 +49,6 @@ enum ReaderStatusBarMode: String, CaseIterable, Identifiable {
 
 /// 阅读界面 HUD 与状态栏设置（全局生效，不随按书排版覆盖）。
 struct ReadingHUDSettings: View {
-    var showsHeader = false
     @Environment(\.readingPanelRow) private var panelRow
     @AppStorage("hud.showProgress") private var showProgress = true
     @AppStorage("hud.showBattery") private var showBattery = true
@@ -60,14 +59,6 @@ struct ReadingHUDSettings: View {
 
     var body: some View {
         Form {
-            if showsHeader {
-                SettingsHeaderCard(
-                    destination: .hud,
-                    title: "HUD 与状态栏",
-                    description: "自定义沉浸阅读时底部显示的进度、电量与时间信息，以及系统状态栏的显示策略。"
-                )
-            }
-
             Section {
                 Toggle("显示进度", isOn: $showProgress)
                 Toggle("显示电量", isOn: $showBattery)

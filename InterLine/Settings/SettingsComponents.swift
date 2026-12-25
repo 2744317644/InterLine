@@ -86,13 +86,6 @@ enum SettingsDestination: Hashable {
 enum SettingsBadgeStyle {
     case filled(top: Color, bottom: Color)
     case lightSurface(tint: Color)
-
-    var shadowTint: Color {
-        switch self {
-        case .filled(_, let bottom): return bottom
-        case .lightSurface(let tint): return tint
-        }
-    }
 }
 
 /// iOS 系统设置标准图标徽章：默认 29×29 连续圆角，带柔和纵深渐变与顶部高光描边；子页头卡可放大至 56×56。
@@ -194,48 +187,6 @@ struct SettingsRow: View {
             Text(title)
                 .foregroundStyle(.primary)
                 .alignmentGuide(.listRowSeparatorLeading) { d in d[.leading] }
-        }
-    }
-}
-
-/// iOS 18 / 26 系统设置子页标准顶部说明卡：居中大圆角图标 + 粗体标题 + 简短功能介绍。
-struct SettingsHeaderCard: View {
-    let icon: String
-    let style: SettingsBadgeStyle
-    let title: String
-    let description: String
-
-    init(destination: SettingsDestination, title: String, description: String) {
-        self.icon = destination.symbolName
-        self.style = destination.badgeStyle
-        self.title = title
-        self.description = description
-    }
-
-    init(icon: String, color: Color, title: String, description: String) {
-        self.icon = icon
-        self.style = .filled(top: color, bottom: color)
-        self.title = title
-        self.description = description
-    }
-
-    var body: some View {
-        Section {
-            VStack(spacing: 10) {
-                SettingsIconBadge(icon: icon, style: style, size: 56)
-                    .shadow(color: style.shadowTint.opacity(0.22), radius: 9, y: 4)
-                Text(title)
-                    .font(.title2.bold())
-                    .multilineTextAlignment(.center)
-                Text(description)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 8)
-            .padding(.horizontal, 8)
         }
     }
 }

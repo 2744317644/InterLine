@@ -206,12 +206,6 @@ struct CloudAccountsView: View {
 
     var body: some View {
         Form {
-            SettingsHeaderCard(
-                destination: .cloud,
-                title: "网盘导入",
-                description: "通过官方开放接口直连百度网盘与阿里云盘，将电子书与漫画下载到本机书架。"
-            )
-
             Section {
                 ForEach(CloudProvider.allCases) { provider in
                     NavigationLink {
