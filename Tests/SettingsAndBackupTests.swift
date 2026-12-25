@@ -780,11 +780,27 @@ final class SettingsAndBackupTests: XCTestCase {
         XCTAssertEqual(lastPage.nextOffset, 45)
         XCTAssertFalse(lastPage.hasMore)
 
-        // 无「第」前缀的卷号格式与跨译名系列匹配（如本地「青春之箱」对应 Bangumi「青之箱」）
+        // 无「第」前缀的卷号格式与括号书名格式（如 "[Kmoe][戰略情人]卷01"）
         XCTAssertEqual(BangumiQueryNormalizer.extractVolumeNumber(from: "青春之箱 01卷"), 1)
         XCTAssertEqual(BangumiQueryNormalizer.extractVolumeNumber(from: "青春之箱02册"), 2)
         XCTAssertEqual(BangumiQueryNormalizer.extractVolumeNumber(from: "青春之箱 12集"), 12)
         XCTAssertEqual(BangumiQueryNormalizer.normalizedQuery(from: "青春之箱 01卷"), "青春之箱")
+
+        XCTAssertEqual(BangumiQueryNormalizer.normalizedQuery(from: "[Kmoe][戰略情人]卷01"), "戰略情人")
+        XCTAssertEqual(BangumiQueryNormalizer.extractVolumeNumber(from: "[Kmoe][戰略情人]卷01"), 1)
+        XCTAssertEqual(BangumiQueryNormalizer.initialSearchQuery(from: "[Kmoe][戰略情人]卷01"), "戰略情人 1")
+        XCTAssertEqual(BangumiQueryNormalizer.normalizedQuery(from: "[Vol.moe][青之箱]卷12"), "青之箱")
+        XCTAssertEqual(BangumiQueryNormalizer.extractVolumeNumber(from: "[Vol.moe][青之箱]卷12"), 12)
+        XCTAssertEqual(BangumiQueryNormalizer.normalizedQuery(from: "[Kmoe][青春之箱][三浦糀]卷02"), "青春之箱")
+        XCTAssertEqual(BangumiQueryNormalizer.normalizedQuery(from: "[戰略情人]卷01"), "戰略情人")
+        XCTAssertEqual(BangumiQueryNormalizer.normalizedQuery(from: "[Kmoe][戰略情人][03]"), "戰略情人")
+        XCTAssertEqual(BangumiQueryNormalizer.extractVolumeNumber(from: "[Kmoe][戰略情人][03]"), 3)
+        XCTAssertEqual(BangumiQueryNormalizer.normalizedQuery(from: "[Kmoe][戰略情人]01"), "戰略情人")
+        XCTAssertEqual(BangumiQueryNormalizer.extractVolumeNumber(from: "[Kmoe][戰略情人]01"), 1)
+        XCTAssertEqual(BangumiQueryNormalizer.normalizedQuery(from: "[某汉化组][戰略情人]卷01(完)"), "戰略情人")
+        XCTAssertEqual(BangumiQueryNormalizer.extractVolumeNumber(from: "[某汉化组][戰略情人]卷01(完)"), 1)
+        XCTAssertEqual(BangumiQueryNormalizer.normalizedQuery(from: "敗犬女主太多了！ 卷02"), "敗犬女主太多了！")
+        XCTAssertEqual(BangumiQueryNormalizer.extractVolumeNumber(from: "敗犬女主太多了！ 卷02"), 2)
 
         let aonohakoVolumes = [
             BangumiSubjectSummary(

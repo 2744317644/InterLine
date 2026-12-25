@@ -217,7 +217,7 @@ enum BangumiQueryNormalizer {
         return nil
     }
 
-    /// 提取标题末尾携带的卷号（支持 第2卷 / 第二本 / Vol.2 / v02 / (2) / （２） / _02 / 空格+数字）。
+    /// 提取标题末尾携带的卷号（支持 第2卷 / 01卷 / 卷01 / 第二本 / Vol.2 / v02 / (2) / （２） / _02 / 空格+数字）。
     static func extractVolumeNumber(from raw: String) -> Int? {
         var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return nil }
@@ -227,31 +227,57 @@ enum BangumiQueryNormalizer {
             text = halfwidth
         }
 
-        // 先去掉开头与末尾的非纯数字噪声括号（如 [轻之国度]、(EPUB)、【台版】），保留 (2) 这类卷号括号
-        text = stripLeadingBrackets(from: text)
-        text = stripTrailingNonNumericBrackets(from: text)
-        text = text.replacingOccurrences(of: "_", with: " ")
+        // 分离前导括号标签与主体文本，避免 [Kmoe][戰略情人][01] 或 [Kmoe][戰略情人]卷01 把有效信息全部剥空
+        let (leadingBrackets, rawRemainder) = splitLeadingBrackets(from: text)
+        var remainder = stripTrailingNonNumericBrackets(from: rawRemainder)
+        remainder = remainder.replacingOccurrences(of: "_", with: " ")
             .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return nil }
 
-        // 1) 显式中文卷/册/本/话/回/部/集（如 "第2卷"、"第02册"、"第二本"、"01卷"、"1册"）
+        // 若前导括号后已无文本（如 "[Kmoe][戰略情人][01]" 或 "[Kmoe][戰略情人][卷01]"），检查最后一个括号是否为卷号
+        if remainder.isEmpty {
+            if let lastBracket = leadingBrackets.last {
+                return extractVolumeFromStandaloneToken(lastBracket)
+            }
+            return nil
+        }
+
+        // 若前导括号后直接紧跟纯数字（如 "[Kmoe][戰略情人]01"），直接解析为卷号（不会误伤无括号的 "1984"/"86"）
+        if !leadingBrackets.isEmpty,
+           let token = firstCapturedString(in: remainder, pattern: #"^0*([1-9]\d{0,2})$"#),
+           let vol = parsePositiveVolume(token) {
+            return vol
+        }
+
+        // 1) 显式中文卷/册/本/话/回/部/集（如 "第2卷"、"第02册"、"第二本"、"01卷"、"卷01"、"卷一"）
         if let token = firstCapturedString(
-            in: text,
+            in: remainder,
             pattern: #"第\s*([0-9一二两三四五六七八九十百]+)\s*[卷册本话回部集]\s*$"#
         ), let vol = parsePositiveVolume(token) {
             return vol
         }
         if let token = firstCapturedString(
-            in: text,
+            in: remainder,
             pattern: #"(?<![0-9.])0*([1-9]\d{0,2})\s*[卷册本话回部集]\s*$"#
+        ), let vol = parsePositiveVolume(token) {
+            return vol
+        }
+        if let token = firstCapturedString(
+            in: remainder,
+            pattern: #"(?<![0-9])[卷册本话回部集]\s*0*([1-9]\d{0,2})\s*$"#
+        ), let vol = parsePositiveVolume(token) {
+            return vol
+        }
+        if let token = firstCapturedString(
+            in: remainder,
+            pattern: #"(?:^|[\s\-–—·!！?？])[卷册本话回部集]\s*([一二两三四五六七八九十百]+)\s*$"#
         ), let vol = parsePositiveVolume(token) {
             return vol
         }
 
         // 2) 显式 Vol / Volume / v 标记（如 "Vol.2"、"v03"）
         if let token = firstCapturedString(
-            in: text,
+            in: remainder,
             pattern: #"(?:^|[\s\-–—·!！?？])(?:vol\.?|volume|v)\s*(\d{1,3})\s*$"#,
             options: [.caseInsensitive]
         ), let vol = parsePositiveVolume(token) {
@@ -260,7 +286,7 @@ enum BangumiQueryNormalizer {
 
         // 3) 括号包裹的末尾卷号（Bangumi 轻小说/漫画单行本最常见格式，如 "負けヒロインが多すぎる! (2)"）
         if let token = firstCapturedString(
-            in: text,
+            in: remainder,
             pattern: #"\S\s*[\(\[【〈《]\s*(\d{1,3})\s*[\)\]】〉》]\s*$"#
         ), let vol = parsePositiveVolume(token) {
             return vol
@@ -268,7 +294,7 @@ enum BangumiQueryNormalizer {
 
         // 4) 空格或标点后的末尾数字（如 "败犬女主太多了！ 2"、"負けヒロインが多すぎる!2"，排除 "8.5" 与纯数字书名）
         if let token = firstCapturedString(
-            in: text,
+            in: remainder,
             pattern: #"^.+?(?:[\s\-–—·!！?？:~～]|[^\x00-\x7F])(?<![0-9.])(\d{1,3})\s*$"#
         ), let vol = parsePositiveVolume(token) {
             return vol
@@ -288,27 +314,164 @@ enum BangumiQueryNormalizer {
     }
 
     /// 清洗为不含卷号与标签的基础系列书名，便于在 Bangumi 检索系列主条目。
+    /// 兼容 `[Kmoe][戰略情人]卷01`、`[Vol.moe][青之箱]卷02` 等书名被包裹在括号内的常见漫画/轻小说命名。
     static func normalizedQuery(from raw: String) -> String {
+        let trimmedRaw = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedRaw.isEmpty else { return "" }
+
+        let (leadingBrackets, rawRemainder) = splitLeadingBrackets(from: trimmedRaw)
+
+        // 去掉末尾括号标签，如 (EPUB)、【台版】、(2)
+        var remainder = rawRemainder.replacingOccurrences(
+            of: #"(\[[^\]]*\]|【[^】]*】|\([^)]*\)|（[^）]*）|\s)+$"#,
+            with: "",
+            options: .regularExpression
+        )
+        remainder = remainder.replacingOccurrences(of: "_", with: " ")
+        remainder = stripTrailingVolumeMarker(
+            from: remainder,
+            allowEmptyResult: !leadingBrackets.isEmpty
+        )
+        remainder = remainder.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // 常规命名（如 "[轻之国度]败犬女主太多了！_01"）：前导括号之后仍有书名主体
+        if !remainder.isEmpty {
+            return remainder
+        }
+
+        // 括号书名命名（如 "[Kmoe][戰略情人]卷01"）：书名位于前导括号之中，过滤站点/汉化组/格式/卷号标签后提取真正书名
+        if let bracketTitle = pickTitle(fromLeadingBrackets: leadingBrackets) {
+            let cleaned = stripTrailingVolumeMarker(from: bracketTitle, allowEmptyResult: false)
+                .replacingOccurrences(of: "_", with: " ")
+                .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !cleaned.isEmpty {
+                return cleaned
+            }
+        }
+
+        return trimmedRaw
+    }
+
+    private static let knownReleaseTags: Set<String> = [
+        "kmoe", "vol.moe", "mox.moe", "kox.moe", "komiic", "dmzj", "copymanga", "manhuagui",
+        "epub", "mobi", "azw3", "cbz", "cbr", "pdf", "zip", "raw", "dl", "rip", "scan", "hq", "hd",
+        "完结", "完", "全", "连载", "单行本", "台版", "港版", "日版", "生肉", "熟肉", "自扫", "扫图",
+        "无修", "去码", "精校", "轻之国度", "輕之國度", "轻国", "lk", "天使动漫", "真白萌", "哔哩轻小说",
+        "文库", "汉化", "漢化", "汉化组", "漢化組", "字幕组", "字幕組", "制作", "壓制", "压制",
+        "搬运", "搬運", "转载", "轉載", "中文", "简体", "簡體", "繁体", "繁體", "简中", "繁中",
+        "正版", "电子版", "電子版", "官方"
+    ]
+
+    private static func splitLeadingBrackets(from text: String) -> ([String], String) {
+        var tokens: [String] = []
+        var remainder = text
+        let pattern = #"^\s*(?:\[([^\]]+)\]|【([^】]+)】|\(([^)]+)\)|（([^）]+)）)"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else {
+            return ([], text)
+        }
+        while true {
+            let ns = remainder as NSString
+            let range = NSRange(location: 0, length: ns.length)
+            guard let match = regex.firstMatch(in: remainder, range: range) else { break }
+            for group in 1..<match.numberOfRanges {
+                let captureRange = match.range(at: group)
+                if captureRange.location != NSNotFound {
+                    let token = ns.substring(with: captureRange).trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !token.isEmpty {
+                        tokens.append(token)
+                    }
+                    break
+                }
+            }
+            remainder = ns.substring(from: match.range.upperBound)
+        }
+        return (tokens, remainder)
+    }
+
+    private static func isNoiseBracketTag(_ rawToken: String) -> Bool {
+        let token = rawToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !token.isEmpty else { return true }
+        let lower = token.lowercased()
+        if knownReleaseTags.contains(lower) { return true }
+        let noiseSuffixes = [
+            "汉化组", "漢化組", "汉化", "漢化", "字幕组", "字幕組",
+            "制作组", "製作組", "扫图", "掃圖", "搬运", "搬運",
+            ".moe", ".com", ".net", ".org", ".cc", ".tv"
+        ]
+        if noiseSuffixes.contains(where: { lower.hasSuffix($0) }) {
+            return true
+        }
+        if extractVolumeFromStandaloneToken(token) != nil {
+            return true
+        }
+        return false
+    }
+
+    private static func pickTitle(fromLeadingBrackets tokens: [String]) -> String? {
+        guard !tokens.isEmpty else { return nil }
+        var strippedKnownTag = false
+        var candidates: [String] = []
+        for token in tokens {
+            if isNoiseBracketTag(token) {
+                strippedKnownTag = true
+            } else {
+                candidates.append(token)
+            }
+        }
+        guard !candidates.isEmpty else { return tokens.last }
+        if candidates.count == 1 {
+            return candidates[0]
+        }
+        // 已过滤掉站点/汉化组前缀（如 [Kmoe][青春之箱][三浦糀]卷01）时，紧随其后的首个标签通常是书名
+        if strippedKnownTag {
+            return candidates[0]
+        }
+        // 未命中已知标签表时（如 [未知ASCII组][戰略情人]卷01），优先含非 ASCII 字符的标签，否则取最后一个
+        if let firstNonASCII = candidates.first(where: { $0.unicodeScalars.contains { !$0.isASCII } }) {
+            return firstNonASCII
+        }
+        return candidates.last
+    }
+
+    private static func extractVolumeFromStandaloneToken(_ rawToken: String) -> Int? {
+        var token = rawToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !token.isEmpty else { return nil }
+        if let half = token.applyingTransform(.fullwidthToHalfwidth, reverse: false) {
+            token = half
+        }
+        if let captured = firstCapturedString(in: token, pattern: #"^0*([1-9]\d{0,2})$"#) {
+            return parsePositiveVolume(captured)
+        }
+        if let captured = firstCapturedString(in: token, pattern: #"^(?:第\s*)?([0-9一二两三四五六七八九十百]+)\s*[卷册本话回部集]$"#) {
+            return parsePositiveVolume(captured)
+        }
+        if let captured = firstCapturedString(in: token, pattern: #"^[卷册本话回部集]\s*([0-9一二两三四五六七八九十百]+)$"#) {
+            return parsePositiveVolume(captured)
+        }
+        if let captured = firstCapturedString(in: token, pattern: #"^(?:vol\.?|volume|v)\s*(\d{1,3})$"#, options: [.caseInsensitive]) {
+            return parsePositiveVolume(captured)
+        }
+        return nil
+    }
+
+    private static func stripTrailingVolumeMarker(from raw: String, allowEmptyResult: Bool) -> String {
         var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return "" }
 
-        // 去掉常见括号标签，如 [轻之国度]、【台版】、(EPUB)、(2)
-        let bracketPatterns = [
-            #"^(\[[^\]]*\]|【[^】]*】|\([^)]*\)|（[^）]*）|\s)+"#,
-            #"(\[[^\]]*\]|【[^】]*】|\([^)]*\)|（[^）]*）|\s)+$"#
-        ]
-        for pattern in bracketPatterns {
-            text = text.replacingOccurrences(of: pattern, with: "", options: .regularExpression)
+        if allowEmptyResult,
+           text.range(of: #"^0*[1-9]\d{0,2}$"#, options: .regularExpression) != nil {
+            return ""
         }
 
-        // 把下划线替换为分隔空格，避免 "安可短篇集_01" 连成整体
-        text = text.replacingOccurrences(of: "_", with: " ")
-
-        // 去掉末尾卷号，如 "第01卷"、"01卷"、"第二本"、"Vol.2"、"v3"、" 01"、"书名2"
+        // 去掉末尾卷号，如 "第01卷"、"01卷"、"卷01"、"卷一"、"第二本"、"Vol.2"、"v3"、" 01"、"书名2"
         let volumePatterns = [
             #"\s*第\s*[0-9一二两三四五六七八九十百]+[卷册本话回部集]\s*$"#,
             #"\s*(?<![0-9.])0*[1-9]\d{0,2}\s*[卷册本话回部集]\s*$"#,
-            #"\s*(?i)(vol\.?|volume|v)\s*\d+\s*$"#,
+            #"\s*[卷册本话回部集]\s*0*[1-9]\d{0,2}\s*$"#,
+            #"(?:^|\s)[卷册本话回部集]\s*[一二两三四五六七八九十百]+\s*$"#,
+            #"\s*(?i)(?:vol\.?|volume|v)\s*\d+\s*$"#,
             #"\s+\d{1,3}\s*$"#,
             #"(?<=[!！?？·\-–—])0*[1-9]\d{0,2}\s*$"#,
             #"(?<=[^\x00-\x7F])0*[1-9]\d{0,2}\s*$"#
@@ -316,23 +479,14 @@ enum BangumiQueryNormalizer {
         for pattern in volumePatterns {
             let stripped = text.replacingOccurrences(of: pattern, with: "", options: .regularExpression)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            if !stripped.isEmpty {
+            if allowEmptyResult || !stripped.isEmpty {
                 text = stripped
             }
+            if text.isEmpty {
+                break
+            }
         }
-
-        // 合并连续空格
-        text = text.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return text.isEmpty ? raw.trimmingCharacters(in: .whitespacesAndNewlines) : text
-    }
-
-    private static func stripLeadingBrackets(from text: String) -> String {
-        text.replacingOccurrences(
-            of: #"^(\[[^\]]*\]|【[^】]*】|\([^)]*\)|\s)+"#,
-            with: "",
-            options: .regularExpression
-        )
+        return text
     }
 
     private static func stripTrailingNonNumericBrackets(from text: String) -> String {
