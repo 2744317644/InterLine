@@ -93,6 +93,10 @@ struct FolderBooksView: View {
         return folder.trimmedSummary != nil || folder.trimmedPublisher != nil
     }
     var body: some View {
+        applySheets(to: applyAlerts(to: baseBody))
+    }
+
+    private var baseBody: some View {
         ZStack(alignment: .top) {
             Color(.systemGroupedBackground).ignoresSafeArea()
             if books.isEmpty {
@@ -123,80 +127,89 @@ struct FolderBooksView: View {
         }
         .appSensoryFeedback(.selection, trigger: selectedBookIDs.count)
         .appSensoryFeedback(.impact(weight: .medium), trigger: deleteFeedback)
-        .alert("删除所选书籍？", isPresented: $isDeleteConfirmPresented) {
-            Button("删除", role: .destructive) { deleteSelectedBooks() }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("将删除所选 \(selectedBookIDs.count) 本书及其阅读记录，删除后 6 秒内可撤销；连续删除或切出应用会立即生效。")
-        }
-        .alert("删除书籍？", isPresented: Binding(
-            get: { pendingDeleteBook != nil },
-            set: { if !$0 { pendingDeleteBook = nil } }
-        )) {
-            Button("删除", role: .destructive) { deletePendingBook() }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("将删除《\(pendingDeleteBook?.title ?? "")》及其阅读记录，删除后 6 秒内可撤销。再次删除或切出应用会提前生效。")
-        }
-        .alert("删除\(folderLabel)？", isPresented: $isDeleteFolderConfirmPresented) {
-            Button("删除\(folderLabel)", role: .destructive) { deleteFolder() }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("\(folderLabel)「\(displayName)」中的书籍会保留并移回\(section.rawValue)，删除后 6 秒内可撤销。再次删除或切出应用会提前生效。")
-        }
-        .alert("清除系列信息？", isPresented: $isClearMetadataConfirmPresented) {
-            Button("清除", role: .destructive) { clearFolderMetadata() }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("将清除\(folderLabel)「\(displayName)」的简介、作者、出版社与评分，不会影响其中的书籍。")
-        }
-        .alert("重命名\(folderLabel)", isPresented: $isRenamePresented) {
-            TextField("\(folderLabel)名称", text: $renameText)
-            Button("保存") { renameFolder() }
-            Button("取消", role: .cancel) {}
-        }
-        .sheet(isPresented: $isFolderScraperPresented) {
-            if let folder = currentFolder {
-                BangumiFolderScraperSheet(folder: folder) { updatedDraft in
-                    saveFolderMetadata(updatedDraft)
+    }
+
+    private func applyAlerts<Content: View>(to content: Content) -> some View {
+        let pendingTitle = pendingDeleteBook?.title ?? ""
+        return content
+            .alert("删除所选书籍？", isPresented: $isDeleteConfirmPresented) {
+                Button("删除", role: .destructive) { deleteSelectedBooks() }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("将删除所选 \(selectedBookIDs.count) 本书及其阅读记录，删除后 6 秒内可撤销；连续删除或切出应用会立即生效。")
+            }
+            .alert("删除书籍？", isPresented: Binding(
+                get: { pendingDeleteBook != nil },
+                set: { if !$0 { pendingDeleteBook = nil } }
+            )) {
+                Button("删除", role: .destructive) { deletePendingBook() }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("将删除《\(pendingTitle)》及其阅读记录，删除后 6 秒内可撤销。再次删除或切出应用会提前生效。")
+            }
+            .alert("删除\(folderLabel)？", isPresented: $isDeleteFolderConfirmPresented) {
+                Button("删除\(folderLabel)", role: .destructive) { deleteFolder() }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("\(folderLabel)「\(displayName)」中的书籍会保留并移回\(section.rawValue)，删除后 6 秒内可撤销。再次删除或切出应用会提前生效。")
+            }
+            .alert("清除系列信息？", isPresented: $isClearMetadataConfirmPresented) {
+                Button("清除", role: .destructive) { clearFolderMetadata() }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("将清除\(folderLabel)「\(displayName)」的简介、作者、出版社与评分，不会影响其中的书籍。")
+            }
+            .alert("重命名\(folderLabel)", isPresented: $isRenamePresented) {
+                TextField("\(folderLabel)名称", text: $renameText)
+                Button("保存") { renameFolder() }
+                Button("取消", role: .cancel) {}
+            }
+            .alert("操作未完成", isPresented: Binding(
+                get: { deletionError != nil }, set: { if !$0 { deletionError = nil } }
+            )) { Button("好", role: .cancel) {} } message: { Text(deletionError ?? "") }
+    }
+
+    private func applySheets<Content: View>(to content: Content) -> some View {
+        content
+            .sheet(isPresented: $isFolderScraperPresented) {
+                if let folder = currentFolder {
+                    BangumiFolderScraperSheet(folder: folder) { updatedDraft in
+                        saveFolderMetadata(updatedDraft)
+                    }
                 }
             }
-        }
-        .sheet(isPresented: $isBatchScraperPresented) {
-            BangumiBatchScrapeSheet(
-                mode: .folder(
-                    folderID: folderID,
-                    folderName: displayName,
-                    totalBooks: books.count,
-                    unscrapedBooks: unscrapedBookCount,
-                    folderHasMetadata: currentFolder?.hasScrapedMetadata ?? false
+            .sheet(isPresented: $isBatchScraperPresented) {
+                BangumiBatchScrapeSheet(
+                    mode: .folder(
+                        folderID: folderID,
+                        folderName: displayName,
+                        totalBooks: books.count,
+                        unscrapedBooks: unscrapedBookCount,
+                        folderHasMetadata: currentFolder?.hasScrapedMetadata ?? false
+                    )
                 )
-            )
-        }
-        .sheet(isPresented: $isMoveSheetPresented, onDismiss: { movingBookIDs.removeAll() }) {
-            MoveToFolderSheet(
-                folders: otherFolders,
-                showsRemoveOption: true,
-                folderLabel: folderLabel,
-                onMove: { folder in
-                    guard let folder else {
-                        removeBooksFromFolder(movingBookIDs)
-                        return
+            }
+            .sheet(isPresented: $isMoveSheetPresented, onDismiss: { movingBookIDs.removeAll() }) {
+                MoveToFolderSheet(
+                    folders: otherFolders,
+                    showsRemoveOption: true,
+                    folderLabel: folderLabel,
+                    onMove: { folder in
+                        guard let folder else {
+                            removeBooksFromFolder(movingBookIDs)
+                            return
+                        }
+                        moveBooks(movingBookIDs, to: folder)
+                    },
+                    onCreate: { name in
+                        createFolder(named: name, moving: movingBookIDs)
                     }
-                    moveBooks(movingBookIDs, to: folder)
-                },
-                onCreate: { name in
-                    createFolder(named: name, moving: movingBookIDs)
-                }
-            )
-        }
-        .alert("操作未完成", isPresented: Binding(
-            get: { deletionError != nil }, set: { if !$0 { deletionError = nil } }
-        )) { Button("好", role: .cancel) {} } message: { Text(deletionError ?? "") }
-        .bookOpenPresenter(selectedBook: $selectedBook)
-        .sheet(item: $editingBook) { book in
-            BookMetadataEditor(book: book)
-        }
+                )
+            }
+            .bookOpenPresenter(selectedBook: $selectedBook)
+            .sheet(item: $editingBook) { book in
+                BookMetadataEditor(book: book)
+            }
     }
 
 
