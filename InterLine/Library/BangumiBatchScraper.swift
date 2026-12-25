@@ -137,6 +137,17 @@ enum BangumiVolumeMatcher {
            let cleanSeries = BookMetadataDraft.clean(fallbackSeriesName) {
             next.series = cleanSeries
         }
+        if BookMetadataDraft.clean(next.seriesIndex) == nil {
+            if let vol = detail.volumeIndexText {
+                next.seriesIndex = vol
+            } else if let localVol = BangumiQueryNormalizer.extractVolumeNumber(from: existing.title) {
+                next.seriesIndex = String(localVol)
+            }
+        }
+        if BookMetadataDraft.normalizedSubjects(next.subjects) == nil,
+           let subjectsText = detail.subjectsText {
+            next.subjects = subjectsText
+        }
         if !hasExistingCover, let downloadedCover {
             next.coverData = downloadedCover
         }

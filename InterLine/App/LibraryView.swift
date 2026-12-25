@@ -42,11 +42,31 @@ struct LibraryView: View {
     @AppStorage("shelf.filter") private var filter: ShelfReadingFilter = .all
 
     private var sectionAnimation: Animation {
-        reduceMotion ? .easeInOut(duration: 0.16) : .smooth(duration: 0.24)
+        reduceMotion ? .easeInOut(duration: 0.16) : .snappy(duration: 0.28, extraBounce: 0)
     }
 
-    private var sectionTransition: AnyTransition {
-        reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.985))
+    private func sectionTransition(for target: ShelfSection) -> AnyTransition {
+        guard !reduceMotion else { return .opacity }
+        let edge: Edge = target == .books ? .leading : .trailing
+        return .asymmetric(
+            insertion: .move(edge: edge).combined(with: .opacity),
+            removal: .move(edge: edge).combined(with: .opacity)
+        )
+    }
+
+    private var sectionSwipeGesture: some Gesture {
+        DragGesture(minimumDistance: 28, coordinateSpace: .local)
+            .onEnded { value in
+                guard !isSelecting, path.isEmpty else { return }
+                let dx = value.translation.width
+                let dy = value.translation.height
+                guard abs(dx) > 54, abs(dx) > abs(dy) * 1.4 else { return }
+                if dx < 0, shelf.section == .books {
+                    shelf.section = .comics
+                } else if dx > 0, shelf.section == .comics {
+                    shelf.section = .books
+                }
+            }
     }
 
     private var bookItems: [Book] {
@@ -95,13 +115,14 @@ struct LibraryView: View {
             ZStack {
                 if shelf.section == .books {
                     shelfPage(.books)
-                        .transition(sectionTransition)
+                        .transition(sectionTransition(for: .books))
                 } else {
                     shelfPage(.comics)
-                        .transition(sectionTransition)
+                        .transition(sectionTransition(for: .comics))
                 }
             }
             .animation(sectionAnimation, value: shelf.section)
+            .simultaneousGesture(sectionSwipeGesture)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { shelfToolbar }
             .toolbar(isSelecting ? .hidden : .visible, for: .tabBar)

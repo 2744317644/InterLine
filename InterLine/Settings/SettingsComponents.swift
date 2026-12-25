@@ -308,8 +308,10 @@ enum SettingsSearchIndex {
         // 数据与存储
         .init(id: "storage.usage", title: "存储空间与缓存清理", path: "数据与存储", icon: "internaldrive.fill",
               keywords: ["存储", "空间", "缓存", "清理", "漫画缓存", "占用"], destination: .storage),
-        .init(id: "storage.bangumiBatchScrape", title: "批量刮削书库元数据", path: "数据与存储 · 元数据刮削", icon: "sparkles",
+        .init(id: "storage.bangumiBatchScrape", title: "批量刮削书库元数据", path: "数据与存储 · 元数据刮削与导出", icon: "sparkles",
               keywords: ["刮削", "bangumi", "元数据", "简介", "批量刮削", "番组计划", "系列"], destination: .storage),
+        .init(id: "storage.bookExport", title: "导出带元数据的书本", path: "数据与存储 · 元数据刮削与导出", icon: "square.and.arrow.up",
+              keywords: ["导出", "书本导出", "epub", "元数据", "写回", "标签", "卷号"], destination: .storage),
         .init(id: "storage.backup", title: "书架备份与恢复", path: "数据与存储", icon: "internaldrive.fill",
               keywords: ["备份", "导出", "恢复", "迁移", "换机"], destination: .storage),
 

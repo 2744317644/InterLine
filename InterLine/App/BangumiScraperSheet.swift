@@ -269,6 +269,8 @@ private struct BangumiApplyView: View {
     @State private var applyPublisher = false
     @State private var applyPublishDate = false
     @State private var applyISBN = false
+    @State private var applySeriesIndex = false
+    @State private var applySubjects = false
     @State private var applyTitle = false
     @State private var applyCover = false
 
@@ -279,6 +281,8 @@ private struct BangumiApplyView: View {
             || (applyPublisher && detail.publisher != nil)
             || (applyPublishDate && detail.publishDate != nil)
             || (applyISBN && detail.isbn != nil)
+            || (applySeriesIndex && detail.volumeIndexText != nil)
+            || (applySubjects && detail.subjectsText != nil)
             || (applyTitle && !detail.displayTitle.isEmpty)
             || (applyCover && detail.coverURL != nil)
     }
@@ -404,6 +408,12 @@ private struct BangumiApplyView: View {
                         if let isbn = detail.isbn {
                             fieldToggle("ISBN", preview: isbn, isOn: $applyISBN)
                         }
+                        if let vol = detail.volumeIndexText {
+                            fieldToggle("系列卷号", preview: "第 \(vol) 卷", isOn: $applySeriesIndex)
+                        }
+                        if let subjectsText = detail.subjectsText {
+                            fieldToggle("标签分类", preview: subjectsText, isOn: $applySubjects)
+                        }
                         if !detail.displayTitle.isEmpty {
                             fieldToggle("书名", preview: detail.displayTitle, isOn: $applyTitle)
                         }
@@ -476,6 +486,8 @@ private struct BangumiApplyView: View {
             applyPublisher = fetched.publisher != nil && BookMetadataDraft.clean(currentDraft.publisher) == nil
             applyPublishDate = fetched.publishDate != nil && BookMetadataDraft.clean(currentDraft.publishDate) == nil
             applyISBN = fetched.isbn != nil && BookMetadataDraft.clean(currentDraft.isbn) == nil
+            applySeriesIndex = fetched.volumeIndexText != nil && BookMetadataDraft.clean(currentDraft.seriesIndex) == nil
+            applySubjects = fetched.subjectsText != nil && BookMetadataDraft.normalizedSubjects(currentDraft.subjects) == nil
             applyTitle = currentDraft.trimmedTitle.isEmpty && !fetched.displayTitle.isEmpty
             applyCover = !hasExistingCover && fetched.coverURL != nil
             isLoading = false
@@ -503,6 +515,8 @@ private struct BangumiApplyView: View {
             if applyPublisher, let publisher = detail.publisher { next.publisher = publisher }
             if applyPublishDate, let publishDate = detail.publishDate { next.publishDate = publishDate }
             if applyISBN, let isbn = detail.isbn { next.isbn = isbn }
+            if applySeriesIndex, let vol = detail.volumeIndexText { next.seriesIndex = vol }
+            if applySubjects, let subjectsText = detail.subjectsText { next.subjects = subjectsText }
             if applyTitle, !detail.displayTitle.isEmpty { next.title = detail.displayTitle }
             next.bangumiSubjectID = detail.id
 

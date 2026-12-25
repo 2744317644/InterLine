@@ -35,7 +35,7 @@
 | `InterLineApp.swift` | 应用入口、SwiftData `ModelContainer` 初始化与全局环境注入（`ShelfModel`、`ReaderSettingsStore`、`ComicSettingsStore`、`ReaderInteractionStore`、`CloudDriveStore`、`PendingDeletionStore`、`HighRefreshManager`）。 |
 | `RootTabView.swift` | 根标签栏（书架 / 统计 / 设置 + iOS 18+ 原生底部 `.search` 搜索页签）、全局导入进度浮层与完成弹窗、`onOpenURL` 外部文件接收。 |
 | `ShelfView.swift` | 书架根容器：托管 `ShelfModel`、文档选择器 `EpubDocumentPicker`、网盘导入弹窗、底部 Toast 与延迟撤销提示、导入结果汇总页。 |
-| `LibraryView.swift` | 书库/漫画双分区主界面（记忆上次退出分区）、封面取色「继续阅读」卡片、左上角分区切换菜单、右上角导入/多选/更多工具栏、网格/列表布局与底部多选悬浮条（文件夹不参与多选）。 |
+| `LibraryView.swift` | 书库/漫画双分区主界面（记忆上次退出分区，支持左右滑动与左上角菜单双向切换并保留底栏液态玻璃原生穿透）、封面取色「继续阅读」卡片、右上角导入/多选/更多工具栏、网格/列表布局与底部多选悬浮条（文件夹不参与多选）。 |
 | `FolderBooksView.swift` | 系列详情页：顶部扇形封面轮播（`SeriesCoverFan`）、系列元信息与可展开系列简介卡、原生胶囊主按钮、卷册网格与多选管理，右上角菜单支持 Bangumi 系列刮削与本系列单行本批量刮削。 |
 | `ShelfHeader.swift` | 导航栏排序菜单 `ShelfSortMenu`、「更多」菜单 `ShelfMoreMenu`（排序/筛选/布局 + 触觉反馈）与状态行 `ShelfStatusBar`。 |
 | `ShelfBookCell.swift` / `ShelfCardDetails.swift` / `ShelfCoverBadges.swift` / `FolderCover.swift` / `SeriesCoverFan.swift` | 书架卡片组件：封面叠层书名、底部进度细条、可选格式/百分比角标、多选蒙版（配合 `NoFlashButtonStyle` 防止按压闪变）、文件夹封面自动轮换与数量角标。 |

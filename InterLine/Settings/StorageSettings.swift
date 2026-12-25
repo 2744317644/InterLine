@@ -16,6 +16,7 @@ struct StorageSettings: View {
     @State private var restoring = false
     @State private var clearCache = false
     @State private var isBatchScraping = false
+    @State private var isExportingBooks = false
     @State private var message: String?
     @State private var working: String?
 
@@ -37,6 +38,10 @@ struct StorageSettings: View {
 
     private var unscrapedFoldersCount: Int {
         allFolders.count - scrapedFoldersCount
+    }
+
+    private var epubBooksCount: Int {
+        allBooks.filter { $0.fileFormat.lowercased() == "epub" }.count
     }
 
     var body: some View {
@@ -73,10 +78,16 @@ struct StorageSettings: View {
                     Label("一键刮削未刮削书籍…", systemImage: "sparkles")
                 }
                 .disabled(allBooks.isEmpty && allFolders.isEmpty)
+                Button {
+                    isExportingBooks = true
+                } label: {
+                    Label("导出带元数据的书本…", systemImage: "square.and.arrow.up")
+                }
+                .disabled(epubBooksCount == 0)
             } header: {
-                Text("元数据刮削")
+                Text("元数据刮削与导出")
             } footer: {
-                Text("自动通过 Bangumi 公开接口补齐已导入书籍与系列文件夹的简介、作者及出版信息；已刮削过的内容会自动跳过，不会覆盖本地书名与已有封面。")
+                Text("支持通过 Bangumi 批量补齐简介、作者、标签与出版信息（已刮削条目自动跳过），并可将写入好元数据的 EPUB 副本导出至「文件」。")
             }
 
             Section {
@@ -114,6 +125,9 @@ struct StorageSettings: View {
                     unscrapedFolders: unscrapedFoldersCount
                 )
             )
+        }
+        .sheet(isPresented: $isExportingBooks) {
+            BookExportSheet()
         }
         .sheet(item: $exporting) { folder in
             BackupExporter(directory: folder.id)

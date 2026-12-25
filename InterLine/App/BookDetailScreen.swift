@@ -94,7 +94,15 @@ struct BookDetailScreen: View {
         if let publisher = cleaned(book.publisher) { rows.append(("出版社", publisher)) }
         if let publishDate = cleaned(book.publishDate) { rows.append(("出版日期", publishDate)) }
         if let isbn = cleaned(book.isbn) { rows.append(("ISBN", isbn)) }
-        if let series = cleaned(book.series), folder == nil { rows.append(("系列", series)) }
+        if let series = cleaned(book.series), folder == nil {
+            let label = cleaned(book.seriesIndex).map { "\(series) · 第 \($0) 卷" } ?? series
+            rows.append(("系列", label))
+        } else if let idx = cleaned(book.seriesIndex) {
+            rows.append(("系列卷号", "第 \(idx) 卷"))
+        }
+        if !book.subjectList.isEmpty {
+            rows.append(("标签分类", book.subjectList.joined(separator: " / ")))
+        }
         return rows
     }
 
@@ -117,6 +125,7 @@ struct BookDetailScreen: View {
                 .padding(.bottom, 32)
             }
             .scrollIndicators(.hidden)
+            .topScrollEdgeEffectHidden()
             .background { ambientBackground }
             .navigationTitle("书籍详情")
             .navigationBarTitleDisplayMode(.inline)
@@ -539,5 +548,16 @@ struct BookDetailScreen: View {
         guard count > 0, !Task.isCancelled else { return }
         book.wordCount = count
         try? context.save()
+    }
+}
+
+private extension View {
+    @ViewBuilder
+    func topScrollEdgeEffectHidden() -> some View {
+        if #available(iOS 26.0, *) {
+            scrollEdgeEffectHidden(true, for: .top)
+        } else {
+            self
+        }
     }
 }

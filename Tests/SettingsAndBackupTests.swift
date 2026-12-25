@@ -675,10 +675,86 @@ final class SettingsAndBackupTests: XCTestCase {
 
         var bookDraft = BookMetadataDraft(book: book)
         bookDraft.bangumiSubjectID = 353000
+        bookDraft.seriesIndex = "2"
+        bookDraft.subjects = "轻小说，校园、恋爱, 轻小说"
         try BookMetadataChanges.save(bookID: book.id, draft: bookDraft, in: container)
         let updatedBook = try XCTUnwrap(ModelContext(container).fetch(FetchDescriptor<Book>()).first { $0.id == book.id })
         XCTAssertTrue(updatedBook.hasScrapedMetadata)
         XCTAssertEqual(updatedBook.bangumiSubjectID, 353000)
+        XCTAssertEqual(updatedBook.seriesIndex, "2")
+        XCTAssertEqual(updatedBook.subjectList, ["轻小说", "校园", "恋爱"])
+    }
+
+    func testEPUBMetadataExportAndBangumiTagsRoundTrip() async throws {
+        // 1) Bangumi 标签与卷号解析
+        let detailJSON = Data(#"""
+        {
+          "id": 353000,
+          "name": "負けヒロインが多すぎる! (2)",
+          "name_cn": "败犬女主太多了！ 2",
+          "summary": "第二卷剧情简介 & 青春喜剧。",
+          "date": "2021-11-18",
+          "platform": "轻小说",
+          "series": false,
+          "meta_tags": ["轻小说", "校园"],
+          "tags": [
+            { "name": "恋爱", "count": 180 },
+            { "name": "青春", "count": 120 },
+            { "name": "校园", "count": 90 }
+          ],
+          "infobox": [
+            { "key": "作者", "value": "雨森焚火" },
+            { "key": "出版社", "value": "小学馆" },
+            { "key": "ISBN", "value": "978-4-09-453041-4" }
+          ]
+        }
+        """#.utf8)
+        let detail = try BangumiClient.decodeDetailResponse(detailJSON)
+        XCTAssertEqual(detail.volumeIndexText, "2")
+        XCTAssertEqual(detail.tags, ["轻小说", "校园", "恋爱", "青春"])
+
+        // 2) EPUB 导出写入全部元数据并用 Readium 回读验证
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("epub-export-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let sourceURL = dir.appendingPathComponent("source.epub")
+        let exportedURL = dir.appendingPathComponent("exported.epub")
+        try EPUBFixture.writeNovel(at: sourceURL, language: "ja", rtl: true)
+
+        let exportMeta = EPUBExportMetadata(
+            title: "败犬女主太多了！ 2",
+            author: "雨森焚火",
+            series: "败犬女主太多了！",
+            seriesIndex: "2",
+            publisher: "小学馆",
+            publishDate: "2021-11-18",
+            language: "zh-CN",
+            isbn: "978-4-09-453041-4",
+            subjects: ["轻小说", "校园", "恋爱"],
+            summary: "第二卷剧情简介 & <青春>喜剧。",
+            coverJPEGData: EPUBFixture.pngA
+        )
+        try EPUBMetadataExporter.exportEPUB(from: sourceURL, to: exportedURL, metadata: exportMeta)
+
+        // 验证 EPUB 规范：第一个 ZIP 条目必须是无压缩的 mimetype
+        let exportedBytes = try Data(contentsOf: exportedURL)
+        XCTAssertTrue(exportedBytes.count > 60)
+        XCTAssertEqual(String(data: exportedBytes.subdata(in: 30..<38), encoding: .utf8), "mimetype")
+        XCTAssertEqual(String(data: exportedBytes.subdata(in: 38..<58), encoding: .utf8), "application/epub+zip")
+
+        // 用 Readium 重新打开导出的 EPUB，验证所有写入字段均可被标准阅读器正确解析
+        let publication = try await ReadiumService.shared.open(fileURL: exportedURL)
+        XCTAssertEqual(publication.metadata.title, "败犬女主太多了！ 2")
+        XCTAssertEqual(publication.metadata.authors.map(\.name), ["雨森焚火"])
+        XCTAssertEqual(publication.metadata.publishers.map(\.name), ["小学馆"])
+        XCTAssertEqual(publication.metadata.description, "第二卷剧情简介 & <青春>喜剧。")
+        XCTAssertEqual(publication.metadata.subjects.map(\.name), ["轻小说", "校园", "恋爱"])
+        XCTAssertEqual(publication.metadata.belongsToSeries.first?.name, "败犬女主太多了！")
+        XCTAssertEqual(publication.metadata.belongsToSeries.first?.position, 2)
+
+        // 设置内搜索可直达书本导出
+        XCTAssertEqual(SettingsSearchIndex.search("书本导出").first?.destination, .storage)
     }
 }
 

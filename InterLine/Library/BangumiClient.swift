@@ -78,6 +78,7 @@ struct BangumiSubjectDetail: Equatable, Sendable {
     let coverURL: URL?
     let isSeries: Bool
     let volumeCount: Int?
+    let tags: [String]
 
     init(
         id: Int,
@@ -92,7 +93,8 @@ struct BangumiSubjectDetail: Equatable, Sendable {
         score: Double?,
         coverURL: URL?,
         isSeries: Bool = false,
-        volumeCount: Int? = nil
+        volumeCount: Int? = nil,
+        tags: [String] = []
     ) {
         self.id = id
         self.title = title
@@ -107,11 +109,28 @@ struct BangumiSubjectDetail: Equatable, Sendable {
         self.coverURL = coverURL
         self.isSeries = isSeries
         self.volumeCount = volumeCount
+        self.tags = tags
     }
 
     var displayTitle: String {
         let cn = title.trimmingCharacters(in: .whitespacesAndNewlines)
         return cn.isEmpty ? originalTitle : cn
+    }
+
+    /// 从条目中文名或原名中提取出的卷号字符串（如 `"2"`），系列主条目返回 nil。
+    var volumeIndexText: String? {
+        guard !isSeries else { return nil }
+        if let vol = BangumiQueryNormalizer.extractVolumeNumber(from: title)
+            ?? BangumiQueryNormalizer.extractVolumeNumber(from: originalTitle) {
+            return String(vol)
+        }
+        return nil
+    }
+
+    /// 合并后的标签文本（以逗号分隔，便于展示与写入 `Book.subjects`）。
+    var subjectsText: String? {
+        guard !tags.isEmpty else { return nil }
+        return tags.joined(separator: ", ")
     }
 
     var asSummary: BangumiSubjectSummary {
@@ -766,6 +785,7 @@ actor BangumiClient {
         let platform = Self.nonEmpty(dto.platform)
         let isSeries = dto.series ?? false
         let volumeCount = (dto.volumes ?? 0) > 0 ? dto.volumes : nil
+        let tags = Self.extractTopTags(metaTags: dto.metaTags, userTags: dto.tags, platform: platform, limit: 6)
 
         return BangumiSubjectDetail(
             id: dto.id,
@@ -780,8 +800,40 @@ actor BangumiClient {
             score: dto.rating?.score,
             coverURL: dto.images?.preferredLargeURL,
             isSeries: isSeries,
-            volumeCount: volumeCount
+            volumeCount: volumeCount,
+            tags: tags
         )
+    }
+
+    private static func extractTopTags(
+        metaTags: [String]?,
+        userTags: [TagDTO]?,
+        platform: String?,
+        limit: Int
+    ) -> [String] {
+        var seen: Set<String> = []
+        var result: [String] = []
+
+        func appendTag(_ raw: String?) {
+            guard result.count < limit,
+                  let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !trimmed.isEmpty,
+                  trimmed.count <= 16 else { return }
+            let key = trimmed.lowercased()
+            if seen.insert(key).inserted {
+                result.append(trimmed)
+            }
+        }
+
+        appendTag(platform)
+        for tag in metaTags ?? [] {
+            appendTag(tag)
+        }
+        let sortedUserTags = (userTags ?? []).sorted { ($0.count ?? 0) > ($1.count ?? 0) }
+        for tag in sortedUserTags {
+            appendTag(tag.name)
+        }
+        return result
     }
 
     private static func nonEmpty(_ raw: String?) -> String? {
@@ -832,11 +884,19 @@ actor BangumiClient {
         let rating: RatingDTO?
         let images: ImagesDTO?
         let infobox: [BangumiInfoboxParser.Entry]?
+        let metaTags: [String]?
+        let tags: [TagDTO]?
 
         enum CodingKeys: String, CodingKey {
-            case id, name, summary, date, platform, series, volumes, rating, images, infobox
+            case id, name, summary, date, platform, series, volumes, rating, images, infobox, tags
             case nameCN = "name_cn"
+            case metaTags = "meta_tags"
         }
+    }
+
+    private struct TagDTO: Decodable {
+        let name: String
+        let count: Int?
     }
 
     private struct RatingDTO: Decodable {

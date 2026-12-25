@@ -21,7 +21,7 @@ struct BookMetadataEditor: View {
     @State private var errorMessage: String?
 
     private enum Field: Hashable {
-        case title, author, series, publisher, publishDate, language, isbn, summary
+        case title, author, series, seriesIndex, publisher, publishDate, language, isbn, subjects, summary
     }
 
     init(book: Book) {
@@ -192,6 +192,10 @@ struct BookMetadataEditor: View {
             fieldRow("系列", icon: "rectangle.stack.fill", text: $draft.series,
                      field: .series)
             rowDivider
+            fieldRow("系列卷号", icon: "number", text: $draft.seriesIndex,
+                     field: .seriesIndex, keyboard: .numbersAndPunctuation,
+                     autocapitalization: .never, autocorrectionDisabled: true)
+            rowDivider
             fieldRow("出版社", icon: "building.2.fill", text: $draft.publisher,
                      field: .publisher)
         }
@@ -210,6 +214,9 @@ struct BookMetadataEditor: View {
             fieldRow("ISBN", icon: "barcode", text: $draft.isbn,
                      field: .isbn, keyboard: .numbersAndPunctuation,
                      autocapitalization: .never, autocorrectionDisabled: true)
+            rowDivider
+            fieldRow("标签分类", icon: "tag.fill", text: $draft.subjects,
+                     field: .subjects)
         }
         .cardBackground()
     }
@@ -397,11 +404,13 @@ struct BookMetadataEditor: View {
         switch field {
         case .title: focusedField = .author
         case .author: focusedField = .series
-        case .series: focusedField = .publisher
+        case .series: focusedField = .seriesIndex
+        case .seriesIndex: focusedField = .publisher
         case .publisher: focusedField = .publishDate
         case .publishDate: focusedField = .language
         case .language: focusedField = .isbn
-        case .isbn, .summary: focusedField = nil
+        case .isbn: focusedField = .subjects
+        case .subjects, .summary: focusedField = nil
         }
     }
 

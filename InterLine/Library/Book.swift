@@ -12,11 +12,13 @@ final class Book {
     var title: String
     var author: String
     var language: String?
-    /// 系列、出版社、出版日期、ISBN 与简介，均可由用户在元数据面板编辑。
+    /// 系列、系列卷号、出版社、出版日期、ISBN、标签分类与简介，均可由用户在元数据面板编辑。
     var series: String?
+    var seriesIndex: String?
     var publisher: String?
     var publishDate: String?
     var isbn: String?
+    var subjects: String?
     var summary: String?
     /// ltr / rtl / vertical-rl
     var writingDirection: String
@@ -66,9 +68,11 @@ final class Book {
         currentPageIndex: Int = 0,
         pageCount: Int = 0,
         series: String? = nil,
+        seriesIndex: String? = nil,
         publisher: String? = nil,
         publishDate: String? = nil,
         isbn: String? = nil,
+        subjects: String? = nil,
         summary: String? = nil,
         wordCount: Int = 0,
         bangumiSubjectID: Int? = nil
@@ -79,9 +83,11 @@ final class Book {
         self.author = author
         self.language = language
         self.series = series
+        self.seriesIndex = seriesIndex
         self.publisher = publisher
         self.publishDate = publishDate
         self.isbn = isbn
+        self.subjects = subjects
         self.summary = summary
         self.wordCount = wordCount
         self.bangumiSubjectID = bangumiSubjectID
@@ -106,6 +112,11 @@ extension Book {
     var locator: Locator? {
         guard let data = locatorJSON else { return nil }
         return try? Locator(jsonData: data)
+    }
+
+    /// 规范化后的标签分类数组（用于详情展示与 EPUB `dc:subject` 写入）。
+    var subjectList: [String] {
+        BookMetadataDraft.parseSubjects(subjects ?? "")
     }
 
     /// 是否已经具备刮削元数据（已记录 Bangumi 条目 ID，或已有非空简介）。

@@ -64,6 +64,9 @@ struct BookImporter {
         let writingDirection: String = (metadata.readingProgression == .rtl) ? "rtl" : "ltr"
         let layoutType = (metadata.layout == .fixed) ? "fixed" : "reflowable"
         let series = Self.nonEmpty(metadata.belongsToSeries.map(\.name).joined(separator: ", "))
+        let seriesIndex: String? = metadata.belongsToSeries.first?.position.map { pos in
+            pos.truncatingRemainder(dividingBy: 1) == 0 ? String(Int(pos)) : String(pos)
+        }
         let publisher = Self.nonEmpty(metadata.publishers.map(\.name).joined(separator: ", "))
         let publishDate = metadata.published.map { date -> String in
             let parts = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day], from: date)
@@ -74,6 +77,7 @@ struct BookImporter {
         let isbn = identifier.lowercased().contains("isbn")
             ? Self.nonEmpty(identifier.replacingOccurrences(of: "urn:isbn:", with: "", options: .caseInsensitive))
             : nil
+        let subjects = BookMetadataDraft.normalizedSubjects(metadata.subjects.map(\.name).joined(separator: ", "))
         let summary = Self.nonEmpty(metadata.description)
 
         // 封面提取：缩到 600x900 内存放为 JPEG。
@@ -97,9 +101,11 @@ struct BookImporter {
             fileFormat: "epub",
             contentKind: "book",
             series: series,
+            seriesIndex: seriesIndex,
             publisher: publisher,
             publishDate: Self.nonEmpty(publishDate),
             isbn: isbn,
+            subjects: subjects,
             summary: summary,
             wordCount: wordCount
         )

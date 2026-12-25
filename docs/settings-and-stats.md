@@ -15,7 +15,7 @@
 | `SettingsView.swift` | 设置首页（`.large` 导航标题 + 常驻 `.searchable` 检索 + 3 组紧凑 `.listSectionSpacing(.compact)` 列表，保持干净 `图标 + 标题` 一级行），以及「外观」「书架」「手势与操作」「阅读目标」「关于行间」各二级页。 |
 | `SettingsComponents.swift` | 系统设置通用视觉原语：29×29 圆角彩色图标徽章 `SettingsIconBadge`、设置行对齐辅助、全局检索索引 `SettingsSearchIndex` 与异步磁盘体积测算。 |
 | `GlobalReadingSettings.swift` | 全局「电子书」（`GlobalEbookSettingsView` + 高级排版三级页 `EbookAdvancedTypographyView`）与全局「漫画」（`GlobalComicSettingsView`）纯多级 `Form` 设置页。 |
-| `StorageSettings.swift` | 「数据与存储」页：彩色分段存储空间条 `StorageUsageCard`、一键清理漫画缓存、整库 Bangumi 批量刮削（跳过已刮削书籍）、整库导出（`UIDocumentPickerViewController` 导出文件夹）与整库恢复。 |
+| `StorageSettings.swift` & `BookExportSheet.swift` | 「数据与存储」页：彩色分段存储空间条 `StorageUsageCard`、一键清理漫画缓存、整库 Bangumi 批量刮削（跳过已刮削书籍）、带元数据 EPUB 导出（`EPUBMetadataExporter`，支持全部/按系列/自选导出，写入系列卷号与标签分类等全部 OPF 元数据）、整库备份与恢复。 |
 | `LibraryBackup.swift` | 整库未加密备份与恢复引擎：打包/恢复原书、封面、系列、书签、进度、单书排版、阅读记录、导入字体与 `PreferencesSnapshot`（全部全局偏好）。 |
 
 ### 新增偏好设置三处联动检查清单（强制规范）

@@ -7,10 +7,12 @@ struct BookMetadataDraft: Equatable {
     var title: String = ""
     var author: String = ""
     var series: String = ""
+    var seriesIndex: String = ""
     var publisher: String = ""
     var publishDate: String = ""
     var language: String = ""
     var isbn: String = ""
+    var subjects: String = ""
     var summary: String = ""
     var coverData: Data?
     var bangumiSubjectID: Int?
@@ -19,25 +21,29 @@ struct BookMetadataDraft: Equatable {
         title = book.title
         author = book.author
         series = book.series ?? ""
+        seriesIndex = book.seriesIndex ?? ""
         publisher = book.publisher ?? ""
         publishDate = book.publishDate ?? ""
         language = book.language ?? ""
         isbn = book.isbn ?? ""
+        subjects = book.subjects ?? ""
         summary = book.summary ?? ""
         coverData = nil
         bangumiSubjectID = book.bangumiSubjectID
     }
 
-    init(title: String = "", author: String = "", series: String = "", publisher: String = "",
-         publishDate: String = "", language: String = "", isbn: String = "", summary: String = "",
-         coverData: Data? = nil, bangumiSubjectID: Int? = nil) {
+    init(title: String = "", author: String = "", series: String = "", seriesIndex: String = "",
+         publisher: String = "", publishDate: String = "", language: String = "", isbn: String = "",
+         subjects: String = "", summary: String = "", coverData: Data? = nil, bangumiSubjectID: Int? = nil) {
         self.title = title
         self.author = author
         self.series = series
+        self.seriesIndex = seriesIndex
         self.publisher = publisher
         self.publishDate = publishDate
         self.language = language
         self.isbn = isbn
+        self.subjects = subjects
         self.summary = summary
         self.coverData = coverData
         self.bangumiSubjectID = bangumiSubjectID
@@ -52,10 +58,12 @@ struct BookMetadataDraft: Equatable {
             && trimmedTitle == book.title
             && trimmedAuthor == book.author
             && Self.clean(series) == book.series
+            && Self.clean(seriesIndex) == book.seriesIndex
             && Self.clean(publisher) == book.publisher
             && Self.clean(publishDate) == book.publishDate
             && Self.clean(language) == book.language
             && Self.clean(isbn) == book.isbn
+            && Self.normalizedSubjects(subjects) == book.subjects
             && Self.clean(summary) == book.summary
             && bangumiSubjectID == book.bangumiSubjectID
     }
@@ -64,9 +72,30 @@ struct BookMetadataDraft: Equatable {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
     }
+
+    /// 拆分逗号/顿号/斜杠/分号分隔的标签字符串，去重并保留顺序。
+    static func parseSubjects(_ raw: String) -> [String] {
+        let separators = CharacterSet(charactersIn: ",，、;；/\n")
+        var seen: Set<String> = []
+        var result: [String] = []
+        for piece in raw.components(separatedBy: separators) {
+            let trimmed = piece.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let key = trimmed.lowercased()
+            if seen.insert(key).inserted {
+                result.append(trimmed)
+            }
+        }
+        return result
+    }
+
+    static func normalizedSubjects(_ raw: String) -> String? {
+        let tags = parseSubjects(raw)
+        return tags.isEmpty ? nil : tags.joined(separator: ", ")
+    }
 }
 
-/// 书籍元数据（书名、作者、系列、出版信息、简介与封面）的保存回写。
+/// 书籍元数据（书名、作者、系列、系列卷号、出版信息、标签分类、简介与封面）的保存回写。
 @MainActor
 enum BookMetadataChanges {
     enum Failure: LocalizedError {
@@ -115,10 +144,12 @@ enum BookMetadataChanges {
             book.title = title
             book.author = author
             book.series = BookMetadataDraft.clean(draft.series)
+            book.seriesIndex = BookMetadataDraft.clean(draft.seriesIndex)
             book.publisher = BookMetadataDraft.clean(draft.publisher)
             book.publishDate = BookMetadataDraft.clean(draft.publishDate)
             book.language = BookMetadataDraft.clean(draft.language)
             book.isbn = BookMetadataDraft.clean(draft.isbn)
+            book.subjects = BookMetadataDraft.normalizedSubjects(draft.subjects)
             book.summary = BookMetadataDraft.clean(draft.summary)
             if let bangumiID = draft.bangumiSubjectID {
                 book.bangumiSubjectID = bangumiID
