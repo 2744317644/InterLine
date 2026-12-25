@@ -517,10 +517,16 @@ final class ReaderViewModel: ObservableObject {
             if (!anyVisible) continue;
             if (lines.length === 0 && rects.length > 1 && !intersects(rects[0])) {
               const range = document.createRange();
-              const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+              const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
               let slice = '';
               let node;
               while ((node = walker.nextNode())) {
+                if (node.nodeType === 1) {
+                  if (node.tagName === 'BR' && slice.length > 0 && !slice.endsWith('\\n')) {
+                    slice += '\\n';
+                  }
+                  continue;
+                }
                 const str = node.nodeValue || '';
                 if (!str.trim()) continue;
                 range.selectNodeContents(node);
@@ -541,8 +547,9 @@ final class ReaderViewModel: ObservableObject {
                   }
                 }
                 slice += str.slice(lo);
+                if (slice.length >= 320) break;
               }
-              const cleaned = slice.replace(/[ \\t]+/g, ' ').trim();
+              const cleaned = slice.replace(/[ \\t]+/g, ' ').replace(/\\n[ \\t]+/g, '\\n').replace(/\\n+/g, '\\n').trim();
               if (cleaned) {
                 lines.push(cleaned);
                 total += cleaned.length;

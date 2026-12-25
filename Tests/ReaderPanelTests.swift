@@ -50,8 +50,8 @@ final class ReaderPanelTests: XCTestCase {
                    window.traitCollection.verticalSizeClass == .regular,
                    !UIAccessibility.isReduceTransparencyEnabled {
                     let height = sheet.view.bounds.height / window.bounds.height
-                    XCTAssertGreaterThan(height, expanded ? 0.74 : 0.50)
-                    XCTAssertLessThan(height, expanded ? 0.92 : 0.74)
+                    XCTAssertGreaterThan(height, expanded ? 0.80 : 0.50)
+                    XCTAssertLessThan(height, expanded ? 0.99 : 0.74)
                 }
                 XCTAssertEqual(store.settings, settings)
                 host.dismiss(animated: false)

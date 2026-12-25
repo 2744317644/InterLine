@@ -143,6 +143,7 @@ struct ReadingScrubber: View {
     let chapterStarts: [Double]
     let accessibilityStep: Double
     let idleSideInset: CGFloat
+    let keepExpanded: Bool
     @Binding var isScrubbing: Bool
     let previewTitle: (Double) -> String?
     let previewPosition: (Double) -> String
@@ -164,6 +165,7 @@ struct ReadingScrubber: View {
         chapterStarts: [Double] = [],
         accessibilityStep: Double = 0.01,
         idleSideInset: CGFloat = 0,
+        keepExpanded: Bool = false,
         isScrubbing: Binding<Bool> = .constant(false),
         previewTitle: @escaping (Double) -> String?,
         previewPosition: @escaping (Double) -> String,
@@ -174,6 +176,7 @@ struct ReadingScrubber: View {
         self.chapterStarts = chapterStarts
         self.accessibilityStep = accessibilityStep
         self.idleSideInset = idleSideInset
+        self.keepExpanded = keepExpanded
         self._isScrubbing = isScrubbing
         self.previewTitle = previewTitle
         self.previewPosition = previewPosition
@@ -182,6 +185,7 @@ struct ReadingScrubber: View {
 
     private var clamped: Double { min(1, max(0, progress)) }
     private var isDragging: Bool { scrubSession.isActive }
+    private var effectiveExpanded: Bool { isExpanded || keepExpanded }
     private var displayProgress: Double { min(1, max(0, scrubSession.preview ?? latestPreview ?? clamped)) }
 
     var body: some View {
@@ -224,10 +228,10 @@ struct ReadingScrubber: View {
 
         return GeometryReader { proxy in
             let fullWidth = max(1, proxy.size.width)
-            let sidePadding: CGFloat = isExpanded ? 0 : min(idleSideInset, fullWidth * 0.35)
+            let sidePadding: CGFloat = effectiveExpanded ? 0 : min(idleSideInset, fullWidth * 0.35)
             let trackWidth = max(1, fullWidth - sidePadding * 2)
             let trackTravel = max(1, trackWidth - Self.inset * 2)
-            let trackHeight: CGFloat = isExpanded ? 16 : 6
+            let trackHeight: CGFloat = effectiveExpanded ? 16 : 6
             let pointerInTrack = Self.inset + CGFloat(displayProgress) * trackTravel
 
             // Popover 锚点始终对齐展开后的全宽轨道，避免展开动画首帧偏移；靠边时由 UIPopoverPresentationController 自动钳制气泡并移动三角形。
@@ -238,16 +242,16 @@ struct ReadingScrubber: View {
             ZStack {
                 ZStack {
                     Capsule()
-                        .fill(.primary.opacity(isExpanded ? 0.14 : 0.16))
+                        .fill(.primary.opacity(effectiveExpanded ? 0.14 : 0.16))
                         .overlay(alignment: .leading) {
                             Rectangle()
-                                .fill(.primary.opacity(isExpanded ? 0.78 : 0.52))
-                                .frame(width: min(trackWidth, max(isExpanded ? 0 : Self.inset, pointerInTrack)))
+                                .fill(.primary.opacity(effectiveExpanded ? 0.78 : 0.52))
+                                .frame(width: min(trackWidth, max(effectiveExpanded ? 0 : Self.inset, pointerInTrack)))
                         }
                         .clipShape(Capsule())
                         .frame(width: trackWidth, height: trackHeight)
 
-                    if isExpanded {
+                    if effectiveExpanded {
                         ForEach(Array(chapterStarts.enumerated()), id: \.offset) { item in
                             Rectangle()
                                 .fill(Color(uiColor: .systemBackground).opacity(0.85))
@@ -263,7 +267,7 @@ struct ReadingScrubber: View {
                     Circle()
                         .fill(Color.primary.opacity(0.62))
                         .frame(width: 10, height: 10)
-                        .opacity(isExpanded ? 0 : 1)
+                        .opacity(effectiveExpanded ? 0 : 1)
                         .offset(x: pointerInTrack - trackWidth / 2)
                 }
                 .position(x: fullWidth / 2, y: trackCenterY)

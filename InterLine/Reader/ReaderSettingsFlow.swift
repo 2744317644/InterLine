@@ -44,47 +44,11 @@ struct ReaderQuickMenu: View {
     @ObservedObject var store: ReaderSettingsStore
     @AppStorage("reading.lockPortrait") private var lockPortrait = false
     @AppStorage("reading.awake") private var awake = false
-    let systemIsDark: Bool
     let onOpenSettings: () -> Void
 
     var body: some View {
         ReadingCircleMenu(label: "阅读设置", icon: "ellipsis") {
             Section {
-                Menu {
-                    ForEach(ReaderTheme.allCases) { theme in
-                        let active = !store.settings.customColorsEnabled && store.settings.theme == theme
-                        Toggle(isOn: Binding(
-                            get: { active },
-                            set: { _ in
-                                var next = store.settings
-                                next.customColorsEnabled = false
-                                next.theme = theme
-                                switch theme {
-                                case .auto:
-                                    next.colorMode = .device
-                                case .light:
-                                    next.colorMode = .light
-                                    if next.themePreset == .quiet { next.themePreset = .original }
-                                case .sepia:
-                                    next.colorMode = .light
-                                    next.themePreset = .calm
-                                case .dark:
-                                    next.colorMode = .dark
-                                }
-                                store.settings = next
-                            }
-                        )) {
-                            Label(theme.displayName, systemImage: themeIcon(theme))
-                        }
-                    }
-                } label: {
-                    Label {
-                        Text("主题模式")
-                        Text(store.settings.themeDescription(systemIsDark: systemIsDark))
-                    } icon: {
-                        Image(systemName: "circle.lefthalf.filled")
-                    }
-                }
                 Button(action: onOpenSettings) {
                     Label("阅读设置", systemImage: "paintbrush")
                 }
@@ -108,15 +72,6 @@ struct ReaderQuickMenu: View {
         }
     }
 
-    private func themeIcon(_ theme: ReaderTheme) -> String {
-        switch theme {
-        case .auto: return "arrow.triangle.2.circlepath"
-        case .light: return "sun.max"
-        case .sepia: return "book"
-        case .dark: return "moon"
-        }
-    }
-
     private var autoTurnBinding: Binding<Bool> {
         Binding(
             get: { store.settings.isAutoTurnEnabled },
@@ -130,21 +85,19 @@ struct ReaderQuickMenu: View {
     }
 }
 
-private enum ReaderSettingsRoute: Hashable {
-    case customize(ReaderSettingsCategory)
+private enum ReaderCustomizeRoute: Hashable {
     case fontPicker
     case hudSettings
 }
 
 /// 阅读界面二级「主题与设置」面板：1:1 复刻 Apple Books 样式——
 /// 顶部圆形关闭按钮 + 左对齐标题、字号「小 | 大」胶囊、翻页动画与颜色模式双图标胶囊菜单、
-/// 亮度滑块、3×2 六大阅读主题预设卡片与底部「自定义」入口。
+/// 亮度滑块、3×2 六大阅读主题预设卡片与底部「自定义」入口（以原生 .large 弹窗拉起「自定义主题」）。
 struct ReaderSettingsFlow: View {
     @EnvironmentObject private var store: ReaderSettingsStore
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     @AppStorage("reading.brightness") private var storedBrightness: Double = -1
@@ -152,8 +105,7 @@ struct ReaderSettingsFlow: View {
     @State private var isDraggingBrightness = false
     @State private var fontSizeTick = 0
     @State private var themeTapTick = 0
-    @State private var path: [ReaderSettingsRoute]
-    @State private var sheetDetent: PresentationDetent
+    @State private var showingCustomize = false
     @State private var previewText: String?
 
     private let openedDirectly: Bool
@@ -166,32 +118,14 @@ struct ReaderSettingsFlow: View {
         previewTextProvider: (() async -> String?)? = nil
     ) {
         self.previewTextProvider = previewTextProvider
-        if let initialCategory {
-            self.openedDirectly = true
-            _path = State(initialValue: [.customize(initialCategory)])
-            _sheetDetent = State(initialValue: AdaptiveSheetDetent.expanded(
-                reduceTransparency: UIAccessibility.isReduceTransparencyEnabled,
-                verticalSizeClass: nil
-            ))
-        } else {
-            self.openedDirectly = false
-            _path = State(initialValue: [])
-            _sheetDetent = State(initialValue: Self.compactHeight)
-        }
+        self.openedDirectly = initialCategory != nil
     }
 
-    private var expandedDetent: PresentationDetent {
-        AdaptiveSheetDetent.expanded(
-            reduceTransparency: reduceTransparency,
-            verticalSizeClass: verticalSizeClass
-        )
-    }
-
-    private var activeDetents: Set<PresentationDetent> {
-        if verticalSizeClass == .compact {
+    private var rootDetents: Set<PresentationDetent> {
+        if openedDirectly || verticalSizeClass == .compact {
             return [.large]
         }
-        return path.isEmpty ? [Self.compactHeight] : [Self.compactHeight, expandedDetent]
+        return [Self.compactHeight]
     }
 
     private var previewIsDark: Bool {
@@ -216,31 +150,28 @@ struct ReaderSettingsFlow: View {
     }
 
     var body: some View {
-        NavigationStack(path: $path) {
-            themesAndSettingsBody
-                .toolbar(.hidden, for: .navigationBar)
-                .glassNavigationContainer()
-                .navigationDestination(for: ReaderSettingsRoute.self) { route in
-                    switch route {
-                    case .customize:
-                        ReaderCustomizeSettingsView(
+        Group {
+            if openedDirectly {
+                ReaderCustomizeSheetContainer(
+                    previewText: previewText,
+                    brightnessValue: brightnessValue,
+                    onClose: { dismiss() }
+                )
+            } else {
+                themesAndSettingsBody
+                    .sheet(isPresented: $showingCustomize) {
+                        ReaderCustomizeSheetContainer(
                             previewText: previewText,
                             brightnessValue: brightnessValue,
-                            onClose: closeCustomize
+                            onClose: { showingCustomize = false }
                         )
-                    case .fontPicker:
-                        ReaderFontPickerView()
-                            .toolbar(.visible, for: .navigationBar)
-                    case .hudSettings:
-                        ReadingHUDSettings()
-                            .navigationTitle("HUD 与状态栏")
-                            .navigationBarTitleDisplayMode(.inline)
-                            .toolbar(.visible, for: .navigationBar)
+                        .environmentObject(store)
+                        .preferredColorScheme(colorScheme)
                     }
-                }
+            }
         }
         .environment(\.readingPanelRow, ReadingSheetBackground.rowColor(reduceTransparency: reduceTransparency))
-        .presentationDetents(activeDetents, selection: $sheetDetent)
+        .presentationDetents(rootDetents)
         .presentationDragIndicator(.hidden)
         .modifier(LegacyThemesSheetBackground())
         .task {
@@ -250,14 +181,6 @@ struct ReaderSettingsFlow: View {
         }
         .onAppear {
             syncBrightness()
-            if !path.isEmpty {
-                sheetDetent = expandedDetent
-            }
-        }
-        .onChange(of: path.isEmpty) { _, isRoot in
-            withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.86)) {
-                sheetDetent = isRoot ? Self.compactHeight : expandedDetent
-            }
         }
         .onChange(of: storedBrightness) { _, newValue in
             if newValue >= 0 {
@@ -272,16 +195,6 @@ struct ReaderSettingsFlow: View {
             if storedBrightness < 0 {
                 brightnessValue = min(max(Double(UIScreen.main.brightness), 0.05), 1)
             }
-        }
-    }
-
-    private func closeCustomize() {
-        if openedDirectly {
-            dismiss()
-        } else if !path.isEmpty {
-            path.removeAll()
-        } else {
-            dismiss()
         }
     }
 
@@ -498,7 +411,9 @@ struct ReaderSettingsFlow: View {
     }
 
     private var customizeButton: some View {
-        NavigationLink(value: ReaderSettingsRoute.customize(.appearance)) {
+        Button {
+            showingCustomize = true
+        } label: {
             HStack(spacing: 8) {
                 Image(systemName: "gearshape")
                     .font(.system(size: 17, weight: .semibold))
@@ -546,6 +461,41 @@ struct ReaderSettingsFlow: View {
         case .focus: return .system(size: 15, weight: .regular)
         case .original, .quiet: return .system(size: 15, weight: .regular)
         }
+    }
+}
+
+/// 独立全高「自定义主题」弹窗容器（原生 .large 高度，对齐 Apple Books，无横推后再拉伸导致的下半部闪现）。
+private struct ReaderCustomizeSheetContainer: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @State private var path: [ReaderCustomizeRoute] = []
+
+    let previewText: String?
+    let brightnessValue: Double
+    let onClose: () -> Void
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            ReaderCustomizeSettingsView(
+                previewText: previewText,
+                brightnessValue: brightnessValue,
+                onClose: onClose
+            )
+            .navigationDestination(for: ReaderCustomizeRoute.self) { route in
+                switch route {
+                case .fontPicker:
+                    ReaderFontPickerView()
+                        .toolbar(.visible, for: .navigationBar)
+                case .hudSettings:
+                    ReadingHUDSettings()
+                        .navigationTitle("HUD 与状态栏")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar(.visible, for: .navigationBar)
+                }
+            }
+        }
+        .environment(\.readingPanelRow, ReadingSheetBackground.rowColor(reduceTransparency: reduceTransparency))
+        .presentationDetents([.large])
+        .presentationDragIndicator(.hidden)
     }
 }
 
@@ -644,7 +594,7 @@ private struct ReaderCustomizeSettingsView: View {
     // MARK: - 顶部固定实时预览区（1:1 Apple Books 比例）
 
     private var previewTextHeight: CGFloat {
-        verticalSizeClass == .compact ? 110 : 210
+        verticalSizeClass == .compact ? 110 : 185
     }
 
     private func previewHeader(palette: (paper: Color, ink: Color, isDark: Bool)) -> some View {
@@ -745,7 +695,7 @@ private struct ReaderCustomizeSettingsView: View {
             sectionTitle("文本")
 
             groupedCard {
-                NavigationLink(value: ReaderSettingsRoute.fontPicker) {
+                NavigationLink(value: ReaderCustomizeRoute.fontPicker) {
                     HStack(spacing: 12) {
                         HStack(alignment: .firstTextBaseline, spacing: 0) {
                             Text("大").font(.system(size: 18, weight: .medium))
@@ -1006,7 +956,7 @@ private struct ReaderCustomizeSettingsView: View {
                 }
 
                 cardDivider()
-                NavigationLink(value: ReaderSettingsRoute.hudSettings) {
+                NavigationLink(value: ReaderCustomizeRoute.hudSettings) {
                     HStack {
                         Text("HUD 与状态栏")
                             .font(.system(size: 17))

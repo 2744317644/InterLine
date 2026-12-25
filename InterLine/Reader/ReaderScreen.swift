@@ -290,7 +290,6 @@ private struct ReaderContent: View {
         ) {
             ReadingBar(
                 viewModel: viewModel,
-                systemIsDark: colorScheme == .dark,
                 onContents: { isTOCPresented = true },
                 onSettings: { isSettingsPresented = true }
             )
@@ -301,22 +300,23 @@ private struct ReaderContent: View {
 
 private struct ReadingBar: View {
     @ObservedObject var viewModel: ReaderViewModel
-    let systemIsDark: Bool
     let onContents: () -> Void
     let onSettings: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var isScrubbing = false
+    @State private var dismissingAfterScrub = false
 
     private var progress: Double { min(1, max(0, viewModel.totalProgression)) }
     private var buttonDiameter: CGFloat { verticalSizeClass == .compact ? 46 : 56 }
     private var idleSideInset: CGFloat { buttonDiameter + 12 }
+    private var hidesFlankingButtons: Bool { isScrubbing || dismissingAfterScrub }
 
     var body: some View {
         GlassToolbar {
             VStack(spacing: 8) {
-                if viewModel.jumpBackLocator != nil && !isScrubbing {
+                if viewModel.jumpBackLocator != nil && !hidesFlankingButtons {
                     Button {
                         viewModel.jumpBack()
                     } label: {
@@ -338,19 +338,23 @@ private struct ReadingBar: View {
                         chapterStarts: viewModel.chapterStarts,
                         accessibilityStep: viewModel.positionCount > 0 ? 1.0 / Double(viewModel.positionCount) : 0.01,
                         idleSideInset: idleSideInset,
+                        keepExpanded: dismissingAfterScrub,
                         isScrubbing: $isScrubbing,
                         previewTitle: { viewModel.scrubPreviewChapterTitle($0) },
                         previewPosition: { viewModel.scrubPreviewPositionLabel($0) },
-                        onSeek: { viewModel.seek(toProgression: $0) }
+                        onSeek: { target in
+                            dismissingAfterScrub = true
+                            viewModel.seek(toProgression: target)
+                            viewModel.hideChrome()
+                        }
                     )
 
-                    if !isScrubbing {
+                    if !hidesFlankingButtons {
                         HStack(spacing: 0) {
                             ReadingCircleButton(label: "目录与书签", icon: "list.bullet", action: onContents)
                             Spacer(minLength: 0)
                             ReaderQuickMenu(
                                 store: viewModel.settingsStore,
-                                systemIsDark: systemIsDark,
                                 onOpenSettings: onSettings
                             )
                         }
@@ -360,8 +364,13 @@ private struct ReadingBar: View {
                 .frame(height: buttonDiameter)
                 .animation(
                     reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.84),
-                    value: isScrubbing
+                    value: hidesFlankingButtons
                 )
+            }
+        }
+        .onChange(of: viewModel.isChromeVisible) { _, visible in
+            if visible {
+                dismissingAfterScrub = false
             }
         }
         .animation(.easeInOut(duration: 0.2), value: viewModel.jumpBackLocator != nil)
