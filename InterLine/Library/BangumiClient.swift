@@ -1,7 +1,7 @@
 import Foundation
 import UIKit
 
-/// Bangumi 搜索结果摘要（对应 POST /v0/search/subjects 返回的条目）。
+/// Bangumi 搜索结果摘要（对应 POST /v0/search/subjects、GET /v0/subjects/{id}/subjects 或直接按 ID 检索返回的条目）。
 struct BangumiSubjectSummary: Identifiable, Hashable, Sendable {
     let id: Int
     let name: String
@@ -12,6 +12,37 @@ struct BangumiSubjectSummary: Identifiable, Hashable, Sendable {
     let score: Double?
     let imageURL: URL?
     let largeImageURL: URL?
+    let isSeries: Bool
+    let volumeCount: Int?
+    let relationLabel: String?
+
+    init(
+        id: Int,
+        name: String,
+        nameCN: String,
+        summary: String,
+        date: String,
+        platform: String,
+        score: Double?,
+        imageURL: URL?,
+        largeImageURL: URL?,
+        isSeries: Bool = false,
+        volumeCount: Int? = nil,
+        relationLabel: String? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.nameCN = nameCN
+        self.summary = summary
+        self.date = date
+        self.platform = platform
+        self.score = score
+        self.imageURL = imageURL
+        self.largeImageURL = largeImageURL
+        self.isSeries = isSeries
+        self.volumeCount = volumeCount
+        self.relationLabel = relationLabel
+    }
 
     var displayTitle: String {
         let cn = nameCN.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -23,6 +54,12 @@ struct BangumiSubjectSummary: Identifiable, Hashable, Sendable {
         let orig = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cn.isEmpty, !orig.isEmpty, cn != orig else { return nil }
         return orig
+    }
+
+    /// 从中文名或原名中解析出的单行本卷号（如 `(2)`、`第2卷`、` 2`）。
+    var volumeNumber: Int? {
+        BangumiQueryNormalizer.extractVolumeNumber(from: nameCN)
+            ?? BangumiQueryNormalizer.extractVolumeNumber(from: name)
     }
 }
 
@@ -39,11 +76,66 @@ struct BangumiSubjectDetail: Equatable, Sendable {
     let platform: String?
     let score: Double?
     let coverURL: URL?
+    let isSeries: Bool
+    let volumeCount: Int?
+
+    init(
+        id: Int,
+        title: String,
+        originalTitle: String,
+        author: String?,
+        publisher: String?,
+        publishDate: String?,
+        isbn: String?,
+        summary: String?,
+        platform: String?,
+        score: Double?,
+        coverURL: URL?,
+        isSeries: Bool = false,
+        volumeCount: Int? = nil
+    ) {
+        self.id = id
+        self.title = title
+        self.originalTitle = originalTitle
+        self.author = author
+        self.publisher = publisher
+        self.publishDate = publishDate
+        self.isbn = isbn
+        self.summary = summary
+        self.platform = platform
+        self.score = score
+        self.coverURL = coverURL
+        self.isSeries = isSeries
+        self.volumeCount = volumeCount
+    }
 
     var displayTitle: String {
         let cn = title.trimmingCharacters(in: .whitespacesAndNewlines)
         return cn.isEmpty ? originalTitle : cn
     }
+
+    var asSummary: BangumiSubjectSummary {
+        BangumiSubjectSummary(
+            id: id,
+            name: originalTitle,
+            nameCN: title,
+            summary: summary ?? "",
+            date: publishDate ?? "",
+            platform: platform ?? "",
+            score: score,
+            imageURL: coverURL,
+            largeImageURL: coverURL,
+            isSeries: isSeries,
+            volumeCount: volumeCount,
+            relationLabel: isSeries ? "系列" : nil
+        )
+    }
+}
+
+/// 由 GET /v0/subjects/{id}/subjects 解析出的关联单行本与所属系列信息。
+struct BangumiSubjectRelations: Equatable, Sendable {
+    let volumes: [BangumiSubjectSummary]
+    let parentSeriesID: Int?
 }
 
 enum BangumiError: LocalizedError {
@@ -55,9 +147,11 @@ enum BangumiError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .emptyKeyword:
-            return "请输入书名或关键词。"
+            return "请输入书名、卷号或 Bangumi 链接。"
         case .invalidResponse:
             return "Bangumi 返回的数据格式异常，请稍后重试。"
+        case .httpStatus(404):
+            return "未在 Bangumi 找到对应条目，请检查链接或条目 ID。"
         case .httpStatus(429):
             return "请求过于频繁，请稍候片刻再试。"
         case .httpStatus(let code):
@@ -68,13 +162,104 @@ enum BangumiError: LocalizedError {
     }
 }
 
-/// 将本地电子书/漫画文件名清洗为更易命中 Bangumi 书籍条目的关键词。
+/// 将本地电子书/漫画文件名清洗为更易命中 Bangumi 书籍条目的关键词，并提取卷号或条目 ID。
 enum BangumiQueryNormalizer {
+    private static let maxPlausibleVolume = 500
+
+    /// 识别用户直接粘贴的 Bangumi 链接或条目 ID（支持 bgm.tv / bangumi.tv / chii.in、#353000、subject/353000 及 5 位以上纯数字 ID）。
+    static func extractSubjectID(from input: String) -> Int? {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        let urlPattern = #"(?:https?://)?(?:www\.)?(?:bgm\.tv|bangumi\.tv|chii\.in)/subject/(\d+)(?:[/?#].*)?$"#
+        if let id = firstCapturedInt(in: trimmed, pattern: urlPattern, options: [.caseInsensitive]), id > 0 {
+            return id
+        }
+
+        let prefixedPattern = #"^(?:#|id[:：]\s*|subject/)(\d+)$"#
+        if let id = firstCapturedInt(in: trimmed, pattern: prefixedPattern, options: [.caseInsensitive]), id > 0 {
+            return id
+        }
+
+        // 仅将 5 位以上纯数字视为条目 ID，避免误伤《86》《1984》等纯数字书名。
+        if trimmed.range(of: #"^\d{5,9}$"#, options: .regularExpression) != nil,
+           let id = Int(trimmed), id > 0 {
+            return id
+        }
+
+        return nil
+    }
+
+    /// 提取标题末尾携带的卷号（支持 第2卷 / 第二本 / Vol.2 / v02 / (2) / （２） / _02 / 空格+数字）。
+    static func extractVolumeNumber(from raw: String) -> Int? {
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+
+        // 转为半角以便统一处理全角数字与括号（如 （２）、Ｖｏｌ．２）
+        if let halfwidth = text.applyingTransform(.fullwidthToHalfwidth, reverse: false) {
+            text = halfwidth
+        }
+
+        // 先去掉开头与末尾的非纯数字噪声括号（如 [轻之国度]、(EPUB)、【台版】），保留 (2) 这类卷号括号
+        text = stripLeadingBrackets(from: text)
+        text = stripTrailingNonNumericBrackets(from: text)
+        text = text.replacingOccurrences(of: "_", with: " ")
+            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+
+        // 1) 显式中文卷/册/本/话/回/部（如 "第2卷"、"第02册"、"第二本"）
+        if let token = firstCapturedString(
+            in: text,
+            pattern: #"第\s*([0-9一二两三四五六七八九十百]+)\s*[卷册本话回部]\s*$"#
+        ), let vol = parsePositiveVolume(token) {
+            return vol
+        }
+
+        // 2) 显式 Vol / Volume / v 标记（如 "Vol.2"、"v03"）
+        if let token = firstCapturedString(
+            in: text,
+            pattern: #"(?:^|[\s\-–—·!！?？])(?:vol\.?|volume|v)\s*(\d{1,3})\s*$"#,
+            options: [.caseInsensitive]
+        ), let vol = parsePositiveVolume(token) {
+            return vol
+        }
+
+        // 3) 括号包裹的末尾卷号（Bangumi 轻小说/漫画单行本最常见格式，如 "負けヒロインが多すぎる! (2)"）
+        if let token = firstCapturedString(
+            in: text,
+            pattern: #"\S\s*[\(\[【〈《]\s*(\d{1,3})\s*[\)\]】〉》]\s*$"#
+        ), let vol = parsePositiveVolume(token) {
+            return vol
+        }
+
+        // 4) 空格或标点后的末尾数字（如 "败犬女主太多了！ 2"、"負けヒロインが多すぎる!2"，排除 "8.5" 与纯数字书名）
+        if let token = firstCapturedString(
+            in: text,
+            pattern: #"^.+?(?:[\s\-–—·!！?？:~～]|[^\x00-\x7F])(?<![0-9.])(\d{1,3})\s*$"#
+        ), let vol = parsePositiveVolume(token) {
+            return vol
+        }
+
+        return nil
+    }
+
+    /// 为弹窗搜索框准备初始查询词：清理汉化组/格式标签，但保留识别出的卷号提示以便用户直观感知与修改。
+    static func initialSearchQuery(from raw: String) -> String {
+        let base = normalizedQuery(from: raw)
+        guard !base.isEmpty else { return "" }
+        if let volume = extractVolumeNumber(from: raw) {
+            return "\(base) \(volume)"
+        }
+        return base
+    }
+
+    /// 清洗为不含卷号与标签的基础系列书名，便于在 Bangumi 检索系列主条目。
     static func normalizedQuery(from raw: String) -> String {
         var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return "" }
 
-        // 去掉常见括号标签，如 [轻之国度]、【台版】、(EPUB)
+        // 去掉常见括号标签，如 [轻之国度]、【台版】、(EPUB)、(2)
         let bracketPatterns = [
             #"^(\[[^\]]*\]|【[^】]*】|\([^)]*\)|（[^）]*）|\s)+"#,
             #"(\[[^\]]*\]|【[^】]*】|\([^)]*\)|（[^）]*）|\s)+$"#
@@ -86,11 +271,13 @@ enum BangumiQueryNormalizer {
         // 把下划线替换为分隔空格，避免 "安可短篇集_01" 连成整体
         text = text.replacingOccurrences(of: "_", with: " ")
 
-        // 去掉末尾卷号，如 "第01卷"、"Vol.2"、"v3"、" 01"
+        // 去掉末尾卷号，如 "第01卷"、"第二本"、"Vol.2"、"v3"、" 01"、"书名2"
         let volumePatterns = [
-            #"\s*第\s*[0-9一二三四五六七八九十百]+[卷册话回部]\s*$"#,
+            #"\s*第\s*[0-9一二两三四五六七八九十百]+[卷册本话回部]\s*$"#,
             #"\s*(?i)(vol\.?|volume|v)\s*\d+\s*$"#,
-            #"\s+\d{1,3}\s*$"#
+            #"\s+\d{1,3}\s*$"#,
+            #"(?<=[!！?？·\-–—])0*[1-9]\d{0,2}\s*$"#,
+            #"(?<=[^\x00-\x7F])0*[1-9]\d{0,2}\s*$"#
         ]
         for pattern in volumePatterns {
             let stripped = text.replacingOccurrences(of: pattern, with: "", options: .regularExpression)
@@ -104,6 +291,89 @@ enum BangumiQueryNormalizer {
         text = text.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         return text.isEmpty ? raw.trimmingCharacters(in: .whitespacesAndNewlines) : text
+    }
+
+    private static func stripLeadingBrackets(from text: String) -> String {
+        text.replacingOccurrences(
+            of: #"^(\[[^\]]*\]|【[^】]*】|\([^)]*\)|\s)+"#,
+            with: "",
+            options: .regularExpression
+        )
+    }
+
+    private static func stripTrailingNonNumericBrackets(from text: String) -> String {
+        var result = text
+        let pattern = #"\s*(?:\[(?!\s*\d{1,3}\s*\])[^\]]*\]|【(?!\s*\d{1,3}\s*】)[^】]*】|\((?!\s*\d{1,3}\s*\))[^)]*\))\s*$"#
+        while true {
+            let next = result.replacingOccurrences(of: pattern, with: "", options: .regularExpression)
+            if next == result || next.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                break
+            }
+            result = next
+        }
+        return result
+    }
+
+    private static func parsePositiveVolume(_ token: String) -> Int? {
+        let cleaned = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let value = Int(cleaned) {
+            return (1...maxPlausibleVolume).contains(value) ? value : nil
+        }
+        guard let value = parseChineseNumber(cleaned) else { return nil }
+        return (1...maxPlausibleVolume).contains(value) ? value : nil
+    }
+
+    static func parseChineseNumber(_ raw: String) -> Int? {
+        let digits: [Character: Int] = [
+            "零": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4,
+            "五": 5, "六": 6, "七": 7, "八": 8, "九": 9
+        ]
+        var total = 0
+        var current = 0
+        var hasValidChar = false
+
+        for ch in raw {
+            if let value = digits[ch] {
+                current = value
+                hasValidChar = true
+            } else if ch == "十" {
+                total += (current == 0 ? 1 : current) * 10
+                current = 0
+                hasValidChar = true
+            } else if ch == "百" {
+                total += (current == 0 ? 1 : current) * 100
+                current = 0
+                hasValidChar = true
+            } else {
+                return nil
+            }
+        }
+        guard hasValidChar else { return nil }
+        return total + current
+    }
+
+    private static func firstCapturedInt(
+        in text: String,
+        pattern: String,
+        options: NSRegularExpression.Options = []
+    ) -> Int? {
+        guard let raw = firstCapturedString(in: text, pattern: pattern, options: options) else { return nil }
+        return Int(raw)
+    }
+
+    private static func firstCapturedString(
+        in text: String,
+        pattern: String,
+        options: NSRegularExpression.Options = []
+    ) -> String? {
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: options) else { return nil }
+        let nsText = text as NSString
+        let range = NSRange(location: 0, length: nsText.length)
+        guard let match = regex.firstMatch(in: text, options: [], range: range),
+              match.numberOfRanges > 1 else { return nil }
+        let capture = match.range(at: 1)
+        guard capture.location != NSNotFound else { return nil }
+        return nsText.substring(with: capture)
     }
 }
 
@@ -158,7 +428,7 @@ enum BangumiInfoboxParser {
     }
 }
 
-/// Bangumi 公开 v0 API 客户端（无需登录即可检索书籍条目与拉取简介/出版信息）。
+/// Bangumi 公开 v0 API 客户端（无需登录即可检索书籍条目、展开系列单行本与拉取简介/出版信息）。
 actor BangumiClient {
     static let shared = BangumiClient()
     static let baseURL = URL(string: "https://api.bgm.tv")!
@@ -171,10 +441,76 @@ actor BangumiClient {
     }
 
     /// 搜索书籍类条目（type = 1，涵盖轻小说、小说与漫画）。
-    func searchBooks(keyword: String, limit: Int = 15) async throws -> [BangumiSubjectSummary] {
+    /// - 若输入为 Bangumi 链接（如 `https://chii.in/subject/353000`）或条目 ID，则直接拉取该条目。
+    /// - 若输入携带卷号（如 `败犬女主太多了！ 2`、`第2卷`），自动以系列名搜索并展开系列关联的「单行本」，将对应卷号排至首位。
+    func searchBooks(keyword: String, limit: Int = 20) async throws -> [BangumiSubjectSummary] {
         let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw BangumiError.emptyKeyword }
 
+        // 1) 直接支持粘贴 Bangumi 条目 URL 或条目 ID
+        if let directID = BangumiQueryNormalizer.extractSubjectID(from: trimmed) {
+            let detail = try await fetchDetail(id: directID)
+            return [detail.asSummary]
+        }
+
+        let preferredVolume = BangumiQueryNormalizer.extractVolumeNumber(from: trimmed)
+        let baseKeyword = BangumiQueryNormalizer.normalizedQuery(from: trimmed)
+        let effectiveQuery = baseKeyword.isEmpty ? trimmed : baseKeyword
+
+        // 2) 主检索（优先用去掉卷号的系列书名命中主条目，避免 Meilisearch 漏掉单行本）
+        var primaryResults = try await performSubjectSearch(keyword: effectiveQuery, limit: limit)
+
+        guard let targetVolume = preferredVolume else {
+            return primaryResults
+        }
+
+        // 3) 若带卷号，展开前几个候选系列条目的「单行本」列表（Bangumi 单行本常只挂在系列关联下）
+        let seriesCandidates = Self.selectSeriesCandidates(from: primaryResults, maxCount: 3)
+        var expandedVolumes: [BangumiSubjectSummary] = []
+
+        if !seriesCandidates.isEmpty {
+            let collected = await withTaskGroup(of: (Int, [BangumiSubjectSummary]).self) { group in
+                for (index, candidate) in seriesCandidates.enumerated() {
+                    group.addTask {
+                        let relations = (try? await self.fetchRelatedSubjects(
+                            subjectID: candidate.id,
+                            inheritedPlatform: candidate.platform
+                        )) ?? BangumiSubjectRelations(volumes: [], parentSeriesID: nil)
+                        return (index, relations.volumes)
+                    }
+                }
+                var pairs: [(Int, [BangumiSubjectSummary])] = []
+                for await pair in group {
+                    pairs.append(pair)
+                }
+                return pairs.sorted { $0.0 < $1.0 }.flatMap { $0.1 }
+            }
+            expandedVolumes = collected
+        }
+
+        var merged = Self.mergeAndRankResults(
+            searchResults: primaryResults,
+            expandedVolumes: expandedVolumes,
+            preferredVolume: targetVolume
+        )
+
+        // 4) 若未命中对应卷号且原词与清洗词不同（如无系列主条目的独立卷），再以原词兜底检索一次
+        let hasExactMatch = merged.contains { $0.volumeNumber == targetVolume }
+        if !hasExactMatch, effectiveQuery != trimmed {
+            if let rawResults = try? await performSubjectSearch(keyword: trimmed, limit: limit), !rawResults.isEmpty {
+                primaryResults = rawResults + primaryResults
+                merged = Self.mergeAndRankResults(
+                    searchResults: primaryResults,
+                    expandedVolumes: expandedVolumes,
+                    preferredVolume: targetVolume
+                )
+            }
+        }
+
+        return merged
+    }
+
+    private func performSubjectSearch(keyword: String, limit: Int) async throws -> [BangumiSubjectSummary] {
         var components = URLComponents(url: Self.baseURL.appendingPathComponent("/v0/search/subjects"), resolvingAgainstBaseURL: false)
         components?.queryItems = [
             URLQueryItem(name: "limit", value: String(min(max(limit, 1), 25))),
@@ -189,12 +525,41 @@ actor BangumiClient {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
 
-        let payload = SearchRequestBody(keyword: trimmed, filter: .init(type: [1]))
+        let payload = SearchRequestBody(keyword: keyword, filter: .init(type: [1]))
         request.httpBody = try JSONEncoder().encode(payload)
 
         let (data, response) = try await session.data(for: request)
         try validate(response: response)
         return try Self.decodeSearchResponse(data)
+    }
+
+    /// 获取某个条目的关联书籍条目：返回其下属「单行本」列表及所属「系列」主条目 ID。
+    func fetchRelatedSubjects(subjectID: Int, inheritedPlatform: String = "") async throws -> BangumiSubjectRelations {
+        let url = Self.baseURL.appendingPathComponent("/v0/subjects/\(subjectID)/subjects")
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.timeoutInterval = 15
+        request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+
+        let (data, response) = try await session.data(for: request)
+        try validate(response: response)
+        return try Self.decodeRelatedSubjectsResponse(data, inheritedPlatform: inheritedPlatform)
+    }
+
+    /// 获取与当前条目关联的全部单行本（若当前条目是单行本，则自动回溯所属系列拉取同系列其他卷）。
+    func fetchAvailableVolumes(for subjectID: Int, inheritedPlatform: String = "") async -> [BangumiSubjectSummary] {
+        guard let direct = try? await fetchRelatedSubjects(subjectID: subjectID, inheritedPlatform: inheritedPlatform) else {
+            return []
+        }
+        if !direct.volumes.isEmpty {
+            return direct.volumes
+        }
+        if let parentID = direct.parentSeriesID, parentID != subjectID,
+           let parentRelations = try? await fetchRelatedSubjects(subjectID: parentID, inheritedPlatform: inheritedPlatform) {
+            return parentRelations.volumes.filter { $0.id != subjectID }
+        }
+        return []
     }
 
     /// 获取单个条目的完整详情（含完整简介与 infobox 出版元数据）。
@@ -234,12 +599,14 @@ actor BangumiClient {
         }
     }
 
-    // MARK: - 独立解码方法（便于单元测试）
+    // MARK: - 独立解码与排序方法（便于单元测试）
 
     static func decodeSearchResponse(_ data: Data) throws -> [BangumiSubjectSummary] {
         let decoded = try JSONDecoder().decode(SearchResponseDTO.self, from: data)
         return decoded.data.map { dto in
-            BangumiSubjectSummary(
+            let isSeries = dto.series ?? false
+            let volumeCount = (dto.volumes ?? 0) > 0 ? dto.volumes : nil
+            return BangumiSubjectSummary(
                 id: dto.id,
                 name: dto.name ?? "",
                 nameCN: dto.nameCN ?? "",
@@ -248,9 +615,127 @@ actor BangumiClient {
                 platform: dto.platform ?? "",
                 score: dto.rating?.score,
                 imageURL: dto.images?.preferredSmallURL,
-                largeImageURL: dto.images?.preferredLargeURL
+                largeImageURL: dto.images?.preferredLargeURL,
+                isSeries: isSeries,
+                volumeCount: volumeCount,
+                relationLabel: isSeries ? "系列" : nil
             )
         }
+    }
+
+    static func decodeRelatedSubjectsResponse(
+        _ data: Data,
+        inheritedPlatform: String = ""
+    ) throws -> BangumiSubjectRelations {
+        let items = try JSONDecoder().decode([SubjectRelationDTO].self, from: data)
+        let parentSeriesID = items.first { $0.type == 1 && $0.relation == "系列" }?.id
+
+        let volumes = items
+            .filter { $0.type == 1 && $0.relation == "单行本" }
+            .map { dto in
+                BangumiSubjectSummary(
+                    id: dto.id,
+                    name: dto.name ?? "",
+                    nameCN: dto.nameCN ?? "",
+                    summary: "",
+                    date: "",
+                    platform: inheritedPlatform,
+                    score: nil,
+                    imageURL: dto.images?.preferredSmallURL,
+                    largeImageURL: dto.images?.preferredLargeURL,
+                    isSeries: false,
+                    volumeCount: nil,
+                    relationLabel: "单行本"
+                )
+            }
+            .sorted { lhs, rhs in
+                switch (lhs.volumeNumber, rhs.volumeNumber) {
+                case let (l?, r?) where l != r:
+                    return l < r
+                case (_?, nil):
+                    return true
+                case (nil, _?):
+                    return false
+                default:
+                    return lhs.id < rhs.id
+                }
+            }
+
+        return BangumiSubjectRelations(volumes: volumes, parentSeriesID: parentSeriesID)
+    }
+
+    static func selectSeriesCandidates(
+        from results: [BangumiSubjectSummary],
+        maxCount: Int
+    ) -> [BangumiSubjectSummary] {
+        let flagged = results.filter { $0.isSeries || ($0.volumeCount ?? 0) > 0 }
+        if !flagged.isEmpty {
+            return Array(flagged.prefix(maxCount))
+        }
+        return Array(results.prefix(min(2, maxCount)))
+    }
+
+    static func mergeAndRankResults(
+        searchResults: [BangumiSubjectSummary],
+        expandedVolumes: [BangumiSubjectSummary],
+        preferredVolume: Int?
+    ) -> [BangumiSubjectSummary] {
+        var byID: [Int: BangumiSubjectSummary] = [:]
+        var orderedIDs: [Int] = []
+
+        func insert(_ item: BangumiSubjectSummary, preferRichExisting: Bool) {
+            if let existing = byID[item.id] {
+                if preferRichExisting {
+                    // 保留搜索结果中的评分、日期、简介，同时补齐单行本标签与平台信息
+                    let merged = BangumiSubjectSummary(
+                        id: existing.id,
+                        name: existing.name.isEmpty ? item.name : existing.name,
+                        nameCN: existing.nameCN.isEmpty ? item.nameCN : existing.nameCN,
+                        summary: existing.summary.isEmpty ? item.summary : existing.summary,
+                        date: existing.date.isEmpty ? item.date : existing.date,
+                        platform: existing.platform.isEmpty ? item.platform : existing.platform,
+                        score: existing.score ?? item.score,
+                        imageURL: existing.imageURL ?? item.imageURL,
+                        largeImageURL: existing.largeImageURL ?? item.largeImageURL,
+                        isSeries: existing.isSeries,
+                        volumeCount: existing.volumeCount ?? item.volumeCount,
+                        relationLabel: item.relationLabel ?? existing.relationLabel
+                    )
+                    byID[item.id] = merged
+                }
+            } else {
+                byID[item.id] = item
+                orderedIDs.append(item.id)
+            }
+        }
+
+        for item in searchResults {
+            insert(item, preferRichExisting: true)
+        }
+        for volume in expandedVolumes {
+            insert(volume, preferRichExisting: true)
+        }
+
+        let allItems = orderedIDs.compactMap { byID[$0] }
+        guard let targetVolume = preferredVolume else {
+            return allItems
+        }
+
+        let expandedIDSet = Set(expandedVolumes.map(\.id))
+        let exactMatches = allItems.filter { !$0.isSeries && $0.volumeNumber == targetVolume }
+        let exactIDSet = Set(exactMatches.map(\.id))
+
+        let otherVolumes = expandedVolumes
+            .compactMap { byID[$0.id] }
+            .filter { !exactIDSet.contains($0.id) }
+        var seen = exactIDSet
+        var uniqueOtherVolumes: [BangumiSubjectSummary] = []
+        for item in otherVolumes where seen.insert(item.id).inserted {
+            uniqueOtherVolumes.append(item)
+        }
+
+        let remaining = allItems.filter { !seen.contains($0.id) && !expandedIDSet.contains($0.id) }
+        return exactMatches + uniqueOtherVolumes + remaining
     }
 
     static func decodeDetailResponse(_ data: Data) throws -> BangumiSubjectDetail {
@@ -263,6 +748,8 @@ actor BangumiClient {
         let isbn = BangumiInfoboxParser.firstValue(forKeys: ["ISBN", "ISBN-13", "ISBN-10"], in: entries)
         let summary = Self.nonEmpty(dto.summary)
         let platform = Self.nonEmpty(dto.platform)
+        let isSeries = dto.series ?? false
+        let volumeCount = (dto.volumes ?? 0) > 0 ? dto.volumes : nil
 
         return BangumiSubjectDetail(
             id: dto.id,
@@ -275,7 +762,9 @@ actor BangumiClient {
             summary: summary,
             platform: platform,
             score: dto.rating?.score,
-            coverURL: dto.images?.preferredLargeURL
+            coverURL: dto.images?.preferredLargeURL,
+            isSeries: isSeries,
+            volumeCount: volumeCount
         )
     }
 
@@ -301,6 +790,20 @@ actor BangumiClient {
         let data: [SubjectDTO]
     }
 
+    private struct SubjectRelationDTO: Decodable {
+        let id: Int
+        let type: Int
+        let name: String?
+        let nameCN: String?
+        let images: ImagesDTO?
+        let relation: String?
+
+        enum CodingKeys: String, CodingKey {
+            case id, type, name, images, relation
+            case nameCN = "name_cn"
+        }
+    }
+
     private struct SubjectDTO: Decodable {
         let id: Int
         let name: String?
@@ -308,12 +811,14 @@ actor BangumiClient {
         let summary: String?
         let date: String?
         let platform: String?
+        let series: Bool?
+        let volumes: Int?
         let rating: RatingDTO?
         let images: ImagesDTO?
         let infobox: [BangumiInfoboxParser.Entry]?
 
         enum CodingKeys: String, CodingKey {
-            case id, name, summary, date, platform, rating, images, infobox
+            case id, name, summary, date, platform, series, volumes, rating, images, infobox
             case nameCN = "name_cn"
         }
     }

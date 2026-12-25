@@ -50,4 +50,4 @@
 | --- | --- |
 | `BookDetailScreen.swift` | 通过 `bookOpenPresenter(selectedBook:)` 统一承接书架、系列、搜索、统计页的开书动作：当 `library.detailOnOpen` 开启时以原生 `.sheet` 弹出大卡片（柔和封面氛围光、居中精巧胶囊「开始/继续阅读」主按钮、4 列元数据条、可展开简介卡、书籍信息卡、原生 `.toolbar` 关闭/编辑/移入系列），点击阅读后再以 `.fullScreenCover` 进入全屏阅读器；关闭 `detailOnOpen` 时直达阅读器。 |
 | `BookMetadataEditor.swift` | 书籍元数据编辑 `.sheet`（书名、作者、系列、出版社、出版日期、ISBN、简介、本地/相册换封面，顶部内置 Bangumi 一键刮削入口）。 |
-| `BangumiClient.swift` & `BangumiScraperSheet.swift` | 对接 Bangumi 公开 v0 API（无须登录或密钥）：自动清洗书名卷号/括号后缀发起搜索，解析条目详情与 infobox（作者/出版社/出版日期/ISBN），提供字段级勾选预览（默认优先填补简介与本地空白字段，不误覆盖已有封面），在详情页无简介时仅展示卡片内单一主入口，有简介时展示右上角小胶囊。 |
+| `BangumiClient.swift` & `BangumiScraperSheet.swift` | 对接 Bangumi 公开 v0 API（无须登录或密钥）：保留本地书名中的卷号提示，自动通过 `/v0/subjects/{id}/subjects` 展开系列关联「单行本」并将目标卷号置顶；支持直接粘贴 `bgm.tv` / `bangumi.tv` / `chii.in` 链接或条目 ID 精准定位；详情确认页支持从系列主条目或相邻卷一键切换同系列其他单行本，并提供字段级勾选预览（默认优先填补简介与本地空白字段，不误覆盖已有封面）。 |

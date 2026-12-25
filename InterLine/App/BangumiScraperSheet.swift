@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Bangumi 元数据刮削弹窗：自动以清洗后的书名搜索书籍条目，选中后勾选需要写入的字段（简介、作者、出版信息、封面等）。
+/// Bangumi 元数据刮削弹窗：自动以清洗后的书名（保留卷号提示）搜索书籍条目，支持直接粘贴 Bangumi 链接/ID，选中后可切换同系列单行本并勾选需要写入的字段。
 struct BangumiScraperSheet: View {
     let initialQuery: String
     let currentDraft: BookMetadataDraft
@@ -25,7 +25,11 @@ struct BangumiScraperSheet: View {
         self.currentDraft = currentDraft
         self.hasExistingCover = hasExistingCover
         self.onApply = onApply
-        _query = State(initialValue: BangumiQueryNormalizer.normalizedQuery(from: initialQuery))
+        _query = State(initialValue: BangumiQueryNormalizer.initialSearchQuery(from: initialQuery))
+    }
+
+    private var activeVolumeHint: Int? {
+        BangumiQueryNormalizer.extractVolumeNumber(from: query)
     }
 
     var body: some View {
@@ -36,7 +40,7 @@ struct BangumiScraperSheet: View {
                 .searchable(
                     text: $query,
                     placement: .navigationBarDrawer(displayMode: .always),
-                    prompt: "输入书名或关键词搜索"
+                    prompt: "书名、卷号或 Bangumi 链接/ID"
                 )
                 .onSubmit(of: .search) {
                     runSearch(query)
@@ -53,6 +57,7 @@ struct BangumiScraperSheet: View {
                 .navigationDestination(for: BangumiSubjectSummary.self) { subject in
                     BangumiApplyView(
                         subject: subject,
+                        preferredVolume: activeVolumeHint,
                         currentDraft: currentDraft,
                         hasExistingCover: hasExistingCover
                     ) { updatedDraft in
@@ -94,20 +99,20 @@ struct BangumiScraperSheet: View {
             ContentUnavailableView(
                 "未找到匹配条目",
                 systemImage: "magnifyingglass",
-                description: Text("可尝试缩短关键词、去掉卷号或改用原版日文书名重新搜索。")
+                description: Text("可尝试输入「书名 + 卷号」、改用原版日文书名，或直接粘贴 Bangumi 条目链接。")
             )
         } else {
             List {
                 Section {
                     ForEach(results) { item in
                         NavigationLink(value: item) {
-                            BangumiResultRow(item: item)
+                            BangumiResultRow(item: item, matchedVolume: activeVolumeHint)
                         }
                     }
                 } header: {
                     Text("匹配结果（\(results.count)）")
                 } footer: {
-                    Text("数据来自 Bangumi 番组计划公开接口，点击条目后可自由勾选要填充的字段。")
+                    Text("支持按「书名 + 卷号」自动展开系列单行本，或直接粘贴 bgm.tv / chii.in 条目链接精准定位。")
                 }
             }
             .listStyle(.insetGrouped)
@@ -148,6 +153,12 @@ struct BangumiScraperSheet: View {
 
 private struct BangumiResultRow: View {
     let item: BangumiSubjectSummary
+    let matchedVolume: Int?
+
+    private var isExactVolumeMatch: Bool {
+        guard let matchedVolume, !item.isSeries, let vol = item.volumeNumber else { return false }
+        return vol == matchedVolume
+    }
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -185,12 +196,15 @@ private struct BangumiResultRow: View {
 
                 HStack(spacing: 6) {
                     if !item.platform.isEmpty {
-                        Text(item.platform)
-                            .font(.caption2.weight(.medium))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color.accentColor.opacity(0.14), in: Capsule())
-                            .foregroundStyle(Color.accentColor)
+                        tagBadge(item.platform, tint: .accentColor)
+                    }
+                    if item.isSeries {
+                        let label = item.volumeCount.map { "系列 · \($0)卷" } ?? "系列"
+                        tagBadge(label, tint: .indigo)
+                    } else if isExactVolumeMatch, let vol = item.volumeNumber {
+                        tagBadge("匹配第 \(vol) 卷", tint: .green)
+                    } else if let relation = item.relationLabel, !relation.isEmpty {
+                        tagBadge(relation, tint: .secondary)
                     }
                     if let score = item.score, score > 0 {
                         Label(String(format: "%.1f", score), systemImage: "star.fill")
@@ -217,6 +231,15 @@ private struct BangumiResultRow: View {
         .padding(.vertical, 4)
     }
 
+    private func tagBadge(_ text: String, tint: Color) -> some View {
+        Text(text)
+            .font(.caption2.weight(.medium))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(tint.opacity(0.14), in: Capsule())
+            .foregroundStyle(tint)
+    }
+
     private var coverPlaceholder: some View {
         ZStack {
             Color(.secondarySystemFill)
@@ -227,14 +250,16 @@ private struct BangumiResultRow: View {
     }
 }
 
-/// 选中条目后的字段确认页：拉取完整详情，让用户自由勾选需要写入的字段。
+/// 选中条目后的字段确认页：拉取完整详情，若为系列主条目或同系列存在其他单行本，提供一键切换入口。
 private struct BangumiApplyView: View {
     let subject: BangumiSubjectSummary
+    let preferredVolume: Int?
     let currentDraft: BookMetadataDraft
     let hasExistingCover: Bool
     let onConfirm: (BookMetadataDraft) -> Void
 
     @State private var detail: BangumiSubjectDetail?
+    @State private var relatedVolumes: [BangumiSubjectSummary] = []
     @State private var isLoading = true
     @State private var isApplying = false
     @State private var errorMessage: String?
@@ -300,7 +325,7 @@ private struct BangumiApplyView: View {
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                 }
-                                HStack(spacing: 8) {
+                                HStack(spacing: 6) {
                                     if let platform = detail.platform {
                                         Text(platform)
                                             .font(.caption2.weight(.medium))
@@ -308,6 +333,14 @@ private struct BangumiApplyView: View {
                                             .padding(.vertical, 2)
                                             .background(Color.accentColor.opacity(0.14), in: Capsule())
                                             .foregroundStyle(Color.accentColor)
+                                    }
+                                    if detail.isSeries {
+                                        Text(detail.volumeCount.map { "系列 · \($0)卷" } ?? "系列")
+                                            .font(.caption2.weight(.medium))
+                                            .padding(.horizontal, 7)
+                                            .padding(.vertical, 2)
+                                            .background(Color.indigo.opacity(0.14), in: Capsule())
+                                            .foregroundStyle(.indigo)
                                     }
                                     if let score = detail.score, score > 0 {
                                         Label(String(format: "%.1f", score), systemImage: "star.fill")
@@ -324,6 +357,35 @@ private struct BangumiApplyView: View {
                             }
                         }
                         .padding(.vertical, 4)
+                    }
+
+                    if !relatedVolumes.isEmpty {
+                        Section {
+                            NavigationLink {
+                                BangumiVolumePickerView(
+                                    seriesTitle: detail.displayTitle,
+                                    volumes: relatedVolumes,
+                                    preferredVolume: preferredVolume
+                                )
+                            } label: {
+                                Label {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(detail.isSeries ? "选择该系列的单行本" : "切换同系列其他单行本")
+                                            .font(.subheadline.weight(.medium))
+                                        Text(
+                                            detail.isSeries
+                                                ? "当前为系列主条目，共 \(relatedVolumes.count) 卷单行本可选"
+                                                : "同系列还有 \(relatedVolumes.count) 卷单行本可选"
+                                        )
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                    }
+                                } icon: {
+                                    Image(systemName: "books.vertical")
+                                        .foregroundStyle(Color.accentColor)
+                                }
+                            }
+                        }
                     }
 
                     Section {
@@ -384,7 +446,7 @@ private struct BangumiApplyView: View {
         } message: {
             Text(errorMessage ?? "")
         }
-        .task {
+        .task(id: subject.id) {
             await loadDetail()
         }
     }
@@ -417,6 +479,14 @@ private struct BangumiApplyView: View {
             applyTitle = currentDraft.trimmedTitle.isEmpty && !fetched.displayTitle.isEmpty
             applyCover = !hasExistingCover && fetched.coverURL != nil
             isLoading = false
+
+            let inheritedPlatform = fetched.platform ?? subject.platform
+            let volumes = await BangumiClient.shared.fetchAvailableVolumes(
+                for: subject.id,
+                inheritedPlatform: inheritedPlatform
+            )
+            guard !Task.isCancelled else { return }
+            relatedVolumes = volumes
         } catch {
             errorMessage = error.localizedDescription
             isLoading = false
@@ -447,5 +517,29 @@ private struct BangumiApplyView: View {
             isApplying = false
             onConfirm(next)
         }
+    }
+}
+
+/// 同系列单行本选择列表：按卷号升序展示，点击任意单行本通过上层 NavigationStack 跳转到详情确认页。
+private struct BangumiVolumePickerView: View {
+    let seriesTitle: String
+    let volumes: [BangumiSubjectSummary]
+    let preferredVolume: Int?
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(volumes) { volume in
+                    NavigationLink(value: volume) {
+                        BangumiResultRow(item: volume, matchedVolume: preferredVolume)
+                    }
+                }
+            } header: {
+                Text("\(seriesTitle) · 共 \(volumes.count) 卷")
+            }
+        }
+        .listStyle(.insetGrouped)
+        .navigationTitle("选择单行本")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }

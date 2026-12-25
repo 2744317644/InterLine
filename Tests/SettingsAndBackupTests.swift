@@ -439,6 +439,111 @@ final class SettingsAndBackupTests: XCTestCase {
         XCTAssertEqual(detail.summary, "收录正篇未提及的日常短篇故事。")
         XCTAssertEqual(detail.coverURL?.absoluteString, "https://lain.bgm.tv/pic/cover/l/demo.jpg")
     }
+
+    func testBangumiSubjectIDAndVolumeExtractionAndRanking() throws {
+        // 1) 链接与条目 ID 识别（不误伤短数字书名）
+        XCTAssertEqual(BangumiQueryNormalizer.extractSubjectID(from: "https://chii.in/subject/353000"), 353000)
+        XCTAssertEqual(BangumiQueryNormalizer.extractSubjectID(from: "https://bgm.tv/subject/353000?from=search"), 353000)
+        XCTAssertEqual(BangumiQueryNormalizer.extractSubjectID(from: "bangumi.tv/subject/353000/"), 353000)
+        XCTAssertEqual(BangumiQueryNormalizer.extractSubjectID(from: "#353000"), 353000)
+        XCTAssertEqual(BangumiQueryNormalizer.extractSubjectID(from: "353000"), 353000)
+        XCTAssertNil(BangumiQueryNormalizer.extractSubjectID(from: "1984"))
+        XCTAssertNil(BangumiQueryNormalizer.extractSubjectID(from: "86"))
+        XCTAssertNil(BangumiQueryNormalizer.extractSubjectID(from: "败犬女主太多了！ 2"))
+
+        // 2) 卷号提取与初始搜索词保留卷号
+        XCTAssertEqual(BangumiQueryNormalizer.extractVolumeNumber(from: "败犬女主太多了！ 2"), 2)
+        XCTAssertEqual(BangumiQueryNormalizer.extractVolumeNumber(from: "败犬女主太多了第二本"), 2)
+        XCTAssertEqual(BangumiQueryNormalizer.extractVolumeNumber(from: "[轻之国度]败犬女主太多了！_02 (EPUB)"), 2)
+        XCTAssertEqual(BangumiQueryNormalizer.extractVolumeNumber(from: "負けヒロインが多すぎる! (2)"), 2)
+        XCTAssertEqual(BangumiQueryNormalizer.extractVolumeNumber(from: "負けヒロインが多すぎる!（２）"), 2)
+        XCTAssertEqual(BangumiQueryNormalizer.extractVolumeNumber(from: "安可短篇集 第十二卷"), 12)
+        XCTAssertEqual(BangumiQueryNormalizer.extractVolumeNumber(from: "青春猪头少年 Vol.3"), 3)
+        XCTAssertNil(BangumiQueryNormalizer.extractVolumeNumber(from: "败犬女主太多了！"))
+        XCTAssertNil(BangumiQueryNormalizer.extractVolumeNumber(from: "86"))
+        XCTAssertNil(BangumiQueryNormalizer.extractVolumeNumber(from: "1984"))
+        XCTAssertNil(BangumiQueryNormalizer.extractVolumeNumber(from: "Re:从零开始的异世界生活 8.5"))
+        XCTAssertNil(BangumiQueryNormalizer.extractVolumeNumber(from: "命运石之门0"))
+
+        XCTAssertEqual(BangumiQueryNormalizer.initialSearchQuery(from: "[轻之国度]败犬女主太多了！_02 (EPUB)"), "败犬女主太多了！ 2")
+        XCTAssertEqual(BangumiQueryNormalizer.initialSearchQuery(from: "败犬女主太多了！"), "败犬女主太多了！")
+        XCTAssertEqual(BangumiQueryNormalizer.normalizedQuery(from: "败犬女主太多了第二本"), "败犬女主太多了")
+        XCTAssertEqual(BangumiQueryNormalizer.normalizedQuery(from: "败犬女主太多了2"), "败犬女主太多了")
+        XCTAssertEqual(BangumiQueryNormalizer.normalizedQuery(from: "命运石之门0"), "命运石之门0")
+
+        // 3) 关联单行本解码与第 2 卷置顶排序
+        let searchJSON = Data(#"""
+        {
+          "data": [
+            {
+              "id": 343343,
+              "name": "負けヒロインが多すぎる!",
+              "name_cn": "败犬女主太多了！",
+              "summary": "系列简介",
+              "date": "2021-07-21",
+              "platform": "轻小说",
+              "series": true,
+              "volumes": 8,
+              "rating": { "score": 7.8 },
+              "images": { "medium": "https://lain.bgm.tv/pic/cover/m/series.jpg" }
+            }
+          ]
+        }
+        """#.utf8)
+
+        let relationsJSON = Data(#"""
+        [
+          {
+            "id": 343344,
+            "type": 1,
+            "name": "負けヒロインが多すぎる!",
+            "name_cn": "败犬女主太多了！ 1",
+            "images": { "medium": "https://lain.bgm.tv/pic/cover/m/v1.jpg" },
+            "relation": "单行本"
+          },
+          {
+            "id": 353000,
+            "type": 1,
+            "name": "負けヒロインが多すぎる! (2)",
+            "name_cn": "",
+            "images": { "medium": "https://lain.bgm.tv/pic/cover/m/v2.jpg" },
+            "relation": "单行本"
+          },
+          {
+            "id": 370001,
+            "type": 1,
+            "name": "負けヒロインが多すぎる! (3)",
+            "name_cn": "败犬女主太多了！ 3",
+            "images": { "medium": "https://lain.bgm.tv/pic/cover/m/v3.jpg" },
+            "relation": "单行本"
+          },
+          {
+            "id": 464376,
+            "type": 2,
+            "name": "負けヒロインが多すぎる!",
+            "name_cn": "败犬女主太多了！",
+            "relation": "动画"
+          }
+        ]
+        """#.utf8)
+
+        let searchResults = try BangumiClient.decodeSearchResponse(searchJSON)
+        XCTAssertEqual(searchResults.first?.isSeries, true)
+        XCTAssertEqual(searchResults.first?.volumeCount, 8)
+
+        let relations = try BangumiClient.decodeRelatedSubjectsResponse(relationsJSON, inheritedPlatform: "轻小说")
+        XCTAssertEqual(relations.volumes.map(\.id), [343344, 353000, 370001])
+        XCTAssertEqual(relations.volumes[1].volumeNumber, 2)
+        XCTAssertEqual(relations.volumes[1].platform, "轻小说")
+
+        let ranked = BangumiClient.mergeAndRankResults(
+            searchResults: searchResults,
+            expandedVolumes: relations.volumes,
+            preferredVolume: 2
+        )
+        XCTAssertEqual(ranked.first?.id, 353000)
+        XCTAssertEqual(ranked.map(\.id), [353000, 343344, 370001, 343343])
+    }
 }
 
 private final class DummyComicSource: ComicPageSource {
