@@ -16,14 +16,73 @@ struct SettingsView: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            Group {
+            List {
                 if isSearching {
-                    searchResultList
+                    ForEach(searchResults) { item in
+                        NavigationLink(value: item.destination) {
+                            HStack(spacing: 12) {
+                                SettingsIconBadge(icon: item.icon, style: item.destination.badgeStyle)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(item.title)
+                                        .foregroundStyle(.primary)
+                                    Text(item.path)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                .alignmentGuide(.listRowSeparatorLeading) { d in d[.leading] }
+                            }
+                        }
+                    }
                 } else {
-                    mainSettingsList
+                    Section {
+                        NavigationLink(value: SettingsDestination.cloud) {
+                            SettingsRow(title: "网盘导入", destination: .cloud)
+                        }
+                        NavigationLink(value: SettingsDestination.storage) {
+                            SettingsRow(title: "数据与存储", destination: .storage)
+                        }
+                    }
+
+                    Section {
+                        NavigationLink(value: SettingsDestination.display) {
+                            SettingsRow(title: "外观", destination: .display)
+                        }
+                        NavigationLink(value: SettingsDestination.shelf) {
+                            SettingsRow(title: "书架", destination: .shelf)
+                        }
+                        NavigationLink(value: SettingsDestination.ebook) {
+                            SettingsRow(title: "电子书", destination: .ebook)
+                        }
+                        NavigationLink(value: SettingsDestination.comic) {
+                            SettingsRow(title: "漫画", destination: .comic)
+                        }
+                        NavigationLink(value: SettingsDestination.gestures) {
+                            SettingsRow(title: "手势与操作", destination: .gestures)
+                        }
+                        NavigationLink(value: SettingsDestination.hud) {
+                            SettingsRow(title: "HUD 与状态栏", destination: .hud)
+                        }
+                        NavigationLink(value: SettingsDestination.goal) {
+                            SettingsRow(title: "阅读目标", destination: .goal)
+                        }
+                    }
+
+                    Section {
+                        NavigationLink(value: SettingsDestination.about) {
+                            SettingsRow(title: "关于行间", destination: .about)
+                        }
+                    }
+                }
+            }
+            .listStyle(.insetGrouped)
+            .listSectionSpacing(.compact)
+            .overlay {
+                if isSearching && searchResults.isEmpty {
+                    ContentUnavailableView.search(text: searchText.trimmingCharacters(in: .whitespacesAndNewlines))
                 }
             }
             .navigationTitle("设置")
+            .navigationBarTitleDisplayMode(.large)
             .searchable(
                 text: $searchText,
                 placement: .navigationBarDrawer(displayMode: .always),
@@ -32,81 +91,6 @@ struct SettingsView: View {
             .navigationDestination(for: SettingsDestination.self) { destination in
                 destinationView(for: destination)
             }
-        }
-    }
-
-    // MARK: - 一级设置首页
-
-    private var mainSettingsList: some View {
-        List {
-            Section {
-                NavigationLink(value: SettingsDestination.cloud) {
-                    SettingsRow(title: "网盘导入", destination: .cloud)
-                }
-                NavigationLink(value: SettingsDestination.storage) {
-                    SettingsRow(title: "数据与存储", destination: .storage)
-                }
-            }
-
-            Section {
-                NavigationLink(value: SettingsDestination.display) {
-                    SettingsRow(title: "外观", destination: .display)
-                }
-                NavigationLink(value: SettingsDestination.shelf) {
-                    SettingsRow(title: "书架", destination: .shelf)
-                }
-                NavigationLink(value: SettingsDestination.ebook) {
-                    SettingsRow(title: "电子书", destination: .ebook)
-                }
-                NavigationLink(value: SettingsDestination.comic) {
-                    SettingsRow(title: "漫画", destination: .comic)
-                }
-                NavigationLink(value: SettingsDestination.gestures) {
-                    SettingsRow(title: "手势与操作", destination: .gestures)
-                }
-                NavigationLink(value: SettingsDestination.hud) {
-                    SettingsRow(title: "HUD 与状态栏", destination: .hud)
-                }
-                NavigationLink(value: SettingsDestination.goal) {
-                    SettingsRow(title: "阅读目标", destination: .goal)
-                }
-            }
-
-            Section {
-                NavigationLink(value: SettingsDestination.about) {
-                    SettingsRow(title: "关于行间", destination: .about)
-                }
-            }
-        }
-        .listStyle(.insetGrouped)
-        .listSectionSpacing(.compact)
-    }
-
-    // MARK: - 设置搜索结果
-
-    @ViewBuilder
-    private var searchResultList: some View {
-        if searchResults.isEmpty {
-            ContentUnavailableView.search(text: searchText.trimmingCharacters(in: .whitespacesAndNewlines))
-        } else {
-            List {
-                ForEach(searchResults) { item in
-                    NavigationLink(value: item.destination) {
-                        HStack(spacing: 12) {
-                            SettingsIconBadge(icon: item.icon, style: item.destination.badgeStyle)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(item.title)
-                                    .foregroundStyle(.primary)
-                                Text(item.path)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            .alignmentGuide(.listRowSeparatorLeading) { d in d[.leading] }
-                        }
-                    }
-                }
-            }
-            .listStyle(.insetGrouped)
         }
     }
 
