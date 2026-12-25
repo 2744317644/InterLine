@@ -617,7 +617,7 @@ private struct ReaderCustomizeSettingsView: View {
     // MARK: - 顶部固定实时预览区（1:1 Apple Books 比例）
 
     private var previewTextHeight: CGFloat {
-        verticalSizeClass == .compact ? 110 : 185
+        verticalSizeClass == .compact ? 110 : 152
     }
 
     private func previewHeader(palette: (paper: Color, ink: Color, isDark: Bool)) -> some View {
@@ -726,6 +726,7 @@ private struct ReaderCustomizeSettingsView: View {
 
                     Toggle("", isOn: boldTextBinding)
                         .labelsHidden()
+                        .tint(.green)
                         .accessibilityLabel("粗体文本")
                 }
                 .padding(.horizontal, 20)
@@ -750,6 +751,7 @@ private struct ReaderCustomizeSettingsView: View {
                     Spacer(minLength: 8)
                     Toggle("", isOn: customLayoutBinding)
                         .labelsHidden()
+                        .tint(.green)
                         .accessibilityLabel("自定义布局选项")
                 }
                 .padding(.horizontal, 20)
@@ -1021,6 +1023,7 @@ private struct ReaderCustomizeSettingsView: View {
             Spacer(minLength: 8)
             Toggle("", isOn: isOn)
                 .labelsHidden()
+                .tint(.green)
                 .accessibilityLabel(title)
         }
         .padding(.horizontal, 20)
@@ -1418,34 +1421,9 @@ private struct CustomizePreviewParagraph: UIViewRepresentable {
     }
 }
 
-// MARK: - Apple Books 风格滑块前置图标
+// MARK: - Apple Books 风格滑块前置图标（1:1 对齐 Apple Books）
 
 private struct LineSpacingGlyph: View {
-    var body: some View {
-        HStack(spacing: 3) {
-            Image(systemName: "arrow.up.and.down")
-                .font(.system(size: 11, weight: .bold))
-            Image(systemName: "text.alignleft")
-                .font(.system(size: 13, weight: .semibold))
-        }
-        .foregroundStyle(.primary)
-    }
-}
-
-private struct CharacterSpacingGlyph: View {
-    var body: some View {
-        VStack(spacing: 1) {
-            Text("甲乙丙")
-                .font(.system(size: 9, weight: .semibold))
-                .tracking(0.5)
-            Image(systemName: "arrow.left.and.right")
-                .font(.system(size: 10, weight: .bold))
-        }
-        .foregroundStyle(.primary)
-    }
-}
-
-private struct ParagraphSpacingGlyph: View {
     var body: some View {
         Image(systemName: "arrow.up.and.down.text.horizontal")
             .font(.system(size: 17, weight: .medium))
@@ -1453,19 +1431,80 @@ private struct ParagraphSpacingGlyph: View {
     }
 }
 
+private struct CharacterSpacingGlyph: View {
+    var body: some View {
+        VStack(spacing: 2) {
+            Text("甲乙丙")
+                .font(.system(size: 9.5, weight: .medium))
+                .tracking(0.4)
+                .fixedSize()
+            Canvas { context, size in
+                let midY = size.height / 2
+                let tip: CGFloat = 2.6
+                var line = Path()
+                line.move(to: CGPoint(x: 1.5, y: midY))
+                line.addLine(to: CGPoint(x: size.width - 1.5, y: midY))
+                context.stroke(line, with: .foreground, style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
+
+                var left = Path()
+                left.move(to: CGPoint(x: 0.5, y: midY))
+                left.addLine(to: CGPoint(x: 0.5 + tip, y: midY - tip))
+                left.addLine(to: CGPoint(x: 0.5 + tip, y: midY + tip))
+                left.closeSubpath()
+                context.fill(left, with: .foreground)
+
+                var right = Path()
+                right.move(to: CGPoint(x: size.width - 0.5, y: midY))
+                right.addLine(to: CGPoint(x: size.width - 0.5 - tip, y: midY - tip))
+                right.addLine(to: CGPoint(x: size.width - 0.5 - tip, y: midY + tip))
+                right.closeSubpath()
+                context.fill(right, with: .foreground)
+            }
+            .frame(width: 28, height: 6)
+        }
+        .foregroundStyle(.primary)
+    }
+}
+
+private struct ParagraphSpacingGlyph: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: 2.5) {
+                Capsule().frame(width: 17, height: 1.7)
+                Capsule().frame(width: 12, height: 1.7)
+            }
+            VStack(alignment: .leading, spacing: 2.5) {
+                Capsule().frame(width: 17, height: 1.7)
+                Capsule().frame(width: 14, height: 1.7)
+            }
+        }
+        .foregroundStyle(.primary)
+    }
+}
+
 private struct HorizontalMarginGlyph: View {
     var body: some View {
-        Image(systemName: "arrow.left.and.right.square")
-            .font(.system(size: 18, weight: .medium))
-            .foregroundStyle(.primary)
+        ZStack {
+            RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                .stroke(Color.primary, lineWidth: 1.5)
+                .frame(width: 15, height: 19)
+            RoundedRectangle(cornerRadius: 1, style: .continuous)
+                .fill(Color.primary.opacity(0.28))
+                .frame(width: 7, height: 14)
+        }
     }
 }
 
 private struct VerticalMarginGlyph: View {
     var body: some View {
-        Image(systemName: "arrow.up.and.down.square")
-            .font(.system(size: 18, weight: .medium))
-            .foregroundStyle(.primary)
+        ZStack {
+            RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                .stroke(Color.primary, lineWidth: 1.5)
+                .frame(width: 15, height: 19)
+            RoundedRectangle(cornerRadius: 1, style: .continuous)
+                .fill(Color.primary.opacity(0.28))
+                .frame(width: 11, height: 9)
+        }
     }
 }
 
