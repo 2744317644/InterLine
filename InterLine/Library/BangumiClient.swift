@@ -442,8 +442,13 @@ actor BangumiClient {
 
     /// 搜索书籍类条目（type = 1，涵盖轻小说、小说与漫画）。
     /// - 若输入为 Bangumi 链接（如 `https://chii.in/subject/353000`）或条目 ID，则直接拉取该条目。
+    /// - 若 `preferSeries` 为 `true`（文件夹/系列刮削），跳过单行本展开并将系列主条目排至首位。
     /// - 若输入携带卷号（如 `败犬女主太多了！ 2`、`第2卷`），自动以系列名搜索并展开系列关联的「单行本」，将对应卷号排至首位。
-    func searchBooks(keyword: String, limit: Int = 20) async throws -> [BangumiSubjectSummary] {
+    func searchBooks(
+        keyword: String,
+        preferSeries: Bool = false,
+        limit: Int = 20
+    ) async throws -> [BangumiSubjectSummary] {
         let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw BangumiError.emptyKeyword }
 
@@ -453,12 +458,16 @@ actor BangumiClient {
             return [detail.asSummary]
         }
 
-        let preferredVolume = BangumiQueryNormalizer.extractVolumeNumber(from: trimmed)
+        let preferredVolume = preferSeries ? nil : BangumiQueryNormalizer.extractVolumeNumber(from: trimmed)
         let baseKeyword = BangumiQueryNormalizer.normalizedQuery(from: trimmed)
         let effectiveQuery = baseKeyword.isEmpty ? trimmed : baseKeyword
 
         // 2) 主检索（优先用去掉卷号的系列书名命中主条目，避免 Meilisearch 漏掉单行本）
         var primaryResults = try await performSubjectSearch(keyword: effectiveQuery, limit: limit)
+
+        if preferSeries {
+            return Self.rankSeriesFirst(primaryResults)
+        }
 
         guard let targetVolume = preferredVolume else {
             return primaryResults
@@ -662,6 +671,13 @@ actor BangumiClient {
             }
 
         return BangumiSubjectRelations(volumes: volumes, parentSeriesID: parentSeriesID)
+    }
+
+    /// 系列刮削优先排序：将 `series == true`（或带册数的系列主条目）排在单行本之前，同时保持各自原有相关度顺序。
+    static func rankSeriesFirst(_ results: [BangumiSubjectSummary]) -> [BangumiSubjectSummary] {
+        let seriesItems = results.filter { $0.isSeries || ($0.volumeCount ?? 0) > 0 }
+        let otherItems = results.filter { !($0.isSeries || ($0.volumeCount ?? 0) > 0) }
+        return seriesItems + otherItems
     }
 
     static func selectSeriesCandidates(

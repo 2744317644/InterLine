@@ -27,6 +27,10 @@ struct FolderBooksView: View {
     @State private var isMoveSheetPresented = false
     @State private var isDeleteConfirmPresented = false
     @State private var isDeleteFolderConfirmPresented = false
+    @State private var isClearMetadataConfirmPresented = false
+    @State private var isFolderScraperPresented = false
+    @State private var isBatchScraperPresented = false
+    @State private var isSummaryExpanded = false
     @State private var isRenamePresented = false
     @State private var renameText = ""
     @State private var fanIndex = 0
@@ -76,6 +80,17 @@ struct FolderBooksView: View {
     private var singleSelectedBook: Book? {
         guard selectedBookIDs.count == 1, let id = selectedBookIDs.first else { return nil }
         return books.first { $0.id == id }
+    }
+    private var unscrapedBookCount: Int {
+        books.filter { !$0.hasScrapedMetadata }.count
+    }
+    private var hasSeriesMetaLine: Bool {
+        guard let folder = currentFolder else { return false }
+        return folder.trimmedAuthor != nil || folder.trimmedPlatform != nil || (folder.bangumiScore ?? 0) > 0
+    }
+    private var hasSeriesSummaryCard: Bool {
+        guard let folder = currentFolder else { return false }
+        return folder.trimmedSummary != nil || folder.trimmedPublisher != nil
     }
     var body: some View {
         ZStack(alignment: .top) {
@@ -129,10 +144,34 @@ struct FolderBooksView: View {
         } message: {
             Text("\(folderLabel)「\(displayName)」中的书籍会保留并移回\(section.rawValue)，删除后 6 秒内可撤销。再次删除或切出应用会提前生效。")
         }
+        .alert("清除系列信息？", isPresented: $isClearMetadataConfirmPresented) {
+            Button("清除", role: .destructive) { clearFolderMetadata() }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("将清除\(folderLabel)「\(displayName)」的简介、作者、出版社与评分，不会影响其中的书籍。")
+        }
         .alert("重命名\(folderLabel)", isPresented: $isRenamePresented) {
             TextField("\(folderLabel)名称", text: $renameText)
             Button("保存") { renameFolder() }
             Button("取消", role: .cancel) {}
+        }
+        .sheet(isPresented: $isFolderScraperPresented) {
+            if let folder = currentFolder {
+                BangumiFolderScraperSheet(folder: folder) { updatedDraft in
+                    saveFolderMetadata(updatedDraft)
+                }
+            }
+        }
+        .sheet(isPresented: $isBatchScraperPresented) {
+            BangumiBatchScrapeSheet(
+                mode: .folder(
+                    folderID: folderID,
+                    folderName: displayName,
+                    totalBooks: books.count,
+                    unscrapedBooks: unscrapedBookCount,
+                    folderHasMetadata: currentFolder?.hasScrapedMetadata ?? false
+                )
+            )
         }
         .sheet(isPresented: $isMoveSheetPresented, onDismiss: { movingBookIDs.removeAll() }) {
             MoveToFolderSheet(
@@ -167,6 +206,11 @@ struct FolderBooksView: View {
         ScrollView {
             VStack(spacing: 0) {
                 hero
+                if hasSeriesSummaryCard {
+                    seriesSummaryCard
+                        .padding(.horizontal, 14)
+                        .padding(.top, 2)
+                }
                 grid
             }
         }
@@ -194,6 +238,31 @@ struct FolderBooksView: View {
                 .minimumScaleFactor(0.78)
                 .padding(.horizontal, 28)
                 .padding(.top, 10)
+            if hasSeriesMetaLine, let folder = currentFolder {
+                HStack(spacing: 6) {
+                    if let author = folder.trimmedAuthor {
+                        Text(author)
+                            .lineLimit(1)
+                    }
+                    if let platform = folder.trimmedPlatform {
+                        if folder.trimmedAuthor != nil {
+                            Text("·").foregroundStyle(.tertiary)
+                        }
+                        Text(platform)
+                    }
+                    if let score = folder.bangumiScore, score > 0 {
+                        if folder.trimmedAuthor != nil || folder.trimmedPlatform != nil {
+                            Text("·").foregroundStyle(.tertiary)
+                        }
+                        Label(String(format: "%.1f", score), systemImage: "star.fill")
+                            .foregroundStyle(.orange)
+                    }
+                }
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 28)
+                .padding(.top, 4)
+            }
             if let current = fanCenterBook {
                 Text(current.title)
                     .font(.subheadline.weight(.medium))
@@ -248,6 +317,53 @@ struct FolderBooksView: View {
         }
         .onAppear { positionFanAtLastRead() }
         .onChange(of: books.map(\.id)) { _, _ in positionFanAtLastRead() }
+    }
+
+    @ViewBuilder
+    private var seriesSummaryCard: some View {
+        if let folder = currentFolder {
+            let summary = folder.trimmedSummary
+            let publisher = folder.trimmedPublisher
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Label("系列简介", systemImage: "text.alignleft")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    if let summary, summary.count > 68 {
+                        Button(isSummaryExpanded ? "收起" : "展开") {
+                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                                isSummaryExpanded.toggle()
+                            }
+                        }
+                        .font(.caption.weight(.medium))
+                    }
+                }
+                if let summary {
+                    Text(summary)
+                        .font(.subheadline)
+                        .foregroundStyle(.primary.opacity(0.88))
+                        .lineSpacing(4)
+                        .lineLimit(isSummaryExpanded ? nil : 3)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let publisher {
+                    Text("出版社：\(publisher)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(14)
+            .background(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(Color(.secondarySystemGroupedBackground))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.5)
+            )
+        }
     }
 
     /// 默认把封面轮播定位到上次阅读的卷；没有阅读记录时停在书名排序第一卷。
@@ -339,10 +455,33 @@ struct FolderBooksView: View {
                 .accessibilityLabel("选择")
                 Menu {
                     Button {
+                        isFolderScraperPresented = true
+                    } label: {
+                        Label(
+                            currentFolder?.hasScrapedMetadata == true ? "重新刮削系列信息…" : "Bangumi 刮削系列信息…",
+                            systemImage: "sparkles"
+                        )
+                    }
+                    if !books.isEmpty {
+                        Button {
+                            isBatchScraperPresented = true
+                        } label: {
+                            Label("批量刮削本系列单行本…", systemImage: "square.stack.3d.down.right")
+                        }
+                    }
+                    Divider()
+                    Button {
                         renameText = displayName
                         isRenamePresented = true
                     } label: {
                         Label("重命名\(folderLabel)", systemImage: "pencil")
+                    }
+                    if currentFolder?.hasScrapedMetadata == true {
+                        Button(role: .destructive) {
+                            isClearMetadataConfirmPresented = true
+                        } label: {
+                            Label("清除系列信息", systemImage: "eraser")
+                        }
                     }
                     Button(role: .destructive) {
                         isDeleteFolderConfirmPresented = true
@@ -609,5 +748,22 @@ struct FolderBooksView: View {
         guard !name.isEmpty, let folder = currentFolder else { return }
         do { try FolderChanges.rename(folder.id, to: name, in: context.container) }
         catch { deletionError = error.localizedDescription }
+    }
+
+    private func saveFolderMetadata(_ draft: FolderMetadataDraft) {
+        do {
+            try FolderChanges.updateMetadata(folderID, draft: draft, in: context.container)
+        } catch {
+            deletionError = error.localizedDescription
+        }
+    }
+
+    private func clearFolderMetadata() {
+        do {
+            try FolderChanges.clearMetadata(folderID, in: context.container)
+            isSummaryExpanded = false
+        } catch {
+            deletionError = error.localizedDescription
+        }
     }
 }

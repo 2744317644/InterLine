@@ -36,7 +36,7 @@
 | `RootTabView.swift` | 根标签栏（书架 / 统计 / 设置 + iOS 18+ 原生底部 `.search` 搜索页签）、全局导入进度浮层与完成弹窗、`onOpenURL` 外部文件接收。 |
 | `ShelfView.swift` | 书架根容器：托管 `ShelfModel`、文档选择器 `EpubDocumentPicker`、网盘导入弹窗、底部 Toast 与延迟撤销提示、导入结果汇总页。 |
 | `LibraryView.swift` | 书库/漫画双分区主界面（记忆上次退出分区）、封面取色「继续阅读」卡片、左上角分区切换菜单、右上角导入/多选/更多工具栏、网格/列表布局与底部多选悬浮条（文件夹不参与多选）。 |
-| `FolderBooksView.swift` | 系列详情页：顶部扇形封面轮播（`SeriesCoverFan`）、与书籍详情页一致的原生胶囊主按钮、卷册网格与多选管理。 |
+| `FolderBooksView.swift` | 系列详情页：顶部扇形封面轮播（`SeriesCoverFan`）、系列元信息与可展开系列简介卡、原生胶囊主按钮、卷册网格与多选管理，右上角菜单支持 Bangumi 系列刮削与本系列单行本批量刮削。 |
 | `ShelfHeader.swift` | 导航栏排序菜单 `ShelfSortMenu`、「更多」菜单 `ShelfMoreMenu`（排序/筛选/布局 + 触觉反馈）与状态行 `ShelfStatusBar`。 |
 | `ShelfBookCell.swift` / `ShelfCardDetails.swift` / `ShelfCoverBadges.swift` / `FolderCover.swift` / `SeriesCoverFan.swift` | 书架卡片组件：封面叠层书名、底部进度细条、可选格式/百分比角标、多选蒙版（配合 `NoFlashButtonStyle` 防止按压闪变）、文件夹封面自动轮换与数量角标。 |
 | `LibrarySearchView.swift` | 底部独立搜索页签，支持书名/作者实时检索，默认展开搜索框，点击后走统一的 `bookOpenPresenter`。 |
@@ -50,4 +50,4 @@
 | --- | --- |
 | `BookDetailScreen.swift` | 通过 `bookOpenPresenter(selectedBook:)` 统一承接书架、系列、搜索、统计页的开书动作：当 `library.detailOnOpen` 开启时以原生 `.sheet` 弹出大卡片（柔和封面氛围光、居中精巧胶囊「开始/继续阅读」主按钮、4 列元数据条、可展开简介卡、书籍信息卡、原生 `.toolbar` 关闭/编辑/移入系列），点击阅读后再以 `.fullScreenCover` 进入全屏阅读器；关闭 `detailOnOpen` 时直达阅读器。 |
 | `BookMetadataEditor.swift` | 书籍元数据编辑 `.sheet`（书名、作者、系列、出版社、出版日期、ISBN、简介、本地/相册换封面，顶部内置 Bangumi 一键刮削入口）。 |
-| `BangumiClient.swift` & `BangumiScraperSheet.swift` | 对接 Bangumi 公开 v0 API（无须登录或密钥）：保留本地书名中的卷号提示，自动通过 `/v0/subjects/{id}/subjects` 展开系列关联「单行本」并将目标卷号置顶；支持直接粘贴 `bgm.tv` / `bangumi.tv` / `chii.in` 链接或条目 ID 精准定位；详情确认页支持从系列主条目或相邻卷一键切换同系列其他单行本，并提供字段级勾选预览（默认优先填补简介与本地空白字段，不误覆盖已有封面）。 |
+| `BangumiClient.swift` & `BangumiBatchScraper.swift` & `BangumiScraperSheet.swift` & `BangumiFolderAndBatchSheets.swift` | 对接 Bangumi 公开 v0 API（无须登录或密钥）：单书刮削保留卷号提示并自动展开系列「单行本」置顶目标卷，支持直接粘贴 `bgm.tv` / `bangumi.tv` / `chii.in` 链接或 ID 精准定位；文件夹支持刮削「系列主条目」信息（简介/作者/出版社/类型/评分）并一键批量刮削文件夹内全部单行本；设置「数据与存储」支持整库一键刮削并自动跳过已刮削书籍。 |

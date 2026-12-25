@@ -9,10 +9,13 @@ struct StorageSettings: View {
     @EnvironmentObject private var comics: ComicSettingsStore
     @EnvironmentObject private var interaction: ReaderInteractionStore
     @EnvironmentObject private var highRefresh: HighRefreshManager
+    @Query private var allBooks: [Book]
+    @Query private var allFolders: [BookFolder]
     @State private var breakdown: StorageBreakdown?
     @State private var exporting: BackupFolder?
     @State private var restoring = false
     @State private var clearCache = false
+    @State private var isBatchScraping = false
     @State private var message: String?
     @State private var working: String?
 
@@ -20,12 +23,28 @@ struct StorageSettings: View {
         let id: URL
     }
 
+    private var scrapedBooksCount: Int {
+        allBooks.filter(\.hasScrapedMetadata).count
+    }
+
+    private var unscrapedBooksCount: Int {
+        allBooks.count - scrapedBooksCount
+    }
+
+    private var scrapedFoldersCount: Int {
+        allFolders.filter(\.hasScrapedMetadata).count
+    }
+
+    private var unscrapedFoldersCount: Int {
+        allFolders.count - scrapedFoldersCount
+    }
+
     var body: some View {
         Form {
             SettingsHeaderCard(
                 destination: .storage,
                 title: "数据与存储",
-                description: "查看本机书籍、封面、漫画缓存与导入字体的占用情况，并支持整库导出与恢复。"
+                description: "查看本机书籍、封面、漫画缓存与导入字体的占用情况，并支持批量元数据刮削与整库备份恢复。"
             )
 
             Section("本机存储") {
@@ -47,6 +66,23 @@ struct StorageSettings: View {
                 }
                 Button("清理漫画页缓存", role: .destructive) { clearCache = true }
                     .disabled((breakdown?.comicCache ?? 0) == 0)
+            }
+
+            Section {
+                LabeledContent("已刮削书籍", value: "\(scrapedBooksCount) / \(allBooks.count) 本")
+                if !allFolders.isEmpty {
+                    LabeledContent("已刮削系列", value: "\(scrapedFoldersCount) / \(allFolders.count) 个")
+                }
+                Button {
+                    isBatchScraping = true
+                } label: {
+                    Label("一键刮削未刮削书籍…", systemImage: "sparkles")
+                }
+                .disabled(allBooks.isEmpty && allFolders.isEmpty)
+            } header: {
+                Text("元数据刮削")
+            } footer: {
+                Text("自动通过 Bangumi 公开接口补齐已导入书籍与系列文件夹的简介、作者及出版信息；已刮削过的内容会自动跳过，不会覆盖本地书名与已有封面。")
             }
 
             Section {
@@ -74,6 +110,16 @@ struct StorageSettings: View {
                 ProgressView(working).padding(24)
                     .adaptiveGlass(in: RoundedRectangle(cornerRadius: 22))
             }
+        }
+        .sheet(isPresented: $isBatchScraping) {
+            BangumiBatchScrapeSheet(
+                mode: .library(
+                    totalBooks: allBooks.count,
+                    unscrapedBooks: unscrapedBooksCount,
+                    totalFolders: allFolders.count,
+                    unscrapedFolders: unscrapedFoldersCount
+                )
+            )
         }
         .sheet(item: $exporting) { folder in
             BackupExporter(directory: folder.id)

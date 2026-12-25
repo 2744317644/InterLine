@@ -13,6 +13,7 @@ struct BookMetadataDraft: Equatable {
     var isbn: String = ""
     var summary: String = ""
     var coverData: Data?
+    var bangumiSubjectID: Int?
 
     init(book: Book) {
         title = book.title
@@ -24,11 +25,12 @@ struct BookMetadataDraft: Equatable {
         isbn = book.isbn ?? ""
         summary = book.summary ?? ""
         coverData = nil
+        bangumiSubjectID = book.bangumiSubjectID
     }
 
     init(title: String = "", author: String = "", series: String = "", publisher: String = "",
          publishDate: String = "", language: String = "", isbn: String = "", summary: String = "",
-         coverData: Data? = nil) {
+         coverData: Data? = nil, bangumiSubjectID: Int? = nil) {
         self.title = title
         self.author = author
         self.series = series
@@ -38,6 +40,7 @@ struct BookMetadataDraft: Equatable {
         self.isbn = isbn
         self.summary = summary
         self.coverData = coverData
+        self.bangumiSubjectID = bangumiSubjectID
     }
 
     var trimmedTitle: String { title.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -54,6 +57,7 @@ struct BookMetadataDraft: Equatable {
             && Self.clean(language) == book.language
             && Self.clean(isbn) == book.isbn
             && Self.clean(summary) == book.summary
+            && bangumiSubjectID == book.bangumiSubjectID
     }
 
     static func clean(_ value: String) -> String? {
@@ -116,6 +120,9 @@ enum BookMetadataChanges {
             book.language = BookMetadataDraft.clean(draft.language)
             book.isbn = BookMetadataDraft.clean(draft.isbn)
             book.summary = BookMetadataDraft.clean(draft.summary)
+            if let bangumiID = draft.bangumiSubjectID {
+                book.bangumiSubjectID = bangumiID
+            }
             let records = try context.fetch(
                 FetchDescriptor<ReadingRecord>(predicate: #Predicate { $0.bookID == id })
             )

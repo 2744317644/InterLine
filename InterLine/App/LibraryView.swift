@@ -23,6 +23,7 @@ struct LibraryView: View {
     @State private var pendingDeleteBook: Book?
     @State private var pendingDeleteFolder: BookFolder?
     @State private var renamingFolder: BookFolder?
+    @State private var scrapingFolder: BookFolder?
     @State private var renameText = ""
 
     @State private var isSelecting = false
@@ -176,6 +177,15 @@ struct LibraryView: View {
         .bookOpenPresenter(selectedBook: $selectedBook)
         .sheet(item: $editingBook) { book in
             BookMetadataEditor(book: book)
+        }
+        .sheet(item: $scrapingFolder) { folder in
+            BangumiFolderScraperSheet(folder: folder) { updatedDraft in
+                do {
+                    try FolderChanges.updateMetadata(folder.id, draft: updatedDraft, in: context.container)
+                } catch {
+                    deletionError = error.localizedDescription
+                }
+            }
         }
     }
 
@@ -427,6 +437,14 @@ struct LibraryView: View {
 
     @ViewBuilder
     private func folderMenu(_ folder: BookFolder) -> some View {
+        Button {
+            scrapingFolder = folder
+        } label: {
+            Label(
+                folder.hasScrapedMetadata ? "重新刮削系列信息…" : "Bangumi 刮削系列信息…",
+                systemImage: "sparkles"
+            )
+        }
         Button {
             renameText = folder.name
             renamingFolder = folder

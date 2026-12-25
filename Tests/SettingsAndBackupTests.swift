@@ -544,6 +544,142 @@ final class SettingsAndBackupTests: XCTestCase {
         XCTAssertEqual(ranked.first?.id, 353000)
         XCTAssertEqual(ranked.map(\.id), [353000, 343344, 370001, 343343])
     }
+
+    func testBangumiFolderSeriesAndBatchMatching() {
+        let novelSeries = BangumiSubjectSummary(
+            id: 343343, name: "負けヒロインが多すぎる!", nameCN: "败犬女主太多了！",
+            summary: "", date: "", platform: "轻小说", score: 7.8,
+            imageURL: nil, largeImageURL: nil, isSeries: true, volumeCount: 8, relationLabel: "系列"
+        )
+        let comicSeries = BangumiSubjectSummary(
+            id: 380000, name: "負けヒロインが多すぎる! @comic", nameCN: "败犬女主太多了！@comic",
+            summary: "", date: "", platform: "漫画", score: 7.4,
+            imageURL: nil, largeImageURL: nil, isSeries: true, volumeCount: 4, relationLabel: "系列"
+        )
+        let vol1Unnumbered = BangumiSubjectSummary(
+            id: 343344, name: "負けヒロインが多すぎる!", nameCN: "败犬女主太多了！",
+            summary: "", date: "", platform: "轻小说", score: nil,
+            imageURL: nil, largeImageURL: nil, isSeries: false, relationLabel: "单行本"
+        )
+        let vol2 = BangumiSubjectSummary(
+            id: 353000, name: "負けヒロインが多すぎる! (2)", nameCN: "",
+            summary: "", date: "", platform: "轻小说", score: nil,
+            imageURL: nil, largeImageURL: nil, isSeries: false, relationLabel: "单行本"
+        )
+        let vol3 = BangumiSubjectSummary(
+            id: 370001, name: "負けヒロインが多すぎる! (3)", nameCN: "败犬女主太多了！ 3",
+            summary: "", date: "", platform: "轻小说", score: nil,
+            imageURL: nil, largeImageURL: nil, isSeries: false, relationLabel: "单行本"
+        )
+        let sssSpecial = BangumiSubjectSummary(
+            id: 456789, name: "負けヒロインが多すぎる! SSS", nameCN: "败犬女主太多了！安可短篇集",
+            summary: "", date: "", platform: "轻小说", score: nil,
+            imageURL: nil, largeImageURL: nil, isSeries: false, relationLabel: "单行本"
+        )
+
+        // 系列优先排序 & 书库/漫画分区匹配
+        XCTAssertEqual(BangumiClient.rankSeriesFirst([vol2, novelSeries, comicSeries]).first?.id, 343343)
+        XCTAssertEqual(BangumiVolumeMatcher.pickBestSeries(from: [comicSeries, novelSeries], contentKind: "book")?.id, 343343)
+        XCTAssertEqual(BangumiVolumeMatcher.pickBestSeries(from: [novelSeries, comicSeries], contentKind: "comic")?.id, 380000)
+
+        // 第 1 卷无编号推断（不会误把 SSS 当第 1 卷）
+        let volumes = [sssSpecial, vol1Unnumbered, vol2, vol3]
+        let volumeMap = BangumiVolumeMatcher.resolveVolumeMap(from: volumes)
+        XCTAssertEqual(volumeMap[1]?.id, 343344)
+        XCTAssertEqual(volumeMap[2]?.id, 353000)
+        XCTAssertEqual(volumeMap[3]?.id, 370001)
+
+        // 文件夹内单行本匹配（对应真实命名：第 1 卷无编号，02/03 带编号，SSS 特殊卷）
+        let siblings = ["败犬女主太多了！", "败犬女主太多了！ 02", "败犬女主太多了！ 03", "败犬女主太多了！ SSS"]
+        XCTAssertEqual(
+            BangumiVolumeMatcher.matchBook(title: "败犬女主太多了！", in: volumes, seriesTitle: "败犬女主太多了！", siblingTitles: siblings)?.id,
+            343344
+        )
+        XCTAssertEqual(
+            BangumiVolumeMatcher.matchBook(title: "败犬女主太多了！ 02", in: volumes, seriesTitle: "败犬女主太多了！", siblingTitles: siblings)?.id,
+            353000
+        )
+        XCTAssertEqual(
+            BangumiVolumeMatcher.matchBook(title: "败犬女主太多了！ 03", in: volumes, seriesTitle: "败犬女主太多了！", siblingTitles: siblings)?.id,
+            370001
+        )
+        XCTAssertEqual(
+            BangumiVolumeMatcher.matchBook(title: "败犬女主太多了！ SSS", in: volumes, seriesTitle: "败犬女主太多了！", siblingTitles: siblings)?.id,
+            456789
+        )
+
+        // 批量合并草稿：不覆盖本地书名/已有作者/已有封面，只补空白字段并记录 bangumiSubjectID
+        let detail = BangumiSubjectDetail(
+            id: 353000, title: "败犬女主太多了！ 2", originalTitle: "負けヒロインが多すぎる! (2)",
+            author: "雨森焚火", publisher: "小学馆", publishDate: "2021-11-18",
+            isbn: "978-4-09-453041-4", summary: "第二卷简介", platform: "轻小说",
+            score: 8.1, coverURL: nil
+        )
+        let mergedBook = BangumiVolumeMatcher.mergeBookDraft(
+            existing: BookMetadataDraft(title: "本地自定义书名 02", author: "原作者"),
+            detail: detail,
+            fallbackSeriesName: "败犬女主太多了！",
+            hasExistingCover: true,
+            downloadedCover: Data([1, 2, 3])
+        )
+        XCTAssertEqual(mergedBook.title, "本地自定义书名 02")
+        XCTAssertEqual(mergedBook.author, "原作者")
+        XCTAssertEqual(mergedBook.summary, "第二卷简介")
+        XCTAssertEqual(mergedBook.publisher, "小学馆")
+        XCTAssertEqual(mergedBook.series, "败犬女主太多了！")
+        XCTAssertEqual(mergedBook.bangumiSubjectID, 353000)
+        XCTAssertNil(mergedBook.coverData)
+
+        // 设置内搜索可直达批量刮削入口
+        XCTAssertEqual(SettingsSearchIndex.search("刮削").first?.destination, .storage)
+        XCTAssertEqual(SettingsSearchIndex.search("bangumi").first?.destination, .storage)
+    }
+
+    func testFolderMetadataUpdateClearAndScrapedDetection() throws {
+        let container = try self.container()
+        let context = ModelContext(container)
+        let folder = BookFolder(name: "败犬女主太多了！", contentKind: "book")
+        let book = Book(fileHash: "hash-makeine-2", title: "败犬女主太多了！ 02")
+        context.insert(folder)
+        context.insert(book)
+        try context.save()
+
+        XCTAssertFalse(folder.hasScrapedMetadata)
+        XCTAssertFalse(book.hasScrapedMetadata)
+
+        let folderDraft = FolderMetadataDraft(
+            name: "败犬女主太多了！",
+            author: "雨森焚火",
+            publisher: "小学馆",
+            platform: "轻小说",
+            summary: "系列简介内容",
+            bangumiScore: 7.8,
+            bangumiSubjectID: 343343
+        )
+        try FolderChanges.updateMetadata(folder.id, draft: folderDraft, in: container)
+
+        let verifyContext = ModelContext(container)
+        let updatedFolder = try XCTUnwrap(verifyContext.fetch(FetchDescriptor<BookFolder>()).first { $0.id == folder.id })
+        XCTAssertTrue(updatedFolder.hasScrapedMetadata)
+        XCTAssertEqual(updatedFolder.author, "雨森焚火")
+        XCTAssertEqual(updatedFolder.publisher, "小学馆")
+        XCTAssertEqual(updatedFolder.platform, "轻小说")
+        XCTAssertEqual(updatedFolder.summary, "系列简介内容")
+        XCTAssertEqual(updatedFolder.bangumiScore, 7.8)
+        XCTAssertEqual(updatedFolder.bangumiSubjectID, 343343)
+
+        try FolderChanges.clearMetadata(folder.id, in: container)
+        let clearedFolder = try XCTUnwrap(ModelContext(container).fetch(FetchDescriptor<BookFolder>()).first { $0.id == folder.id })
+        XCTAssertFalse(clearedFolder.hasScrapedMetadata)
+        XCTAssertEqual(clearedFolder.name, "败犬女主太多了！")
+
+        var bookDraft = BookMetadataDraft(book: book)
+        bookDraft.bangumiSubjectID = 353000
+        try BookMetadataChanges.save(bookID: book.id, draft: bookDraft, in: container)
+        let updatedBook = try XCTUnwrap(ModelContext(container).fetch(FetchDescriptor<Book>()).first { $0.id == book.id })
+        XCTAssertTrue(updatedBook.hasScrapedMetadata)
+        XCTAssertEqual(updatedBook.bangumiSubjectID, 353000)
+    }
 }
 
 private final class DummyComicSource: ComicPageSource {

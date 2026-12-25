@@ -1,6 +1,47 @@
 import Foundation
 import SwiftData
 
+/// 文件夹（系列）元数据草稿，用于写入或更新 Bangumi 刮削到的系列主条目信息。
+struct FolderMetadataDraft: Equatable {
+    var name: String
+    var author: String = ""
+    var publisher: String = ""
+    var platform: String = ""
+    var summary: String = ""
+    var bangumiScore: Double?
+    var bangumiSubjectID: Int?
+
+    init(folder: BookFolder) {
+        self.name = folder.name
+        self.author = folder.author ?? ""
+        self.publisher = folder.publisher ?? ""
+        self.platform = folder.platform ?? ""
+        self.summary = folder.summary ?? ""
+        self.bangumiScore = folder.bangumiScore
+        self.bangumiSubjectID = folder.bangumiSubjectID
+    }
+
+    init(
+        name: String,
+        author: String = "",
+        publisher: String = "",
+        platform: String = "",
+        summary: String = "",
+        bangumiScore: Double? = nil,
+        bangumiSubjectID: Int? = nil
+    ) {
+        self.name = name
+        self.author = author
+        self.publisher = publisher
+        self.platform = platform
+        self.summary = summary
+        self.bangumiScore = bangumiScore
+        self.bangumiSubjectID = bangumiSubjectID
+    }
+
+    var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+}
+
 @MainActor
 enum FolderChanges {
     enum Failure: LocalizedError {
@@ -58,6 +99,50 @@ enum FolderChanges {
         else { throw Failure.missing }
         folder.name = name
         do { try context.save() } catch { context.rollback(); throw error }
+    }
+
+    static func updateMetadata(
+        _ id: UUID,
+        draft: FolderMetadataDraft,
+        in container: ModelContainer,
+        save: (ModelContext) throws -> Void = { try $0.save() }
+    ) throws {
+        let name = draft.trimmedName
+        guard !name.isEmpty else { throw Failure.emptyName }
+        try LibraryChanges.begin()
+        defer { LibraryChanges.end() }
+        let context = ModelContext(container)
+        context.autosaveEnabled = false
+        guard let folder = try context.fetch(FetchDescriptor<BookFolder>()).first(where: { $0.id == id })
+        else { throw Failure.missing }
+        folder.name = name
+        folder.author = BookMetadataDraft.clean(draft.author)
+        folder.publisher = BookMetadataDraft.clean(draft.publisher)
+        folder.platform = BookMetadataDraft.clean(draft.platform)
+        folder.summary = BookMetadataDraft.clean(draft.summary)
+        folder.bangumiScore = draft.bangumiScore
+        folder.bangumiSubjectID = draft.bangumiSubjectID
+        do { try save(context) } catch { context.rollback(); throw error }
+    }
+
+    static func clearMetadata(
+        _ id: UUID,
+        in container: ModelContainer,
+        save: (ModelContext) throws -> Void = { try $0.save() }
+    ) throws {
+        try LibraryChanges.begin()
+        defer { LibraryChanges.end() }
+        let context = ModelContext(container)
+        context.autosaveEnabled = false
+        guard let folder = try context.fetch(FetchDescriptor<BookFolder>()).first(where: { $0.id == id })
+        else { throw Failure.missing }
+        folder.author = nil
+        folder.publisher = nil
+        folder.platform = nil
+        folder.summary = nil
+        folder.bangumiScore = nil
+        folder.bangumiSubjectID = nil
+        do { try save(context) } catch { context.rollback(); throw error }
     }
 
     private static func selected(_ ids: Set<UUID>, in context: ModelContext) throws -> [Book] {

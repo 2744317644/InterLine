@@ -14,6 +14,7 @@ struct LibraryBackup: Codable, Sendable {
         let page, count: Int
         let progress: Double
         let locator, bookmarks, preferences: Data?
+        var bangumiSubjectID: Int? = nil
 
         var filename: String { "\(hash).\(format)" }
         var key: String { "\(kind):\(hash)" }
@@ -43,6 +44,7 @@ struct LibraryBackup: Codable, Sendable {
             locator = book.locatorJSON
             bookmarks = book.bookmarkData
             preferences = book.readingPreferences
+            bangumiSubjectID = book.bangumiSubjectID
         }
     }
 
@@ -51,6 +53,12 @@ struct LibraryBackup: Codable, Sendable {
         let name: String
         let created: Date
         var kind: String? = nil
+        var author: String? = nil
+        var summary: String? = nil
+        var publisher: String? = nil
+        var platform: String? = nil
+        var bangumiScore: Double? = nil
+        var bangumiSubjectID: Int? = nil
     }
 
     struct Record: Codable, Sendable {
@@ -171,7 +179,18 @@ struct LibraryBackup: Codable, Sendable {
         version = 1
         entries = try context.fetch(FetchDescriptor<Book>()).map { Entry($0) }
         folders = try context.fetch(FetchDescriptor<BookFolder>()).map {
-            Folder(id: $0.id, name: $0.name, created: $0.createdAt, kind: $0.contentKind)
+            Folder(
+                id: $0.id,
+                name: $0.name,
+                created: $0.createdAt,
+                kind: $0.contentKind,
+                author: $0.author,
+                summary: $0.summary,
+                publisher: $0.publisher,
+                platform: $0.platform,
+                bangumiScore: $0.bangumiScore,
+                bangumiSubjectID: $0.bangumiSubjectID
+            )
         }
         records = try context.fetch(FetchDescriptor<ReadingRecord>()).map {
             Record(id: $0.id, book: $0.bookID, day: $0.day, updated: $0.updatedAt, seconds: $0.duration)
@@ -311,7 +330,18 @@ struct LibraryBackup: Codable, Sendable {
         for folder in backup.folders where folders[folder.id] == nil {
             let kind = folder.kind ?? "book"
             folders[folder.id] = kind
-            context.insert(BookFolder(id: folder.id, name: folder.name, createdAt: folder.created, contentKind: kind))
+            context.insert(BookFolder(
+                id: folder.id,
+                name: folder.name,
+                createdAt: folder.created,
+                contentKind: kind,
+                author: folder.author,
+                summary: folder.summary,
+                publisher: folder.publisher,
+                platform: folder.platform,
+                bangumiScore: folder.bangumiScore,
+                bangumiSubjectID: folder.bangumiSubjectID
+            ))
         }
         var inserted: [UUID: Book] = [:]
         for item in newItems {
@@ -323,7 +353,7 @@ struct LibraryBackup: Codable, Sendable {
                             finishedAt: item.finished, folderID: item.folder.flatMap { folders[$0] == item.kind ? $0 : nil },
                             fileFormat: item.format, contentKind: item.kind, currentPageIndex: item.page, pageCount: item.count,
                             series: item.series, publisher: item.publisher, publishDate: item.publishDate,
-                            isbn: item.isbn, summary: item.summary)
+                            isbn: item.isbn, summary: item.summary, bangumiSubjectID: item.bangumiSubjectID)
             book.bookmarkData = item.bookmarks
             book.readingPreferences = item.preferences
             context.insert(book)

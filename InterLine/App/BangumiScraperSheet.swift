@@ -151,7 +151,7 @@ struct BangumiScraperSheet: View {
     }
 }
 
-private struct BangumiResultRow: View {
+struct BangumiResultRow: View {
     let item: BangumiSubjectSummary
     let matchedVolume: Int?
 
@@ -504,6 +504,7 @@ private struct BangumiApplyView: View {
             if applyPublishDate, let publishDate = detail.publishDate { next.publishDate = publishDate }
             if applyISBN, let isbn = detail.isbn { next.isbn = isbn }
             if applyTitle, !detail.displayTitle.isEmpty { next.title = detail.displayTitle }
+            next.bangumiSubjectID = detail.id
 
             if applyCover, let coverURL = detail.coverURL {
                 do {

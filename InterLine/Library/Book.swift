@@ -43,6 +43,8 @@ final class Book {
     var pageCount: Int = 0
     /// 导入时统计的正文字数；漫画与图片包为 0。
     var wordCount: Int = 0
+    /// 已关联的 Bangumi 条目 ID（用于批量刮削时跳过已刮削书籍）。
+    var bangumiSubjectID: Int?
 
     init(
         id: UUID = UUID(),
@@ -68,7 +70,8 @@ final class Book {
         publishDate: String? = nil,
         isbn: String? = nil,
         summary: String? = nil,
-        wordCount: Int = 0
+        wordCount: Int = 0,
+        bangumiSubjectID: Int? = nil
     ) {
         self.id = id
         self.fileHash = fileHash
@@ -81,6 +84,7 @@ final class Book {
         self.isbn = isbn
         self.summary = summary
         self.wordCount = wordCount
+        self.bangumiSubjectID = bangumiSubjectID
         self.writingDirection = writingDirection
         self.layoutType = layoutType
         self.addedAt = addedAt
@@ -102,6 +106,12 @@ extension Book {
     var locator: Locator? {
         guard let data = locatorJSON else { return nil }
         return try? Locator(jsonData: data)
+    }
+
+    /// 是否已经具备刮削元数据（已记录 Bangumi 条目 ID，或已有非空简介）。
+    var hasScrapedMetadata: Bool {
+        if bangumiSubjectID != nil { return true }
+        return !(summary?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
     }
 }
 
