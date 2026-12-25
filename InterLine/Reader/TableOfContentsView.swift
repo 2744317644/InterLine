@@ -291,7 +291,7 @@ struct TableOfContentsView: View {
 }
 
 private struct LegacyTOCSheetBackground: ViewModifier {
-    func body(content: Content) -> some View {
+    func body(content: Self.Content) -> some View {
         if #available(iOS 26.0, *) {
             content
         } else {
