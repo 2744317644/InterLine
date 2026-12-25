@@ -1,68 +1,10 @@
-import SwiftData
 import SwiftUI
 
 struct SettingsView: View {
-    @Query private var allBooks: [Book]
-    @EnvironmentObject private var reader: ReaderSettingsStore
     @EnvironmentObject private var comics: ComicSettingsStore
-    @EnvironmentObject private var interaction: ReaderInteractionStore
-    @EnvironmentObject private var cloud: CloudDriveStore
-    @EnvironmentObject private var pendingDeletion: PendingDeletion
-    @Environment(\.colorScheme) private var colorScheme
-    @AppStorage("app.theme") private var appTheme = "auto"
-    @AppStorage("shelf.style") private var shelfStyle = "标准"
-    @AppStorage("reader.statusBarMode") private var statusBarMode: ReaderStatusBarMode = .immersive
-    @AppStorage("stats.dailyGoalMinutes") private var dailyGoalMinutes = 0
 
     @State private var path = NavigationPath()
     @State private var searchText = ""
-    @State private var storage: StorageBreakdown?
-
-    private var visibleBooks: [Book] {
-        allBooks.filter { !pendingDeletion.hiddenBookIDs.contains($0.id) }
-    }
-
-    private var bookCount: Int {
-        visibleBooks.filter { $0.contentKind == "book" }.count
-    }
-
-    private var comicCount: Int {
-        visibleBooks.filter { $0.contentKind == "comic" }.count
-    }
-
-    private var appearanceSummary: String {
-        switch appTheme {
-        case "light": return "浅色"
-        case "dark": return "深色"
-        default: return "跟随系统"
-        }
-    }
-
-    private var goalSummary: String {
-        dailyGoalMinutes > 0 ? "\(dailyGoalMinutes) 分钟/天" : "关闭"
-    }
-
-    private var signedInProviders: String {
-        let names = CloudProvider.allCases.filter { cloud.isSignedIn($0) }.map(\.displayName)
-        return names.isEmpty ? "未登录" : names.joined(separator: "、")
-    }
-
-    private var storageSummary: String {
-        guard let storage else { return "" }
-        return storage.formatted(storage.total)
-    }
-
-    private var overviewSubtitle: String {
-        var parts = ["\(bookCount) 本书", "\(comicCount) 部漫画"]
-        if let storage {
-            parts.append(storage.formatted(storage.total))
-        }
-        return parts.joined(separator: " · ")
-    }
-
-    private var appVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
-    }
 
     private var searchResults: [SettingsSearchItem] {
         SettingsSearchIndex.search(searchText)
@@ -82,16 +24,14 @@ struct SettingsView: View {
                 }
             }
             .navigationTitle("设置")
-            .searchable(text: $searchText, prompt: "搜索")
+            .searchable(
+                text: $searchText,
+                placement: .navigationBarDrawer(displayMode: .always),
+                prompt: "搜索设置"
+            )
             .navigationDestination(for: SettingsDestination.self) { destination in
                 destinationView(for: destination)
             }
-        }
-        .task {
-            storage = await StorageBreakdown.measure()
-        }
-        .onChange(of: allBooks.count) { _, _ in
-            Task { storage = await StorageBreakdown.measure() }
         }
     }
 
@@ -99,89 +39,47 @@ struct SettingsView: View {
 
     private var mainSettingsList: some View {
         List {
-            // 顶部概览头卡（对标 iOS 系统设置首卡）
             Section {
+                NavigationLink(value: SettingsDestination.cloud) {
+                    SettingsRow(title: "网盘导入", destination: .cloud)
+                }
                 NavigationLink(value: SettingsDestination.storage) {
-                    HStack(spacing: 14) {
-                        SettingsIconBadge(icon: "books.vertical.fill", color: .accentColor, size: 52)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("行间书库")
-                                .font(.title3.weight(.semibold))
-                                .foregroundStyle(.primary)
-                            Text(overviewSubtitle)
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                                .monospacedDigit()
-                                .lineLimit(1)
-                        }
-                    }
-                    .padding(.vertical, 4)
+                    SettingsRow(title: "数据与存储", destination: .storage)
                 }
             }
 
             Section {
                 NavigationLink(value: SettingsDestination.display) {
-                    SettingsRow(title: "显示与外观", icon: "sun.max.fill", color: .blue, detail: appearanceSummary)
+                    SettingsRow(title: "外观", destination: .display)
                 }
                 NavigationLink(value: SettingsDestination.shelf) {
-                    SettingsRow(title: "书架", icon: "books.vertical.fill", color: .indigo, detail: shelfStyle)
+                    SettingsRow(title: "书架", destination: .shelf)
                 }
-            }
-
-            Section {
                 NavigationLink(value: SettingsDestination.ebook) {
-                    SettingsRow(
-                        title: "电子书",
-                        icon: "book.fill",
-                        color: .blue,
-                        detail: reader.settings.themeDescription(systemIsDark: colorScheme == .dark)
-                    )
+                    SettingsRow(title: "电子书", destination: .ebook)
                 }
                 NavigationLink(value: SettingsDestination.comic) {
-                    SettingsRow(
-                        title: "漫画",
-                        icon: "rectangle.split.2x1.fill",
-                        color: .orange,
-                        detail: comics.settings.layout.displayName
-                    )
+                    SettingsRow(title: "漫画", destination: .comic)
                 }
                 NavigationLink(value: SettingsDestination.gestures) {
-                    SettingsRow(
-                        title: "手势与操作",
-                        icon: "hand.tap.fill",
-                        color: .teal,
-                        detail: interaction.layout.preset.displayName
-                    )
+                    SettingsRow(title: "手势与操作", destination: .gestures)
                 }
                 NavigationLink(value: SettingsDestination.hud) {
-                    SettingsRow(
-                        title: "HUD 与状态栏",
-                        icon: "rectangle.grid.1x2.fill",
-                        color: .purple,
-                        detail: statusBarMode.displayName
-                    )
+                    SettingsRow(title: "HUD 与状态栏", destination: .hud)
                 }
-            }
-
-            Section {
                 NavigationLink(value: SettingsDestination.goal) {
-                    SettingsRow(title: "阅读目标", icon: "flame.fill", color: .pink, detail: goalSummary)
-                }
-                NavigationLink(value: SettingsDestination.cloud) {
-                    SettingsRow(title: "网盘导入", icon: "icloud.and.arrow.down.fill", color: .cyan, detail: signedInProviders)
+                    SettingsRow(title: "阅读目标", destination: .goal)
                 }
             }
 
             Section {
-                NavigationLink(value: SettingsDestination.storage) {
-                    SettingsRow(title: "数据与存储", icon: "externaldrive.fill", color: .gray, detail: storageSummary)
-                }
                 NavigationLink(value: SettingsDestination.about) {
-                    SettingsRow(title: "关于行间", icon: "info.circle.fill", color: .gray, detail: appVersion)
+                    SettingsRow(title: "关于行间", destination: .about)
                 }
             }
         }
         .listStyle(.insetGrouped)
+        .listSectionSpacing(.compact)
     }
 
     // MARK: - 设置搜索结果
@@ -195,7 +93,7 @@ struct SettingsView: View {
                 ForEach(searchResults) { item in
                     NavigationLink(value: item.destination) {
                         HStack(spacing: 12) {
-                            SettingsIconBadge(icon: item.icon, color: item.tintColor)
+                            SettingsIconBadge(icon: item.icon, style: item.destination.badgeStyle)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(item.title)
                                     .foregroundStyle(.primary)
@@ -296,9 +194,8 @@ private struct DisplayAppearanceSettings: View {
     var body: some View {
         Form {
             SettingsHeaderCard(
-                icon: "sun.max.fill",
-                color: .blue,
-                title: "显示与外观",
+                destination: .display,
+                title: "外观",
                 description: "调整应用的明暗外观、主题色、阅读独立亮度与 ProMotion 刷新率策略。"
             )
 
@@ -370,7 +267,7 @@ private struct DisplayAppearanceSettings: View {
                 Text("开启后，书架、系列与设置等非阅读界面尽量锁定在 ProMotion 最高刷新率；进入电子书或漫画阅读时自动暂停。低电量模式或系统「限制帧速率」开启时由系统接管。")
             }
         }
-        .navigationTitle("显示与外观")
+        .navigationTitle("外观")
         .navigationBarTitleDisplayMode(.inline)
     }
 
@@ -433,8 +330,7 @@ private struct ShelfSettingsView: View {
     var body: some View {
         Form {
             SettingsHeaderCard(
-                icon: "books.vertical.fill",
-                color: .indigo,
+                destination: .shelf,
                 title: "书架",
                 description: "控制书库、系列与漫画书架的网格密度、封面角标与继续阅读卡片。"
             )
@@ -480,8 +376,7 @@ private struct GesturesAndActionsSettings: View {
     var body: some View {
         Form {
             SettingsHeaderCard(
-                icon: "hand.tap.fill",
-                color: .teal,
+                destination: .gestures,
                 title: "手势与操作",
                 description: "统一配置电子书与漫画的点击热区、实体音量键翻页、屏幕常亮、方向锁定与触觉反馈。"
             )
@@ -587,8 +482,7 @@ private struct ReadingGoalSettingsView: View {
     var body: some View {
         Form {
             SettingsHeaderCard(
-                icon: "flame.fill",
-                color: .pink,
+                destination: .goal,
                 title: "阅读目标",
                 description: "设定每日阅读时长目标，并在「统计」页追踪每日达成情况与连续阅读天数。"
             )

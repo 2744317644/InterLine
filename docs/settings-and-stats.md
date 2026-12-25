@@ -12,7 +12,7 @@
 
 | 文件 | 职责说明 |
 | --- | --- |
-| `SettingsView.swift` | 设置首页（`.large` 导航标题 + `.searchable` 全局检索 + 顶部「行间书库」概览卡），以及「显示与外观」「书架」「手势与操作」「阅读目标」「关于与帮助」各二级页。 |
+| `SettingsView.swift` | 设置首页（`.large` 导航标题 + 常驻 `.searchable` 检索 + 3 组紧凑 `.listSectionSpacing(.compact)` 列表，保持干净 `图标 + 标题` 一级行），以及「外观」「书架」「手势与操作」「阅读目标」「关于行间」各二级页。 |
 | `SettingsComponents.swift` | 系统设置通用视觉原语：29×29 圆角彩色图标徽章 `SettingsIconBadge`、二级页顶部大说明卡 `SettingsHeaderCard`、设置行对齐辅助、全局检索索引 `SettingsSearchIndex` 与异步磁盘体积测算。 |
 | `GlobalReadingSettings.swift` | 全局「电子书」（`GlobalEbookSettingsView` + 高级排版三级页 `EbookAdvancedTypographyView`）与全局「漫画」（`GlobalComicSettingsView`）纯多级 `Form` 设置页。 |
 | `StorageSettings.swift` | 「数据与存储」页：彩色分段存储空间条 `StorageUsageCard`、一键清理漫画缓存、整库导出（`UIDocumentPickerViewController` 导出文件夹）与整库恢复。 |

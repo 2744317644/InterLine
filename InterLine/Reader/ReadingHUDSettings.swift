@@ -62,8 +62,7 @@ struct ReadingHUDSettings: View {
         Form {
             if showsHeader {
                 SettingsHeaderCard(
-                    icon: "rectangle.grid.1x2.fill",
-                    color: .purple,
+                    destination: .hud,
                     title: "HUD 与状态栏",
                     description: "自定义沉浸阅读时底部显示的进度、电量与时间信息，以及系统状态栏的显示策略。"
                 )

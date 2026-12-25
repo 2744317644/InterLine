@@ -23,8 +23,7 @@ struct StorageSettings: View {
     var body: some View {
         Form {
             SettingsHeaderCard(
-                icon: "externaldrive.fill",
-                color: .gray,
+                destination: .storage,
                 title: "数据与存储",
                 description: "查看本机书籍、封面、漫画缓存与导入字体的占用情况，并支持整库导出与恢复。"
             )
