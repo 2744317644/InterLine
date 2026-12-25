@@ -60,7 +60,7 @@ struct CloudAuthSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+        .adaptiveSheetDetents()
         .presentationDragIndicator(.visible)
         .task(id: attempt) {
             await run()

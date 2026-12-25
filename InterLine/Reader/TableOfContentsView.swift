@@ -51,7 +51,7 @@ struct TableOfContentsView: View {
             isLoading = false
         }
         .onChange(of: detent) { _, newValue in
-            infoExpanded = newValue == .large
+            infoExpanded = newValue != .medium
         }
         .alert("书签", isPresented: Binding(
             get: { viewModel.bookmarkError != nil },

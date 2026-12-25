@@ -540,7 +540,7 @@ private struct ReadingDayDetailView: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+        .adaptiveSheetDetents()
         .presentationDragIndicator(.visible)
     }
 

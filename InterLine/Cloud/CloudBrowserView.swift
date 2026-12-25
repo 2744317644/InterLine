@@ -576,7 +576,7 @@ struct CloudSelectionSummaryView: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+        .adaptiveSheetDetents()
         .presentationDragIndicator(.visible)
     }
 }

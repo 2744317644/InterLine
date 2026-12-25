@@ -130,6 +130,58 @@ extension View {
     ) -> some View {
         modifier(ConditionalHapticModifier(feedback: feedback, trigger: trigger, condition: condition))
     }
+
+    /// 可展开半屏弹窗的统一档位：
+    /// iOS 26+ 在未开启「降低透明度」且非横屏紧凑高度时，将展开上限设为 `.fraction(0.88)` 而非 `.large`，
+    /// 避免在半屏液态玻璃与全屏实底之间上下拖动切换时触发材质与列表行底色瞬切闪烁。
+    func adaptiveSheetDetents(
+        collapsed: PresentationDetent = .medium,
+        includeCompact: PresentationDetent? = nil,
+        selection: Binding<PresentationDetent>? = nil
+    ) -> some View {
+        modifier(
+            AdaptiveSheetDetentsModifier(
+                collapsed: collapsed,
+                includeCompact: includeCompact,
+                selection: selection
+            )
+        )
+    }
+}
+
+private struct AdaptiveSheetDetentsModifier: ViewModifier {
+    let collapsed: PresentationDetent
+    let includeCompact: PresentationDetent?
+    let selection: Binding<PresentationDetent>?
+
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+
+    private var expanded: PresentationDetent {
+        if #available(iOS 26.0, *), !reduceTransparency {
+            return .fraction(0.88)
+        }
+        return .large
+    }
+
+    private var detents: Set<PresentationDetent> {
+        if verticalSizeClass == .compact {
+            return [.large]
+        }
+        var set: Set<PresentationDetent> = [collapsed, expanded]
+        if let includeCompact {
+            set.insert(includeCompact)
+        }
+        return set
+    }
+
+    func body(content: Content) -> some View {
+        if let selection {
+            content.presentationDetents(detents, selection: selection)
+        } else {
+            content.presentationDetents(detents)
+        }
+    }
 }
 
 private struct ConditionalHapticModifier<T: Equatable>: ViewModifier {

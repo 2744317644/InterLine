@@ -27,7 +27,7 @@ struct FootnotePopupView: View {
                 }
             }
         }
-        .presentationDetents([.fraction(0.35), .medium, .large])
+        .adaptiveSheetDetents(collapsed: .medium, includeCompact: .fraction(0.35))
         .presentationDragIndicator(.visible)
     }
 }

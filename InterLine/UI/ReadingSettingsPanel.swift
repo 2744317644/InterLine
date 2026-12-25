@@ -54,21 +54,9 @@ struct ReadingSettingsPanel<Content: View>: View {
                 }
         }
         .environment(\.readingPanelRow, ReadingSheetBackground.rowColor(reduceTransparency: reduceTransparency))
-        .modifier(PanelDetents(selection: selectedDetent))
+        .adaptiveSheetDetents(selection: selectedDetent)
         .presentationDragIndicator(.visible)
         .modifier(LegacySheetBackgroundModifier())
-    }
-}
-
-private struct PanelDetents: ViewModifier {
-    let selection: Binding<PresentationDetent>?
-
-    func body(content: Content) -> some View {
-        if let selection {
-            content.presentationDetents([.medium, .large], selection: selection)
-        } else {
-            content.presentationDetents([.medium, .large])
-        }
     }
 }
 

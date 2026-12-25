@@ -42,11 +42,6 @@ struct MoveToFolderSheet: View {
                         .controlSize(.small)
                         .disabled(trimmedName.isEmpty)
                     }
-                    .padding(14)
-                    .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
                 }
 
                 Section("移入已有\(folderLabel)") {
@@ -73,6 +68,7 @@ struct MoveToFolderSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+        .adaptiveSheetDetents()
+        .presentationDragIndicator(.visible)
     }
 }
