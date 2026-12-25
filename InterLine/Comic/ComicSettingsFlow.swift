@@ -16,6 +16,7 @@ enum ComicSettingsCategory: String, CaseIterable, Hashable {
 struct ComicQuickMenu: View {
     @ObservedObject var settingsStore: ComicSettingsStore
     var compact = false
+    var icon = "ellipsis"
     @AppStorage("reading.lockPortrait") private var lockPortrait = false
     @AppStorage("reading.awake") private var awake = false
     let onOpenSettings: () -> Void
@@ -27,7 +28,7 @@ struct ComicQuickMenu: View {
             Menu {
                 menuContent
             } label: {
-                Image(systemName: "ellipsis")
+                Image(systemName: icon)
                     .font(.system(size: 18, weight: .medium))
                     .foregroundStyle(.primary)
                     .frame(width: 44, height: 48)
@@ -37,7 +38,7 @@ struct ComicQuickMenu: View {
             .buttonStyle(.plain)
             .accessibilityLabel("阅读设置")
         } else {
-            ReadingCircleMenu(label: "阅读设置", icon: "ellipsis") {
+            ReadingCircleMenu(label: "阅读设置", icon: icon) {
                 menuContent
             }
         }

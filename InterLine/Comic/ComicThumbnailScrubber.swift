@@ -295,3 +295,173 @@ struct ComicThumbnailScrubber: View {
         }
     }
 }
+
+/// 纵向滚动模式右侧竖向胶卷缩略图栏（1:1 复刻 Apple Books 固定版式右侧竖条缩略图）：
+/// 均匀采样全本漫画页面从上到下排布，当前页高亮框实时跟随，支持点击或上下拖动实时跳转。
+struct ComicVerticalFilmstripSidebar: View {
+    let source: ComicPageSource
+    let currentPage: Int
+    let progress: Double
+    let onSelectPage: (Int) -> Void
+
+    @Environment(\.displayScale) private var displayScale
+    @State private var stripThumbs: [Int: UIImage] = [:]
+    @State private var activeThumb: (page: Int, image: UIImage)?
+    @State private var scrubPage: Int?
+    @State private var isDragging = false
+
+    private let stripWidth: CGFloat = 42
+    private let thumbHeight: CGFloat = 54
+
+    private var count: Int { max(source.pageCount, 1) }
+    private var maxIndex: Int { max(count - 1, 0) }
+    private var displayedPage: Int { scrubPage ?? min(max(currentPage, 0), maxIndex) }
+    private var displayFraction: Double {
+        if let scrubPage {
+            return maxIndex > 0 ? Double(scrubPage) / Double(maxIndex) : 0
+        }
+        return min(1, max(0, progress))
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let verticalInset: CGFloat = 10
+            let trackHeight = max(thumbHeight, proxy.size.height - verticalInset * 2)
+            let slotCount = max(1, min(count, Int((trackHeight / 48).rounded(.down))))
+            let pages = ComicThumbnailScrubber.sampledPages(count: count, slots: slotCount, mirrored: false)
+            let travel = max(0, trackHeight - thumbHeight)
+            let thumbCenterY = thumbHeight / 2 + CGFloat(displayFraction) * travel
+
+            ZStack(alignment: .top) {
+                verticalFilmstrip(pages: pages, trackHeight: trackHeight)
+                    .frame(width: stripWidth, height: trackHeight)
+
+                activeIndicator(page: displayedPage)
+                    .position(x: stripWidth / 2, y: thumbCenterY)
+            }
+            .frame(width: stripWidth, height: trackHeight)
+            .contentShape(Rectangle())
+            .highPriorityGesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        let target = pageIndex(at: value.location.y, trackHeight: trackHeight)
+                        if !isDragging {
+                            isDragging = true
+                        }
+                        if scrubPage != target {
+                            scrubPage = target
+                            onSelectPage(target)
+                        }
+                    }
+                    .onEnded { value in
+                        let target = pageIndex(at: value.location.y, trackHeight: trackHeight)
+                        isDragging = false
+                        scrubPage = nil
+                        onSelectPage(target)
+                    }
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(.vertical, verticalInset)
+            .task(id: pages) {
+                await loadFilmstrip(pages: pages)
+            }
+            .task(id: displayedPage) {
+                await loadActiveThumbnail(for: displayedPage)
+            }
+        }
+        .frame(width: 60)
+        .appSensoryFeedback(.impact(weight: .light), trigger: isDragging) { _, active in active }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("纵向缩略图进度条")
+        .accessibilityValue("第 \(displayedPage + 1) 页，共 \(count) 页")
+    }
+
+    private func verticalFilmstrip(pages: [Int], trackHeight: CGFloat) -> some View {
+        let slotHeight = trackHeight / CGFloat(max(pages.count, 1))
+        return VStack(spacing: 0) {
+            ForEach(Array(pages.enumerated()), id: \.offset) { item in
+                let page = item.element
+                let image = source.cachedThumbnail(at: page) ?? stripThumbs[page]
+                ZStack {
+                    Color.white.opacity(0.08)
+                    if let image {
+                        Image(uiImage: image)
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                    }
+                }
+                .frame(width: stripWidth, height: slotHeight)
+                .clipped()
+                .overlay(alignment: .bottom) {
+                    if item.offset < pages.count - 1 {
+                        Rectangle()
+                            .fill(Color.black.opacity(0.18))
+                            .frame(height: 0.5)
+                    }
+                }
+            }
+        }
+        .background(Color.white.opacity(0.08))
+        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.16), lineWidth: 0.5)
+        }
+    }
+
+    private func activeIndicator(page: Int) -> some View {
+        let image = source.cachedThumbnail(at: page)
+            ?? (activeThumb?.page == page ? activeThumb?.image : nil)
+            ?? stripThumbs[page]
+        let shape = RoundedRectangle(cornerRadius: 5, style: .continuous)
+
+        return ZStack {
+            Color(.secondarySystemBackground)
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+            }
+        }
+        .frame(width: stripWidth + 4, height: thumbHeight)
+        .clipShape(shape)
+        .overlay {
+            shape.strokeBorder(Color.white, lineWidth: 2)
+        }
+        .shadow(color: .black.opacity(0.35), radius: 4, y: 1)
+        .scaleEffect(isDragging ? 1.08 : 1.0)
+        .animation(.easeOut(duration: 0.14), value: isDragging)
+    }
+
+    private func pageIndex(at y: CGFloat, trackHeight: CGFloat) -> Int {
+        guard maxIndex > 0 else { return 0 }
+        let travel = max(1, trackHeight - thumbHeight)
+        let fraction = min(1, max(0, (y - thumbHeight / 2) / travel))
+        return min(maxIndex, max(0, Int((Double(fraction) * Double(maxIndex)).rounded())))
+    }
+
+    @MainActor
+    private func loadFilmstrip(pages: [Int]) async {
+        let maxPixel = Int((thumbHeight * displayScale * 1.4).rounded(.up))
+        for page in pages {
+            guard !Task.isCancelled else { return }
+            if source.cachedThumbnail(at: page) != nil || stripThumbs[page] != nil { continue }
+            if let image = await source.thumbnail(at: page, maxPixelSize: maxPixel), !Task.isCancelled {
+                stripThumbs[page] = image
+            }
+        }
+    }
+
+    @MainActor
+    private func loadActiveThumbnail(for page: Int) async {
+        if let cached = source.cachedThumbnail(at: page) {
+            activeThumb = (page, cached)
+            return
+        }
+        let maxPixel = Int((thumbHeight * displayScale * 1.6).rounded(.up))
+        if let image = await source.thumbnail(at: page, maxPixelSize: maxPixel), !Task.isCancelled {
+            activeThumb = (page, image)
+        }
+    }
+}
+

@@ -113,6 +113,7 @@ struct ComicVerticalRepresentable: UIViewControllerRepresentable {
     let config: ComicVerticalConfig
     let onPageChanged: (Int) -> Void
     let onBottomChanged: (Bool) -> Void
+    let onScrollActivity: (Bool) -> Void
     let onToggleChrome: () -> Void
     let onHideChrome: () -> Void
 
@@ -123,6 +124,7 @@ struct ComicVerticalRepresentable: UIViewControllerRepresentable {
             config: config,
             onPageChanged: onPageChanged,
             onBottomChanged: onBottomChanged,
+            onScrollActivity: onScrollActivity,
             onToggleChrome: onToggleChrome,
             onHideChrome: onHideChrome
         )
@@ -135,6 +137,7 @@ struct ComicVerticalRepresentable: UIViewControllerRepresentable {
             config: config,
             onPageChanged: onPageChanged,
             onBottomChanged: onBottomChanged,
+            onScrollActivity: onScrollActivity,
             onToggleChrome: onToggleChrome,
             onHideChrome: onHideChrome
         )
@@ -152,6 +155,7 @@ final class ComicVerticalHostController: UIViewController,
     private var lastReportedBottom = false
     private var onPageChanged: (Int) -> Void
     private var onBottomChanged: (Bool) -> Void
+    private var onScrollActivity: (Bool) -> Void
     private var onToggleChrome: () -> Void
     private var onHideChrome: () -> Void
 
@@ -171,6 +175,7 @@ final class ComicVerticalHostController: UIViewController,
         config: ComicVerticalConfig,
         onPageChanged: @escaping (Int) -> Void,
         onBottomChanged: @escaping (Bool) -> Void,
+        onScrollActivity: @escaping (Bool) -> Void,
         onToggleChrome: @escaping () -> Void,
         onHideChrome: @escaping () -> Void
     ) {
@@ -179,6 +184,7 @@ final class ComicVerticalHostController: UIViewController,
         self.currentPage = min(max(initialPage, 0), max(config.pageCount - 1, 0))
         self.onPageChanged = onPageChanged
         self.onBottomChanged = onBottomChanged
+        self.onScrollActivity = onScrollActivity
         self.onToggleChrome = onToggleChrome
         self.onHideChrome = onHideChrome
         super.init(nibName: nil, bundle: nil)
@@ -259,11 +265,13 @@ final class ComicVerticalHostController: UIViewController,
         config newConfig: ComicVerticalConfig,
         onPageChanged: @escaping (Int) -> Void,
         onBottomChanged: @escaping (Bool) -> Void,
+        onScrollActivity: @escaping (Bool) -> Void,
         onToggleChrome: @escaping () -> Void,
         onHideChrome: @escaping () -> Void
     ) {
         self.onPageChanged = onPageChanged
         self.onBottomChanged = onBottomChanged
+        self.onScrollActivity = onScrollActivity
         self.onToggleChrome = onToggleChrome
         self.onHideChrome = onHideChrome
 
@@ -405,7 +413,18 @@ final class ComicVerticalHostController: UIViewController,
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         isApplyingProgrammaticScroll = false
+        onScrollActivity(true)
         onHideChrome()
+    }
+
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if !decelerate {
+            onScrollActivity(false)
+        }
+    }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        onScrollActivity(false)
     }
 
     func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {

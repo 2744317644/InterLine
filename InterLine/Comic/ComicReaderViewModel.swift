@@ -150,6 +150,18 @@ final class ComicReaderViewModel: ObservableObject {
         saveBookmarks(updated)
     }
 
+    func toggleBookmark(at page: Int) {
+        guard page >= 0, page < pageCount else { return }
+        var updated = bookmarks
+        if updated.contains(page) {
+            updated.removeAll { $0 == page }
+        } else {
+            updated.append(page)
+            updated.sort()
+        }
+        saveBookmarks(updated)
+    }
+
     func deleteBookmark(_ page: Int) {
         saveBookmarks(bookmarks.filter { $0 != page })
     }

@@ -1,109 +1,331 @@
 import SwiftUI
+import UIKit
 
-/// 漫画书签面板：与电子书目录面板同一套卡片样式，按页码升序排列。
+/// 漫画页面网格与书签视图（1:1 复刻 Apple Books 固定版式网格）：
+/// 顶部悬浮液态玻璃图标分段胶囊（全部页面网格 / 书签）与右侧圆形 `×` 关闭按钮，
+/// 下方 2 列对开缩略图网格，每页右下角显示白底黑字页码，已加书签页右上角显示红色书签丝带。
 struct ComicBookmarksView: View {
-    @ObservedObject var viewModel: ComicReaderViewModel
-    @Environment(\.dismiss) private var dismiss
+    enum Tab: Hashable {
+        case pages
+        case bookmarks
+    }
 
-    private var count: Int { max(viewModel.pageCount, 1) }
+    @ObservedObject var viewModel: ComicReaderViewModel
+    let rightToLeft: Bool
+    let background: ComicBackground
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var selectedTab: Tab = .pages
+
+    private var bookmarkedSet: Set<Int> { Set(viewModel.bookmarks) }
+
+    /// 将漫画页面组织为对开卡片（尊重 RTL / LTR 顺序，与 Apple Books 图一图二一致）。
+    private var allSpreads: [ComicGridSpread] {
+        let count = viewModel.pageCount
+        guard count > 0 else { return [] }
+        var spreads: [ComicGridSpread] = []
+        var index = 0
+        while index < count {
+            if index + 1 < count {
+                let first = index
+                let second = index + 1
+                let ordered = rightToLeft ? [second, first] : [first, second]
+                spreads.append(ComicGridSpread(id: first, pages: ordered))
+                index += 2
+            } else {
+                spreads.append(ComicGridSpread(id: index, pages: [index]))
+                index += 1
+            }
+        }
+        return spreads
+    }
+
+    /// 书签页：仅展示包含书签的对开卡片。
+    private var bookmarkedSpreads: [ComicGridSpread] {
+        allSpreads.filter { spread in
+            spread.pages.contains(where: { bookmarkedSet.contains($0) })
+        }
+    }
+
+    /// 按行重排 2 列网格：RTL 漫画每行从右往左排（如 [27|26] [25|24]），LTR 从左往右排。
+    private func orderedForTwoColumnGrid(_ spreads: [ComicGridSpread]) -> [ComicGridSpread?] {
+        guard rightToLeft else { return spreads.map { Optional($0) } }
+        var result: [ComicGridSpread?] = []
+        var i = 0
+        while i < spreads.count {
+            if i + 1 < spreads.count {
+                result.append(spreads[i + 1])
+                result.append(spreads[i])
+            } else {
+                // 单张尾项在 RTL 下靠右对齐，与 Apple Books 图二一致。
+                result.append(nil)
+                result.append(spreads[i])
+            }
+            i += 2
+        }
+        return result
+    }
+
+    private var currentSpreadID: Int? {
+        allSpreads.first(where: { $0.pages.contains(viewModel.currentPageIndex) })?.id
+    }
 
     var body: some View {
-        ReadingSettingsPanel(title: "书签") {
-            VStack(spacing: 0) {
-                header
-                if viewModel.bookmarks.isEmpty {
-                    ContentUnavailableView("暂无书签", systemImage: "bookmark",
-                                           description: Text("点阅读页右上角的书签，保存当前页。"))
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    bookmarkList
-                }
-            }
-            .toolbarBackground(.hidden, for: .navigationBar)
+        ZStack(alignment: .top) {
+            background.color.ignoresSafeArea()
+
+            contentGrid
+
+            floatingTopBar
         }
         .alert("书签", isPresented: Binding(
             get: { viewModel.bookmarkError != nil },
             set: { if !$0 { viewModel.bookmarkError = nil } }
         )) {
             Button("好", role: .cancel) {}
-        } message: { Text(viewModel.bookmarkError ?? "") }
+        } message: {
+            Text(viewModel.bookmarkError ?? "")
+        }
     }
 
-    private var header: some View {
-        HStack(alignment: .top, spacing: 12) {
-            ShelfCover(book: viewModel.book, width: 52, icon: "photo")
-                .frame(width: 52, height: 75)
-                .shelfCoverStyle()
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 5) {
-                Text(viewModel.book.title).font(.headline).lineLimit(2)
-                if !viewModel.book.author.isEmpty {
-                    Text(viewModel.book.author).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+    // MARK: - 顶部悬浮液态玻璃控制栏
+
+    private var floatingTopBar: some View {
+        ZStack {
+            // 中间：悬浮玻璃分段胶囊（全部页面网格 / 书签）
+            HStack(spacing: 4) {
+                tabButton(tab: .pages, icon: "square.grid.3x2", label: "全部页面")
+                tabButton(tab: .bookmarks, icon: "bookmark", label: "书签")
+            }
+            .padding(4)
+            .frame(height: 48)
+            .toolbarGlass(in: Capsule(), interactive: true)
+
+            // 右侧：圆形玻璃关闭按钮
+            HStack {
+                Spacer(minLength: 0)
+                Button { dismiss() } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 18, weight: .medium))
+                        .foregroundStyle(.primary)
+                        .frame(width: 48, height: 48)
+                        .contentShape(Circle())
                 }
-                HStack(spacing: 6) {
-                    Circle().fill(Color.accentColor).frame(width: 5, height: 5)
-                    Text("第 \(viewModel.currentPageIndex + 1) 页").lineLimit(1)
-                    Spacer(minLength: 4)
-                    Text(progress(of: viewModel.currentPageIndex).formatted(.percent.precision(.fractionLength(1))))
-                        .monospacedDigit()
-                }
-                .font(.caption2).foregroundStyle(.secondary)
+                .buttonStyle(.plain)
+                .toolbarGlass(in: Circle(), interactive: true)
+                .accessibilityLabel("关闭")
             }
         }
-        .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 16)
+        .padding(.horizontal, 16)
+        .padding(.top, 10)
+        .appSensoryFeedback(.selection, trigger: selectedTab)
     }
 
-    private var bookmarkList: some View {
-        List {
-            ForEach(viewModel.bookmarks, id: \.self) { page in
-                bookmarkRow(page)
-                    .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
-                    .listRowBackground(Color.clear).listRowSeparator(.hidden)
-                    .swipeActions(edge: .trailing) {
-                        Button("删除", role: .destructive) { viewModel.deleteBookmark(page) }
+    private func tabButton(tab: Tab, icon: String, label: String) -> some View {
+        let active = selectedTab == tab
+        return Button {
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                selectedTab = tab
+            }
+        } label: {
+            Image(systemName: icon)
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(active ? .primary : .secondary)
+                .frame(width: 48, height: 40)
+                .background {
+                    if active {
+                        Circle()
+                            .fill(Color.primary.opacity(0.18))
                     }
-                    .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .contextMenu {
-                        Button(role: .destructive) { viewModel.deleteBookmark(page) } label: {
-                            Label("删除书签", systemImage: "trash")
+                }
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(active ? .isSelected : [])
+    }
+
+    // MARK: - 2 列缩略图网格
+
+    @ViewBuilder
+    private var contentGrid: some View {
+        if selectedTab == .bookmarks && bookmarkedSpreads.isEmpty {
+            ContentUnavailableView(
+                "暂无书签",
+                systemImage: "bookmark",
+                description: Text("点阅读页右上角的书签，保存当前页。")
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if allSpreads.isEmpty {
+            ContentUnavailableView(
+                "暂无页面",
+                systemImage: "photo",
+                description: Text("未能读取这本漫画的页面。")
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            let spreads = selectedTab == .pages ? allSpreads : bookmarkedSpreads
+            let slots = orderedForTwoColumnGrid(spreads)
+            let columns = [
+                GridItem(.flexible(), spacing: 14),
+                GridItem(.flexible(), spacing: 14),
+            ]
+
+            ScrollViewReader { proxy in
+                ScrollView(.vertical, showsIndicators: true) {
+                    LazyVGrid(columns: columns, spacing: 16) {
+                        ForEach(Array(slots.enumerated()), id: \.offset) { item in
+                            if let spread = item.element {
+                                ComicSpreadGridCard(
+                                    spread: spread,
+                                    source: viewModel.source,
+                                    currentPage: viewModel.currentPageIndex,
+                                    bookmarkedPages: bookmarkedSet,
+                                    onSelectPage: { page in
+                                        viewModel.setPage(page)
+                                        dismiss()
+                                    },
+                                    onToggleBookmark: { page in
+                                        viewModel.toggleBookmark(at: page)
+                                    }
+                                )
+                                .id(spread.id)
+                            } else {
+                                Color.clear
+                                    .aspectRatio(1.38, contentMode: .fit)
+                            }
                         }
                     }
-            }
-        }
-        .listStyle(.plain).scrollContentBackground(.hidden)
-    }
-
-    private func bookmarkRow(_ page: Int) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-        return Button {
-            viewModel.setPage(page)
-            dismiss()
-        } label: {
-            HStack(alignment: .top, spacing: 12) {
-                Image(systemName: "bookmark.fill").foregroundStyle(Color.accentColor)
-                    .frame(width: 32, height: 36)
-                    .background(Color.accentColor.opacity(0.1), in: RoundedRectangle(cornerRadius: 9))
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 7) {
-                    Text("第 \(page + 1) 页").font(.subheadline.weight(.medium))
-                    Text("共 \(count) 页 · \(progress(of: page).formatted(.percent.precision(.fractionLength(1))))")
-                        .font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                    .padding(.horizontal, 14)
+                    .padding(.top, 70)
+                    .padding(.bottom, 28)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary)
-                    .padding(.top, 10).accessibilityHidden(true)
+                .onAppear {
+                    if selectedTab == .pages, let target = currentSpreadID {
+                        DispatchQueue.main.async {
+                            proxy.scrollTo(target, anchor: .center)
+                        }
+                    }
+                }
             }
-            .padding(14)
-            .background(Color(.secondarySystemGroupedBackground), in: shape)
-            .overlay(shape.strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.5))
-            .clipShape(shape)
-            .contentShape(shape)
         }
-        .buttonStyle(NoFlashButtonStyle()).foregroundStyle(.primary)
-        .accessibilityHint("跳转到此书签，左滑或长按可删除")
+    }
+}
+
+private struct ComicGridSpread: Identifiable, Hashable {
+    let id: Int
+    let pages: [Int]
+}
+
+private struct ComicSpreadGridCard: View {
+    let spread: ComicGridSpread
+    let source: ComicPageSource
+    let currentPage: Int
+    let bookmarkedPages: Set<Int>
+    let onSelectPage: (Int) -> Void
+    let onToggleBookmark: (Int) -> Void
+
+    @Environment(\.displayScale) private var displayScale
+    @State private var images: [Int: UIImage] = [:]
+
+    private var containsCurrent: Bool {
+        spread.pages.contains(currentPage)
     }
 
-    private func progress(of page: Int) -> Double {
-        viewModel.pageCount > 1 ? Double(page) / Double(viewModel.pageCount - 1) : 1
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+
+        HStack(spacing: 0) {
+            ForEach(Array(spread.pages.enumerated()), id: \.element) { item in
+                let page = item.element
+                let isBookmarked = bookmarkedPages.contains(page)
+                Button {
+                    onSelectPage(page)
+                } label: {
+                    pageTile(page: page, bookmarked: isBookmarked)
+                }
+                .buttonStyle(.plain)
+                .contextMenu {
+                    Button {
+                        onToggleBookmark(page)
+                    } label: {
+                        Label(
+                            isBookmarked ? "移除第 \(page + 1) 页书签" : "收藏第 \(page + 1) 页",
+                            systemImage: isBookmarked ? "bookmark.slash" : "bookmark"
+                        )
+                    }
+                }
+
+                if item.offset < spread.pages.count - 1 {
+                    Rectangle()
+                        .fill(Color.black.opacity(0.14))
+                        .frame(width: 0.5)
+                }
+            }
+        }
+        .aspectRatio(1.38, contentMode: .fit)
+        .background(Color.white)
+        .clipShape(shape)
+        .overlay {
+            shape.strokeBorder(
+                containsCurrent ? Color.accentColor : Color.white.opacity(0.16),
+                lineWidth: containsCurrent ? 2 : 0.5
+            )
+        }
+        .task(id: spread.pages) {
+            await loadThumbnails()
+        }
+    }
+
+    private func pageTile(page: Int, bookmarked: Bool) -> some View {
+        let image = source.cachedThumbnail(at: page) ?? images[page]
+        return ZStack {
+            Color.white
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+                    .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+                    .clipped()
+            } else {
+                Color(.secondarySystemBackground)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
+        .overlay(alignment: .topTrailing) {
+            if bookmarked {
+                Image(systemName: "bookmark.fill")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(Color.red)
+                    .shadow(color: .black.opacity(0.25), radius: 2, y: 1)
+                    .padding(.trailing, 5)
+                    .offset(y: -2)
+            }
+        }
+        .overlay(alignment: .bottomTrailing) {
+            Text("\(page + 1)")
+                .font(.system(size: 12, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(Color.black)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 2)
+                .background(Color.white.opacity(0.92), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                .padding(4)
+        }
+        .contentShape(Rectangle())
+    }
+
+    @MainActor
+    private func loadThumbnails() async {
+        let maxPixel = Int((220 * displayScale).rounded(.up))
+        for page in spread.pages {
+            guard !Task.isCancelled else { return }
+            if source.cachedThumbnail(at: page) != nil || images[page] != nil { continue }
+            if let loaded = await source.thumbnail(at: page, maxPixelSize: maxPixel), !Task.isCancelled {
+                images[page] = loaded
+            }
+        }
     }
 }

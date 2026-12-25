@@ -82,14 +82,33 @@ private struct ComicReaderContent: View {
     @Environment(\.scenePhase) private var scenePhase
 
     @EnvironmentObject private var settingsStore: ComicSettingsStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var isSettingsPresented = false
     @State private var isBookmarksPresented = false
     @State private var isChromeVisible = true
+    @State private var isVerticalSidebarOpen = false
+    @State private var isScrolling = false
+    @State private var showRecentProgressPill = false
+    @State private var progressPillHideTask: Task<Void, Never>?
+    @State private var jumpInputPresented = false
+    @State private var jumpText = ""
     @State private var pendingDismissAfterSaveFailure = false
+    @Namespace private var sheetTransition
     @AppStorage("reader.statusBarMode") private var statusBarMode: ReaderStatusBarMode = .immersive
     @AppStorage("reading.volumeKeys") private var volumeKeys = false
 
     private var settings: ComicReaderSettings { settingsStore.settings }
+    private var isSidebarVisible: Bool { settings.layout == .vertical && isVerticalSidebarOpen }
+    private var showsProgressPill: Bool {
+        viewModel.pageCount > 0 && (isChromeVisible || isSidebarVisible || isScrolling || showRecentProgressPill)
+    }
+    private var count: Int { max(viewModel.pageCount, 1) }
+    private var parsedJumpPage: Int? {
+        let trimmed = jumpText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let page = Int(trimmed), (1...count).contains(page) else { return nil }
+        return page
+    }
 
     var body: some View {
         canvas
@@ -98,6 +117,16 @@ private struct ComicReaderContent: View {
         .task(id: autoTurnKey) { await runAutoTurn() }
         .onChange(of: scenePhase, initial: true) { _, phase in
             viewModel.sceneChanged(active: phase == .active)
+        }
+        .onChange(of: settings.layout) { _, newLayout in
+            if newLayout != .vertical, isVerticalSidebarOpen {
+                isVerticalSidebarOpen = false
+            }
+        }
+        .onChange(of: viewModel.currentPageIndex) { _, _ in
+            if !isChromeVisible {
+                pulseProgressPill()
+            }
         }
         .alert("未能保存阅读进度和时长", isPresented: $viewModel.saveFailed) {
             Button("重试") {
@@ -117,16 +146,36 @@ private struct ComicReaderContent: View {
                 pendingDismissAfterSaveFailure = false
             }
         }
+        .alert("跳转页码", isPresented: $jumpInputPresented) {
+            TextField("页码（1–\(count)）", text: $jumpText)
+                .keyboardType(.numberPad)
+            Button("跳转") {
+                if let page = parsedJumpPage {
+                    viewModel.setPage(page - 1)
+                }
+            }
+            .disabled(parsedJumpPage == nil)
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("请输入目标页码（1–\(count)）")
+        }
         .onDisappear {
+            progressPillHideTask?.cancel()
             _ = viewModel.flush()
         }
-        .sheet(isPresented: $isBookmarksPresented) {
-            ComicBookmarksView(viewModel: viewModel)
-                .preferredColorScheme(settings.resolvedBackground.isDark ? .dark : .light)
+        .fullScreenCover(isPresented: $isBookmarksPresented) {
+            ComicBookmarksView(
+                viewModel: viewModel,
+                rightToLeft: settings.rightToLeft,
+                background: settings.resolvedBackground
+            )
+            .preferredColorScheme(settings.resolvedBackground.isDark ? .dark : .light)
+            .adaptiveZoomSheetTransition(sourceID: "comicBookmarks", in: sheetTransition)
         }
         .sheet(isPresented: $isSettingsPresented) {
             ComicSettingsFlow(settingsStore: settingsStore)
                 .preferredColorScheme(settings.resolvedBackground.isDark ? .dark : .light)
+                .adaptiveZoomSheetTransition(sourceID: "comicSettings", in: sheetTransition)
         }
     }
 
@@ -134,16 +183,39 @@ private struct ComicReaderContent: View {
         ZStack {
             settings.resolvedBackground.color.ignoresSafeArea()
 
-            GeometryReader { geo in
-                pageContent(size: geo.size)
+            HStack(spacing: 0) {
+                ZStack {
+                    GeometryReader { geo in
+                        pageContent(size: geo.size)
+                    }
+                    .ignoresSafeArea()
+
+                    ComicReaderHUD(viewModel: viewModel)
+                        .opacity(isChromeVisible || isSidebarVisible ? 0 : 1)
+                        .animation(.easeInOut(duration: 0.2), value: isChromeVisible || isSidebarVisible)
+
+                    chrome
+
+                    floatingProgressPillOverlay
+                }
+                .clipShape(RoundedRectangle(cornerRadius: isSidebarVisible ? 12 : 0, style: .continuous))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                if isSidebarVisible {
+                    ComicVerticalFilmstripSidebar(
+                        source: viewModel.source,
+                        currentPage: viewModel.currentPageIndex,
+                        progress: viewModel.visibleProgress,
+                        onSelectPage: { page in
+                            if page != viewModel.currentPageIndex {
+                                viewModel.setPage(page, animated: false)
+                            }
+                        }
+                    )
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+                }
             }
-            .ignoresSafeArea()
-
-            ComicReaderHUD(viewModel: viewModel)
-                .opacity(isChromeVisible ? 0 : 1)
-                .animation(.easeInOut(duration: 0.2), value: isChromeVisible)
-
-            chrome
+            .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.86), value: isSidebarVisible)
 
             if volumeKeys {
                 VolumeKeyControl(enabled: scenePhase == .active) { forward in
@@ -167,6 +239,85 @@ private struct ComicReaderContent: View {
         }
     }
 
+    private var floatingProgressPillOverlay: some View {
+        let topOffset: CGFloat = isChromeVisible ? (verticalSizeClass == .compact ? 58 : 66) : 10
+        return VStack(spacing: 0) {
+            HStack {
+                Spacer(minLength: 0)
+                if showsProgressPill {
+                    Button(action: handleProgressPillTap) {
+                        HStack(spacing: 6) {
+                            Text("\(viewModel.rangeLabel)/\(viewModel.pageCount) 页")
+                                .font(.system(size: 14, weight: .semibold))
+                                .monospacedDigit()
+                            if settings.layout == .vertical {
+                                Image(systemName: "sidebar.right")
+                                    .font(.system(size: 14, weight: .medium))
+                                    .symbolVariant(isSidebarVisible ? .fill : .none)
+                            }
+                        }
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, 12)
+                        .frame(height: 32)
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .toolbarGlass(in: Capsule(), interactive: true)
+                    .appSensoryFeedback(.selection, trigger: isSidebarVisible)
+                    .transition(.opacity)
+                    .accessibilityLabel(
+                        settings.layout == .vertical
+                            ? "第 \(viewModel.rangeLabel) 页，共 \(viewModel.pageCount) 页，点击\(isSidebarVisible ? "收起" : "展开")右侧竖向缩略图"
+                            : "第 \(viewModel.rangeLabel) 页，共 \(viewModel.pageCount) 页，点击跳转页码"
+                    )
+                }
+            }
+            .padding(.top, topOffset)
+            .padding(.horizontal, 16)
+            .frame(maxWidth: 620)
+
+            Spacer(minLength: 0)
+        }
+        .animation(.easeInOut(duration: 0.2), value: showsProgressPill)
+        .animation(.easeInOut(duration: 0.2), value: isChromeVisible)
+    }
+
+    private func handleProgressPillTap() {
+        if settings.layout == .vertical {
+            withAnimation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.86)) {
+                isVerticalSidebarOpen.toggle()
+                if isVerticalSidebarOpen {
+                    isChromeVisible = false
+                }
+            }
+        } else {
+            jumpText = ""
+            jumpInputPresented = true
+        }
+    }
+
+    private func handleScrollActivity(_ active: Bool) {
+        isScrolling = active
+        if active {
+            progressPillHideTask?.cancel()
+            showRecentProgressPill = true
+        } else {
+            pulseProgressPill()
+        }
+    }
+
+    private func pulseProgressPill() {
+        showRecentProgressPill = true
+        progressPillHideTask?.cancel()
+        progressPillHideTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(1400))
+            guard !Task.isCancelled else { return }
+            if !isScrolling {
+                showRecentProgressPill = false
+            }
+        }
+    }
+
     private struct AutoTurnKey: Hashable {
         let enabled: Bool
         let seconds: Double
@@ -181,7 +332,7 @@ private struct ComicReaderContent: View {
             seconds: settings.autoTurnSeconds,
             hidden: !isChromeVisible,
             active: scenePhase == .active,
-            blocked: isBookmarksPresented || isSettingsPresented
+            blocked: isBookmarksPresented || isSettingsPresented || isSidebarVisible
         )
     }
 
@@ -190,13 +341,13 @@ private struct ComicReaderContent: View {
         guard settings.isAutoTurnEnabled,
               !isChromeVisible,
               scenePhase == .active,
-              !isBookmarksPresented, !isSettingsPresented else { return }
+              !isBookmarksPresented, !isSettingsPresented, !isSidebarVisible else { return }
         let interval = settings.autoTurnSeconds
         while !Task.isCancelled {
             do { try await Task.sleep(for: .seconds(interval)) } catch { return }
             guard !Task.isCancelled else { return }
             guard !isChromeVisible, scenePhase == .active,
-                  !isBookmarksPresented, !isSettingsPresented else { return }
+                  !isBookmarksPresented, !isSettingsPresented, !isSidebarVisible else { return }
             if !viewModel.turnPage(forward: true) { return }
         }
     }
@@ -217,6 +368,7 @@ private struct ComicReaderContent: View {
                 viewModel: viewModel,
                 settings: settings,
                 size: size,
+                onScrollActivity: handleScrollActivity,
                 onToggleChrome: toggleChrome,
                 onHideChrome: hideChrome
             )
@@ -224,6 +376,12 @@ private struct ComicReaderContent: View {
     }
 
     private func toggleChrome() {
+        if isVerticalSidebarOpen {
+            withAnimation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.86)) {
+                isVerticalSidebarOpen = false
+            }
+            return
+        }
         isChromeVisible.toggle()
     }
 
@@ -237,8 +395,10 @@ private struct ComicReaderContent: View {
         let marked = viewModel.visibleBookmark != nil
         return ComicChromeOverlay(
             isVisible: isChromeVisible,
+            showsBottomScrubber: settings.layout != .vertical,
             viewModel: viewModel,
             settingsStore: settingsStore,
+            sheetTransition: sheetTransition,
             marked: marked,
             onBack: {
                 if viewModel.flush() {
@@ -255,11 +415,15 @@ private struct ComicReaderContent: View {
     }
 }
 
-/// 漫画阅读器悬浮工具栏：顶部左返回圆钮 + 右分组胶囊（书签列表 / 收藏 / 菜单），底部全宽缩略图胶片进度条。
+/// 漫画阅读器悬浮工具栏（对齐 Apple Books 固定版式布局）：
+/// 顶部左「关闭 ×」+「目录/书签 ≡」双圆钮，右侧「设置 + 书签」组合胶囊；
+/// 分页模式底部展示全宽横向缩略图胶片进度条，纵向滚动模式隐藏底栏改由右上进度胶囊展开右侧竖向胶卷。
 private struct ComicChromeOverlay: View {
     let isVisible: Bool
+    let showsBottomScrubber: Bool
     @ObservedObject var viewModel: ComicReaderViewModel
     @ObservedObject var settingsStore: ComicSettingsStore
+    let sheetTransition: Namespace.ID
     let marked: Bool
     let onBack: () -> Void
     let onBookmarks: () -> Void
@@ -278,7 +442,7 @@ private struct ComicChromeOverlay: View {
 
             Spacer(minLength: 0)
 
-            if isVisible {
+            if isVisible && showsBottomScrubber {
                 ComicReadingBar(
                     viewModel: viewModel,
                     settingsStore: settingsStore
@@ -294,27 +458,38 @@ private struct ComicChromeOverlay: View {
 
     private var topBar: some View {
         HStack(spacing: 10) {
-            Button(action: onBack) {
-                Image(systemName: "chevron.backward")
-                    .font(.system(size: 18, weight: .medium))
-                    .frame(width: 48, height: 48)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .toolbarGlass(in: Circle(), interactive: true)
-            .accessibilityLabel("返回")
+            HStack(spacing: 10) {
+                Button(action: onBack) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 18, weight: .medium))
+                        .frame(width: 48, height: 48)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .toolbarGlass(in: Circle(), interactive: true)
+                .accessibilityLabel("关闭")
 
-            Spacer(minLength: 0)
-
-            HStack(spacing: 2) {
                 Button(action: onBookmarks) {
                     Image(systemName: "list.bullet")
                         .font(.system(size: 18, weight: .medium))
-                        .frame(width: 44, height: 48)
-                        .contentShape(Rectangle())
+                        .frame(width: 48, height: 48)
+                        .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
+                .toolbarGlass(in: Circle(), interactive: true)
+                .adaptiveMatchedTransitionSource(id: "comicBookmarks", in: sheetTransition)
                 .accessibilityLabel("查看书签列表")
+            }
+
+            Spacer(minLength: 0)
+
+            HStack(spacing: 4) {
+                ComicQuickMenu(
+                    settingsStore: settingsStore,
+                    compact: true,
+                    icon: "gearshape",
+                    onOpenSettings: onSettings
+                )
 
                 Button(action: onToggleBookmark) {
                     Image(systemName: marked ? "bookmark.fill" : "bookmark")
@@ -325,16 +500,11 @@ private struct ComicChromeOverlay: View {
                 .buttonStyle(.plain)
                 .disabled(viewModel.pageCount == 0)
                 .accessibilityLabel(marked ? "移除书签" : "添加书签")
-
-                ComicQuickMenu(
-                    settingsStore: settingsStore,
-                    compact: true,
-                    onOpenSettings: onSettings
-                )
             }
-            .padding(.horizontal, 4)
+            .padding(.horizontal, 6)
             .frame(height: 48)
             .toolbarGlass(in: Capsule(), interactive: true)
+            .adaptiveMatchedTransitionSource(id: "comicSettings", in: sheetTransition)
         }
     }
 
@@ -501,6 +671,7 @@ private struct ComicVerticalView: View {
     @ObservedObject var viewModel: ComicReaderViewModel
     let settings: ComicReaderSettings
     let size: CGSize
+    let onScrollActivity: (Bool) -> Void
     let onToggleChrome: () -> Void
     let onHideChrome: () -> Void
 
@@ -538,6 +709,7 @@ private struct ComicVerticalView: View {
                     onBottomChanged: { reached in
                         viewModel.setBottom(reached)
                     },
+                    onScrollActivity: onScrollActivity,
                     onToggleChrome: onToggleChrome,
                     onHideChrome: onHideChrome
                 )
