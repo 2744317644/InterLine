@@ -6,6 +6,7 @@
 - 显示名：行间
 - 英文名：InterLine
 - Bundle ID：`com.interline`
+- 架构与开发规范：见 [DEVELOPMENT.md](DEVELOPMENT.md)
 
 ## 阅读核心（Readium Swift Toolkit 3.11.1，SPM 精确锁版本）
 
