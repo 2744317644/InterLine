@@ -59,6 +59,18 @@ struct ReaderQuickMenu: View {
                                 var next = store.settings
                                 next.customColorsEnabled = false
                                 next.theme = theme
+                                switch theme {
+                                case .auto:
+                                    next.colorMode = .device
+                                case .light:
+                                    next.colorMode = .light
+                                    if next.themePreset == .quiet { next.themePreset = .original }
+                                case .sepia:
+                                    next.colorMode = .light
+                                    next.themePreset = .calm
+                                case .dark:
+                                    next.colorMode = .dark
+                                }
                                 store.settings = next
                             }
                         )) {
@@ -118,8 +130,398 @@ struct ReaderQuickMenu: View {
     }
 }
 
-/// 阅读界面二级分类设置面板：顶部分段切换「外观 / 排版 / 页面 / 手势」，内部复用原生分组 Form。
+private enum ReaderSettingsRoute: Hashable {
+    case customize(ReaderSettingsCategory)
+}
+
+/// 阅读界面二级「主题与设置」面板：1:1 复刻 Apple Books 样式——
+/// 顶部圆形关闭按钮 + 左对齐标题、字号「小 | 大」胶囊、翻页动画与颜色模式双图标胶囊菜单、
+/// 亮度滑块、3×2 六大阅读主题预设卡片与底部「自定义」入口。
 struct ReaderSettingsFlow: View {
+    @EnvironmentObject private var store: ReaderSettingsStore
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+
+    @AppStorage("reading.brightness") private var storedBrightness: Double = -1
+    @State private var brightnessValue: Double = 0.5
+    @State private var isDraggingBrightness = false
+    @State private var fontSizeTick = 0
+    @State private var themeTapTick = 0
+    @State private var path: [ReaderSettingsRoute]
+    @State private var sheetDetent: PresentationDetent
+
+    private static let compactHeight: PresentationDetent = .height(478)
+    private let fontRange: ClosedRange<Double> = 0.6...2.4
+
+    init(initialCategory: ReaderSettingsCategory? = nil) {
+        if let initialCategory {
+            _path = State(initialValue: [.customize(initialCategory)])
+            _sheetDetent = State(initialValue: .large)
+        } else {
+            _path = State(initialValue: [])
+            _sheetDetent = State(initialValue: Self.compactHeight)
+        }
+    }
+
+    private var expandedDetent: PresentationDetent {
+        AdaptiveSheetDetent.expanded(
+            reduceTransparency: reduceTransparency,
+            verticalSizeClass: verticalSizeClass
+        )
+    }
+
+    private var activeDetents: Set<PresentationDetent> {
+        if verticalSizeClass == .compact {
+            return [.large]
+        }
+        return path.isEmpty ? [Self.compactHeight] : [Self.compactHeight, expandedDetent]
+    }
+
+    private var previewIsDark: Bool {
+        store.settings.effectiveColorModeIsDark(
+            systemIsDark: colorScheme == .dark,
+            screenBrightness: brightnessValue
+        )
+    }
+
+    private var pageTurnBinding: Binding<ReaderPageTurnStyle> {
+        Binding(
+            get: { store.settings.resolvedPageTurnStyle },
+            set: { store.settings.resolvedPageTurnStyle = $0 }
+        )
+    }
+
+    private var colorModeBinding: Binding<ReaderColorMode> {
+        Binding(
+            get: { store.settings.resolvedColorMode },
+            set: { store.settings.resolvedColorMode = $0 }
+        )
+    }
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            themesAndSettingsBody
+                .toolbar(.hidden, for: .navigationBar)
+                .glassNavigationContainer()
+                .navigationDestination(for: ReaderSettingsRoute.self) { route in
+                    switch route {
+                    case .customize(let category):
+                        ReaderCustomizeSettingsView(initialCategory: category)
+                    }
+                }
+        }
+        .environment(\.readingPanelRow, ReadingSheetBackground.rowColor(reduceTransparency: reduceTransparency))
+        .presentationDetents(activeDetents, selection: $sheetDetent)
+        .presentationDragIndicator(path.isEmpty ? .hidden : .visible)
+        .modifier(LegacyThemesSheetBackground())
+        .onAppear {
+            syncBrightness()
+            if !path.isEmpty {
+                sheetDetent = expandedDetent
+            }
+        }
+        .onChange(of: path.isEmpty) { _, isRoot in
+            withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.86)) {
+                sheetDetent = isRoot ? Self.compactHeight : expandedDetent
+            }
+        }
+        .onChange(of: storedBrightness) { _, newValue in
+            if newValue >= 0 {
+                brightnessValue = min(max(newValue, 0.05), 1)
+            } else {
+                Task { @MainActor in
+                    brightnessValue = min(max(Double(UIScreen.main.brightness), 0.05), 1)
+                }
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIScreen.brightnessDidChangeNotification)) { _ in
+            if storedBrightness < 0 {
+                brightnessValue = min(max(Double(UIScreen.main.brightness), 0.05), 1)
+            }
+        }
+    }
+
+    // MARK: - 「主题与设置」主体（1:1 Apple Books 布局）
+
+    private var themesAndSettingsBody: some View {
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(spacing: 16) {
+                headerRow
+                topControlsRow
+                brightnessRow
+                themePresetGrid
+                customizeButton
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 18)
+            .padding(.bottom, 16)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .appSensoryFeedback(.selection, trigger: fontSizeTick)
+        .appSensoryFeedback(.selection, trigger: themeTapTick)
+        .appSensoryFeedback(.selection, trigger: store.settings.resolvedPageTurnStyle)
+        .appSensoryFeedback(.selection, trigger: store.settings.resolvedColorMode)
+    }
+
+    private var headerRow: some View {
+        HStack(spacing: 14) {
+            Button { dismiss() } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(.primary)
+                    .frame(width: 42, height: 42)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .adaptiveGlass(in: Circle(), interactive: true)
+            .accessibilityLabel("关闭")
+
+            Text("主题与设置")
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundStyle(.primary)
+
+            Spacer(minLength: 0)
+        }
+    }
+
+    private var topControlsRow: some View {
+        HStack(spacing: 12) {
+            // 左胶囊：字号「小 | 大」步进
+            HStack(spacing: 0) {
+                Button { stepFontSize(by: -0.1) } label: {
+                    Text("小")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .opacity(store.settings.fontSize <= fontRange.lowerBound + 0.001 ? 0.32 : 1)
+                .disabled(store.settings.fontSize <= fontRange.lowerBound + 0.001)
+                .accessibilityLabel("减小字号")
+
+                Rectangle()
+                    .fill(Color.primary.opacity(0.14))
+                    .frame(width: 1, height: 22)
+
+                Button { stepFontSize(by: 0.1) } label: {
+                    Text("大")
+                        .font(.system(size: 21, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .opacity(store.settings.fontSize >= fontRange.upperBound - 0.001 ? 0.32 : 1)
+                .disabled(store.settings.fontSize >= fontRange.upperBound - 0.001)
+                .accessibilityLabel("增大字号")
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 48)
+            .background(Color.primary.opacity(0.08), in: Capsule())
+
+            // 右胶囊：翻页动画 Menu + 颜色模式匹配 Menu
+            HStack(spacing: 0) {
+                Menu {
+                    Picker("翻页动画", selection: pageTurnBinding) {
+                        ForEach(ReaderPageTurnStyle.allCases) { style in
+                            Label(style.displayName, systemImage: style.symbolName)
+                                .tag(style)
+                        }
+                    }
+                } label: {
+                    Image(systemName: store.settings.resolvedPageTurnStyle.symbolName)
+                        .font(.system(size: 19, weight: .medium))
+                        .foregroundStyle(.primary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .contentShape(Rectangle())
+                }
+                .menuOrder(.fixed)
+                .buttonStyle(.plain)
+                .accessibilityLabel("翻页动画，当前为\(store.settings.resolvedPageTurnStyle.displayName)")
+
+                Menu {
+                    Picker("颜色模式", selection: colorModeBinding) {
+                        ForEach(ReaderColorMode.allCases) { mode in
+                            Label(mode.displayName, systemImage: mode.symbolName)
+                                .tag(mode)
+                        }
+                    }
+                } label: {
+                    Image(systemName: store.settings.resolvedColorMode.symbolName)
+                        .font(.system(size: 19, weight: .medium))
+                        .foregroundStyle(.primary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .contentShape(Rectangle())
+                }
+                .menuOrder(.fixed)
+                .buttonStyle(.plain)
+                .accessibilityLabel("颜色模式，当前为\(store.settings.resolvedColorMode.displayName)")
+            }
+            .frame(width: 132, height: 48)
+            .background(Color.primary.opacity(0.08), in: Capsule())
+        }
+    }
+
+    private var brightnessRow: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "sun.min.fill")
+                .font(.system(size: 16))
+                .foregroundStyle(.primary)
+                .accessibilityHidden(true)
+
+            Slider(
+                value: Binding(
+                    get: { brightnessValue },
+                    set: {
+                        brightnessValue = $0
+                        storedBrightness = $0
+                        UIScreen.main.brightness = CGFloat($0)
+                    }
+                ),
+                in: 0.05 ... 1,
+                onEditingChanged: { editing in
+                    isDraggingBrightness = editing
+                }
+            )
+            .tint(.primary)
+            .accessibilityLabel("屏幕亮度")
+            .appSliderBoundaryHaptics(value: brightnessValue, in: 0.05 ... 1, isActive: isDraggingBrightness)
+
+            Image(systemName: "sun.max.fill")
+                .font(.system(size: 21))
+                .foregroundStyle(.primary)
+                .accessibilityHidden(true)
+        }
+        .padding(.vertical, 2)
+    }
+
+    private var themePresetGrid: some View {
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 12), count: 3)
+        let activePreset = store.settings.resolvedThemePreset
+        let isCustomized = store.settings.isActivePresetCustomized
+
+        return LazyVGrid(columns: columns, spacing: 12) {
+            ForEach(ReaderThemePreset.allCases) { preset in
+                let selected = !store.settings.customColorsEnabled && activePreset == preset
+                let palette = preset.palette(isDark: previewIsDark)
+                let bg = Color(readerHex: palette.backgroundHex)
+                let fg = Color(readerHex: palette.textHex)
+                let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+
+                Button {
+                    if !selected || isCustomized {
+                        themeTapTick += 1
+                    }
+                    store.settings.applyThemePreset(preset)
+                } label: {
+                    VStack(spacing: 4) {
+                        HStack(alignment: .firstTextBaseline, spacing: 1) {
+                            Text("大")
+                                .font(presetBigFont(preset))
+                            Text("小")
+                                .font(presetSmallFont(preset))
+                        }
+                        Text(preset.displayName)
+                            .font(.system(size: 14, weight: .medium))
+                    }
+                    .foregroundStyle(fg)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 88)
+                    .background(bg, in: shape)
+                    .overlay {
+                        shape.strokeBorder(
+                            selected ? Color.primary : Color.primary.opacity(0.08),
+                            lineWidth: selected ? 2.5 : 0.5
+                        )
+                    }
+                    .overlay(alignment: .topTrailing) {
+                        if selected && isCustomized {
+                            Text("*")
+                                .font(.system(size: 18, weight: .semibold))
+                                .foregroundStyle(fg.opacity(0.55))
+                                .padding(.top, 5)
+                                .padding(.trailing, 9)
+                        }
+                    }
+                    .contentShape(shape)
+                }
+                .buttonStyle(NoFlashButtonStyle())
+                .accessibilityLabel(preset.displayName)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+    }
+
+    private var customizeButton: some View {
+        NavigationLink(value: ReaderSettingsRoute.customize(.appearance)) {
+            HStack(spacing: 8) {
+                Image(systemName: "gearshape")
+                    .font(.system(size: 17, weight: .semibold))
+                Text("自定义")
+                    .font(.system(size: 16, weight: .semibold))
+            }
+            .foregroundStyle(.primary)
+            .frame(maxWidth: .infinity)
+            .frame(height: 48)
+            .background(Color.primary.opacity(0.08), in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func stepFontSize(by delta: Double) {
+        let stepped = ((store.settings.fontSize + delta) * 10).rounded() / 10
+        let next = min(fontRange.upperBound, max(fontRange.lowerBound, stepped))
+        if next != store.settings.fontSize {
+            store.settings.fontSize = next
+            fontSizeTick += 1
+        }
+    }
+
+    private func syncBrightness() {
+        let initial = storedBrightness >= 0 ? storedBrightness : Double(UIScreen.main.brightness)
+        brightnessValue = min(max(initial, 0.05), 1)
+    }
+
+    private func presetBigFont(_ preset: ReaderThemePreset) -> Font {
+        switch preset {
+        case .bold: return .system(size: 25, weight: .bold)
+        case .paper: return .custom("Songti SC", size: 25)
+        case .calm: return .system(size: 25, weight: .regular, design: .serif)
+        case .focus: return .system(size: 25, weight: .regular)
+        case .original, .quiet: return .system(size: 25, weight: .regular)
+        }
+    }
+
+    private func presetSmallFont(_ preset: ReaderThemePreset) -> Font {
+        switch preset {
+        case .bold: return .system(size: 15, weight: .bold)
+        case .paper: return .custom("Songti SC", size: 15)
+        case .calm: return .system(size: 15, weight: .regular, design: .serif)
+        case .focus: return .system(size: 15, weight: .regular)
+        case .original, .quiet: return .system(size: 15, weight: .regular)
+        }
+    }
+}
+
+private struct LegacyThemesSheetBackground: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content
+        } else {
+            content.presentationBackground {
+                ReadingSheetBackground()
+            }
+        }
+    }
+}
+
+/// 二级「自定义」详细设置视图（保留原有完整分类设置，后续按新设计迭代）。
+private struct ReaderCustomizeSettingsView: View {
     @EnvironmentObject private var store: ReaderSettingsStore
     @EnvironmentObject private var interaction: ReaderInteractionStore
     @AppStorage("reading.edge") private var edge = 0.3
@@ -145,55 +547,52 @@ struct ReaderSettingsFlow: View {
     }
 
     var body: some View {
-        NavigationStack {
-            settingsBody
-                .toolbarBackground(.hidden, for: .navigationBar)
-                .glassNavigationContainer()
-                .navigationTitle("阅读设置")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button { dismiss() } label: {
-                            Label("关闭", systemImage: "xmark")
-                        }
+        settingsBody
+            .toolbarBackground(.hidden, for: .navigationBar)
+            .glassNavigationContainer()
+            .navigationTitle("自定义")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { dismiss() } label: {
+                        Label("关闭", systemImage: "xmark")
                     }
                 }
-        }
-        .modifier(ReaderSheetStyle())
-        .fileImporter(isPresented: $pickingFont, allowedContentTypes: [.font]) { result in
-            Task { @MainActor in
-                do {
-                    let font = try await ImportedFont.install(result.get())
-                    font.registerPreview()
-                    store.settings.importedFont = font
-                } catch {
-                    fontFailed = true
+            }
+            .fileImporter(isPresented: $pickingFont, allowedContentTypes: [.font]) { result in
+                Task { @MainActor in
+                    do {
+                        let font = try await ImportedFont.install(result.get())
+                        font.registerPreview()
+                        store.settings.importedFont = font
+                    } catch {
+                        fontFailed = true
+                    }
                 }
             }
-        }
-        .alert("无法读取字体，请选择有效的 TTF 或 OTF 文件。", isPresented: $fontFailed) {
-            Button("好", role: .cancel) {}
-        }
-        .confirmationDialog(
-            "恢复默认设置",
-            isPresented: Binding(get: { resetKind != nil }, set: { if !$0 { resetKind = nil } }),
-            titleVisibility: .visible,
-            presenting: resetKind
-        ) { kind in
-            Button(kind.actionTitle, role: .destructive) {
-                switch kind {
-                case .typography: store.settings.resetTypography()
-                case .appearance: store.settings.resetAppearance()
-                case .all: store.settings = ReaderSettings()
-                }
+            .alert("无法读取字体，请选择有效的 TTF 或 OTF 文件。", isPresented: $fontFailed) {
+                Button("好", role: .cancel) {}
             }
-            Button("取消", role: .cancel) {}
-        } message: { kind in
-            Text("\(resetScopeText)。\(kind.affectedItems)")
-        }
-        .confirmationDialog("清除本书的外观、排版和翻页偏好，改用全局设置？", isPresented: $useDefaults, titleVisibility: .visible) {
-            Button("使用全局设置", role: .destructive) { store.setIndependent(false) }
-        }
+            .confirmationDialog(
+                "恢复默认设置",
+                isPresented: Binding(get: { resetKind != nil }, set: { if !$0 { resetKind = nil } }),
+                titleVisibility: .visible,
+                presenting: resetKind
+            ) { kind in
+                Button(kind.actionTitle, role: .destructive) {
+                    switch kind {
+                    case .typography: store.settings.resetTypography()
+                    case .appearance: store.settings.resetAppearance()
+                    case .all: store.settings = ReaderSettings()
+                    }
+                }
+                Button("取消", role: .cancel) {}
+            } message: { kind in
+                Text("\(resetScopeText)。\(kind.affectedItems)")
+            }
+            .confirmationDialog("清除本书的外观、排版和翻页偏好，改用全局设置？", isPresented: $useDefaults, titleVisibility: .visible) {
+                Button("使用全局设置", role: .destructive) { store.setIndependent(false) }
+            }
     }
 
     private var settingsBody: some View {

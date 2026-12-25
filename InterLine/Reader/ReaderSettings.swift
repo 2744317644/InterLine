@@ -26,6 +26,121 @@ enum ReaderTheme: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+/// 翻页方式与动画风格（对应 Apple Books 翻页菜单：滑动 / 卷页 / 快速淡入淡出 / 滚动）。
+enum ReaderPageTurnStyle: String, Codable, CaseIterable, Identifiable {
+    case slide
+    case curl
+    case fastFade
+    case scroll
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .slide: return "滑动"
+        case .curl: return "卷页"
+        case .fastFade: return "快速淡入淡出"
+        case .scroll: return "滚动"
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .slide: return "arrow.left.square"
+        case .curl: return "doc"
+        case .fastFade: return "bolt.square"
+        case .scroll: return "doc.plaintext"
+        }
+    }
+}
+
+/// 颜色模式匹配（对应 Apple Books 颜色模式菜单：浅色 / 深色 / 匹配设备 / 匹配周边环境）。
+enum ReaderColorMode: String, Codable, CaseIterable, Identifiable {
+    case light
+    case dark
+    case device
+    case ambient
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .light: return "浅色"
+        case .dark: return "深色"
+        case .device: return "匹配设备"
+        case .ambient: return "匹配周边环境"
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .light: return "sun.horizon.fill"
+        case .dark: return "moon.stars.fill"
+        case .device: return "circle.lefthalf.filled"
+        case .ambient: return "sun.max.circle"
+        }
+    }
+}
+
+/// Apple Books 风格六大阅读主题预设（原始 / 安静 / 纸张 / 粗体 / 平静 / 专注）。
+enum ReaderThemePreset: String, Codable, CaseIterable, Identifiable {
+    case original
+    case quiet
+    case paper
+    case bold
+    case calm
+    case focus
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .original: return "原始"
+        case .quiet: return "安静"
+        case .paper: return "纸张"
+        case .bold: return "粗体"
+        case .calm: return "平静"
+        case .focus: return "专注"
+        }
+    }
+
+    var defaultFont: ReaderFont {
+        switch self {
+        case .original, .quiet, .bold: return .pingFang
+        case .paper: return .songti
+        case .calm: return .serif
+        case .focus: return .sansSerif
+        }
+    }
+
+    var defaultFontWeight: ReaderFontWeight? {
+        self == .bold ? .bold : nil
+    }
+
+    /// 主题在当前浅/深色下对应的背景与正文十六进制配色。
+    func palette(isDark: Bool) -> (backgroundHex: String, textHex: String) {
+        switch self {
+        case .original:
+            return isDark ? ("#000000", "#F2F2F7") : ("#FFFFFF", "#1C1C1E")
+        case .quiet:
+            return isDark ? ("#1C1C1E", "#98989D") : ("#4A4A4D", "#B8B8BD")
+        case .paper:
+            return isDark ? ("#242426", "#DCDCDE") : ("#EFEFEF", "#1C1C1E")
+        case .bold:
+            return isDark ? ("#111111", "#F5F5F7") : ("#FFFFFF", "#111111")
+        case .calm:
+            return isDark ? ("#2B251E", "#D9CBB6") : ("#EFE2C7", "#3B3226")
+        case .focus:
+            return isDark ? ("#1B1A17", "#E6E1D6") : ("#FAF7EE", "#1F1E1C")
+        }
+    }
+
+    /// 卡片与工具栏是否属于深色外观（安静主题在浅色模式下本身也为深灰底）。
+    func isDarkPalette(isDark: Bool) -> Bool {
+        self == .quiet ? true : isDark
+    }
+}
+
 enum ReaderFont: String, Codable, CaseIterable, Identifiable {
     case serif, sansSerif, pingFang, songti
     var id: String { rawValue }
@@ -185,9 +300,78 @@ struct ReaderSettings: Codable, Equatable {
     var letterSpacingOn: Bool?
     /// 进度显示单位；nil = 位置。
     var progressUnit: ReaderProgressUnit?
+    /// 翻页动画/方式（滑动 / 卷页 / 快速淡入淡出 / 滚动）；nil 时按 scroll 与 animatePageTurn 推断。
+    var pageTurnStyle: ReaderPageTurnStyle?
+    /// 颜色模式匹配（浅色 / 深色 / 匹配设备 / 匹配周边环境）；nil 时按 theme 推断。
+    var colorMode: ReaderColorMode?
+    /// Apple Books 风格六大主题预设（原始 / 安静 / 纸张 / 粗体 / 平静 / 专注）。
+    var themePreset: ReaderThemePreset?
 
     var resolvedProgressUnit: ReaderProgressUnit {
         progressUnit ?? .position
+    }
+
+    var resolvedPageTurnStyle: ReaderPageTurnStyle {
+        get {
+            if scroll { return .scroll }
+            if let pageTurnStyle, pageTurnStyle != .scroll {
+                return pageTurnStyle
+            }
+            return isPageTurnAnimated ? .slide : .fastFade
+        }
+        set {
+            pageTurnStyle = newValue
+            if newValue == .scroll {
+                scroll = true
+            } else {
+                scroll = false
+                animatePageTurn = true
+            }
+        }
+    }
+
+    var resolvedColorMode: ReaderColorMode {
+        get {
+            if let colorMode { return colorMode }
+            switch theme {
+            case .light, .sepia: return .light
+            case .dark: return .dark
+            case .auto: return .device
+            }
+        }
+        set {
+            colorMode = newValue
+            switch newValue {
+            case .light: theme = .light
+            case .dark: theme = .dark
+            case .device, .ambient: theme = .auto
+            }
+        }
+    }
+
+    var resolvedThemePreset: ReaderThemePreset {
+        themePreset ?? (theme == .sepia ? .calm : .original)
+    }
+
+    /// 应用六大阅读主题预设之一，同时关闭自定义覆盖并写入该主题的默认字体与字重。
+    mutating func applyThemePreset(_ preset: ReaderThemePreset) {
+        themePreset = preset
+        customColorsOn = false
+        font = preset.defaultFont
+        importedFont = nil
+        fontWeight = preset.defaultFontWeight
+    }
+
+    /// 当前主题是否在字体、字重或间距上做过个性化微调（用于卡片右上角 `*` 标记）。
+    var isActivePresetCustomized: Bool {
+        let preset = resolvedThemePreset
+        return importedFont != nil
+            || font != preset.defaultFont
+            || fontWeight != preset.defaultFontWeight
+            || isLineHeightEnabled
+            || isLetterSpacingEnabled
+            || isParagraphSpacingEnabled
+            || customColorsEnabled
     }
 
     var isLetterSpacingEnabled: Bool {
@@ -274,6 +458,8 @@ struct ReaderSettings: Codable, Equatable {
     /// 恢复外观默认：主题、自定义配色与自动夜间；不影响排版与翻页行为。
     mutating func resetAppearance() {
         theme = .auto
+        colorMode = nil
+        themePreset = nil
         customColorsOn = nil
         customBackgroundHex = nil
         customTextColorHex = nil
@@ -293,9 +479,13 @@ struct ReaderSettings: Codable, Equatable {
         }
     }
 
-    func themeDescription(systemIsDark: Bool, at date: Date = .now) -> String {
+    func themeDescription(systemIsDark: Bool, screenBrightness: Double = 0.5, at date: Date = .now) -> String {
         if customColorsEnabled { return "自定义配色" }
         if isNight(at: date) { return "自动夜间 · 深色" }
+        if let preset = themePreset {
+            let dark = effectiveColorModeIsDark(systemIsDark: systemIsDark, screenBrightness: screenBrightness, at: date)
+            return "\(preset.displayName) · \(dark ? "深色" : "浅色")"
+        }
         if theme == .auto { return systemIsDark ? "系统 · 深色" : "系统 · 浅色" }
         return theme.displayName
     }
@@ -322,26 +512,63 @@ struct ReaderSettings: Codable, Equatable {
         return start < end ? (minute >= start && minute < end) : (minute >= start || minute < end)
     }
 
+    /// 颜色模式解析出的明暗结果（不含「安静」主题本身深灰底的强制覆写）。
+    func effectiveColorModeIsDark(
+        systemIsDark: Bool,
+        screenBrightness: Double = 0.5,
+        at date: Date = .now
+    ) -> Bool {
+        if isNight(at: date) { return true }
+        switch resolvedColorMode {
+        case .light: return false
+        case .dark: return true
+        case .device: return systemIsDark
+        case .ambient: return screenBrightness < 0.30
+        }
+    }
+
     /// 解析后的主题：自动夜间在时间段内切为深色。
     func resolvedTheme(systemIsDark: Bool, at date: Date = .now) -> ReaderTheme {
         if isNight(at: date) { return .dark }
         return theme
     }
 
-    /// 传给 Readium 的主题；自定义配色时按背景亮度选择明暗基础主题。
-    func readiumTheme(systemIsDark: Bool, at date: Date = .now) -> Theme {
+    /// 传给 Readium 的主题；自定义配色或主题预设时按背景亮度选择明暗基础主题。
+    func readiumTheme(
+        systemIsDark: Bool,
+        screenBrightness: Double = 0.5,
+        at date: Date = .now
+    ) -> Theme {
         if customColorsEnabled, let background = customBackgroundHex,
            let luminance = Self.hexLuminance(background) {
             return luminance < 0.5 ? .dark : .light
+        }
+        if let preset = themePreset {
+            let dark = effectiveColorModeIsDark(systemIsDark: systemIsDark, screenBrightness: screenBrightness, at: date)
+            return preset.isDarkPalette(isDark: dark) ? .dark : .light
+        }
+        if colorMode != nil {
+            return effectiveColorModeIsDark(systemIsDark: systemIsDark, screenBrightness: screenBrightness, at: date) ? .dark : .light
         }
         return resolvedTheme(systemIsDark: systemIsDark, at: date).readiumTheme(systemIsDark: systemIsDark)
     }
 
     /// HUD/工具栏使用的明暗判断。
-    func isDarkAppearance(systemIsDark: Bool, at date: Date = .now) -> Bool {
+    func isDarkAppearance(
+        systemIsDark: Bool,
+        screenBrightness: Double = 0.5,
+        at date: Date = .now
+    ) -> Bool {
         if customColorsEnabled, let background = customBackgroundHex,
            let luminance = Self.hexLuminance(background) {
             return luminance < 0.5
+        }
+        if let preset = themePreset {
+            let dark = effectiveColorModeIsDark(systemIsDark: systemIsDark, screenBrightness: screenBrightness, at: date)
+            return preset.isDarkPalette(isDark: dark)
+        }
+        if colorMode != nil {
+            return effectiveColorModeIsDark(systemIsDark: systemIsDark, screenBrightness: screenBrightness, at: date)
         }
         switch resolvedTheme(systemIsDark: systemIsDark, at: date) {
         case .dark: return true
@@ -431,13 +658,29 @@ final class ReaderSettingsStore: ObservableObject {
     func preferences(
         for publication: Publication,
         systemIsDark: Bool,
+        screenBrightness: Double = 0.5,
         at date: Date = .now,
         landscape: Bool = false
     ) -> EPUBPreferences {
-        let customBackground = settings.customColorsEnabled
-            ? settings.customBackgroundHex.flatMap { Color(hex: $0) } : nil
-        let customText = settings.customColorsEnabled
-            ? settings.customTextColorHex.flatMap { Color(hex: $0) } : nil
+        let resolvedBackground: Color?
+        let resolvedText: Color?
+        if settings.customColorsEnabled {
+            resolvedBackground = settings.customBackgroundHex.flatMap { Color(hex: $0) }
+            resolvedText = settings.customTextColorHex.flatMap { Color(hex: $0) }
+        } else if let preset = settings.themePreset {
+            let dark = settings.effectiveColorModeIsDark(
+                systemIsDark: systemIsDark,
+                screenBrightness: screenBrightness,
+                at: date
+            )
+            let palette = preset.palette(isDark: dark)
+            resolvedBackground = Color(hex: palette.backgroundHex)
+            resolvedText = Color(hex: palette.textHex)
+        } else {
+            resolvedBackground = nil
+            resolvedText = nil
+        }
+
         let columns: ColumnCount = landscape && settings.landscapeTwoColumnsEnabled && !settings.scroll
             ? .two : .one
         // Readium 会把未声明方向的 zh-TW / zh-Hant 推断为 RTL，继而强制竖排滚动，
@@ -450,7 +693,7 @@ final class ReaderSettingsStore: ObservableObject {
         let useHorizontalDefault = metadata.layout != .fixed && metadata.readingProgression == .auto
             && isTraditionalChinese
         return EPUBPreferences(
-            backgroundColor: customBackground,
+            backgroundColor: resolvedBackground,
             columnCount: columns,
             fontFamily: settings.importedFont?.url == nil ? settings.font.fontFamily : "InterLineLocal",
             fontSize: settings.fontSize,
@@ -464,8 +707,8 @@ final class ReaderSettingsStore: ObservableObject {
             readingProgression: useHorizontalDefault ? .ltr : nil,
             scroll: settings.scroll,
             textAlign: settings.resolvedTextAlign,
-            textColor: customText,
-            theme: settings.readiumTheme(systemIsDark: systemIsDark, at: date)
+            textColor: resolvedText,
+            theme: settings.readiumTheme(systemIsDark: systemIsDark, screenBrightness: screenBrightness, at: date)
         )
     }
 }

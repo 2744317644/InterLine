@@ -152,6 +152,9 @@ private struct ReaderContent: View {
         .onChange(of: colorScheme) { _, scheme in
             viewModel.updateSystemAppearance(isDark: scheme == .dark)
         }
+        .onReceive(NotificationCenter.default.publisher(for: UIScreen.brightnessDidChangeNotification)) { _ in
+            viewModel.updateAmbientBrightness()
+        }
     }
 
     private var lifecycle: some View {
@@ -209,7 +212,11 @@ private struct ReaderContent: View {
     }
 
     private var controlsScheme: ColorScheme {
-        settingsStore.settings.isDarkAppearance(systemIsDark: colorScheme == .dark, at: clock) ? .dark : .light
+        settingsStore.settings.isDarkAppearance(
+            systemIsDark: colorScheme == .dark,
+            screenBrightness: Double(UIScreen.main.brightness),
+            at: clock
+        ) ? .dark : .light
     }
 
     private var pageScheme: ColorScheme {

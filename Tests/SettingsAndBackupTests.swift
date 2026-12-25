@@ -834,6 +834,46 @@ final class SettingsAndBackupTests: XCTestCase {
             344002
         )
     }
+
+    func testReaderThemesAndPageTurnStyles() throws {
+        var settings = ReaderSettings()
+        XCTAssertEqual(settings.resolvedPageTurnStyle, .slide)
+        XCTAssertEqual(settings.resolvedColorMode, .device)
+        XCTAssertEqual(settings.resolvedThemePreset, .original)
+
+        settings.resolvedPageTurnStyle = .curl
+        XCTAssertFalse(settings.scroll)
+        XCTAssertEqual(settings.resolvedPageTurnStyle, .curl)
+
+        settings.resolvedPageTurnStyle = .scroll
+        XCTAssertTrue(settings.scroll)
+        XCTAssertEqual(settings.resolvedPageTurnStyle, .scroll)
+
+        settings.resolvedPageTurnStyle = .fastFade
+        XCTAssertFalse(settings.scroll)
+        XCTAssertEqual(settings.resolvedPageTurnStyle, .fastFade)
+
+        settings.applyThemePreset(.calm)
+        XCTAssertEqual(settings.resolvedThemePreset, .calm)
+        XCTAssertEqual(settings.font, .serif)
+        XCTAssertFalse(settings.isActivePresetCustomized)
+
+        settings.fontWeight = .bold
+        XCTAssertTrue(settings.isActivePresetCustomized)
+
+        settings.resolvedColorMode = .ambient
+        XCTAssertTrue(settings.effectiveColorModeIsDark(systemIsDark: false, screenBrightness: 0.15))
+        XCTAssertFalse(settings.effectiveColorModeIsDark(systemIsDark: true, screenBrightness: 0.65))
+
+        settings.applyThemePreset(.quiet)
+        XCTAssertTrue(settings.isDarkAppearance(systemIsDark: false, screenBrightness: 0.8))
+
+        let encoded = try JSONEncoder().encode(settings)
+        let decoded = try JSONDecoder().decode(ReaderSettings.self, from: encoded)
+        XCTAssertEqual(decoded.resolvedPageTurnStyle, .fastFade)
+        XCTAssertEqual(decoded.resolvedColorMode, .ambient)
+        XCTAssertEqual(decoded.resolvedThemePreset, .quiet)
+    }
 }
 
 private final class DummyComicSource: ComicPageSource {

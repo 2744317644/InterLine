@@ -169,7 +169,10 @@ final class ReaderViewModel: ObservableObject {
 
     func applyInteractionSettings() {
         let zones = interaction.layout
-        navigationAdapter.pointerPolicy.edges = zones.preset == .custom || settingsStore.settings.scroll ? [] : .horizontal
+        let style = settingsStore.settings.resolvedPageTurnStyle
+        let usesCustomTransition = style == .curl || style == .fastFade
+        navigationAdapter.pointerPolicy.edges = (zones.preset == .custom || settingsStore.settings.scroll || usesCustomTransition)
+            ? [] : .horizontal
         navigationAdapter.pointerPolicy.horizontalEdgeThresholdPercent = UserDefaults.standard.object(forKey: "reading.edge") as? Double ?? 0.3
     }
 
@@ -181,20 +184,38 @@ final class ReaderViewModel: ObservableObject {
 
     private func handleTap(at point: CGPoint, in bounds: CGRect) async -> Bool {
         let zones = interaction.layout
-        if zones.preset == .custom, !settingsStore.settings.scroll {
-            switch zones.action(at: point, in: bounds.size) {
-            case .previousPage:
-                hideChrome()
-                _ = await turnPage(forward: false)
-            case .nextPage:
-                hideChrome()
-                _ = await turnPage(forward: true)
-            case .toggleMenu:
-                isChromeVisible.toggle()
-            case .none:
-                break
+        if !settingsStore.settings.scroll {
+            if zones.preset == .custom {
+                switch zones.action(at: point, in: bounds.size) {
+                case .previousPage:
+                    hideChrome()
+                    _ = await turnPage(forward: false)
+                case .nextPage:
+                    hideChrome()
+                    _ = await turnPage(forward: true)
+                case .toggleMenu:
+                    isChromeVisible.toggle()
+                case .none:
+                    break
+                }
+                return true
             }
-            return true
+
+            let style = settingsStore.settings.resolvedPageTurnStyle
+            if style == .curl || style == .fastFade, bounds.width > 0 {
+                let edgeRatio = UserDefaults.standard.object(forKey: "reading.edge") as? Double ?? 0.3
+                let xRatio = Double(point.x / bounds.width)
+                let isRTL = navigator.presentation.readingProgression == .rtl
+                if xRatio <= edgeRatio {
+                    hideChrome()
+                    _ = await turnPage(forward: isRTL)
+                    return true
+                } else if xRatio >= 1.0 - edgeRatio {
+                    hideChrome()
+                    _ = await turnPage(forward: !isRTL)
+                    return true
+                }
+            }
         }
         isChromeVisible.toggle()
         return true
@@ -206,6 +227,7 @@ final class ReaderViewModel: ObservableObject {
         settingsStore.preferences(
             for: publication,
             systemIsDark: systemIsDark,
+            screenBrightness: Double(UIScreen.main.brightness),
             at: .now,
             landscape: isLandscape
         )
@@ -214,10 +236,17 @@ final class ReaderViewModel: ObservableObject {
     func applyPreferences() {
         applyInteractionSettings()
         navigationAdapter.animatedTransition = settingsStore.settings.isPageTurnAnimated
+            && settingsStore.settings.resolvedPageTurnStyle == .slide
         navigator.submitPreferences(currentPreferences())
         refreshPagination()
         syncContentInsets()
         lastAutoNight = settingsStore.settings.isNight(at: .now)
+    }
+
+    /// 屏幕亮度变化时刷新「匹配周边环境」颜色模式。
+    func updateAmbientBrightness() {
+        guard settingsStore.settings.resolvedColorMode == .ambient, isSceneActive else { return }
+        applyPreferences()
     }
 
     /// 横竖屏切换时，按需重新提交双栏偏好。
@@ -242,7 +271,25 @@ final class ReaderViewModel: ObservableObject {
 
     @discardableResult
     func turnPage(forward: Bool, animated: Bool? = nil) async -> Bool {
-        let options = NavigatorGoOptions(animated: animated ?? settingsStore.settings.isPageTurnAnimated)
+        let shouldAnimate = animated ?? settingsStore.settings.isPageTurnAnimated
+        let style = settingsStore.settings.resolvedPageTurnStyle
+
+        if shouldAnimate, !settingsStore.settings.scroll, (style == .curl || style == .fastFade) {
+            let options = NavigatorGoOptions(animated: false)
+            let moved = forward
+                ? await navigator.goForward(options: options)
+                : await navigator.goBackward(options: options)
+            if moved, let view = navigator.view {
+                let transitionOptions: UIView.AnimationOptions = style == .curl
+                    ? [forward ? .transitionCurlUp : .transitionCurlDown, .curveEaseInOut]
+                    : [.transitionCrossDissolve, .curveEaseOut]
+                let duration: TimeInterval = style == .curl ? 0.34 : 0.16
+                UIView.transition(with: view, duration: duration, options: transitionOptions, animations: nil)
+            }
+            return moved
+        }
+
+        let options = NavigatorGoOptions(animated: shouldAnimate)
         return forward
             ? await navigator.goForward(options: options)
             : await navigator.goBackward(options: options)
