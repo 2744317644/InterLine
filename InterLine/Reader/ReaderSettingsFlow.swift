@@ -484,12 +484,10 @@ private struct ReaderCustomizeSheetContainer: View {
                 switch route {
                 case .fontPicker:
                     ReaderFontPickerView()
-                        .toolbar(.visible, for: .navigationBar)
                 case .hudSettings:
                     ReadingHUDSettings()
                         .navigationTitle("HUD 与状态栏")
                         .navigationBarTitleDisplayMode(.inline)
-                        .toolbar(.visible, for: .navigationBar)
                 }
             }
         }
@@ -512,7 +510,7 @@ private struct LegacyThemesSheetBackground: ViewModifier {
 }
 
 /// 二级「自定义主题」视图：1:1 复刻 Apple Books 样式——
-/// 顶部固定实时预览区（× / 自定义主题 / ✓ + 当前阅读页正文实时渲染与底部渐隐），
+/// 原生透明导航栏（× / 自定义主题 / ✓，与推入的字体/HUD 二级页无缝衔接不跳动）+ 顶部固定实时预览区，
 /// 下方合并原「外观」「排版」「页面」中与上一级不重复的设置项，手势移至全局「设置 → 手势与操作」。
 private struct ReaderCustomizeSettingsView: View {
     @EnvironmentObject private var store: ReaderSettingsStore
@@ -546,8 +544,33 @@ private struct ReaderCustomizeSettingsView: View {
                 settingsScrollView
             }
             .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(.hidden, for: .navigationBar)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(action: cancelAndClose) {
+                        Image(systemName: "xmark")
+                            .foregroundStyle(palette.ink)
+                    }
+                    .accessibilityLabel("取消")
+                }
+                ToolbarItem(placement: .principal) {
+                    Text("自定义主题")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(palette.ink)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(action: onClose) {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(palette.paper)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(palette.ink)
+                    .accessibilityLabel("完成")
+                }
+            }
         }
-        .toolbar(.hidden, for: .navigationBar)
         .onAppear {
             if initialSettings == nil {
                 initialSettings = store.settings
@@ -600,77 +623,39 @@ private struct ReaderCustomizeSettingsView: View {
     private func previewHeader(palette: (paper: Color, ink: Color, isDark: Bool)) -> some View {
         let sideInset = CGFloat(max(20, min(52, 32 * store.settings.pageMargins)))
 
-        return VStack(alignment: .leading, spacing: 0) {
-            // 顶栏：左玻璃 ×、居中「自定义主题」、右实底 ✓
-            HStack {
-                Button(action: cancelAndClose) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 17, weight: .medium))
-                        .foregroundStyle(palette.ink)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .adaptiveGlass(in: Circle(), interactive: true)
-                .accessibilityLabel("取消")
-
-                Spacer(minLength: 8)
-
-                Text("自定义主题")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(palette.ink)
-
-                Spacer(minLength: 8)
-
-                Button(action: onClose) {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(palette.paper)
-                        .frame(width: 44, height: 44)
-                        .background(palette.ink, in: Circle())
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("完成")
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .firstTextBaseline, spacing: 2) {
+                Text("大").font(specimenSwiftUIFont(size: 32))
+                Text("小").font(specimenSwiftUIFont(size: 16))
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 14)
-            .padding(.bottom, 12)
+            .foregroundStyle(palette.ink)
 
-            // 预览区：「大小」字样 + 当前页正文（7-8 行 + 底部柔和渐隐）
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(alignment: .firstTextBaseline, spacing: 2) {
-                    Text("大").font(specimenSwiftUIFont(size: 32))
-                    Text("小").font(specimenSwiftUIFont(size: 16))
-                }
-                .foregroundStyle(palette.ink)
-
-                CustomizePreviewParagraph(
-                    text: resolvedPreviewString,
-                    settings: store.settings,
-                    ink: UIColor(palette.ink)
+            CustomizePreviewParagraph(
+                text: resolvedPreviewString,
+                settings: store.settings,
+                ink: UIColor(palette.ink)
+            )
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .frame(height: previewTextHeight, alignment: .top)
+            .clipped()
+            .mask(
+                LinearGradient(
+                    stops: [
+                        .init(color: .black, location: 0.0),
+                        .init(color: .black, location: 0.58),
+                        .init(color: .clear, location: 1.0),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
                 )
-                .frame(maxWidth: .infinity, alignment: .topLeading)
-                .frame(height: previewTextHeight, alignment: .top)
-                .clipped()
-                .mask(
-                    LinearGradient(
-                        stops: [
-                            .init(color: .black, location: 0.0),
-                            .init(color: .black, location: 0.58),
-                            .init(color: .clear, location: 1.0),
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
-            }
-            .padding(.horizontal, sideInset)
-            .padding(.bottom, 10)
-            .accessibilityIdentifier("reading.preview")
+            )
         }
+        .padding(.horizontal, sideInset)
+        .padding(.top, 8)
+        .padding(.bottom, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(palette.paper)
+        .background(palette.paper.ignoresSafeArea(edges: .top))
+        .accessibilityIdentifier("reading.preview")
     }
 
     // MARK: - 可滚动分组设置区（Apple Books 卡片样式）
