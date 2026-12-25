@@ -341,7 +341,7 @@ final class BangumiBatchScrapeController: ObservableObject {
             // 1) 定位系列主条目 ID（若文件夹尚未刮削，先自动检索并写入系列信息）
             var seriesID = existingSubjectID
             var inheritedPlatform = folder.trimmedPlatform ?? ""
-            var canonicalSeriesName = BookMetadataDraft.clean(preferredSeriesName) ?? folderName
+            var canonicalSeriesName = preferredSeriesName.flatMap(BookMetadataDraft.clean) ?? folderName
 
             if seriesID == nil {
                 currentItemTitle = "定位系列：\(folderName)"
