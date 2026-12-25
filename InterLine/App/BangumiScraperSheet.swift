@@ -1,15 +1,25 @@
+import SwiftData
 import SwiftUI
 
-/// Bangumi 元数据刮削弹窗：自动以清洗后的书名（保留卷号提示）搜索书籍条目，支持直接粘贴 Bangumi 链接/ID，选中后可切换同系列单行本并勾选需要写入的字段。
+/// Bangumi 元数据刮削弹窗：若书籍所属文件夹已关联 Bangumi 系列，自动直连该系列单行本列表并置顶匹配卷号（规避译名差异）；也支持手动搜索或直接粘贴 Bangumi 链接/ID。
 struct BangumiScraperSheet: View {
     let initialQuery: String
     let currentDraft: BookMetadataDraft
     let hasExistingCover: Bool
+    let parentFolderID: UUID?
     let onApply: (BookMetadataDraft) -> Void
 
+    @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
     @State private var query: String
     @State private var results: [BangumiSubjectSummary] = []
+    @State private var totalCount = 0
+    @State private var nextOffset = 0
+    @State private var hasMore = false
+    @State private var isLoadingMore = false
+    @State private var activeSearchKeyword = ""
+    @State private var linkedSeriesName: String?
+    @State private var isShowingLinkedSeries = false
     @State private var isSearching = false
     @State private var hasSearched = false
     @State private var errorMessage: String?
@@ -19,17 +29,26 @@ struct BangumiScraperSheet: View {
         initialQuery: String,
         currentDraft: BookMetadataDraft,
         hasExistingCover: Bool,
+        parentFolderID: UUID? = nil,
         onApply: @escaping (BookMetadataDraft) -> Void
     ) {
         self.initialQuery = initialQuery
         self.currentDraft = currentDraft
         self.hasExistingCover = hasExistingCover
+        self.parentFolderID = parentFolderID
         self.onApply = onApply
         _query = State(initialValue: BangumiQueryNormalizer.initialSearchQuery(from: initialQuery))
     }
 
     private var activeVolumeHint: Int? {
         BangumiQueryNormalizer.extractVolumeNumber(from: query)
+            ?? BangumiQueryNormalizer.extractVolumeNumber(from: initialQuery)
+    }
+
+    private func resolveLinkedFolder() -> BookFolder? {
+        guard let parentFolderID else { return nil }
+        return (try? context.fetch(FetchDescriptor<BookFolder>()))?
+            .first { $0.id == parentFolderID && $0.bangumiSubjectID != nil }
     }
 
     var body: some View {
@@ -69,7 +88,15 @@ struct BangumiScraperSheet: View {
         .presentationDragIndicator(.visible)
         .onAppear {
             guard !hasSearched else { return }
-            runSearch(query)
+            if let folder = resolveLinkedFolder(), let seriesID = folder.bangumiSubjectID {
+                loadLinkedSeriesVolumes(
+                    seriesID: seriesID,
+                    folderName: folder.name,
+                    platform: folder.trimmedPlatform ?? ""
+                )
+            } else {
+                runSearch(query)
+            }
         }
         .onDisappear {
             searchTask?.cancel()
@@ -81,7 +108,7 @@ struct BangumiScraperSheet: View {
         if isSearching && results.isEmpty {
             VStack(spacing: 12) {
                 ProgressView()
-                Text("正在从 Bangumi 检索…")
+                Text(linkedSeriesName != nil ? "正在加载所属系列单行本…" : "正在从 Bangumi 检索…")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
@@ -109,10 +136,40 @@ struct BangumiScraperSheet: View {
                             BangumiResultRow(item: item, matchedVolume: activeVolumeHint)
                         }
                     }
+                    if hasMore {
+                        Button {
+                            loadMore()
+                        } label: {
+                            HStack(spacing: 8) {
+                                Spacer()
+                                if isLoadingMore {
+                                    ProgressView()
+                                    Text("正在加载更多…")
+                                        .foregroundStyle(.secondary)
+                                } else {
+                                    Text("加载更多结果")
+                                        .fontWeight(.medium)
+                                }
+                                Spacer()
+                            }
+                            .padding(.vertical, 4)
+                        }
+                        .disabled(isLoadingMore || isSearching)
+                    }
                 } header: {
-                    Text("匹配结果（\(results.count)）")
+                    if isShowingLinkedSeries, let linkedSeriesName {
+                        Text("所属系列「\(linkedSeriesName)」单行本（共 \(results.count) 卷）")
+                    } else {
+                        Text(totalCount > results.count
+                             ? "匹配结果（已显示 \(results.count) / 共 \(totalCount)）"
+                             : "匹配结果（\(results.count)）")
+                    }
                 } footer: {
-                    Text("支持按「书名 + 卷号」自动展开系列单行本，或直接粘贴 bgm.tv / chii.in 条目链接精准定位。")
+                    if isShowingLinkedSeries {
+                        Text("已直接读取文件夹关联的 Bangumi 系列单行本并置顶匹配卷号，不受本地译名差异影响；如需检索其他条目可在上方搜索。")
+                    } else {
+                        Text("支持按「书名 + 卷号」自动展开系列单行本，或直接粘贴 bgm.tv / chii.in 条目链接精准定位。")
+                    }
                 }
             }
             .listStyle(.insetGrouped)
@@ -127,18 +184,60 @@ struct BangumiScraperSheet: View {
         }
     }
 
+    private func loadLinkedSeriesVolumes(seriesID: Int, folderName: String, platform: String) {
+        searchTask?.cancel()
+        isSearching = true
+        isLoadingMore = false
+        errorMessage = nil
+        linkedSeriesName = folderName
+        isShowingLinkedSeries = true
+        let volumeHint = activeVolumeHint
+
+        searchTask = Task {
+            do {
+                let volumes = try await BangumiClient.shared.fetchSeriesVolumes(
+                    seriesID: seriesID,
+                    inheritedPlatform: platform,
+                    preferredVolume: volumeHint
+                )
+                guard !Task.isCancelled else { return }
+                if !volumes.isEmpty {
+                    results = volumes
+                    totalCount = volumes.count
+                    nextOffset = volumes.count
+                    hasMore = false
+                    hasSearched = true
+                    isSearching = false
+                } else {
+                    isShowingLinkedSeries = false
+                    runSearch(query)
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                isShowingLinkedSeries = false
+                runSearch(query)
+            }
+        }
+    }
+
     private func runSearch(_ keyword: String) {
         let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         searchTask?.cancel()
         isSearching = true
+        isLoadingMore = false
+        isShowingLinkedSeries = false
         errorMessage = nil
+        activeSearchKeyword = trimmed
 
         searchTask = Task {
             do {
-                let items = try await BangumiClient.shared.searchBooks(keyword: trimmed)
+                let page = try await BangumiClient.shared.searchBooksPage(keyword: trimmed, offset: 0)
                 guard !Task.isCancelled else { return }
-                results = items
+                results = page.items
+                totalCount = page.total
+                nextOffset = page.nextOffset
+                hasMore = page.hasMore
                 hasSearched = true
                 isSearching = false
             } catch {
@@ -146,6 +245,30 @@ struct BangumiScraperSheet: View {
                 errorMessage = error.localizedDescription
                 hasSearched = true
                 isSearching = false
+            }
+        }
+    }
+
+    private func loadMore() {
+        guard hasMore, !isLoadingMore, !isSearching, !activeSearchKeyword.isEmpty else { return }
+        let keyword = activeSearchKeyword
+        let offset = nextOffset
+        isLoadingMore = true
+
+        searchTask = Task {
+            do {
+                let page = try await BangumiClient.shared.searchBooksPage(keyword: keyword, offset: offset)
+                guard !Task.isCancelled else { return }
+                let existingIDs = Set(results.map(\.id))
+                let appended = page.items.filter { !existingIDs.contains($0.id) }
+                results.append(contentsOf: appended)
+                totalCount = max(page.total, results.count)
+                nextOffset = page.nextOffset
+                hasMore = page.hasMore && !page.items.isEmpty
+                isLoadingMore = false
+            } catch {
+                guard !Task.isCancelled else { return }
+                isLoadingMore = false
             }
         }
     }

@@ -756,6 +756,68 @@ final class SettingsAndBackupTests: XCTestCase {
         // 设置内搜索可直达书本导出
         XCTAssertEqual(SettingsSearchIndex.search("书本导出").first?.destination, .storage)
     }
+
+    func testBangumiSearchPaginationDecoding() throws {
+        let firstPageJSON = Data(#"""
+        {
+          "total": 45,
+          "limit": 25,
+          "offset": 0,
+          "data": [
+            { "id": 1001, "name": "Test Book 1", "name_cn": "测试书 1", "platform": "轻小说" },
+            { "id": 1002, "name": "Test Book 2", "name_cn": "测试书 2", "platform": "轻小说" }
+          ]
+        }
+        """#.utf8)
+        let firstPage = try BangumiClient.decodeSearchPageResponse(firstPageJSON, offset: 0)
+        XCTAssertEqual(firstPage.items.count, 2)
+        XCTAssertEqual(firstPage.total, 45)
+        XCTAssertEqual(firstPage.nextOffset, 2)
+        XCTAssertTrue(firstPage.hasMore)
+
+        let lastPage = try BangumiClient.decodeSearchPageResponse(firstPageJSON, offset: 43)
+        XCTAssertEqual(lastPage.total, 45)
+        XCTAssertEqual(lastPage.nextOffset, 45)
+        XCTAssertFalse(lastPage.hasMore)
+
+        // 无「第」前缀的卷号格式与跨译名系列匹配（如本地「青春之箱」对应 Bangumi「青之箱」）
+        XCTAssertEqual(BangumiQueryNormalizer.extractVolumeNumber(from: "青春之箱 01卷"), 1)
+        XCTAssertEqual(BangumiQueryNormalizer.extractVolumeNumber(from: "青春之箱02册"), 2)
+        XCTAssertEqual(BangumiQueryNormalizer.extractVolumeNumber(from: "青春之箱 12集"), 12)
+        XCTAssertEqual(BangumiQueryNormalizer.normalizedQuery(from: "青春之箱 01卷"), "青春之箱")
+
+        let aonohakoVolumes = [
+            BangumiSubjectSummary(
+                id: 344001, name: "アオのハコ (1)", nameCN: "青之箱 (1)",
+                summary: "", date: "", platform: "漫画", score: nil,
+                imageURL: nil, largeImageURL: nil, isSeries: false, volumeCount: nil, relationLabel: "单行本"
+            ),
+            BangumiSubjectSummary(
+                id: 344002, name: "アオのハコ (2)", nameCN: "青之箱 (2)",
+                summary: "", date: "", platform: "漫画", score: nil,
+                imageURL: nil, largeImageURL: nil, isSeries: false, volumeCount: nil, relationLabel: "单行本"
+            )
+        ]
+        let siblings = ["青春之箱", "青春之箱 02卷"]
+        XCTAssertEqual(
+            BangumiVolumeMatcher.matchBook(
+                title: "青春之箱",
+                in: aonohakoVolumes,
+                seriesTitle: "青之箱",
+                siblingTitles: siblings
+            )?.id,
+            344001
+        )
+        XCTAssertEqual(
+            BangumiVolumeMatcher.matchBook(
+                title: "青春之箱 02卷",
+                in: aonohakoVolumes,
+                seriesTitle: "青之箱",
+                siblingTitles: siblings
+            )?.id,
+            344002
+        )
+    }
 }
 
 private final class DummyComicSource: ComicPageSource {

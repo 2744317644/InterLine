@@ -3,67 +3,123 @@ import SwiftUI
 
 /// 文件夹（系列）Bangumi 刮削弹窗：优先搜索并置顶「系列主条目」，支持直接粘贴 Bangumi 链接/ID，勾选写入系列简介、作者、出版社、类型与评分。
 struct BangumiFolderScraperSheet: View {
+    private struct PendingFolderBatch {
+        let folderID: UUID
+        let folderName: String
+        let seriesDisplayName: String
+        let totalBooks: Int
+        let unscrapedBooks: Int
+    }
+
+    let folderID: UUID
+    let folderContentKind: String
     let initialQuery: String
     let currentDraft: FolderMetadataDraft
     let onApply: (FolderMetadataDraft) -> Void
 
+    @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
     @State private var query: String
     @State private var results: [BangumiSubjectSummary] = []
+    @State private var totalCount = 0
+    @State private var nextOffset = 0
+    @State private var hasMore = false
+    @State private var isLoadingMore = false
+    @State private var activeSearchKeyword = ""
     @State private var isSearching = false
     @State private var hasSearched = false
     @State private var errorMessage: String?
     @State private var searchTask: Task<Void, Never>?
+    @State private var pendingBatch: PendingFolderBatch?
 
     init(
         folder: BookFolder,
         onApply: @escaping (FolderMetadataDraft) -> Void
     ) {
+        self.folderID = folder.id
+        self.folderContentKind = folder.contentKind
         self.initialQuery = folder.name
         self.currentDraft = FolderMetadataDraft(folder: folder)
         self.onApply = onApply
         _query = State(initialValue: BangumiQueryNormalizer.normalizedQuery(from: folder.name))
     }
 
+    private func folderBookCounts() -> (total: Int, unscraped: Int) {
+        let books = (try? context.fetch(FetchDescriptor<Book>()))?
+            .filter { $0.folderID == folderID && $0.contentKind == folderContentKind } ?? []
+        let unscraped = books.filter { !$0.hasScrapedMetadata }.count
+        return (books.count, unscraped)
+    }
+
     var body: some View {
-        NavigationStack {
-            content
-                .navigationTitle("刮削系列信息")
-                .navigationBarTitleDisplayMode(.inline)
-                .searchable(
-                    text: $query,
-                    placement: .navigationBarDrawer(displayMode: .always),
-                    prompt: "系列名称或 Bangumi 链接/ID"
+        Group {
+            if let pendingBatch {
+                BangumiBatchScrapeSheet(
+                    mode: .folder(
+                        folderID: pendingBatch.folderID,
+                        folderName: pendingBatch.folderName,
+                        totalBooks: pendingBatch.totalBooks,
+                        unscrapedBooks: pendingBatch.unscrapedBooks,
+                        folderHasMetadata: true
+                    ),
+                    autoStart: true,
+                    skipScrapedInitially: pendingBatch.unscrapedBooks > 0,
+                    seriesDisplayName: pendingBatch.seriesDisplayName
                 )
-                .onSubmit(of: .search) {
+            } else {
+                NavigationStack {
+                    content
+                        .navigationTitle("刮削系列信息")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .searchable(
+                            text: $query,
+                            placement: .navigationBarDrawer(displayMode: .always),
+                            prompt: "系列名称或 Bangumi 链接/ID"
+                        )
+                        .onSubmit(of: .search) {
+                            runSearch(query)
+                        }
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("取消") { dismiss() }
+                            }
+                            ToolbarItem(placement: .topBarTrailing) {
+                                Button("搜索") { runSearch(query) }
+                                    .disabled(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSearching)
+                            }
+                        }
+                        .navigationDestination(for: BangumiSubjectSummary.self) { subject in
+                            let counts = folderBookCounts()
+                            BangumiFolderApplyView(
+                                subject: subject,
+                                currentDraft: currentDraft,
+                                folderBookCount: counts.total,
+                                unscrapedBookCount: counts.unscraped
+                            ) { updatedDraft, alsoScrapeBooks, seriesDisplayName in
+                                onApply(updatedDraft)
+                                if alsoScrapeBooks && counts.total > 0 {
+                                    pendingBatch = PendingFolderBatch(
+                                        folderID: folderID,
+                                        folderName: updatedDraft.trimmedName.isEmpty ? initialQuery : updatedDraft.trimmedName,
+                                        seriesDisplayName: seriesDisplayName,
+                                        totalBooks: counts.total,
+                                        unscrapedBooks: counts.unscraped
+                                    )
+                                } else {
+                                    dismiss()
+                                }
+                            }
+                        }
+                }
+                .presentationDragIndicator(.visible)
+                .onAppear {
+                    guard !hasSearched else { return }
                     runSearch(query)
                 }
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("取消") { dismiss() }
-                    }
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button("搜索") { runSearch(query) }
-                            .disabled(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSearching)
-                    }
+                .onDisappear {
+                    searchTask?.cancel()
                 }
-                .navigationDestination(for: BangumiSubjectSummary.self) { subject in
-                    BangumiFolderApplyView(
-                        subject: subject,
-                        currentDraft: currentDraft
-                    ) { updatedDraft in
-                        onApply(updatedDraft)
-                        dismiss()
-                    }
-                }
-        }
-        .presentationDragIndicator(.visible)
-        .onAppear {
-            guard !hasSearched else { return }
-            runSearch(query)
-        }
-        .onDisappear {
-            searchTask?.cancel()
+            }
         }
     }
 
@@ -100,8 +156,30 @@ struct BangumiFolderScraperSheet: View {
                             BangumiResultRow(item: item, matchedVolume: nil)
                         }
                     }
+                    if hasMore {
+                        Button {
+                            loadMore()
+                        } label: {
+                            HStack(spacing: 8) {
+                                Spacer()
+                                if isLoadingMore {
+                                    ProgressView()
+                                    Text("正在加载更多…")
+                                        .foregroundStyle(.secondary)
+                                } else {
+                                    Text("加载更多结果")
+                                        .fontWeight(.medium)
+                                }
+                                Spacer()
+                            }
+                            .padding(.vertical, 4)
+                        }
+                        .disabled(isLoadingMore || isSearching)
+                    }
                 } header: {
-                    Text("匹配结果（\(results.count)）")
+                    Text(totalCount > results.count
+                         ? "匹配结果（已显示 \(results.count) / 共 \(totalCount)）"
+                         : "匹配结果（\(results.count)）")
                 } footer: {
                     Text("已优先置顶 Bangumi「系列」主条目；关联后可一键批量刮削本文件夹内的各卷单行本。")
                 }
@@ -123,13 +201,22 @@ struct BangumiFolderScraperSheet: View {
         guard !trimmed.isEmpty else { return }
         searchTask?.cancel()
         isSearching = true
+        isLoadingMore = false
         errorMessage = nil
+        activeSearchKeyword = trimmed
 
         searchTask = Task {
             do {
-                let items = try await BangumiClient.shared.searchBooks(keyword: trimmed, preferSeries: true)
+                let page = try await BangumiClient.shared.searchBooksPage(
+                    keyword: trimmed,
+                    preferSeries: true,
+                    offset: 0
+                )
                 guard !Task.isCancelled else { return }
-                results = items
+                results = page.items
+                totalCount = page.total
+                nextOffset = page.nextOffset
+                hasMore = page.hasMore
                 hasSearched = true
                 isSearching = false
             } catch {
@@ -140,12 +227,42 @@ struct BangumiFolderScraperSheet: View {
             }
         }
     }
+
+    private func loadMore() {
+        guard hasMore, !isLoadingMore, !isSearching, !activeSearchKeyword.isEmpty else { return }
+        let keyword = activeSearchKeyword
+        let offset = nextOffset
+        isLoadingMore = true
+
+        searchTask = Task {
+            do {
+                let page = try await BangumiClient.shared.searchBooksPage(
+                    keyword: keyword,
+                    preferSeries: true,
+                    offset: offset
+                )
+                guard !Task.isCancelled else { return }
+                let existingIDs = Set(results.map(\.id))
+                let appended = page.items.filter { !existingIDs.contains($0.id) }
+                results.append(contentsOf: appended)
+                totalCount = max(page.total, results.count)
+                nextOffset = page.nextOffset
+                hasMore = page.hasMore && !page.items.isEmpty
+                isLoadingMore = false
+            } catch {
+                guard !Task.isCancelled else { return }
+                isLoadingMore = false
+            }
+        }
+    }
 }
 
 private struct BangumiFolderApplyView: View {
     let subject: BangumiSubjectSummary
     let currentDraft: FolderMetadataDraft
-    let onConfirm: (FolderMetadataDraft) -> Void
+    let folderBookCount: Int
+    let unscrapedBookCount: Int
+    let onConfirm: (FolderMetadataDraft, Bool, String) -> Void
 
     @State private var detail: BangumiSubjectDetail?
     @State private var isLoading = true
@@ -156,10 +273,12 @@ private struct BangumiFolderApplyView: View {
     @State private var applyPublisher = false
     @State private var applyPlatformAndScore = true
     @State private var applyName = false
+    @State private var alsoScrapeBooks = false
 
     private var hasAnySelection: Bool {
         guard let detail else { return false }
-        return (applySummary && detail.summary != nil)
+        return alsoScrapeBooks
+            || (applySummary && detail.summary != nil)
             || (applyAuthor && detail.author != nil)
             || (applyPublisher && detail.publisher != nil)
             || (applyPlatformAndScore && (detail.platform != nil || (detail.score ?? 0) > 0))
@@ -265,7 +384,25 @@ private struct BangumiFolderApplyView: View {
                     } header: {
                         Text("勾选要写入系列的字段")
                     } footer: {
-                        Text("默认不覆盖已有文件夹名称，同时自动关联该系列主条目 ID 以便后续一键批量刮削单行本。")
+                        Text("默认不覆盖已有文件夹名称，同时自动关联该系列主条目 ID。")
+                    }
+
+                    if folderBookCount > 0 {
+                        Section {
+                            Toggle(isOn: $alsoScrapeBooks) {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text("同步按此系列匹配文件夹内单行本")
+                                        .font(.subheadline.weight(.medium))
+                                    Text(unscrapedBookCount > 0
+                                         ? "应用后立即按「\(detail.displayTitle)」的 Bangumi 单行本列表按卷号匹配 \(unscrapedBookCount) 本未刮削书籍，不受本地译名差异影响。"
+                                         : "文件夹内 \(folderBookCount) 本书均已刮削；开启后将按「\(detail.displayTitle)」重新匹配补齐。")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        } header: {
+                            Text("联动匹配书籍")
+                        }
                     }
                 }
             }
@@ -274,7 +411,7 @@ private struct BangumiFolderApplyView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
-                Button("应用") { applySelection() }
+                Button(alsoScrapeBooks ? "应用并匹配" : "应用") { applySelection() }
                     .fontWeight(.semibold)
                     .disabled(!hasAnySelection || isLoading)
             }
@@ -308,6 +445,7 @@ private struct BangumiFolderApplyView: View {
             applyPublisher = fetched.publisher != nil
             applyPlatformAndScore = fetched.platform != nil || (fetched.score ?? 0) > 0
             applyName = currentDraft.trimmedName.isEmpty && !fetched.displayTitle.isEmpty
+            alsoScrapeBooks = unscrapedBookCount > 0
             isLoading = false
         } catch {
             errorMessage = error.localizedDescription
@@ -327,7 +465,8 @@ private struct BangumiFolderApplyView: View {
         }
         if applyName, !detail.displayTitle.isEmpty { next.name = detail.displayTitle }
         next.bangumiSubjectID = detail.id
-        onConfirm(next)
+        let seriesName = detail.displayTitle.isEmpty ? subject.displayTitle : detail.displayTitle
+        onConfirm(next, alsoScrapeBooks, seriesName)
     }
 }
 
@@ -357,12 +496,26 @@ struct BangumiBatchScrapeSheet: View {
     }
 
     let mode: Mode
+    let autoStart: Bool
+    let seriesDisplayName: String?
 
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
     @StateObject private var controller = BangumiBatchScrapeController()
-    @State private var skipScraped = true
+    @State private var skipScraped: Bool
     @State private var includeFolders = true
+
+    init(
+        mode: Mode,
+        autoStart: Bool = false,
+        skipScrapedInitially: Bool = true,
+        seriesDisplayName: String? = nil
+    ) {
+        self.mode = mode
+        self.autoStart = autoStart
+        self.seriesDisplayName = seriesDisplayName
+        _skipScraped = State(initialValue: skipScrapedInitially)
+    }
 
     private var pendingCount: Int {
         switch mode {
@@ -417,6 +570,11 @@ struct BangumiBatchScrapeSheet: View {
             }
         }
         .presentationDragIndicator(.visible)
+        .onAppear {
+            if autoStart && controller.phase == .idle {
+                startScraping()
+            }
+        }
         .onDisappear {
             if controller.isRunning {
                 controller.cancel()
@@ -586,6 +744,7 @@ struct BangumiBatchScrapeSheet: View {
             controller.startFolderBatch(
                 folderID: folderID,
                 skipScraped: skipScraped,
+                preferredSeriesName: seriesDisplayName,
                 container: context.container
             )
         case .library:

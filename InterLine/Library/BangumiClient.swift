@@ -157,6 +157,14 @@ struct BangumiSubjectRelations: Equatable, Sendable {
     let parentSeriesID: Int?
 }
 
+/// 分页搜索结果：记录当前页条目、Bangumi 返回总数及下一页 offset。
+struct BangumiSearchPage: Equatable, Sendable {
+    let items: [BangumiSubjectSummary]
+    let total: Int
+    let nextOffset: Int
+    let hasMore: Bool
+}
+
 enum BangumiError: LocalizedError {
     case emptyKeyword
     case invalidResponse
@@ -227,10 +235,16 @@ enum BangumiQueryNormalizer {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return nil }
 
-        // 1) 显式中文卷/册/本/话/回/部（如 "第2卷"、"第02册"、"第二本"）
+        // 1) 显式中文卷/册/本/话/回/部/集（如 "第2卷"、"第02册"、"第二本"、"01卷"、"1册"）
         if let token = firstCapturedString(
             in: text,
-            pattern: #"第\s*([0-9一二两三四五六七八九十百]+)\s*[卷册本话回部]\s*$"#
+            pattern: #"第\s*([0-9一二两三四五六七八九十百]+)\s*[卷册本话回部集]\s*$"#
+        ), let vol = parsePositiveVolume(token) {
+            return vol
+        }
+        if let token = firstCapturedString(
+            in: text,
+            pattern: #"(?<![0-9.])0*([1-9]\d{0,2})\s*[卷册本话回部集]\s*$"#
         ), let vol = parsePositiveVolume(token) {
             return vol
         }
@@ -290,9 +304,10 @@ enum BangumiQueryNormalizer {
         // 把下划线替换为分隔空格，避免 "安可短篇集_01" 连成整体
         text = text.replacingOccurrences(of: "_", with: " ")
 
-        // 去掉末尾卷号，如 "第01卷"、"第二本"、"Vol.2"、"v3"、" 01"、"书名2"
+        // 去掉末尾卷号，如 "第01卷"、"01卷"、"第二本"、"Vol.2"、"v3"、" 01"、"书名2"
         let volumePatterns = [
-            #"\s*第\s*[0-9一二两三四五六七八九十百]+[卷册本话回部]\s*$"#,
+            #"\s*第\s*[0-9一二两三四五六七八九十百]+[卷册本话回部集]\s*$"#,
+            #"\s*(?<![0-9.])0*[1-9]\d{0,2}\s*[卷册本话回部集]\s*$"#,
             #"\s*(?i)(vol\.?|volume|v)\s*\d+\s*$"#,
             #"\s+\d{1,3}\s*$"#,
             #"(?<=[!！?？·\-–—])0*[1-9]\d{0,2}\s*$"#,
@@ -460,39 +475,62 @@ actor BangumiClient {
     }
 
     /// 搜索书籍类条目（type = 1，涵盖轻小说、小说与漫画）。
-    /// - 若输入为 Bangumi 链接（如 `https://chii.in/subject/353000`）或条目 ID，则直接拉取该条目。
-    /// - 若 `preferSeries` 为 `true`（文件夹/系列刮削），跳过单行本展开并将系列主条目排至首位。
-    /// - 若输入携带卷号（如 `败犬女主太多了！ 2`、`第2卷`），自动以系列名搜索并展开系列关联的「单行本」，将对应卷号排至首位。
     func searchBooks(
         keyword: String,
         preferSeries: Bool = false,
-        limit: Int = 20
+        limit: Int = 25
     ) async throws -> [BangumiSubjectSummary] {
+        try await searchBooksPage(keyword: keyword, preferSeries: preferSeries, offset: 0, limit: limit).items
+    }
+
+    /// 分页搜索书籍类条目（支持加载更多，突破单页 20/25 条限制）。
+    /// - 若输入为 Bangumi 链接（如 `https://chii.in/subject/353000`）或条目 ID，则直接拉取该条目。
+    /// - 若 `preferSeries` 为 `true`（文件夹/系列刮削），跳过单行本展开并将系列主条目排至首位。
+    /// - 若 `offset == 0` 且输入携带卷号（如 `败犬女主太多了！ 2`、`第2卷`），自动以系列名搜索并展开系列关联的「单行本」，将对应卷号排至首位。
+    func searchBooksPage(
+        keyword: String,
+        preferSeries: Bool = false,
+        offset: Int = 0,
+        limit: Int = 25
+    ) async throws -> BangumiSearchPage {
         let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw BangumiError.emptyKeyword }
 
         // 1) 直接支持粘贴 Bangumi 条目 URL 或条目 ID
         if let directID = BangumiQueryNormalizer.extractSubjectID(from: trimmed) {
             let detail = try await fetchDetail(id: directID)
-            return [detail.asSummary]
+            return BangumiSearchPage(items: [detail.asSummary], total: 1, nextOffset: 1, hasMore: false)
         }
 
         let preferredVolume = preferSeries ? nil : BangumiQueryNormalizer.extractVolumeNumber(from: trimmed)
         let baseKeyword = BangumiQueryNormalizer.normalizedQuery(from: trimmed)
         let effectiveQuery = baseKeyword.isEmpty ? trimmed : baseKeyword
 
-        // 2) 主检索（优先用去掉卷号的系列书名命中主条目，避免 Meilisearch 漏掉单行本）
-        var primaryResults = try await performSubjectSearch(keyword: effectiveQuery, limit: limit)
+        // 2) 翻页请求（offset > 0）直接向 Bangumi 请求下一页，避免重复展开系列
+        if offset > 0 {
+            let page = try await performSubjectSearch(keyword: effectiveQuery, offset: offset, limit: limit)
+            let items = preferSeries ? Self.rankSeriesFirst(page.items) : page.items
+            return BangumiSearchPage(items: items, total: page.total, nextOffset: page.nextOffset, hasMore: page.hasMore)
+        }
+
+        // 3) 首页主检索（优先用去掉卷号的系列书名命中主条目，避免 Meilisearch 漏掉单行本）
+        let firstPage = try await performSubjectSearch(keyword: effectiveQuery, offset: 0, limit: limit)
+        var primaryResults = firstPage.items
 
         if preferSeries {
-            return Self.rankSeriesFirst(primaryResults)
+            return BangumiSearchPage(
+                items: Self.rankSeriesFirst(primaryResults),
+                total: firstPage.total,
+                nextOffset: firstPage.nextOffset,
+                hasMore: firstPage.hasMore
+            )
         }
 
         guard let targetVolume = preferredVolume else {
-            return primaryResults
+            return firstPage
         }
 
-        // 3) 若带卷号，展开前几个候选系列条目的「单行本」列表（Bangumi 单行本常只挂在系列关联下）
+        // 4) 若带卷号，展开前几个候选系列条目的「单行本」列表（Bangumi 单行本常只挂在系列关联下）
         let seriesCandidates = Self.selectSeriesCandidates(from: primaryResults, maxCount: 3)
         var expandedVolumes: [BangumiSubjectSummary] = []
 
@@ -522,11 +560,12 @@ actor BangumiClient {
             preferredVolume: targetVolume
         )
 
-        // 4) 若未命中对应卷号且原词与清洗词不同（如无系列主条目的独立卷），再以原词兜底检索一次
+        // 5) 若未命中对应卷号且原词与清洗词不同（如无系列主条目的独立卷），再以原词兜底检索一次
         let hasExactMatch = merged.contains { $0.volumeNumber == targetVolume }
         if !hasExactMatch, effectiveQuery != trimmed {
-            if let rawResults = try? await performSubjectSearch(keyword: trimmed, limit: limit), !rawResults.isEmpty {
-                primaryResults = rawResults + primaryResults
+            if let rawPage = try? await performSubjectSearch(keyword: trimmed, offset: 0, limit: limit),
+               !rawPage.items.isEmpty {
+                primaryResults = rawPage.items + primaryResults
                 merged = Self.mergeAndRankResults(
                     searchResults: primaryResults,
                     expandedVolumes: expandedVolumes,
@@ -535,14 +574,19 @@ actor BangumiClient {
             }
         }
 
-        return merged
+        return BangumiSearchPage(
+            items: merged,
+            total: max(firstPage.total, merged.count),
+            nextOffset: firstPage.nextOffset,
+            hasMore: firstPage.hasMore
+        )
     }
 
-    private func performSubjectSearch(keyword: String, limit: Int) async throws -> [BangumiSubjectSummary] {
+    private func performSubjectSearch(keyword: String, offset: Int, limit: Int) async throws -> BangumiSearchPage {
         var components = URLComponents(url: Self.baseURL.appendingPathComponent("/v0/search/subjects"), resolvingAgainstBaseURL: false)
         components?.queryItems = [
             URLQueryItem(name: "limit", value: String(min(max(limit, 1), 25))),
-            URLQueryItem(name: "offset", value: "0")
+            URLQueryItem(name: "offset", value: String(max(offset, 0)))
         ]
         guard let url = components?.url else { throw BangumiError.invalidResponse }
 
@@ -558,7 +602,7 @@ actor BangumiClient {
 
         let (data, response) = try await session.data(for: request)
         try validate(response: response)
-        return try Self.decodeSearchResponse(data)
+        return try Self.decodeSearchPageResponse(data, offset: offset)
     }
 
     /// 获取某个条目的关联书籍条目：返回其下属「单行本」列表及所属「系列」主条目 ID。
@@ -588,6 +632,32 @@ actor BangumiClient {
             return parentRelations.volumes.filter { $0.id != subjectID }
         }
         return []
+    }
+
+    /// 直接拉取已知系列主条目的全部单行本；若指定了目标卷号，自动把匹配该卷的单行本置顶。
+    func fetchSeriesVolumes(
+        seriesID: Int,
+        inheritedPlatform: String = "",
+        preferredVolume: Int? = nil
+    ) async throws -> [BangumiSubjectSummary] {
+        let relations = try await fetchRelatedSubjects(subjectID: seriesID, inheritedPlatform: inheritedPlatform)
+        var volumes = relations.volumes
+        if volumes.isEmpty, let parentID = relations.parentSeriesID, parentID != seriesID {
+            let parentRelations = try await fetchRelatedSubjects(subjectID: parentID, inheritedPlatform: inheritedPlatform)
+            volumes = parentRelations.volumes
+        }
+        guard let preferredVolume, !volumes.isEmpty else { return volumes }
+        let matched = volumes.filter { $0.volumeNumber == preferredVolume }
+        let rest = volumes.filter { $0.volumeNumber != preferredVolume }
+        if !matched.isEmpty {
+            return matched + rest
+        }
+        // 第 1 卷若未在标题中标注 "(1)"，复用卷号映射表置顶第 1 卷
+        if preferredVolume == 1,
+           let first = BangumiVolumeMatcher.resolveVolumeMap(from: volumes)[1] {
+            return [first] + volumes.filter { $0.id != first.id }
+        }
+        return volumes
     }
 
     /// 获取单个条目的完整详情（含完整简介与 infobox 出版元数据）。
@@ -630,8 +700,12 @@ actor BangumiClient {
     // MARK: - 独立解码与排序方法（便于单元测试）
 
     static func decodeSearchResponse(_ data: Data) throws -> [BangumiSubjectSummary] {
+        try decodeSearchPageResponse(data, offset: 0).items
+    }
+
+    static func decodeSearchPageResponse(_ data: Data, offset: Int) throws -> BangumiSearchPage {
         let decoded = try JSONDecoder().decode(SearchResponseDTO.self, from: data)
-        return decoded.data.map { dto in
+        let items = decoded.data.map { dto in
             let isSeries = dto.series ?? false
             let volumeCount = (dto.volumes ?? 0) > 0 ? dto.volumes : nil
             return BangumiSubjectSummary(
@@ -649,6 +723,15 @@ actor BangumiClient {
                 relationLabel: isSeries ? "系列" : nil
             )
         }
+        let nextOffset = max(offset, 0) + items.count
+        let reportedTotal = decoded.total ?? nextOffset
+        let hasMore = !items.isEmpty && nextOffset < reportedTotal
+        return BangumiSearchPage(
+            items: items,
+            total: max(reportedTotal, nextOffset),
+            nextOffset: nextOffset,
+            hasMore: hasMore
+        )
     }
 
     static func decodeRelatedSubjectsResponse(
@@ -855,6 +938,7 @@ actor BangumiClient {
     }
 
     private struct SearchResponseDTO: Decodable {
+        let total: Int?
         let data: [SubjectDTO]
     }
 

@@ -173,9 +173,9 @@ enum EPUBOPFMetadataRewriter {
         if let series = metadata.series {
             if isEPUB3 {
                 additions.append(#"<meta property="belongs-to-collection" id="interline-collection">\#(escapeXML(series))</meta>"#)
-                additions.append(#"<meta refines="#interline-collection" property="collection-type">series</meta>"#)
+                additions.append(##"<meta refines="#interline-collection" property="collection-type">series</meta>"##)
                 if let index = metadata.seriesIndex {
-                    additions.append(#"<meta refines="#interline-collection" property="group-position">\#(escapeXML(index))</meta>"#)
+                    additions.append(##"<meta refines="#interline-collection" property="group-position">\##(escapeXML(index))</meta>"##)
                 }
             }
             additions.append(#"<meta name="calibre:series" content="\#(escapeXMLAttribute(series))"/>"#)

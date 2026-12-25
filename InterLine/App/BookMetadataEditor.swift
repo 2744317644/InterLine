@@ -85,7 +85,8 @@ struct BookMetadataEditor: View {
                 BangumiScraperSheet(
                     initialQuery: draft.trimmedTitle.isEmpty ? book.title : draft.trimmedTitle,
                     currentDraft: draft,
-                    hasExistingCover: newCover != nil || existingCover != nil || book.hasCover
+                    hasExistingCover: newCover != nil || existingCover != nil || book.hasCover,
+                    parentFolderID: book.folderID
                 ) { updated in
                     draft = updated
                     if let data = updated.coverData, let image = UIImage(data: data) {

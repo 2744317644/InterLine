@@ -163,7 +163,8 @@ struct BookDetailScreen: View {
             BangumiScraperSheet(
                 initialQuery: book.title,
                 currentDraft: BookMetadataDraft(book: book),
-                hasExistingCover: book.hasCover
+                hasExistingCover: book.hasCover,
+                parentFolderID: book.folderID
             ) { updatedDraft in
                 applyScrapedDraft(updatedDraft)
             }

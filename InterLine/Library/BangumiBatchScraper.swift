@@ -46,34 +46,59 @@ enum BangumiVolumeMatcher {
         }
 
         // 无卷号时先尝试匹配特殊单行本（例如 "败犬女主太多了！ SSS" / "安可短篇集"）
+        // 同时考虑文件夹名与同文件夹内书籍的公共基础名（例如文件夹已改名为「青之箱」，而书名仍叫「青春之箱 番外」）
         let normalizedTitle = canonicalText(title)
         let normalizedSeries = canonicalText(BangumiQueryNormalizer.normalizedQuery(from: seriesTitle))
+        let siblingCommonBase = commonCanonicalBase(from: siblingTitles)
+        let candidatePrefixes = [normalizedSeries, siblingCommonBase]
+            .compactMap { $0 }
+            .filter { !$0.isEmpty }
         let unnumberedVolumes = volumes.filter { $0.volumeNumber == nil }
 
         if !normalizedTitle.isEmpty {
-            let distinctiveSuffix = normalizedTitle.replacingOccurrences(of: normalizedSeries, with: "")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            if !distinctiveSuffix.isEmpty {
-                if let specialMatch = unnumberedVolumes.first(where: { item in
-                    canonicalText(item.nameCN).contains(distinctiveSuffix)
-                        || canonicalText(item.name).contains(distinctiveSuffix)
-                }) {
-                    return specialMatch
+            for prefix in candidatePrefixes {
+                let distinctiveSuffix = normalizedTitle.replacingOccurrences(of: prefix, with: "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if !distinctiveSuffix.isEmpty, distinctiveSuffix != normalizedTitle {
+                    if let specialMatch = unnumberedVolumes.first(where: { item in
+                        canonicalText(item.nameCN).contains(distinctiveSuffix)
+                            || canonicalText(item.name).contains(distinctiveSuffix)
+                    }) {
+                        return specialMatch
+                    }
                 }
             }
         }
 
-        // 若本地书名就是系列基础名（如《败犬女主太多了！》无 "01" 后缀），且同系列中没有其他书声明自己是第 1 卷，则归为第 1 卷
+        // 若本地书名就是系列基础名（如《败犬女主太多了！》或《青春之箱》无 "01" 后缀），
+        // 且同文件夹中没有其他书声明自己是第 1 卷，则归为第 1 卷（即使文件夹已重命名为 Bangumi 正式译名「青之箱」也能命中）
         let bookBase = canonicalText(BangumiQueryNormalizer.normalizedQuery(from: title))
         let anotherClaimsVol1 = siblingTitles.contains { sibling in
             sibling != title && BangumiQueryNormalizer.extractVolumeNumber(from: sibling) == 1
         }
-        if !anotherClaimsVol1, !bookBase.isEmpty,
-           (bookBase == normalizedSeries || bookBase.contains(normalizedSeries) || normalizedSeries.contains(bookBase)) {
-            return volumeMap[1]
+        if !anotherClaimsVol1, !bookBase.isEmpty {
+            let matchesKnownBase = candidatePrefixes.contains { prefix in
+                bookBase == prefix || bookBase.contains(prefix) || prefix.contains(bookBase)
+            }
+            if matchesKnownBase {
+                return volumeMap[1]
+            }
         }
 
         return nil
+    }
+
+    private static func commonCanonicalBase(from titles: [String]) -> String? {
+        var counts: [String: Int] = [:]
+        for title in titles {
+            let base = canonicalText(BangumiQueryNormalizer.normalizedQuery(from: title))
+            guard !base.isEmpty else { continue }
+            counts[base, default: 0] += 1
+        }
+        guard let top = counts.max(by: { $0.value < $1.value }), top.value >= 2 else {
+            return nil
+        }
+        return top.key
     }
 
     /// 按分区类型（书库 vs 漫画）从候选列表中挑选最合适的系列主条目。
@@ -243,13 +268,19 @@ final class BangumiBatchScrapeController: ObservableObject {
     func startFolderBatch(
         folderID: UUID,
         skipScraped: Bool,
+        preferredSeriesName: String? = nil,
         container: ModelContainer
     ) {
         resetCounters()
         phase = .running
         task = Task { [weak self] in
             guard let self else { return }
-            await self.runFolderBatch(folderID: folderID, skipScraped: skipScraped, container: container)
+            await self.runFolderBatch(
+                folderID: folderID,
+                skipScraped: skipScraped,
+                preferredSeriesName: preferredSeriesName,
+                container: container
+            )
         }
     }
 
@@ -286,6 +317,7 @@ final class BangumiBatchScrapeController: ObservableObject {
     private func runFolderBatch(
         folderID: UUID,
         skipScraped: Bool,
+        preferredSeriesName: String?,
         container: ModelContainer
     ) async {
         do {
@@ -309,6 +341,7 @@ final class BangumiBatchScrapeController: ObservableObject {
             // 1) 定位系列主条目 ID（若文件夹尚未刮削，先自动检索并写入系列信息）
             var seriesID = existingSubjectID
             var inheritedPlatform = folder.trimmedPlatform ?? ""
+            var canonicalSeriesName = BookMetadataDraft.clean(preferredSeriesName) ?? folderName
 
             if seriesID == nil {
                 currentItemTitle = "定位系列：\(folderName)"
@@ -317,6 +350,9 @@ final class BangumiBatchScrapeController: ObservableObject {
                 if let matchedSeries = BangumiVolumeMatcher.pickBestSeries(from: searchResults, contentKind: folderKind) {
                     seriesID = matchedSeries.id
                     if inheritedPlatform.isEmpty { inheritedPlatform = matchedSeries.platform }
+                    if !matchedSeries.displayTitle.isEmpty {
+                        canonicalSeriesName = matchedSeries.displayTitle
+                    }
                 }
             }
 
@@ -327,6 +363,9 @@ final class BangumiBatchScrapeController: ObservableObject {
                         let merged = BangumiVolumeMatcher.mergeFolderDraft(existing: existingFolderDraft, detail: detail)
                         try? FolderChanges.updateMetadata(folderID, draft: merged, in: container)
                         if inheritedPlatform.isEmpty { inheritedPlatform = detail.platform ?? "" }
+                        if !detail.displayTitle.isEmpty {
+                            canonicalSeriesName = detail.displayTitle
+                        }
                         updatedFoldersCount += 1
                     }
                 }
@@ -345,8 +384,8 @@ final class BangumiBatchScrapeController: ObservableObject {
                 return
             }
 
-            // 2) 拉取系列下所有单行本
-            currentItemTitle = "拉取「\(folderName)」单行本列表…"
+            // 2) 拉取系列下所有单行本（直接基于已选中的 Bangumi 系列主条目 ID，不受本地译名差异影响）
+            currentItemTitle = "拉取「\(canonicalSeriesName)」单行本列表…"
             let volumes = await cachedVolumes(for: resolvedSeriesID, inheritedPlatform: inheritedPlatform)
             guard !Task.isCancelled else { phase = .cancelled; return }
 
@@ -361,12 +400,28 @@ final class BangumiBatchScrapeController: ObservableObject {
                     continue
                 }
 
-                guard let matched = BangumiVolumeMatcher.matchBook(
+                var matchedID = BangumiVolumeMatcher.matchBook(
                     title: book.title,
                     in: volumes,
-                    seriesTitle: folderName,
+                    seriesTitle: canonicalSeriesName,
                     siblingTitles: siblingTitles
-                ) else {
+                )?.id
+
+                // 若某卷尚未在 Bangumi 系列关联列表中登记，回退用已选中的 Bangumi 系列名 + 卷号精准检索（而非易产生译名误差的本地书名）
+                if matchedID == nil,
+                   let targetVolume = BangumiQueryNormalizer.extractVolumeNumber(from: book.title) {
+                    let seriesQuery = "\(canonicalSeriesName) \(targetVolume)"
+                    let candidates = await cachedStandaloneSearch(query: seriesQuery)
+                    if let fallback = BangumiVolumeMatcher.pickBestStandaloneMatch(
+                        for: seriesQuery,
+                        contentKind: book.contentKind,
+                        candidates: candidates
+                    ) {
+                        matchedID = fallback.id
+                    }
+                }
+
+                guard let subjectID = matchedID else {
                     unmatchedItems.append(book.title)
                     failedCount += 1
                     processedCount += 1
@@ -375,8 +430,8 @@ final class BangumiBatchScrapeController: ObservableObject {
 
                 let ok = await scrapeAndSaveBook(
                     book: book,
-                    subjectID: matched.id,
-                    fallbackSeriesName: folderName,
+                    subjectID: subjectID,
+                    fallbackSeriesName: canonicalSeriesName,
                     container: container
                 )
                 if ok {
