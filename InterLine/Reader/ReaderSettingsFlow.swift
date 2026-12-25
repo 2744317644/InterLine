@@ -621,7 +621,9 @@ private struct ReaderCustomizeSettingsView: View {
     }
 
     private func previewHeader(palette: (paper: Color, ink: Color, isDark: Bool)) -> some View {
-        let sideInset = CGFloat(max(20, min(52, 32 * store.settings.pageMargins)))
+        let marginProgress = (store.settings.clampedPageMargins - ReaderSettings.pageMarginRange.lowerBound)
+            / (ReaderSettings.pageMarginRange.upperBound - ReaderSettings.pageMarginRange.lowerBound)
+        let sideInset = CGFloat(20 + marginProgress * 36)
 
         return VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .firstTextBaseline, spacing: 2) {
@@ -796,11 +798,11 @@ private struct ReaderCustomizeSettingsView: View {
 
                         cardDivider()
                         appleBooksSliderRow(
-                            title: "左右页边距",
-                            valueText: "\(store.settings.pageMargins.formatted(.number.precision(.fractionLength(1)))) 倍",
-                            value: $store.settings.pageMargins,
-                            range: 0.5...2.5,
-                            step: 0.1
+                            title: "页边空白",
+                            valueText: store.settings.pageMarginPercentText,
+                            value: pageMarginsBinding,
+                            range: ReaderSettings.pageMarginRange,
+                            step: 0.05
                         ) {
                             HorizontalMarginGlyph()
                         }
@@ -1244,6 +1246,13 @@ private struct ReaderCustomizeSettingsView: View {
                     useDefaults = true
                 }
             }
+        )
+    }
+
+    private var pageMarginsBinding: Binding<Double> {
+        Binding(
+            get: { store.settings.clampedPageMargins },
+            set: { store.settings.pageMargins = $0 }
         )
     }
 

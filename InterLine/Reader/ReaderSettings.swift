@@ -384,6 +384,20 @@ struct ReaderSettings: Codable, Equatable {
         isLetterSpacingEnabled ? min(0.3, max(0, letterSpacing ?? 0.05)) : nil
     }
 
+    /// Readium 在手机端实测有效页边距范围（超过 1.7 会被 Readium CSS 钳制不再变化）。
+    static let pageMarginRange: ClosedRange<Double> = 0.5...1.7
+
+    var clampedPageMargins: Double {
+        min(Self.pageMarginRange.upperBound, max(Self.pageMarginRange.lowerBound, pageMargins))
+    }
+
+    /// Apple Books 风格「页边空白」百分比文案（默认 1.0 为 0%，左滑收窄、右滑留白加大）。
+    var pageMarginPercentText: String {
+        let percent = Int(((clampedPageMargins - 1.0) * 100).rounded())
+        if percent == 0 { return "0%" }
+        return percent > 0 ? "+\(percent)%" : "\(percent)%"
+    }
+
     /// 实际上下边距（pt）。
     var verticalMarginPoints: Double {
         min(64, max(0, verticalMargins ?? 24))
@@ -743,7 +757,7 @@ final class ReaderSettingsStore: ObservableObject {
             fontWeight: settings.resolvedFontWeight,
             letterSpacing: settings.activeLetterSpacing,
             lineHeight: settings.activeLineHeight,
-            pageMargins: settings.pageMargins,
+            pageMargins: settings.clampedPageMargins,
             paragraphIndent: settings.paragraphIndent?.rem,
             paragraphSpacing: settings.resolvedParagraphSpacing,
             publisherStyles: settings.usePublisherStyles,

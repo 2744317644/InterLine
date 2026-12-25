@@ -130,9 +130,16 @@ struct GlobalEbookSettingsView: View {
                 }
                 .appSensoryFeedback(.selection, trigger: store.settings.scroll)
                 VStack(alignment: .leading, spacing: 4) {
-                    LabeledContent("页边距", value: "\(store.settings.pageMargins.formatted()) 倍")
-                    Slider(value: $store.settings.pageMargins, in: 0.5...2.5, step: 0.1)
-                        .appSliderBoundaryHaptics(value: store.settings.pageMargins, in: 0.5...2.5)
+                    LabeledContent("页边空白", value: store.settings.pageMarginPercentText)
+                    Slider(
+                        value: Binding(
+                            get: { store.settings.clampedPageMargins },
+                            set: { store.settings.pageMargins = $0 }
+                        ),
+                        in: ReaderSettings.pageMarginRange,
+                        step: 0.05
+                    )
+                    .appSliderBoundaryHaptics(value: store.settings.clampedPageMargins, in: ReaderSettings.pageMarginRange)
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     LabeledContent("上下边距", value: "\(Int(store.settings.verticalMarginPoints.rounded())) pt")
