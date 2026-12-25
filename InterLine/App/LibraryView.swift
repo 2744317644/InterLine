@@ -219,6 +219,7 @@ struct LibraryView: View {
                     .animation(sectionAnimation, value: shelf.section)
                 }
                 .accessibilityLabel("切换分区，当前为\(shelf.section.rawValue)")
+                .appSensoryFeedback(.selection, trigger: shelf.section)
             }
             ToolbarItemGroup(placement: .topBarTrailing) {
                 ShelfImportButton()

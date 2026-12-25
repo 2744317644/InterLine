@@ -118,7 +118,7 @@ struct ReaderQuickMenu: View {
     }
 }
 
-/// 阅读界面二级分类设置面板（同时复用于全局「设置 → 电子书阅读」）：顶部分段切换「外观 / 排版 / 页面 / 手势」，内部复用原生分组 Form。
+/// 阅读界面二级分类设置面板：顶部分段切换「外观 / 排版 / 页面 / 手势」，内部复用原生分组 Form。
 struct ReaderSettingsFlow: View {
     @EnvironmentObject private var store: ReaderSettingsStore
     @EnvironmentObject private var interaction: ReaderInteractionStore
@@ -135,40 +135,30 @@ struct ReaderSettingsFlow: View {
     @State private var pickingFont = false
     @State private var fontFailed = false
     @Environment(\.dynamicTypeSize) private var typeSize
-    private let embedded: Bool
 
     private var panelRow: Color? {
-        embedded ? nil : ReadingSheetBackground.rowColor(reduceTransparency: reduceTransparency)
+        ReadingSheetBackground.rowColor(reduceTransparency: reduceTransparency)
     }
 
-    init(initialCategory: ReaderSettingsCategory? = nil, embedded: Bool = false) {
+    init(initialCategory: ReaderSettingsCategory? = nil) {
         _selectedTab = State(initialValue: initialCategory ?? .appearance)
-        self.embedded = embedded
     }
 
     var body: some View {
-        Group {
-            if embedded {
-                settingsBody
-                    .navigationTitle("电子书阅读")
-                    .navigationBarTitleDisplayMode(.inline)
-            } else {
-                NavigationStack {
-                    settingsBody
-                        .toolbarBackground(.hidden, for: .navigationBar)
-                        .navigationTitle("阅读设置")
-                        .navigationBarTitleDisplayMode(.inline)
-                        .toolbar {
-                            ToolbarItem(placement: .topBarTrailing) {
-                                Button { dismiss() } label: {
-                                    Label("关闭", systemImage: "xmark")
-                                }
-                            }
+        NavigationStack {
+            settingsBody
+                .toolbarBackground(.hidden, for: .navigationBar)
+                .navigationTitle("阅读设置")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button { dismiss() } label: {
+                            Label("关闭", systemImage: "xmark")
                         }
+                    }
                 }
-                .modifier(ReaderSheetStyle())
-            }
         }
+        .modifier(ReaderSheetStyle())
         .fileImporter(isPresented: $pickingFont, allowedContentTypes: [.font]) { result in
             Task { @MainActor in
                 do {
@@ -331,14 +321,12 @@ struct ReaderSettingsFlow: View {
         }
         .listRowBackground(panelRow)
 
-        if !embedded {
-            Section {
-                ReadingBrightnessControls()
-            } footer: {
-                Text("拖动滑杆即可启用独立阅读亮度，退出阅读后自动恢复系统亮度。")
-            }
-            .listRowBackground(panelRow)
+        Section {
+            ReadingBrightnessControls()
+        } footer: {
+            Text("拖动滑杆即可启用独立阅读亮度，退出阅读后自动恢复系统亮度。")
         }
+        .listRowBackground(panelRow)
 
         Section {
             Toggle(isOn: followSystemBinding) {
@@ -377,18 +365,16 @@ struct ReaderSettingsFlow: View {
         }
         .listRowBackground(panelRow)
 
-        if !embedded {
-            Section {
-                NavigationLink {
-                    ReadingHUDSettings()
-                        .navigationTitle("HUD 与状态栏")
-                        .environment(\.readingPanelRow, panelRow)
-                } label: {
-                    Label("HUD 与状态栏", systemImage: "rectangle.grid.1x2")
-                }
+        Section {
+            NavigationLink {
+                ReadingHUDSettings()
+                    .navigationTitle("HUD 与状态栏")
+                    .environment(\.readingPanelRow, panelRow)
+            } label: {
+                Label("HUD 与状态栏", systemImage: "rectangle.grid.1x2")
             }
-            .listRowBackground(panelRow)
         }
+        .listRowBackground(panelRow)
     }
 
     @ViewBuilder

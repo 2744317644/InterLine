@@ -211,16 +211,14 @@ struct FolderBooksView: View {
                         open(current)
                     } label: {
                         Label(current.lastOpenedAt != nil ? "继续阅读本卷" : "阅读本卷",
-                              systemImage: "book.fill")
-                            .font(.headline.weight(.semibold))
-                            .foregroundStyle(.primary)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 52)
-                            .contentShape(Capsule())
+                              systemImage: "book.pages.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: 220)
+                            .padding(.vertical, 4)
                     }
-                    .buttonStyle(.plain)
-                    .toolbarGlass(in: Capsule(), interactive: true)
-                    .padding(.horizontal, 44)
+                    .buttonStyle(.borderedProminent)
+                    .buttonBorderShape(.capsule)
+                    .controlSize(.regular)
                     .padding(.top, 12)
                     .accessibilityLabel("\(current.lastOpenedAt != nil ? "继续阅读" : "阅读")《\(current.title)》")
                     if let last = startBook, last.id != current.id, last.lastOpenedAt != nil {

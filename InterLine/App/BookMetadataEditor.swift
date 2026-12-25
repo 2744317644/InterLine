@@ -59,7 +59,6 @@ struct BookMetadataEditor: View {
             }
             .navigationTitle("编辑元数据")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(.visible, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { dismiss() }

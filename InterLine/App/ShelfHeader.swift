@@ -66,6 +66,7 @@ struct ShelfSortMenu: View {
         }
         .accessibilityLabel("排序方式")
         .accessibilityValue(sort.rawValue)
+        .appSensoryFeedback(.selection, trigger: sort)
     }
 }
 
@@ -91,6 +92,9 @@ struct ShelfMoreMenu: View {
         }
         .accessibilityLabel("更多")
         .accessibilityValue("\(sort.rawValue)，\(filter.rawValue)")
+        .appSensoryFeedback(.selection, trigger: sort)
+        .appSensoryFeedback(.selection, trigger: filter)
+        .appSensoryFeedback(.selection, trigger: style)
     }
 }
 

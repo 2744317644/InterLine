@@ -263,10 +263,11 @@ struct StatsView: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                HStack(spacing: 8) {
+                HStack(spacing: 4) {
                     monthButton(systemName: "chevron.left", delta: -1, disabled: false)
                     monthButton(systemName: "chevron.right", delta: 1, disabled: isDisplayingCurrentMonth)
                 }
+                .appSensoryFeedback(.selection, trigger: monthTitle)
             }
 
             if dynamicTypeSize.isAccessibilitySize {
@@ -355,10 +356,13 @@ struct StatsView: View {
         } label: {
             Image(systemName: systemName)
                 .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.primary)
+                .frame(width: 34, height: 34)
+                .background(Color.primary.opacity(0.07), in: Circle())
                 .frame(width: 44, height: 44)
-                .adaptiveGlass(in: Circle(), interactive: true)
+                .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(NoFlashButtonStyle())
         .disabled(disabled)
         .accessibilityLabel(delta < 0 ? "上个月" : "下个月")
         .opacity(disabled ? 0.35 : 1)

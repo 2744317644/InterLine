@@ -133,7 +133,7 @@ struct ComicQuickMenu: View {
     }
 }
 
-/// 漫画阅读界面二级分类设置面板（同时复用于全局「设置 → 漫画阅读」）：顶部分段切换「画面 / 翻页 / 手势」，内部复用原生分组 Form。
+/// 漫画阅读界面二级分类设置面板：顶部分段切换「画面 / 翻页 / 手势」，内部复用原生分组 Form。
 struct ComicSettingsFlow: View {
     @ObservedObject var settingsStore: ComicSettingsStore
     @AppStorage("comic.autoDouble") private var autoDouble = false
@@ -148,43 +148,33 @@ struct ComicSettingsFlow: View {
     @State private var selectedTab: ComicSettingsCategory
     @State private var useDefaults = false
     @State private var confirmReset = false
-    private let embedded: Bool
 
     private var settings: ComicReaderSettings { settingsStore.settings }
 
     private var panelRow: Color? {
-        embedded ? nil : ReadingSheetBackground.rowColor(reduceTransparency: reduceTransparency)
+        ReadingSheetBackground.rowColor(reduceTransparency: reduceTransparency)
     }
 
-    init(settingsStore: ComicSettingsStore, initialCategory: ComicSettingsCategory? = nil, embedded: Bool = false) {
+    init(settingsStore: ComicSettingsStore, initialCategory: ComicSettingsCategory? = nil) {
         self.settingsStore = settingsStore
         _selectedTab = State(initialValue: initialCategory ?? .image)
-        self.embedded = embedded
     }
 
     var body: some View {
-        Group {
-            if embedded {
-                settingsBody
-                    .navigationTitle("漫画阅读")
-                    .navigationBarTitleDisplayMode(.inline)
-            } else {
-                NavigationStack {
-                    settingsBody
-                        .toolbarBackground(.hidden, for: .navigationBar)
-                        .navigationTitle("漫画设置")
-                        .navigationBarTitleDisplayMode(.inline)
-                        .toolbar {
-                            ToolbarItem(placement: .topBarTrailing) {
-                                Button { dismiss() } label: {
-                                    Label("关闭", systemImage: "xmark")
-                                }
-                            }
+        NavigationStack {
+            settingsBody
+                .toolbarBackground(.hidden, for: .navigationBar)
+                .navigationTitle("漫画设置")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button { dismiss() } label: {
+                            Label("关闭", systemImage: "xmark")
                         }
+                    }
                 }
-                .modifier(ReaderSheetStyle())
-            }
         }
+        .modifier(ReaderSheetStyle())
         .confirmationDialog("清除本书的阅读模式、翻页方向和画面偏好，改用全局设置？", isPresented: $useDefaults, titleVisibility: .visible) {
             Button("使用全局设置", role: .destructive) { settingsStore.setIndependent(false) }
         }
@@ -284,14 +274,12 @@ struct ComicSettingsFlow: View {
         }
         .listRowBackground(panelRow)
 
-        if !embedded {
-            Section {
-                ReadingBrightnessControls()
-            } footer: {
-                Text("拖动滑杆即可启用独立阅读亮度，退出阅读后自动恢复系统亮度。")
-            }
-            .listRowBackground(panelRow)
+        Section {
+            ReadingBrightnessControls()
+        } footer: {
+            Text("拖动滑杆即可启用独立阅读亮度，退出阅读后自动恢复系统亮度。")
         }
+        .listRowBackground(panelRow)
 
         if settings.layout != .doublePage {
             Section {
@@ -318,18 +306,16 @@ struct ComicSettingsFlow: View {
             .listRowBackground(panelRow)
         }
 
-        if !embedded {
-            Section {
-                NavigationLink {
-                    ReadingHUDSettings()
-                        .navigationTitle("HUD 与状态栏")
-                        .environment(\.readingPanelRow, panelRow)
-                } label: {
-                    Label("HUD 与状态栏", systemImage: "rectangle.grid.1x2")
-                }
+        Section {
+            NavigationLink {
+                ReadingHUDSettings()
+                    .navigationTitle("HUD 与状态栏")
+                    .environment(\.readingPanelRow, panelRow)
+            } label: {
+                Label("HUD 与状态栏", systemImage: "rectangle.grid.1x2")
             }
-            .listRowBackground(panelRow)
         }
+        .listRowBackground(panelRow)
     }
 
     @ViewBuilder

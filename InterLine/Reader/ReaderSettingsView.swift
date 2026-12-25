@@ -13,7 +13,7 @@ struct ImportedFontsView: View {
                     Text("暂无导入字体")
                         .foregroundStyle(.secondary)
                 } footer: {
-                    Text("在「字体与段落」中从文件导入 TTF 或 OTF 字体后会显示在这里，可点击应用或左滑删除。")
+                    Text("在上一页从文件导入 TTF 或 OTF 字体后会显示在这里，可点击应用或左滑删除。")
                 }
                 .listRowBackground(panelRow)
             } else {
@@ -46,6 +46,7 @@ struct ImportedFontsView: View {
                 .listRowBackground(panelRow)
             }
         }
+        .appSensoryFeedback(.selection, trigger: store.settings.importedFont?.file)
         .navigationTitle("导入字体")
         .onAppear { fonts = ImportedFont.installed() }
         .scrollContentBackground(panelRow == nil ? .automatic : .hidden)
