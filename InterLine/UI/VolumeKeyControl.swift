@@ -3,7 +3,7 @@ import MediaPlayer
 import SwiftUI
 
 /// 隐藏的系统音量视图，用于捕获实体音量键并映射为上一页/下一页。
-/// 按下音量减 → 下一页，音量加 → 上一页；停止或切后台后恢复进入前的系统音量。
+/// 按下音量减 → 下一页，音量加 → 上一页；停止或退到后台前恢复进入前的系统音量。
 struct VolumeKeyControl: UIViewRepresentable {
     let enabled: Bool
     let onStep: (Bool) -> Void
@@ -44,14 +44,48 @@ struct VolumeKeyControl: UIViewRepresentable {
         private var suppressUntil = Date.distantPast
         private var savedVolume: Float?
         private var audioSessionActivated = false
+        private var lifecycleObservers: [NSObjectProtocol] = []
         private let session = AVAudioSession.sharedInstance()
 
+        init() {
+            let center = NotificationCenter.default
+            lifecycleObservers.append(center.addObserver(
+                forName: UIApplication.willResignActiveNotification, object: nil, queue: .main
+            ) { [weak self] _ in
+                self?.handleWillResignActive()
+            })
+            lifecycleObservers.append(center.addObserver(
+                forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
+            ) { [weak self] _ in
+                self?.handleDidBecomeActive()
+            })
+        }
+
         deinit {
+            lifecycleObservers.forEach(NotificationCenter.default.removeObserver)
             observation?.invalidate()
             observation = nil
             if audioSessionActivated {
                 try? session.setActive(false, options: .notifyOthersOnDeactivation)
             }
+        }
+
+        // 退后台前趁 MPVolumeView 仍在屏幕上先静默恢复音量；
+        // 若等 SwiftUI 把 scenePhase 传进来再恢复，应用已离屏，系统会弹出音量胶囊。
+        private func handleWillResignActive() {
+            guard enabled, observation != nil else { return }
+            restoreSavedVolume()
+            observation?.invalidate()
+            observation = nil
+            if audioSessionActivated {
+                try? session.setActive(false, options: .notifyOthersOnDeactivation)
+                audioSessionActivated = false
+            }
+        }
+
+        private func handleDidBecomeActive() {
+            guard enabled, observation == nil else { return }
+            start()
         }
 
         func setEnabled(_ value: Bool) {
@@ -94,16 +128,37 @@ struct VolumeKeyControl: UIViewRepresentable {
         func stop() {
             observation?.invalidate()
             observation = nil
-            if let savedVolume {
-                let current = session.outputVolume
-                if abs(current - savedVolume) > 0.01 {
-                    setSystemVolume(savedVolume, completion: nil)
-                }
-            }
-            savedVolume = nil
+            restoreSavedVolume()
             if audioSessionActivated {
                 try? session.setActive(false, options: .notifyOthersOnDeactivation)
                 audioSessionActivated = false
+            }
+        }
+
+        private func restoreSavedVolume() {
+            guard let savedVolume else { return }
+            self.savedVolume = nil
+            guard abs(session.outputVolume - savedVolume) > 0.01 else { return }
+            if volumeView?.window != nil {
+                setSystemVolume(savedVolume, completion: nil)
+                return
+            }
+            // 视图已离窗（阅读器 dismantled）时，临时挂一个 MPVolumeView 到关键窗口压住系统音量胶囊。
+            guard UIApplication.shared.applicationState == .active,
+                  let window = UIApplication.shared.connectedScenes
+                      .compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first else { return }
+            let temp = MPVolumeView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+            temp.alpha = 0.01
+            temp.isUserInteractionEnabled = false
+            window.addSubview(temp)
+            DispatchQueue.main.async {
+                if let slider = Self.findSlider(in: temp) {
+                    slider.setValue(savedVolume, animated: false)
+                    slider.sendActions(for: .touchUpInside)
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                    temp.removeFromSuperview()
+                }
             }
         }
 
@@ -128,14 +183,14 @@ struct VolumeKeyControl: UIViewRepresentable {
         }
 
         private func setSystemVolume(_ value: Float, completion: ((Bool) -> Void)?) {
-            if let slider = findSlider(in: volumeView) {
+            if let slider = Self.findSlider(in: volumeView) {
                 slider.setValue(value, animated: false)
                 slider.sendActions(for: .touchUpInside)
                 completion?(true)
                 return
             }
             DispatchQueue.main.async { [weak self] in
-                guard let self, let slider = self.findSlider(in: self.volumeView) else {
+                guard let self, let slider = Self.findSlider(in: self.volumeView) else {
                     completion?(false)
                     return
                 }
@@ -145,7 +200,7 @@ struct VolumeKeyControl: UIViewRepresentable {
             }
         }
 
-        private func findSlider(in view: UIView?) -> UISlider? {
+        private static func findSlider(in view: UIView?) -> UISlider? {
             guard let view else { return nil }
             if let slider = view as? UISlider { return slider }
             for child in view.subviews {
