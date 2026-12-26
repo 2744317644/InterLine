@@ -13,12 +13,30 @@ struct ComicBookmarksView: View {
     @ObservedObject var viewModel: ComicReaderViewModel
     let rightToLeft: Bool
     let background: ComicBackground
+    var onSelectPage: ((Int) -> Void)? = nil
+    var onClose: (() -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selectedTab: Tab = .pages
 
     private var bookmarkedSet: Set<Int> { Set(viewModel.bookmarks) }
+
+    /// 计算指定页在 2 列网格中所处的列（用于从当前阅读页缩放到目录页对应列的锚点）。
+    static func zoomAnchor(forPage page: Int, rightToLeft: Bool) -> UnitPoint {
+        let spreadIndex = max(0, page) / 2
+        let isSecondInRow = spreadIndex % 2 == 1
+        let onLeftColumn = rightToLeft ? isSecondInRow : !isSecondInRow
+        return UnitPoint(x: onLeftColumn ? 0.27 : 0.73, y: 0.50)
+    }
+
+    private func closeView() {
+        if let onClose {
+            onClose()
+        } else {
+            dismiss()
+        }
+    }
 
     /// 将漫画页面组织为对开卡片（尊重 RTL / LTR 顺序，与 Apple Books 图一图二一致）。
     private var allSpreads: [ComicGridSpread] {
@@ -105,7 +123,7 @@ struct ComicBookmarksView: View {
             // 右侧：圆形玻璃关闭按钮
             HStack {
                 Spacer(minLength: 0)
-                Button { dismiss() } label: {
+                Button(action: closeView) {
                     Image(systemName: "xmark")
                         .font(.system(size: 18, weight: .medium))
                         .foregroundStyle(.primary)
@@ -183,8 +201,12 @@ struct ComicBookmarksView: View {
                                     currentPage: viewModel.currentPageIndex,
                                     bookmarkedPages: bookmarkedSet,
                                     onSelectPage: { page in
-                                        viewModel.setPage(page)
-                                        dismiss()
+                                        if let onSelectPage {
+                                            onSelectPage(page)
+                                        } else {
+                                            viewModel.setPage(page)
+                                            closeView()
+                                        }
                                     },
                                     onToggleBookmark: { page in
                                         viewModel.toggleBookmark(at: page)
@@ -203,7 +225,9 @@ struct ComicBookmarksView: View {
                 }
                 .onAppear {
                     if selectedTab == .pages, let target = currentSpreadID {
-                        DispatchQueue.main.async {
+                        var transaction = Transaction()
+                        transaction.disablesAnimations = true
+                        withTransaction(transaction) {
                             proxy.scrollTo(target, anchor: .center)
                         }
                     }

@@ -113,7 +113,7 @@ private struct ComicReaderContent: View {
     var body: some View {
         canvas
         .preferredColorScheme(settings.resolvedBackground.isDark ? .dark : .light)
-        .statusBarHidden(statusBarMode.isHidden(chromeVisible: isChromeVisible))
+        .statusBarHidden(statusBarMode.isHidden(chromeVisible: isChromeVisible || isBookmarksPresented))
         .task(id: autoTurnKey) { await runAutoTurn() }
         .onChange(of: scenePhase, initial: true) { _, phase in
             viewModel.sceneChanged(active: phase == .active)
@@ -163,19 +163,23 @@ private struct ComicReaderContent: View {
             progressPillHideTask?.cancel()
             _ = viewModel.flush()
         }
-        .fullScreenCover(isPresented: $isBookmarksPresented) {
-            ComicBookmarksView(
-                viewModel: viewModel,
-                rightToLeft: settings.rightToLeft,
-                background: settings.resolvedBackground
-            )
-            .preferredColorScheme(settings.resolvedBackground.isDark ? .dark : .light)
-            .adaptiveZoomSheetTransition(sourceID: "comicBookmarks", in: sheetTransition)
-        }
         .sheet(isPresented: $isSettingsPresented) {
             ComicSettingsFlow(settingsStore: settingsStore)
                 .preferredColorScheme(settings.resolvedBackground.isDark ? .dark : .light)
                 .adaptiveZoomSheetTransition(sourceID: "comicSettings", in: sheetTransition)
+        }
+    }
+
+    private var gridZoomAnchor: UnitPoint {
+        ComicBookmarksView.zoomAnchor(
+            forPage: viewModel.currentPageIndex,
+            rightToLeft: settings.rightToLeft
+        )
+    }
+
+    private func setBookmarksPresented(_ presented: Bool) {
+        withAnimation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.38, dampingFraction: 0.86)) {
+            isBookmarksPresented = presented
         }
     }
 
@@ -188,17 +192,19 @@ private struct ComicReaderContent: View {
                     GeometryReader { geo in
                         pageContent(size: geo.size)
                     }
+                    .clipShape(RoundedRectangle(cornerRadius: isSidebarVisible ? 12 : (isBookmarksPresented ? 16 : 0), style: .continuous))
                     .ignoresSafeArea()
 
                     ComicReaderHUD(viewModel: viewModel)
-                        .opacity(isChromeVisible || isSidebarVisible ? 0 : 1)
-                        .animation(.easeInOut(duration: 0.2), value: isChromeVisible || isSidebarVisible)
+                        .opacity(isChromeVisible || isSidebarVisible || isBookmarksPresented ? 0 : 1)
+                        .animation(.easeInOut(duration: 0.2), value: isChromeVisible || isSidebarVisible || isBookmarksPresented)
 
                     chrome
+                        .opacity(isBookmarksPresented ? 0 : 1)
 
                     floatingProgressPillOverlay
+                        .opacity(isBookmarksPresented ? 0 : 1)
                 }
-                .clipShape(RoundedRectangle(cornerRadius: isSidebarVisible ? 12 : 0, style: .continuous))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                 if isSidebarVisible {
@@ -215,10 +221,36 @@ private struct ComicReaderContent: View {
                     .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
             }
+            .scaleEffect(isBookmarksPresented && !reduceMotion ? 0.46 : 1.0, anchor: gridZoomAnchor)
+            .opacity(isBookmarksPresented ? 0 : 1)
+            .allowsHitTesting(!isBookmarksPresented)
             .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.86), value: isSidebarVisible)
 
+            if isBookmarksPresented {
+                ComicBookmarksView(
+                    viewModel: viewModel,
+                    rightToLeft: settings.rightToLeft,
+                    background: settings.resolvedBackground,
+                    onSelectPage: { page in
+                        if page != viewModel.currentPageIndex {
+                            viewModel.setPage(page, animated: false)
+                        }
+                        setBookmarksPresented(false)
+                    },
+                    onClose: {
+                        setBookmarksPresented(false)
+                    }
+                )
+                .transition(
+                    reduceMotion
+                        ? .opacity
+                        : .scale(scale: 1.42, anchor: gridZoomAnchor).combined(with: .opacity)
+                )
+                .zIndex(2)
+            }
+
             if volumeKeys {
-                VolumeKeyControl(enabled: scenePhase == .active) { forward in
+                VolumeKeyControl(enabled: scenePhase == .active && !isBookmarksPresented) { forward in
                     Task { @MainActor in
                         hideChrome()
                         _ = viewModel.turnPage(forward: forward)
@@ -407,7 +439,7 @@ private struct ComicReaderContent: View {
                     pendingDismissAfterSaveFailure = true
                 }
             },
-            onBookmarks: { isBookmarksPresented = true },
+            onBookmarks: { setBookmarksPresented(true) },
             onToggleBookmark: viewModel.toggleBookmark,
             onSettings: { isSettingsPresented = true }
         )
@@ -416,7 +448,7 @@ private struct ComicReaderContent: View {
 }
 
 /// 漫画阅读器悬浮工具栏（对齐 Apple Books 固定版式布局）：
-/// 顶部左「关闭 ×」+「目录/书签 ≡」双圆钮，右侧「设置 + 书签」组合胶囊；
+/// 顶部左「关闭 ×」+「目录/书签 ≡」双圆钮，右侧「更多 ... + 书签」组合胶囊；
 /// 分页模式底部展示全宽横向缩略图胶片进度条，纵向滚动模式隐藏底栏改由右上进度胶囊展开右侧竖向胶卷。
 private struct ComicChromeOverlay: View {
     let isVisible: Bool
@@ -477,8 +509,7 @@ private struct ComicChromeOverlay: View {
                 }
                 .buttonStyle(.plain)
                 .toolbarGlass(in: Circle(), interactive: true)
-                .adaptiveMatchedTransitionSource(id: "comicBookmarks", in: sheetTransition)
-                .accessibilityLabel("查看书签列表")
+                .accessibilityLabel("查看页面与书签")
             }
 
             Spacer(minLength: 0)
@@ -487,7 +518,7 @@ private struct ComicChromeOverlay: View {
                 ComicQuickMenu(
                     settingsStore: settingsStore,
                     compact: true,
-                    icon: "gearshape",
+                    icon: "ellipsis",
                     onOpenSettings: onSettings
                 )
 

@@ -1,18 +1,17 @@
 import SwiftUI
 
 enum ComicSettingsCategory: String, CaseIterable, Hashable {
-    case image, page, gesture
+    case image, page
 
     var displayName: String {
         switch self {
         case .image: return "画面"
         case .page: return "翻页"
-        case .gesture: return "手势"
         }
     }
 }
 
-/// 漫画阅读界面一级原生 Menu 按钮：依托系统原生 Menu（iOS 26 无箭头 Liquid Glass 原地变形展开），点击「漫画设置」立即弹出二级面板。
+/// 漫画阅读界面一级原生 Menu 按钮：与电子书一级 `...` 菜单保持一致，点击「漫画设置」立即弹出二级面板。
 struct ComicQuickMenu: View {
     @ObservedObject var settingsStore: ComicSettingsStore
     var compact = false
@@ -47,42 +46,6 @@ struct ComicQuickMenu: View {
     @ViewBuilder
     private var menuContent: some View {
         Section {
-            Menu {
-                ForEach(ComicBackground.allCases) { option in
-                    let active = settings.resolvedBackground == option
-                    Toggle(isOn: Binding(
-                        get: { active },
-                        set: { _ in settingsStore.settings.background = option }
-                    )) {
-                        Label(option.displayName, systemImage: backgroundIcon(option))
-                    }
-                }
-            } label: {
-                Label {
-                    Text("背景颜色")
-                    Text(settings.resolvedBackground.displayName)
-                } icon: {
-                    Image(systemName: "circle.lefthalf.filled")
-                }
-            }
-            Menu {
-                ForEach(ComicLayoutMode.allCases) { mode in
-                    let active = settings.layout == mode
-                    Toggle(isOn: Binding(
-                        get: { active },
-                        set: { _ in settingsStore.settings.layout = mode }
-                    )) {
-                        Label(mode.displayName, systemImage: layoutIcon(mode))
-                    }
-                }
-            } label: {
-                Label {
-                    Text("阅读模式")
-                    Text(settings.layout.displayName)
-                } icon: {
-                    Image(systemName: "book.pages")
-                }
-            }
             Button(action: onOpenSettings) {
                 Label("漫画设置", systemImage: "paintbrush")
             }
@@ -105,22 +68,6 @@ struct ComicQuickMenu: View {
         }
     }
 
-    private func backgroundIcon(_ background: ComicBackground) -> String {
-        switch background {
-        case .black: return "moon.fill"
-        case .darkGray: return "circle.lefthalf.filled"
-        case .white: return "sun.max"
-        }
-    }
-
-    private func layoutIcon(_ mode: ComicLayoutMode) -> String {
-        switch mode {
-        case .single: return "doc"
-        case .doublePage: return "book"
-        case .vertical: return "scroll"
-        }
-    }
-
     private var autoTurnBinding: Binding<Bool> {
         Binding(
             get: { settingsStore.settings.isAutoTurnEnabled },
@@ -134,7 +81,7 @@ struct ComicQuickMenu: View {
     }
 }
 
-/// 漫画阅读界面二级分类设置面板：顶部分段切换「画面 / 翻页 / 手势」，内部复用原生分组 Form。
+/// 漫画阅读界面二级分类设置面板：顶部分段切换「画面 / 翻页」（手势统一在主设置「手势与操作」调整，与电子书一致）。
 struct ComicSettingsFlow: View {
     @ObservedObject var settingsStore: ComicSettingsStore
     @AppStorage("comic.autoDouble") private var autoDouble = false
@@ -143,9 +90,6 @@ struct ComicSettingsFlow: View {
     @AppStorage("comic.fit") private var fit = "完整显示"
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @AppStorage("reading.volumeKeys") private var volumeKeys = false
-    @AppStorage("reading.lockPortrait") private var lockPortrait = false
-    @AppStorage("reading.awake") private var awake = false
     @State private var selectedTab: ComicSettingsCategory
     @State private var useDefaults = false
     @State private var confirmReset = false
@@ -169,7 +113,7 @@ struct ComicSettingsFlow: View {
                 .navigationTitle("漫画设置")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItem(placement: .topBarTrailing) {
+                    ToolbarItem(placement: .cancellationAction) {
                         Button { dismiss() } label: {
                             Label("关闭", systemImage: "xmark")
                         }
@@ -216,7 +160,6 @@ struct ComicSettingsFlow: View {
                     switch selectedTab {
                     case .image: imageTab
                     case .page: pageTab
-                    case .gesture: gestureTab
                     }
                 }
                 .listItemTint(.fixed(.primary))
@@ -384,36 +327,6 @@ struct ComicSettingsFlow: View {
             } label: {
                 Label("恢复漫画默认设置", systemImage: "arrow.counterclockwise")
             }
-        }
-        .listRowBackground(panelRow)
-    }
-
-    @ViewBuilder
-    private var gestureTab: some View {
-        Section {
-            if settings.layout == .vertical {
-                Text("连续纵向模式点击只切换工具栏。切回单页或双页后可编辑原有配置。")
-                    .foregroundStyle(.secondary)
-            } else {
-                ComicTapZoneSettings()
-            }
-        } header: {
-            Text("点击区域")
-        }
-        .listRowBackground(panelRow)
-
-        Section {
-            Toggle(isOn: $volumeKeys) {
-                Label("音量键翻页", systemImage: "speaker.wave.2")
-            }
-            Toggle(isOn: $lockPortrait) {
-                Label("阅读时锁定竖屏", systemImage: "lock.rotation")
-            }
-            Toggle(isOn: $awake) {
-                Label("阅读时保持屏幕常亮", systemImage: "sun.max")
-            }
-        } footer: {
-            Text("音量键、锁定竖屏与屏幕常亮与电子书共用，仅在阅读时生效。")
         }
         .listRowBackground(panelRow)
     }
