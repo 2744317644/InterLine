@@ -109,7 +109,10 @@ struct BookMetadataEditor: View {
             .task(id: pickerItem) {
                 guard let pickerItem else { return }
                 isLoadingCover = true
-                defer { isLoadingCover = false }
+                defer {
+                    // 只有仍是当前这次选择时才复位：被取消的旧任务不能清掉新任务的加载指示器。
+                    if self.pickerItem == pickerItem { isLoadingCover = false }
+                }
                 do {
                     let data = try await pickerItem.loadTransferable(type: Data.self)
                     guard !Task.isCancelled else { return }

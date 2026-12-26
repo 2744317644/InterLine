@@ -638,7 +638,8 @@ private struct ComicReaderContent: View {
             guard !Task.isCancelled else { return }
             guard !isChromeVisible, scenePhase == .active,
                   !isBookmarksPresented, !isSettingsPresented, !isSidebarVisible else { return }
-            if !viewModel.turnPage(forward: true) { return }
+            // 到末页后不再翻页，但保持任务存活：用户往回翻后下一轮继续自动翻页。
+            if !viewModel.turnPage(forward: true) { continue }
         }
     }
 

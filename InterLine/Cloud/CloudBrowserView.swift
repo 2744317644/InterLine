@@ -69,6 +69,7 @@ struct CloudBrowserView: View {
                     section: section,
                     selection: $selection
                 )
+                .id("\(provider.rawValue)|\(folder.id)")
             }
         }
         .safeAreaInset(edge: .bottom) {
@@ -129,6 +130,9 @@ struct CloudBrowserView: View {
                 section: section,
                 selection: $selection
             )
+            // 平台或起始目录变化时重建列表：否则会保留上一个平台/目录的 @State 条目，
+            // 刷新完成前旧条目仍可点击，且会以新 provider 去请求旧 entryID。
+            .id("\(provider.rawValue)|\(root.id)")
         }
     }
 
@@ -219,7 +223,8 @@ struct CloudFolderListView: View {
 
     @State private var entries: [CloudEntry] = []
     @State private var nextMarker: String?
-    @State private var isLoading = false
+    /// 初始即为加载态：否则首次进入会先渲染一帧「此文件夹为空」再切到加载提示。
+    @State private var isLoading = true
     @State private var isLoadingMore = false
     @State private var loadError: String?
     @State private var loadMoreError: String?

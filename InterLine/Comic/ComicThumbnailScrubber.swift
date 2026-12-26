@@ -5,6 +5,7 @@ import UIKit
 /// 支持左右拖动实时预览跳转、点按胶片任意位置直达、轻点当前高亮缩略图输入目标页码。
 struct ComicThumbnailScrubber: View {
     let source: ComicPageSource
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let currentPage: Int
     let progress: Double
     let mirrored: Bool
@@ -117,7 +118,7 @@ struct ComicThumbnailScrubber: View {
                     previewCard(page: scrubPage, x: horizontalInset + thumbCenterX, capsuleWidth: capsuleWidth)
                 }
             }
-            .animation(.spring(response: 0.24, dampingFraction: 0.86), value: scrubPage != nil)
+            .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.86), value: scrubPage != nil)
             .frame(width: capsuleWidth, height: barHeight)
             .task(id: "\(count)-\(slotCount)-\(mirrored)") {
                 await loadFilmstrip(pages: pages)
@@ -301,6 +302,7 @@ struct ComicThumbnailScrubber: View {
 /// 均匀采样全本漫画页面从上到下排布，当前页高亮框实时跟随，支持点击或上下拖动实时跳转。
 struct ComicVerticalFilmstripSidebar: View {
     let source: ComicPageSource
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let currentPage: Int
     let progress: Double
     let onSelectPage: (Int) -> Void
@@ -431,7 +433,7 @@ struct ComicVerticalFilmstripSidebar: View {
         }
         .shadow(color: .black.opacity(0.35), radius: 4, y: 1)
         .scaleEffect(isDragging ? 1.08 : 1.0)
-        .animation(.easeOut(duration: 0.14), value: isDragging)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isDragging)
     }
 
     private func pageIndex(at y: CGFloat, trackHeight: CGFloat) -> Int {

@@ -99,7 +99,12 @@ struct BangumiScraperSheet: View {
             }
         }
         .onDisappear {
+            // 推入详情页同样会触发 onDisappear：取消请求后必须复位加载态，
+            // 否则返回列表时「加载更多」与搜索按钮会永久禁用、一直转圈。
             searchTask?.cancel()
+            searchTask = nil
+            isSearching = false
+            isLoadingMore = false
         }
     }
 

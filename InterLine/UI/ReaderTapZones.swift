@@ -333,7 +333,18 @@ private struct TapZoneRatioSlider: View {
     let title: String
     @Binding var splits: [Double]
 
-    @State private var activeThumb: Int?
+    private enum DragMode: Equatable {
+        case undecided
+        case vertical
+        case thumb(Int)
+    }
+
+    @GestureState private var dragMode: DragMode = .undecided
+
+    private var activeThumb: Int? {
+        if case .thumb(let idx) = dragMode { return idx }
+        return nil
+    }
 
     private let thumbSize: CGFloat = 22
     private let haloSize: CGFloat = 40
@@ -389,23 +400,37 @@ private struct TapZoneRatioSlider: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
-                .highPriorityGesture(
-                    DragGesture(minimumDistance: 0)
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 4)
+                        .updating($dragMode) { drag, state, _ in
+                            guard state == .undecided else { return }
+                            let translation = drag.translation
+                            if abs(translation.width) >= abs(translation.height) {
+                                let d0 = abs(drag.startLocation.x - x0)
+                                let d1 = abs(drag.startLocation.x - x1)
+                                state = .thumb(d0 <= d1 ? 0 : 1)
+                            } else {
+                                state = .vertical
+                            }
+                        }
                         .onChanged { drag in
                             let thumb: Int
-                            if let activeThumb {
-                                thumb = activeThumb
-                            } else {
+                            switch dragMode {
+                            case .vertical:
+                                return
+                            case .thumb(let active):
+                                thumb = active
+                            case .undecided:
+                                // 首帧方向判定：横向才接管比例，纵向留给表单滚动；
+                                // 使用 @GestureState 确保被 ScrollView/系统取消手势时自动复位，永不卡死。
+                                let translation = drag.translation
+                                guard abs(translation.width) >= abs(translation.height) else { return }
                                 let d0 = abs(drag.startLocation.x - x0)
                                 let d1 = abs(drag.startLocation.x - x1)
                                 thumb = d0 <= d1 ? 0 : 1
-                                activeThumb = thumb
                             }
                             let raw = Double((drag.location.x - radius) / usable)
                             updateThumb(thumb, to: raw)
-                        }
-                        .onEnded { _ in
-                            activeThumb = nil
                         }
                 )
             }

@@ -277,6 +277,12 @@ final class ComicVerticalHostController: UIViewController,
             layout.invalidateLayout()
             collectionView.layoutIfNeeded()
             scrollToPage(anchorPage, animated: false)
+            // 宽度变了：仍留在屏幕上的 cell 要按新尺寸重新取图，否则旧尺寸位图被拉宽会发虚。
+            for cell in collectionView.visibleCells {
+                guard let pageCell = cell as? ComicVerticalPageCell,
+                      let indexPath = collectionView.indexPath(for: cell) else { continue }
+                configure(cell: pageCell, at: indexPath.item)
+            }
             prefetchAround(anchorPage)
         }
     }
@@ -317,9 +323,23 @@ final class ComicVerticalHostController: UIViewController,
             layout.spacing = newConfig.spacing
             collectionView.reloadData()
         } else if spacingChanged {
+            // 间距变化会让前面所有页的高度累加位移（越靠后偏移越大）：
+            // 记录当前页在内容坐标里的位置，布局后按差值平移 contentOffset，保持阅读位置与页码同步。
+            let anchorPage = currentPage
+            let beforeMinY = layout.frameForPage(anchorPage)?.minY
+            let offsetBefore = collectionView.contentOffset.y
             layout.spacing = newConfig.spacing
             layout.invalidateLayout()
             collectionView.layoutIfNeeded()
+            if let beforeMinY, let afterMinY = layout.frameForPage(anchorPage)?.minY {
+                let maxY = max(0, layout.collectionViewContentSize.height - collectionView.bounds.height)
+                isApplyingProgrammaticScroll = true
+                collectionView.contentOffset.y = min(max(offsetBefore + (afterMinY - beforeMinY), 0), maxY)
+                isApplyingProgrammaticScroll = false
+            } else {
+                scrollToPage(anchorPage, animated: false)
+            }
+            updateBottomState()
         }
 
         if visualChanged {
@@ -485,7 +505,7 @@ final class ComicVerticalHostController: UIViewController,
             self.collectionView.contentOffset = CGPoint(x: targetX, y: targetY)
         }
 
-        if animated {
+        if animated, !UIAccessibility.isReduceMotionEnabled {
             UIView.animate(withDuration: 0.22, delay: 0, options: [.curveEaseInOut, .allowUserInteraction], animations: updateBlock)
         } else {
             updateBlock()

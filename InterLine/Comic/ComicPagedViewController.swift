@@ -130,6 +130,9 @@ final class ComicPagerHostController: UIViewController,
     private var singleTapGesture: UITapGestureRecognizer!
     private var doubleTapGesture: UITapGestureRecognizer!
     private var isProgrammaticTransition = false
+    /// 动画翻页进行中收到的下一个目标：等当前动画结束再执行，
+    /// 避免用非动画替换把进行中的翻页动画截断（多次连点合并成一次）。
+    private var queuedTurn: (target: Int, animated: Bool, notifySwiftUI: Bool)?
     private var lastViewportSize: CGSize = .zero
 
     init(
@@ -240,6 +243,7 @@ final class ComicPagerHostController: UIViewController,
         if structuralChanged {
             currentAnchor = desiredAnchor
             isProgrammaticTransition = false
+            queuedTurn = nil
             let vc = makeSpreadController(anchor: desiredAnchor)
             pageViewController.setViewControllers([vc], direction: .forward, animated: false)
             prefetchNeighbors(around: desiredAnchor)
@@ -259,13 +263,14 @@ final class ComicPagerHostController: UIViewController,
             let next = nextAnchor(from: currentAnchor)
             let left = newConfig.rtl ? next : prev
             let right = newConfig.rtl ? prev : next
-            let shouldAnimate = lastChangeAnimated && newConfig.animatePageTurn && !isProgrammaticTransition
-            if shouldAnimate, desiredAnchor == right {
-                transition(to: desiredAnchor, direction: .forward, animated: true, notifySwiftUI: false)
-            } else if shouldAnimate, desiredAnchor == left {
-                transition(to: desiredAnchor, direction: .reverse, animated: true, notifySwiftUI: false)
+            let isAdjacent = desiredAnchor == right || desiredAnchor == left
+            let direction: UIPageViewController.NavigationDirection = desiredAnchor == left ? .reverse : .forward
+            let shouldAnimate = lastChangeAnimated && newConfig.animatePageTurn && isAdjacent
+            if isProgrammaticTransition {
+                // 动画进行中：排队等它结束，避免非动画替换截断进行中的翻页。
+                queuedTurn = (target: desiredAnchor, animated: shouldAnimate, notifySwiftUI: false)
             } else {
-                transition(to: desiredAnchor, direction: .forward, animated: false, notifySwiftUI: false)
+                transition(to: desiredAnchor, direction: direction, animated: shouldAnimate, notifySwiftUI: false)
             }
         }
     }
@@ -273,6 +278,7 @@ final class ComicPagerHostController: UIViewController,
     /// 退出目录页前同步切到目标页并刷新视图树，确保缩放返回快照直接包含目标页画面。
     func prepareForSnapshot(at page: Int) {
         guard config.layout.count > 0 else { return }
+        queuedTurn = nil
         let desiredAnchor = config.layout.pages(at: page).first ?? 0
         if desiredAnchor != currentAnchor {
             transition(to: desiredAnchor, direction: .forward, animated: false, notifySwiftUI: false)
@@ -336,12 +342,44 @@ final class ComicPagerHostController: UIViewController,
         if animated {
             isProgrammaticTransition = true
             pageViewController.setViewControllers([targetVC], direction: direction, animated: true) { [weak self] _ in
-                self?.isProgrammaticTransition = false
+                guard let self else { return }
+                self.isProgrammaticTransition = false
+                if self.queuedTurn != nil {
+                    // 延后到 completion 回调之外再执行，避免在回调里重入 setViewControllers。
+                    DispatchQueue.main.async { [weak self] in
+                        self?.drainQueuedTurn()
+                    }
+                }
             }
         } else {
             isProgrammaticTransition = false
+            queuedTurn = nil
             pageViewController.setViewControllers([targetVC], direction: direction, animated: false)
         }
+    }
+
+    /// 动画结束后执行排队的那一次翻页；目标已不再相邻时不做动画。
+    private func drainQueuedTurn() {
+        guard let queued = queuedTurn else { return }
+        queuedTurn = nil
+        guard config.layout.count > 0, queued.target != currentAnchor else { return }
+        let prev = prevAnchor(from: currentAnchor)
+        let next = nextAnchor(from: currentAnchor)
+        let left = config.rtl ? next : prev
+        let right = config.rtl ? prev : next
+        let direction: UIPageViewController.NavigationDirection
+        let animated: Bool
+        if queued.target == right {
+            direction = .forward
+            animated = queued.animated
+        } else if queued.target == left {
+            direction = .reverse
+            animated = queued.animated
+        } else {
+            direction = .forward
+            animated = false
+        }
+        transition(to: queued.target, direction: direction, animated: animated, notifySwiftUI: queued.notifySwiftUI)
     }
 
     private func turnPage(forward: Bool) {
@@ -354,8 +392,12 @@ final class ComicPagerHostController: UIViewController,
         } else {
             direction = forward ? .forward : .reverse
         }
-        let shouldAnimate = config.animatePageTurn && !isProgrammaticTransition
-        transition(to: target, direction: direction, animated: shouldAnimate, notifySwiftUI: true)
+        if isProgrammaticTransition {
+            // 动画进行中：排队等它结束，不再用非动画替换把动画截断。
+            queuedTurn = (target: target, animated: config.animatePageTurn, notifySwiftUI: true)
+            return
+        }
+        transition(to: target, direction: direction, animated: config.animatePageTurn, notifySwiftUI: true)
     }
 
     // MARK: - UIPageViewControllerDataSource
@@ -386,6 +428,7 @@ final class ComicPagerHostController: UIViewController,
         _ pageViewController: UIPageViewController,
         willTransitionTo pendingViewControllers: [UIViewController]
     ) {
+        queuedTurn = nil
         onHideChrome()
         if let pending = pendingViewControllers.first as? ComicSpreadPageViewController {
             prefetchNeighbors(around: pending.anchor)
@@ -399,6 +442,7 @@ final class ComicPagerHostController: UIViewController,
         transitionCompleted completed: Bool
     ) {
         isProgrammaticTransition = false
+        queuedTurn = nil
         guard completed, let visible = currentSpreadController else { return }
         for prev in previousViewControllers {
             (prev as? ComicSpreadPageViewController)?.resetZoom()

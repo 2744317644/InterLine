@@ -34,6 +34,10 @@ struct BookExportSheet: View {
     @State private var exportedItem: ExportedItem?
     @State private var errorMessage: String?
     @State private var exportTask: Task<Void, Never>?
+    /// 后台导出任务（detached）：取消外层任务不会传递给它，必须单独持有并取消。
+    @State private var exportWorker: Task<URL, Error>?
+    /// 导出代次：旧任务被取消后，它迟到的进度与收尾写入一律丢弃。
+    @State private var exportGeneration = 0
 
     private var epubBooks: [Book] {
         allBooks.filter { $0.fileFormat.lowercased() == "epub" }
@@ -92,8 +96,7 @@ struct BookExportSheet: View {
                 ToolbarItem(placement: .cancellationAction) {
                     if isExporting {
                         Button("取消", role: .destructive) {
-                            exportTask?.cancel()
-                            isExporting = false
+                            cancelExport()
                         }
                     } else {
                         Button("关闭") { dismiss() }
@@ -118,7 +121,7 @@ struct BookExportSheet: View {
         }
         .presentationDragIndicator(.visible)
         .onDisappear {
-            exportTask?.cancel()
+            cancelExport()
         }
     }
 
@@ -334,24 +337,32 @@ struct BookExportSheet: View {
         currentBookTitle = ""
         errorMessage = nil
 
-        exportTask?.cancel()
+        cancelTasks()
+        exportGeneration += 1
+        let generation = exportGeneration
+
+        let worker = Task.detached(priority: .userInitiated) {
+            try EPUBMetadataExporter.exportBatch(
+                items: items,
+                groupByFolder: shouldGroup
+            ) { done, total, title in
+                Task { @MainActor in
+                    // 旧代次的进度直接丢弃，避免取消后重新导出时数字在两次任务间跳变。
+                    guard self.exportGeneration == generation else { return }
+                    self.exportedCount = done
+                    self.totalCount = total
+                    self.currentBookTitle = title
+                }
+            }
+        }
+        exportWorker = worker
+
         exportTask = Task {
             do {
-                let outputURL = try await Task.detached(priority: .userInitiated) {
-                    try EPUBMetadataExporter.exportBatch(
-                        items: items,
-                        groupByFolder: shouldGroup
-                    ) { done, total, title in
-                        Task { @MainActor in
-                            self.exportedCount = done
-                            self.totalCount = total
-                            self.currentBookTitle = title
-                        }
-                    }
-                }.value
-                guard !Task.isCancelled else {
+                let outputURL = try await worker.value
+                guard !Task.isCancelled, exportGeneration == generation else {
                     try? FileManager.default.removeItem(at: outputURL.deletingLastPathComponent())
-                    isExporting = false
+                    if exportGeneration == generation { isExporting = false }
                     return
                 }
                 isExporting = false
@@ -360,12 +371,27 @@ struct BookExportSheet: View {
                     cleanupRoot: outputURL.deletingLastPathComponent()
                 )
             } catch is CancellationError {
-                isExporting = false
+                if exportGeneration == generation { isExporting = false }
             } catch {
+                guard exportGeneration == generation else { return }
                 isExporting = false
                 errorMessage = error.localizedDescription
             }
         }
+    }
+
+    /// 取消外层任务与后台导出任务（`Task.detached` 不继承取消，必须单独取消）。
+    private func cancelTasks() {
+        exportTask?.cancel()
+        exportTask = nil
+        exportWorker?.cancel()
+        exportWorker = nil
+    }
+
+    private func cancelExport() {
+        exportGeneration += 1
+        cancelTasks()
+        isExporting = false
     }
 }
 
