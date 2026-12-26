@@ -65,12 +65,13 @@ struct ComicPagedRepresentable: UIViewControllerRepresentable {
     let pageIndex: Int
     let lastChangeAnimated: Bool
     let config: ComicPagerConfig
+    let snapshotter: ComicCanvasSnapshotter
     let onPageChanged: (Int) -> Void
     let onToggleChrome: () -> Void
     let onHideChrome: () -> Void
 
     func makeUIViewController(context: Context) -> ComicPagerHostController {
-        ComicPagerHostController(
+        let controller = ComicPagerHostController(
             source: source,
             initialPage: pageIndex,
             config: config,
@@ -78,9 +79,16 @@ struct ComicPagedRepresentable: UIViewControllerRepresentable {
             onToggleChrome: onToggleChrome,
             onHideChrome: onHideChrome
         )
+        snapshotter.attach(viewController: controller) { [weak controller] page in
+            controller?.prepareForSnapshot(at: page)
+        }
+        return controller
     }
 
     func updateUIViewController(_ controller: ComicPagerHostController, context: Context) {
+        snapshotter.attach(viewController: controller) { [weak controller] page in
+            controller?.prepareForSnapshot(at: page)
+        }
         controller.update(
             pageIndex: pageIndex,
             lastChangeAnimated: lastChangeAnimated,
@@ -244,6 +252,16 @@ final class ComicPagerHostController: UIViewController,
                 transition(to: desiredAnchor, direction: .forward, animated: false, notifySwiftUI: false)
             }
         }
+    }
+
+    /// 退出目录页前同步切到目标页并刷新视图树，确保缩放返回快照直接包含目标页画面。
+    func prepareForSnapshot(at page: Int) {
+        guard config.layout.count > 0 else { return }
+        let desiredAnchor = config.layout.pages(at: page).first ?? 0
+        if desiredAnchor != currentAnchor {
+            transition(to: desiredAnchor, direction: .forward, animated: false, notifySwiftUI: false)
+        }
+        view.layoutIfNeeded()
     }
 
     // MARK: - 邻页计算与工厂
@@ -722,6 +740,9 @@ final class ComicSpreadPageViewController: UIViewController, UIScrollViewDelegat
                 if let cached = source.cachedImage(at: index, targetSize: target, options: options) {
                     doubleImageViews[slot].image = cached
                 } else {
+                    if let thumb = source.cachedThumbnail(at: index) {
+                        doubleImageViews[slot].image = thumb
+                    }
                     missing.append((slot, index, target))
                 }
             }
@@ -731,7 +752,11 @@ final class ComicSpreadPageViewController: UIViewController, UIScrollViewDelegat
                 return
             }
             errorImageView.isHidden = true
-            spinner.startAnimating()
+            if doubleImageViews.contains(where: { $0.image == nil }) {
+                spinner.startAnimating()
+            } else {
+                spinner.stopAnimating()
+            }
             loadTask = Task { [weak self] in
                 guard let self else { return }
                 var anyLoaded = false
@@ -765,7 +790,11 @@ final class ComicSpreadPageViewController: UIViewController, UIScrollViewDelegat
             return
         }
         errorImageView.isHidden = true
-        spinner.startAnimating()
+        if let thumb = source.cachedThumbnail(at: anchor) {
+            applySingleImage(thumb)
+        } else {
+            spinner.startAnimating()
+        }
         loadTask = Task { [weak self] in
             guard let self else { return }
             let loaded = await source.image(at: anchor, targetSize: target, options: options)

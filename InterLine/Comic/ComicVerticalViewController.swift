@@ -111,6 +111,7 @@ struct ComicVerticalRepresentable: UIViewControllerRepresentable {
     let pageIndex: Int
     let lastChangeAnimated: Bool
     let config: ComicVerticalConfig
+    let snapshotter: ComicCanvasSnapshotter
     let onPageChanged: (Int) -> Void
     let onBottomChanged: (Bool) -> Void
     let onScrollActivity: (Bool) -> Void
@@ -118,7 +119,7 @@ struct ComicVerticalRepresentable: UIViewControllerRepresentable {
     let onHideChrome: () -> Void
 
     func makeUIViewController(context: Context) -> ComicVerticalHostController {
-        ComicVerticalHostController(
+        let controller = ComicVerticalHostController(
             source: source,
             initialPage: pageIndex,
             config: config,
@@ -128,9 +129,16 @@ struct ComicVerticalRepresentable: UIViewControllerRepresentable {
             onToggleChrome: onToggleChrome,
             onHideChrome: onHideChrome
         )
+        snapshotter.attach(viewController: controller) { [weak controller] page in
+            controller?.prepareForSnapshot(at: page)
+        }
+        return controller
     }
 
     func updateUIViewController(_ controller: ComicVerticalHostController, context: Context) {
+        snapshotter.attach(viewController: controller) { [weak controller] page in
+            controller?.prepareForSnapshot(at: page)
+        }
         controller.update(
             pageIndex: pageIndex,
             lastChangeAnimated: lastChangeAnimated,
@@ -314,6 +322,23 @@ final class ComicVerticalHostController: UIViewController,
         }
     }
 
+    /// 退出目录页前同步定位到目标页并强制实例化所有可见单元格，避免转场动画时只渲染出一页。
+    func prepareForSnapshot(at page: Int) {
+        guard config.pageCount > 0 else { return }
+        let clamped = min(max(page, 0), config.pageCount - 1)
+        currentPage = clamped
+        if hasPositionedInitialPage {
+            scrollToPage(clamped, animated: false)
+        }
+        collectionView.layoutIfNeeded()
+        for cell in collectionView.visibleCells {
+            guard let pageCell = cell as? ComicVerticalPageCell,
+                  let indexPath = collectionView.indexPath(for: cell) else { continue }
+            configure(cell: pageCell, at: indexPath.item)
+        }
+        prefetchAround(clamped)
+    }
+
     // MARK: - 滚动与缩放
 
     private func scrollToPage(_ page: Int, animated: Bool) {
@@ -329,6 +354,7 @@ final class ComicVerticalHostController: UIViewController,
         isApplyingProgrammaticScroll = true
         collectionView.setContentOffset(targetOffset, animated: animated)
         if !animated {
+            collectionView.layoutIfNeeded()
             isApplyingProgrammaticScroll = false
             updateBottomState()
         }
@@ -523,6 +549,7 @@ private final class ComicVerticalPageCell: UICollectionViewCell {
     private let errorImageView = UIImageView(image: UIImage(systemName: "photo"))
     private var loadTask: Task<Void, Never>?
     private var currentKey: String?
+    private var isFullResLoaded = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -565,6 +592,7 @@ private final class ComicVerticalPageCell: UICollectionViewCell {
         loadTask?.cancel()
         loadTask = nil
         currentKey = nil
+        isFullResLoaded = false
         imageView.image = nil
         spinner.stopAnimating()
         errorImageView.isHidden = true
@@ -583,7 +611,7 @@ private final class ComicVerticalPageCell: UICollectionViewCell {
         errorImageView.tintColor = isDark ? UIColor.white.withAlphaComponent(0.55) : .secondaryLabel
 
         let key = "\(index)-\(Int(targetSize.width))x\(Int(targetSize.height))-\(options.quality.rawValue)-\(options.trimWhiteBorders ? 1 : 0)"
-        if key == currentKey, imageView.image != nil {
+        if key == currentKey, isFullResLoaded, imageView.image != nil {
             spinner.stopAnimating()
             errorImageView.isHidden = true
             return
@@ -592,24 +620,32 @@ private final class ComicVerticalPageCell: UICollectionViewCell {
         currentKey = key
 
         if let cached = source.cachedImage(at: index, targetSize: targetSize, options: options) {
+            isFullResLoaded = true
             imageView.image = cached
             spinner.stopAnimating()
             errorImageView.isHidden = true
             return
         }
 
-        imageView.image = nil
+        isFullResLoaded = false
         errorImageView.isHidden = true
-        spinner.startAnimating()
+        if let thumb = source.cachedThumbnail(at: index) {
+            imageView.image = thumb
+            spinner.stopAnimating()
+        } else {
+            imageView.image = nil
+            spinner.startAnimating()
+        }
         loadTask = Task { [weak self] in
             let loaded = await source.image(at: index, targetSize: targetSize, options: options)
             guard !Task.isCancelled, let self, self.currentKey == key else { return }
             self.spinner.stopAnimating()
             if let loaded {
+                self.isFullResLoaded = true
                 self.imageView.image = loaded
                 self.errorImageView.isHidden = true
             } else {
-                self.errorImageView.isHidden = false
+                self.errorImageView.isHidden = self.imageView.image != nil
             }
         }
     }

@@ -90,11 +90,12 @@ struct ComicBookmarksView: View {
     }
 
     var body: some View {
-        ZStack(alignment: .top) {
+        ZStack {
             background.color.ignoresSafeArea()
 
             contentGrid
-
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
             floatingTopBar
         }
         .alert("书签", isPresented: Binding(
@@ -137,6 +138,7 @@ struct ComicBookmarksView: View {
         }
         .padding(.horizontal, 16)
         .padding(.top, 10)
+        .padding(.bottom, 8)
         .appSensoryFeedback(.selection, trigger: selectedTab)
     }
 
@@ -220,7 +222,7 @@ struct ComicBookmarksView: View {
                         }
                     }
                     .padding(.horizontal, 14)
-                    .padding(.top, 70)
+                    .padding(.top, 8)
                     .padding(.bottom, 28)
                 }
                 .onAppear {

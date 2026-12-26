@@ -86,6 +86,14 @@ private struct ComicReaderContent: View {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var isSettingsPresented = false
     @State private var isBookmarksPresented = false
+    @State private var canvasSnapshotter = ComicCanvasSnapshotter()
+    @State private var transitionSnapshot: UIImage?
+    @State private var transitionAnchor: UnitPoint = .center
+    @State private var isSnapshotShrunk = false
+    @State private var snapshotOpacity: Double = 1
+    @State private var gridOverlayScale: CGFloat = 1
+    @State private var gridOverlayOpacity: Double = 1
+    @State private var transitionToken = UUID()
     @State private var isChromeVisible = true
     @State private var isVerticalSidebarOpen = false
     @State private var isScrolling = false
@@ -100,6 +108,7 @@ private struct ComicReaderContent: View {
 
     private var settings: ComicReaderSettings { settingsStore.settings }
     private var isSidebarVisible: Bool { settings.layout == .vertical && isVerticalSidebarOpen }
+    private var isGridActive: Bool { isBookmarksPresented || transitionSnapshot != nil }
     private var showsProgressPill: Bool {
         viewModel.pageCount > 0 && (isChromeVisible || isSidebarVisible || isScrolling || showRecentProgressPill)
     }
@@ -170,16 +179,112 @@ private struct ComicReaderContent: View {
         }
     }
 
-    private var gridZoomAnchor: UnitPoint {
-        ComicBookmarksView.zoomAnchor(
+    private func openBookmarks() {
+        guard !isBookmarksPresented else { return }
+        let token = UUID()
+        transitionToken = token
+
+        if reduceMotion {
+            gridOverlayScale = 1
+            gridOverlayOpacity = 1
+            transitionSnapshot = nil
+            withAnimation(.easeInOut(duration: 0.2)) {
+                isBookmarksPresented = true
+            }
+            return
+        }
+
+        let anchor = ComicBookmarksView.zoomAnchor(
             forPage: viewModel.currentPageIndex,
             rightToLeft: settings.rightToLeft
         )
+        guard let snapshot = canvasSnapshotter.capture(afterUpdates: false) else {
+            gridOverlayScale = 1
+            gridOverlayOpacity = 1
+            withAnimation(.easeInOut(duration: 0.22)) {
+                isBookmarksPresented = true
+            }
+            return
+        }
+
+        transitionAnchor = anchor
+        transitionSnapshot = snapshot
+        isSnapshotShrunk = false
+        snapshotOpacity = 1
+        gridOverlayScale = 1.06
+        gridOverlayOpacity = 1
+        isBookmarksPresented = true
+
+        DispatchQueue.main.async {
+            guard transitionToken == token else { return }
+            withAnimation(.spring(response: 0.36, dampingFraction: 0.88)) {
+                isSnapshotShrunk = true
+                gridOverlayScale = 1.0
+            }
+            withAnimation(.easeOut(duration: 0.18).delay(0.12)) {
+                snapshotOpacity = 0
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.38) {
+                guard transitionToken == token else { return }
+                transitionSnapshot = nil
+            }
+        }
     }
 
-    private func setBookmarksPresented(_ presented: Bool) {
-        withAnimation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.38, dampingFraction: 0.86)) {
-            isBookmarksPresented = presented
+    private func closeBookmarks(selectingPage page: Int?) {
+        guard isBookmarksPresented else { return }
+        let token = UUID()
+        transitionToken = token
+
+        let targetPage = page ?? viewModel.currentPageIndex
+        if let page, page != viewModel.currentPageIndex {
+            viewModel.setPage(page, animated: false)
+        }
+        canvasSnapshotter.preparePage?(targetPage)
+
+        if reduceMotion {
+            transitionSnapshot = nil
+            withAnimation(.easeInOut(duration: 0.2)) {
+                isBookmarksPresented = false
+            }
+            return
+        }
+
+        let anchor = ComicBookmarksView.zoomAnchor(
+            forPage: targetPage,
+            rightToLeft: settings.rightToLeft
+        )
+        guard let snapshot = canvasSnapshotter.capture(afterUpdates: true) else {
+            withAnimation(.easeInOut(duration: 0.22)) {
+                isBookmarksPresented = false
+            }
+            return
+        }
+
+        transitionAnchor = anchor
+        transitionSnapshot = snapshot
+        isSnapshotShrunk = true
+        snapshotOpacity = 0
+        gridOverlayScale = 1.0
+        gridOverlayOpacity = 1.0
+
+        DispatchQueue.main.async {
+            guard transitionToken == token else { return }
+            withAnimation(.easeOut(duration: 0.10)) {
+                snapshotOpacity = 1.0
+            }
+            withAnimation(.spring(response: 0.34, dampingFraction: 0.88)) {
+                isSnapshotShrunk = false
+                gridOverlayScale = 1.06
+                gridOverlayOpacity = 0.0
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.36) {
+                guard transitionToken == token else { return }
+                isBookmarksPresented = false
+                transitionSnapshot = nil
+                gridOverlayScale = 1.0
+                gridOverlayOpacity = 1.0
+            }
         }
     }
 
@@ -192,18 +297,18 @@ private struct ComicReaderContent: View {
                     GeometryReader { geo in
                         pageContent(size: geo.size)
                     }
-                    .clipShape(RoundedRectangle(cornerRadius: isSidebarVisible ? 12 : (isBookmarksPresented ? 16 : 0), style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: isSidebarVisible ? 12 : 0, style: .continuous))
                     .ignoresSafeArea()
 
                     ComicReaderHUD(viewModel: viewModel)
-                        .opacity(isChromeVisible || isSidebarVisible || isBookmarksPresented ? 0 : 1)
-                        .animation(.easeInOut(duration: 0.2), value: isChromeVisible || isSidebarVisible || isBookmarksPresented)
+                        .opacity(isChromeVisible || isSidebarVisible || isGridActive ? 0 : 1)
+                        .animation(.easeInOut(duration: 0.2), value: isChromeVisible || isSidebarVisible || isGridActive)
 
                     chrome
-                        .opacity(isBookmarksPresented ? 0 : 1)
+                        .opacity(isGridActive ? 0 : 1)
 
                     floatingProgressPillOverlay
-                        .opacity(isBookmarksPresented ? 0 : 1)
+                        .opacity(isGridActive ? 0 : 1)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
@@ -221,10 +326,9 @@ private struct ComicReaderContent: View {
                     .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
             }
-            .scaleEffect(isBookmarksPresented && !reduceMotion ? 0.46 : 1.0, anchor: gridZoomAnchor)
-            .opacity(isBookmarksPresented ? 0 : 1)
-            .allowsHitTesting(!isBookmarksPresented)
+            .allowsHitTesting(!isGridActive)
             .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.86), value: isSidebarVisible)
+            .zIndex(0)
 
             if isBookmarksPresented {
                 ComicBookmarksView(
@@ -232,21 +336,27 @@ private struct ComicReaderContent: View {
                     rightToLeft: settings.rightToLeft,
                     background: settings.resolvedBackground,
                     onSelectPage: { page in
-                        if page != viewModel.currentPageIndex {
-                            viewModel.setPage(page, animated: false)
-                        }
-                        setBookmarksPresented(false)
+                        closeBookmarks(selectingPage: page)
                     },
                     onClose: {
-                        setBookmarksPresented(false)
+                        closeBookmarks(selectingPage: nil)
                     }
                 )
-                .transition(
-                    reduceMotion
-                        ? .opacity
-                        : .scale(scale: 1.42, anchor: gridZoomAnchor).combined(with: .opacity)
-                )
-                .zIndex(2)
+                .scaleEffect(gridOverlayScale, anchor: transitionAnchor)
+                .opacity(gridOverlayOpacity)
+                .allowsHitTesting(transitionSnapshot == nil)
+                .zIndex(1)
+            }
+
+            if let snapshot = transitionSnapshot {
+                Image(uiImage: snapshot)
+                    .resizable()
+                    .clipShape(RoundedRectangle(cornerRadius: isSnapshotShrunk ? 18 : 0, style: .continuous))
+                    .ignoresSafeArea()
+                    .scaleEffect(isSnapshotShrunk ? 0.44 : 1.0, anchor: transitionAnchor)
+                    .opacity(snapshotOpacity)
+                    .allowsHitTesting(false)
+                    .zIndex(2)
             }
 
             if volumeKeys {
@@ -392,6 +502,7 @@ private struct ComicReaderContent: View {
                 viewModel: viewModel,
                 settings: settings,
                 size: size,
+                snapshotter: canvasSnapshotter,
                 onToggleChrome: toggleChrome,
                 onHideChrome: hideChrome
             )
@@ -400,6 +511,7 @@ private struct ComicReaderContent: View {
                 viewModel: viewModel,
                 settings: settings,
                 size: size,
+                snapshotter: canvasSnapshotter,
                 onScrollActivity: handleScrollActivity,
                 onToggleChrome: toggleChrome,
                 onHideChrome: hideChrome
@@ -439,11 +551,42 @@ private struct ComicReaderContent: View {
                     pendingDismissAfterSaveFailure = true
                 }
             },
-            onBookmarks: { setBookmarksPresented(true) },
+            onBookmarks: { openBookmarks() },
             onToggleBookmark: viewModel.toggleBookmark,
             onSettings: { isSettingsPresented = true }
         )
         .appSensoryFeedback(.impact(weight: .light), trigger: marked)
+    }
+}
+
+/// 捕获漫画阅读画布实时快照并同步预定位目标页：让目录缩放转场在静态快照层完成，避免直接缩放 UICollectionView 造成黑闪或单元格延迟刷新。
+@MainActor
+final class ComicCanvasSnapshotter {
+    private weak var hostController: UIViewController?
+    var preparePage: ((Int) -> Void)?
+
+    func attach(viewController: UIViewController, preparePage: @escaping (Int) -> Void) {
+        self.hostController = viewController
+        self.preparePage = preparePage
+    }
+
+    func capture(afterUpdates: Bool = false) -> UIImage? {
+        guard let view = hostController?.view,
+              view.window != nil,
+              view.bounds.width > 1,
+              view.bounds.height > 1 else {
+            return nil
+        }
+        if afterUpdates {
+            view.layoutIfNeeded()
+        }
+        let format = UIGraphicsImageRendererFormat()
+        format.opaque = true
+        format.scale = view.traitCollection.displayScale > 0 ? view.traitCollection.displayScale : 2
+        let renderer = UIGraphicsImageRenderer(bounds: view.bounds, format: format)
+        return renderer.image { _ in
+            view.drawHierarchy(in: view.bounds, afterScreenUpdates: afterUpdates)
+        }
     }
 }
 
@@ -634,6 +777,7 @@ private struct ComicPagedView: View {
     @ObservedObject var viewModel: ComicReaderViewModel
     let settings: ComicReaderSettings
     let size: CGSize
+    let snapshotter: ComicCanvasSnapshotter
     let onToggleChrome: () -> Void
     let onHideChrome: () -> Void
 
@@ -679,6 +823,7 @@ private struct ComicPagedView: View {
                     pageIndex: viewModel.currentPageIndex,
                     lastChangeAnimated: viewModel.lastChangeAnimated,
                     config: pagerConfig,
+                    snapshotter: snapshotter,
                     onPageChanged: { page in
                         if page != viewModel.currentPageIndex {
                             viewModel.setPage(page, animated: false)
@@ -702,6 +847,7 @@ private struct ComicVerticalView: View {
     @ObservedObject var viewModel: ComicReaderViewModel
     let settings: ComicReaderSettings
     let size: CGSize
+    let snapshotter: ComicCanvasSnapshotter
     let onScrollActivity: (Bool) -> Void
     let onToggleChrome: () -> Void
     let onHideChrome: () -> Void
@@ -732,6 +878,7 @@ private struct ComicVerticalView: View {
                     pageIndex: viewModel.currentPageIndex,
                     lastChangeAnimated: viewModel.lastChangeAnimated && !reduceMotion,
                     config: verticalConfig,
+                    snapshotter: snapshotter,
                     onPageChanged: { page in
                         if page != viewModel.currentPageIndex {
                             viewModel.setPage(page, animated: false)
