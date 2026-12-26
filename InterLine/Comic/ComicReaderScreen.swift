@@ -55,7 +55,6 @@ struct ComicReaderScreen: View {
                 errorMessage = error.localizedDescription
             }
         }
-        .suppressHighRefreshLock()
         .readingBrightness()
         .readingOrientationLock()
     }

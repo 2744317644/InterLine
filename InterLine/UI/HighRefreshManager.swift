@@ -1,32 +1,40 @@
 import Combine
 import QuartzCore
-import SwiftUI
 import UIKit
 
-/// 非阅读界面按需锁定 ProMotion 最高刷新率；进入阅读界面时自动暂停。
-final class HighRefreshManager: NSObject, ObservableObject {
-    private static let defaultsKey = "display.highRefreshLock"
+/// 全局按需锁定 ProMotion 最高刷新率（覆盖书架、设置及电子书/漫画阅读界面）；
+/// 低电量模式、退至后台或系统「限制帧速率」开启时自动交还系统。
+final class HighRefreshManager: ObservableObject {
+    static let defaultsKey = "display.highRefreshLock"
 
     @Published var isEnabled: Bool {
         didSet {
             guard isEnabled != oldValue else { return }
-            UserDefaults.standard.set(isEnabled, forKey: Self.defaultsKey)
+            defaults.set(isEnabled, forKey: Self.defaultsKey)
             updateDisplayLink()
         }
     }
 
-    private var readerDepth = 0
-    private var isForeground = true
+    private let defaults: UserDefaults
+    private var isForeground: Bool
+    private var isLowPowerMode: Bool
     private var displayLink: CADisplayLink?
     private var cancellables: Set<AnyCancellable> = []
 
-    override init() {
-        if UserDefaults.standard.object(forKey: Self.defaultsKey) == nil {
+    var shouldRunDisplayLink: Bool {
+        isEnabled && isForeground && !isLowPowerMode
+    }
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        if defaults.object(forKey: Self.defaultsKey) == nil {
             isEnabled = true
         } else {
-            isEnabled = UserDefaults.standard.bool(forKey: Self.defaultsKey)
+            isEnabled = defaults.bool(forKey: Self.defaultsKey)
         }
-        super.init()
+        isForeground = UIApplication.shared.applicationState == .active
+        isLowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
+
         let center = NotificationCenter.default
         center.publisher(for: UIApplication.didBecomeActiveNotification)
             .receive(on: RunLoop.main)
@@ -42,7 +50,14 @@ final class HighRefreshManager: NSObject, ObservableObject {
                 self?.updateDisplayLink()
             }
             .store(in: &cancellables)
-        isForeground = UIApplication.shared.applicationState == .active
+        center.publisher(for: .NSProcessInfoPowerStateDidChange)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                self?.isLowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
+                self?.updateDisplayLink()
+            }
+            .store(in: &cancellables)
+
         updateDisplayLink()
     }
 
@@ -50,22 +65,22 @@ final class HighRefreshManager: NSObject, ObservableObject {
         displayLink?.invalidate()
     }
 
-    func beginReading() {
-        readerDepth += 1
-        updateDisplayLink()
-    }
-
-    func endReading() {
-        readerDepth = max(0, readerDepth - 1)
-        updateDisplayLink()
-    }
-
     func reloadFromDefaults() {
-        if UserDefaults.standard.object(forKey: Self.defaultsKey) == nil {
+        if defaults.object(forKey: Self.defaultsKey) == nil {
             isEnabled = true
         } else {
-            isEnabled = UserDefaults.standard.bool(forKey: Self.defaultsKey)
+            isEnabled = defaults.bool(forKey: Self.defaultsKey)
         }
+    }
+
+    func setForegroundForTesting(_ active: Bool) {
+        isForeground = active
+        updateDisplayLink()
+    }
+
+    func setLowPowerModeForTesting(_ lowPower: Bool) {
+        isLowPowerMode = lowPower
+        updateDisplayLink()
     }
 
     private func updateDisplayLink() {
@@ -73,7 +88,7 @@ final class HighRefreshManager: NSObject, ObservableObject {
             DispatchQueue.main.async { [weak self] in self?.updateDisplayLink() }
             return
         }
-        if isEnabled && readerDepth == 0 && isForeground {
+        if shouldRunDisplayLink {
             startDisplayLink()
         } else {
             stopDisplayLink()
@@ -112,28 +127,3 @@ private final class DisplayLinkProxy: NSObject {
     }
 }
 
-private struct HighRefreshSuppression: ViewModifier {
-    @EnvironmentObject private var manager: HighRefreshManager
-    @State private var active = false
-
-    func body(content: Content) -> some View {
-        content
-            .onAppear {
-                guard !active else { return }
-                active = true
-                manager.beginReading()
-            }
-            .onDisappear {
-                guard active else { return }
-                active = false
-                manager.endReading()
-            }
-    }
-}
-
-extension View {
-    /// 阅读界面期间暂停高刷锁定。
-    func suppressHighRefreshLock() -> some View {
-        modifier(HighRefreshSuppression())
-    }
-}

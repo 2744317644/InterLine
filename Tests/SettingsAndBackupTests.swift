@@ -874,6 +874,37 @@ final class SettingsAndBackupTests: XCTestCase {
         XCTAssertEqual(decoded.resolvedColorMode, .ambient)
         XCTAssertEqual(decoded.resolvedThemePreset, .quiet)
     }
+
+    func testHighRefreshManagerGlobalToggleAndPowerState() {
+        let suiteName = "com.interline.tests.highrefresh.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let manager = HighRefreshManager(defaults: defaults)
+        manager.setForegroundForTesting(true)
+        manager.setLowPowerModeForTesting(false)
+
+        XCTAssertTrue(manager.isEnabled)
+        XCTAssertTrue(manager.shouldRunDisplayLink)
+
+        manager.isEnabled = false
+        XCTAssertEqual(defaults.object(forKey: HighRefreshManager.defaultsKey) as? Bool, false)
+        XCTAssertFalse(manager.shouldRunDisplayLink)
+
+        defaults.set(true, forKey: HighRefreshManager.defaultsKey)
+        manager.reloadFromDefaults()
+        XCTAssertTrue(manager.isEnabled)
+        XCTAssertTrue(manager.shouldRunDisplayLink)
+
+        manager.setLowPowerModeForTesting(true)
+        XCTAssertFalse(manager.shouldRunDisplayLink)
+
+        manager.setLowPowerModeForTesting(false)
+        XCTAssertTrue(manager.shouldRunDisplayLink)
+
+        manager.setForegroundForTesting(false)
+        XCTAssertFalse(manager.shouldRunDisplayLink)
+    }
 }
 
 private final class DummyComicSource: ComicPageSource {

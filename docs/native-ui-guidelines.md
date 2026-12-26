@@ -45,6 +45,6 @@
 | `ReadingSettingsPanel.swift` | 阅读器内弹窗容器 `ReadingSettingsPanel`、两档半屏高度修饰器 `ReaderSheetStyle`、`LegacySheetBackgroundModifier` 与 `readingPanelRow` 环境键。 |
 | `ReaderTapZones.swift` | 点击热区数据模型 `ReaderTapZoneLayout`、持久化 `ReaderInteractionStore`、3×3 自定义网格编辑器 `ReaderTapZoneGridEditor` 与双滑块行高/列宽比例条 `TapZoneRatioSlider`。 |
 | `ReadingEnvironment.swift` | 独立阅读亮度（`ReadingBrightness`、`ReadingBrightnessControls`、`ReadingBrightnessRow`，含 5% 拖动触觉刻度）、竖屏方向锁（`ReadingOrientationLock`、`AppOrientation`）。 |
-| `HighRefreshManager.swift` | 非阅读界面 ProMotion 高刷锁管理（进入阅读自动暂停，低电量或系统限帧时交还系统）。 |
+| `HighRefreshManager.swift` | 全局 ProMotion 高刷锁管理（覆盖书架、设置与电子书/漫画阅读界面，受设置内开关控制，低电量或系统限帧时交还系统）。 |
 | `VolumeKeyControl.swift` | 隐藏式 `MPVolumeView` 拦截实体音量键翻页（退出阅读自动恢复系统音量）。 |
 | `PendingDeletion.swift` | 书架与系列延迟撤销删除队列及底部悬浮撤销提示 `DeletionUndoToast`。 |
