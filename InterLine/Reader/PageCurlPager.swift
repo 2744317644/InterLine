@@ -4,14 +4,14 @@ import UIKit
 /// 页面内容是阅读视图的快照。叠在 Readium navigator 之上，手势完成后由
 /// ReaderViewModel 提交真实翻页并刷新快照。
 @MainActor
-final class PageCurlPager: NSObject, UIPageViewControllerDataSource, UIPageViewControllerDelegate {
+final class PageCurlPager: NSObject, UIPageViewControllerDataSource, UIPageViewControllerDelegate, UIGestureRecognizerDelegate {
     let controller: UIPageViewController
     /// 手势卷页完成后的真实翻页提交（logical forward，已换算 RTL）。
     var onCommitTurn: ((Bool) -> Void)?
     /// 程序化卷页被中断（罕见），用于释放翻页串行化 continuation。
     var onTurnInterrupted: (() -> Void)?
     var onTap: ((CGPoint) -> Void)?
-    /// 邻居快照缺失（预捕获中 / 边界）时的快速轻扫兜底。
+    /// 邻居快照缺失（预捕获中 / 边界）时的横向拖动兜底（快扫与慢拖都算）。
     var onFallbackSwipe: ((Bool) -> Void)?
     var isRTL = false {
         didSet { relayoutNeighbors() }
@@ -26,8 +26,9 @@ final class PageCurlPager: NSObject, UIPageViewControllerDataSource, UIPageViewC
     private let rightVC = CurlPageViewController()
     private var nextImage: UIImage?
     private var previousImage: UIImage?
-    private let leftSwipe = UISwipeGestureRecognizer()
-    private let rightSwipe = UISwipeGestureRecognizer()
+    /// 邻居快照缺失时系统卷页手势拿不到目标页、会完全无响应；用一个横向拖动兜底，
+    /// 慢速拖动也能触发（原 UISwipeGestureRecognizer 只认快扫，慢拖会「翻不动」）。
+    private let fallbackPan = UIPanGestureRecognizer()
     private var suppressCommit = false
     private var isAnimating = false
 
@@ -46,12 +47,10 @@ final class PageCurlPager: NSObject, UIPageViewControllerDataSource, UIPageViewC
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
         controller.view.addGestureRecognizer(tap)
 
-        leftSwipe.direction = .left
-        leftSwipe.addTarget(self, action: #selector(handleLeftSwipe))
-        rightSwipe.direction = .right
-        rightSwipe.addTarget(self, action: #selector(handleRightSwipe))
-        controller.view.addGestureRecognizer(leftSwipe)
-        controller.view.addGestureRecognizer(rightSwipe)
+        fallbackPan.addTarget(self, action: #selector(handleFallbackPan(_:)))
+        fallbackPan.delegate = self
+        fallbackPan.cancelsTouchesInView = false
+        controller.view.addGestureRecognizer(fallbackPan)
         relayoutNeighbors()
     }
 
@@ -84,11 +83,42 @@ final class PageCurlPager: NSObject, UIPageViewControllerDataSource, UIPageViewC
         targetVC(forward: forward).image != nil
     }
 
-    func animateTurn(forward: Bool) {
+    /// 程序化卷页（点击 / 音量键 / 自动翻页）。返回 false 表示没有启动动画，调用方需自行收尾。
+    ///
+    /// 注意：UIPageViewController 的 `didFinishAnimating` 代理只在**手势驱动**的转场后回调，
+    /// 程序化 `setViewControllers(animated:)` 不会触发它，必须用 completion 提交翻页；
+    /// 否则真实翻页永远不提交、翻页 continuation 永远挂起，之后所有点击翻页都排在它后面「翻不动」。
+    @discardableResult
+    func animateTurn(forward: Bool) -> Bool {
         let target = targetVC(forward: forward)
-        guard target.image != nil else { return }
+        guard target.image != nil, !isAnimating,
+              controller.viewControllers?.first === currentVC else { return false }
         isAnimating = true
-        controller.setViewControllers([target], direction: target === leftVC ? .forward : .reverse, animated: true)
+        suppressCommit = false
+        controller.setViewControllers(
+            [target],
+            direction: target === leftVC ? .forward : .reverse,
+            animated: true
+        ) { [weak self] finished in
+            MainActor.assumeIsolated {
+                self?.finishProgrammaticTurn(to: target, finished: finished)
+            }
+        }
+        return true
+    }
+
+    private func finishProgrammaticTurn(to target: CurlPageViewController, finished: Bool) {
+        isAnimating = false
+        if suppressCommit {
+            suppressCommit = false
+            return
+        }
+        guard finished, controller.viewControllers?.first === target else {
+            controller.setViewControllers([currentVC], direction: .forward, animated: false)
+            onTurnInterrupted?()
+            return
+        }
+        onCommitTurn?(target === leftVC ? !isRTL : isRTL)
     }
 
     /// 取消进行中的卷页动画并抑制其完成回调（跳转 / 退出模式时用）。
@@ -105,8 +135,6 @@ final class PageCurlPager: NSObject, UIPageViewControllerDataSource, UIPageViewC
     private func relayoutNeighbors() {
         leftVC.image = isRTL ? previousImage : nextImage
         rightVC.image = isRTL ? nextImage : previousImage
-        leftSwipe.isEnabled = leftVC.image == nil
-        rightSwipe.isEnabled = rightVC.image == nil
         applyCanvasColor()
     }
 
@@ -119,12 +147,37 @@ final class PageCurlPager: NSObject, UIPageViewControllerDataSource, UIPageViewC
         onTap?(recognizer.location(in: controller.view))
     }
 
-    @objc private func handleLeftSwipe() {
-        onFallbackSwipe?(!isRTL)
+    @objc private func handleFallbackPan(_ recognizer: UIPanGestureRecognizer) {
+        guard recognizer.state == .ended else { return }
+        let translation = recognizer.translation(in: controller.view).x
+        let velocity = recognizer.velocity(in: controller.view).x
+        guard abs(translation) > 36 || abs(velocity) > 300 else { return }
+        // 以位移方向为准，位移太小时看速度方向。
+        let towardLeft = abs(translation) > 8 ? translation < 0 : velocity < 0
+        // 只在对应方向的邻居快照缺失时兜底；有快照时交给系统卷页手势，避免一次拖动翻两页。
+        if towardLeft {
+            guard leftVC.image == nil else { return }
+            onFallbackSwipe?(!isRTL)
+        } else {
+            guard rightVC.image == nil else { return }
+            onFallbackSwipe?(isRTL)
+        }
     }
 
-    @objc private func handleRightSwipe() {
-        onFallbackSwipe?(isRTL)
+    // MARK: - UIGestureRecognizerDelegate
+
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard gestureRecognizer === fallbackPan else { return true }
+        guard !isAnimating, leftVC.image == nil || rightVC.image == nil else { return false }
+        let velocity = fallbackPan.velocity(in: controller.view)
+        return abs(velocity.x) > abs(velocity.y)
+    }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        gestureRecognizer === fallbackPan
     }
 
     // MARK: - UIPageViewControllerDataSource
@@ -153,8 +206,8 @@ final class PageCurlPager: NSObject, UIPageViewControllerDataSource, UIPageViewC
         previousViewControllers: [UIViewController],
         transitionCompleted completed: Bool
     ) {
-        guard finished else { return }
         isAnimating = false
+        guard finished else { return }
         if suppressCommit {
             suppressCommit = false
             return
