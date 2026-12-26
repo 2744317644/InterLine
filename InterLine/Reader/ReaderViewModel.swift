@@ -65,6 +65,10 @@ final class ReaderViewModel: ObservableObject {
     private var paginationTask: Task<Void, Never>?
     private var paginationHref: String?
     private var advancing = false
+    /// 卷页 / 快速淡入淡出翻页时盖在阅读视图上的旧页快照，用于在翻页完成后做真实过渡。
+    private weak var pageTurnOverlay: UIView?
+    /// 最近一次翻页任务：新的翻页请求先等它结束，实现串行化。
+    private var lastTurnTask: Task<Bool, Never>?
     /// 大幅跳转后短暂提供的「返回原位置」目标。
     @Published private(set) var jumpBackLocator: Locator?
     private var jumpBackTask: Task<Void, Never>?
@@ -97,6 +101,8 @@ final class ReaderViewModel: ObservableObject {
     private var backgroundWindowSize: CGSize?
     private var pendingAppearanceUpdate = false
     private var navigationTask: Task<Void, Never>?
+    /// 连续滚动模式下自动翻页 / 音量键发起的 `go(to:)`：同样要被后续导航取消。
+    private var scrollNavigationTask: Task<Bool, Never>?
     private var isLandscape = false
     private var lastAutoNight = false
     @Published var saveFailed = false
@@ -337,28 +343,88 @@ final class ReaderViewModel: ObservableObject {
 
     @discardableResult
     func turnPage(forward: Bool, animated: Bool? = nil) async -> Bool {
+        // 串行化：上一次翻页（含卷页 / 淡入淡出过渡动画）结束前先排队，
+        // 避免快速连点产生并发导航，或在同一视图上背靠背触发两次 `UIView.transition`。
+        let previous = lastTurnTask
+        let task = Task { [weak self] () -> Bool in
+            if let previous { _ = await previous.value }
+            guard let self else { return false }
+            return await self.performTurn(forward: forward, animated: animated)
+        }
+        lastTurnTask = task
+        return await task.value
+    }
+
+    private func performTurn(forward: Bool, animated: Bool?) async -> Bool {
         let shouldAnimate = animated ?? settingsStore.settings.isPageTurnAnimated
         let style = settingsStore.settings.resolvedPageTurnStyle
 
         if shouldAnimate, !settingsStore.settings.scroll, (style == .curl || style == .fastFade) {
-            let options = NavigatorGoOptions(animated: false)
-            let moved = forward
-                ? await navigator.goForward(options: options)
-                : await navigator.goBackward(options: options)
-            if moved, let view = navigator.view {
-                let transitionOptions: UIView.AnimationOptions = style == .curl
-                    ? [forward ? .transitionCurlUp : .transitionCurlDown, .curveEaseInOut]
-                    : [.transitionCrossDissolve, .curveEaseOut]
-                let duration: TimeInterval = style == .curl ? 0.34 : 0.16
-                UIView.transition(with: view, duration: duration, options: transitionOptions, animations: nil)
-            }
-            return moved
+            return await turnPageWithSnapshotTransition(forward: forward, style: style)
         }
 
         let options = NavigatorGoOptions(animated: shouldAnimate)
         return forward
             ? await navigator.goForward(options: options)
             : await navigator.goBackward(options: options)
+    }
+
+    /// 卷页 / 快速淡入淡出翻页：先把当前画面截成覆盖层盖在阅读视图上，无动画翻页后再让覆盖层退场。
+    /// 这样 `UIView.transition` 的「旧状态」一定是翻页前的画面，而不会变成翻页完成后自己过渡到自己。
+    private func turnPageWithSnapshotTransition(forward: Bool, style: ReaderPageTurnStyle) async -> Bool {
+        let options = NavigatorGoOptions(animated: false)
+        guard let view = navigator.view,
+              view.bounds.width > 1, view.bounds.height > 1,
+              let overlay = view.snapshotView(afterScreenUpdates: false) else {
+            // 截不到旧画面时退回无动画翻页，避免出现空白闪帧。
+            return forward
+                ? await navigator.goForward(options: options)
+                : await navigator.goBackward(options: options)
+        }
+
+        // 上一次翻页的覆盖层若还在退场，先移除，避免两层旧画面叠加。
+        pageTurnOverlay?.removeFromSuperview()
+        pageTurnOverlay = nil
+
+        overlay.frame = view.bounds
+        overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        overlay.isUserInteractionEnabled = false
+        view.addSubview(overlay)
+        pageTurnOverlay = overlay
+
+        let moved = forward
+            ? await navigator.goForward(options: options)
+            : await navigator.goBackward(options: options)
+        guard moved else {
+            // 已在边界：底下画面没变，直接撤掉覆盖层。
+            overlay.removeFromSuperview()
+            if pageTurnOverlay === overlay { pageTurnOverlay = nil }
+            return false
+        }
+
+        // 覆盖层挡住了新页，等 WebView 把新页提交到图层后再开始过渡，
+        // 否则过渡的「新状态」仍是旧画面，退场后会再跳一次。
+        view.layoutIfNeeded()
+        try? await Task.sleep(for: .milliseconds(34))
+        guard pageTurnOverlay === overlay, overlay.superview === view else { return true }
+        guard !Task.isCancelled else {
+            overlay.removeFromSuperview()
+            if pageTurnOverlay === overlay { pageTurnOverlay = nil }
+            return true
+        }
+
+        let transitionOptions: UIView.AnimationOptions = style == .curl
+            ? [forward ? .transitionCurlUp : .transitionCurlDown, .curveEaseInOut]
+            : [.transitionCrossDissolve, .curveEaseOut]
+        let duration: TimeInterval = style == .curl ? 0.34 : 0.16
+        UIView.transition(with: view, duration: duration, options: transitionOptions) {
+            overlay.removeFromSuperview()
+        } completion: { [weak self] _ in
+            if self?.pageTurnOverlay === overlay { self?.pageTurnOverlay = nil }
+        }
+        // 等过渡播完再返回，让排队的下一次翻页不会打断这次过渡（不依赖 completion，避免悬空）。
+        try? await Task.sleep(for: .milliseconds(Int(duration * 1000) + 20))
+        return true
     }
 
     /// 自动翻页与音量键共用：分页模式翻一页；连续滚动按可见屏高前进约一屏
@@ -400,7 +466,10 @@ final class ReaderViewModel: ObservableObject {
             $0.highlight = nil
         })
         navigationTask?.cancel()
-        return await navigator.go(to: destination)
+        scrollNavigationTask?.cancel()
+        let task = Task { [navigator] in await navigator.go(to: destination) }
+        scrollNavigationTask = task
+        return await task.value
     }
 
     /// 根据沉浸状态栏开关计算顶部/底部正文基础留白：
@@ -1002,6 +1071,8 @@ final class ReaderViewModel: ObservableObject {
     private func clearJumpBack() {
         jumpBackTask?.cancel()
         jumpBackLocator = nil
+        // 任何新的导航（进度条跳转、目录、书签、返回原位置）都要取消自动翻页 / 音量键发起的滚动导航。
+        scrollNavigationTask?.cancel()
     }
 
     // MARK: - 防抖进度持久化

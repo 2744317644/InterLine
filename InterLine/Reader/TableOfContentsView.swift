@@ -11,6 +11,7 @@ struct TableOfContentsView: View {
     @State private var isLoading = true
     @State private var showingBookmarks = false
     @State private var collapsedIDs: Set<UUID> = []
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var parentIDs: Set<UUID> = []
 
     private var currentID: UUID? {
@@ -177,7 +178,7 @@ struct TableOfContentsView: View {
 
                 if isParent {
                     Button {
-                        withAnimation(.easeInOut(duration: 0.2)) {
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
                             if collapsed {
                                 collapsedIDs.remove(entry.id)
                             } else {

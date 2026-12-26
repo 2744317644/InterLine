@@ -19,9 +19,12 @@ struct StatsView: View {
         })
     }
     @State private var selectedBook: Book?
+    /// 日明细里点书后暂存的目标：等日明细 sheet 关闭完成再交给开书呈现器。
+    @State private var pendingOpenBook: Book?
     @AppStorage("stats.dailyGoalMinutes") private var dailyGoalMinutes = 0
     @State private var isGoalSheetPresented = false
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var calendar: Calendar {
         var c = Calendar.current
@@ -106,9 +109,16 @@ struct StatsView: View {
             .sheet(isPresented: $isGoalSheetPresented) {
                 DailyGoalEditorSheet(minutes: $dailyGoalMinutes)
             }
-            .sheet(item: $selectedDay) { day in
+            .sheet(item: $selectedDay, onDismiss: {
+                // 同一视图链上同时只能呈现一个模态：日明细还开着时写 selectedBook，
+                // 开书会被推迟到 sheet 关闭之后，用户点书看起来毫无反应。
+                guard let book = pendingOpenBook else { return }
+                pendingOpenBook = nil
+                selectedBook = book
+            }) { day in
                 ReadingDayDetailView(date: day.date, records: day.records, books: books) { book in
-                    selectedBook = book
+                    pendingOpenBook = book
+                    selectedDay = nil
                 }
             }
             .bookOpenPresenter(selectedBook: $selectedBook)
@@ -462,7 +472,7 @@ struct StatsView: View {
 
     private func shiftMonth(_ delta: Int) {
         guard let next = calendar.date(byAdding: .month, value: delta, to: displayedMonth) else { return }
-        withAnimation(.snappy) {
+        withAnimation(reduceMotion ? nil : .snappy) {
             chartDay = nil
             displayedMonth = next
         }

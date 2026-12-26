@@ -28,6 +28,8 @@ struct LibraryView: View {
 
     @State private var isSelecting = false
     @State private var selectedBookIDs: Set<UUID> = []
+    /// 仅在用户真正切换选中状态时递增，用于选择态触觉反馈（程序性清空不再震动）。
+    @State private var selectionFeedback = 0
     @State private var isMoveSheetPresented = false
     @State private var isDeleteConfirmPresented = false
     @State private var deleteFeedback = 0
@@ -199,7 +201,7 @@ struct LibraryView: View {
             if isSelecting { exitSelection() }
         }
         .appSensoryFeedback(.selection, trigger: shelf.section)
-        .appSensoryFeedback(.selection, trigger: selectionCount)
+        .appSensoryFeedback(.selection, trigger: selectionFeedback)
         .appSensoryFeedback(.impact(weight: .medium), trigger: deleteFeedback)
         .sheet(isPresented: $isMoveSheetPresented, onDismiss: { movingBookIDs.removeAll() }) {
             MoveToFolderSheet(
@@ -247,7 +249,7 @@ struct LibraryView: View {
                     .font(.headline)
                     .lineLimit(1)
                     .contentTransition(.numericText())
-                    .animation(.easeInOut(duration: 0.15), value: selectionCount)
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: selectionCount)
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Button("完成", action: exitSelection)
@@ -276,7 +278,6 @@ struct LibraryView: View {
                     .animation(sectionAnimation, value: shelf.section)
                 }
                 .accessibilityLabel("切换分区，当前为\(shelf.section.rawValue)")
-                .appSensoryFeedback(.selection, trigger: shelf.section)
             }
             ToolbarItemGroup(placement: .topBarTrailing) {
                 ShelfImportButton()
@@ -615,6 +616,7 @@ struct LibraryView: View {
         } else {
             selectedBookIDs.insert(id)
         }
+        selectionFeedback += 1
     }
 
     private func toggleSelectAll() {
@@ -623,6 +625,7 @@ struct LibraryView: View {
         } else {
             selectedBookIDs = Set(rootBooks.map(\.id))
         }
+        selectionFeedback += 1
     }
 
     private func exitSelection() {
@@ -776,6 +779,7 @@ private struct LastReadCard: View {
     let action: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var loaded: (hash: String, color: UIColor)?
     @State private var revision = 0
 
@@ -817,7 +821,7 @@ private struct LastReadCard: View {
             .contentShape(shape)
         }
         .buttonStyle(ShelfPressStyle())
-        .animation(.easeInOut(duration: 0.25), value: accent)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: accent)
         .accessibilityLabel("继续阅读《\(book.title)》")
         .accessibilityValue(subtitle)
         .task(id: key) {

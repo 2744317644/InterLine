@@ -6,6 +6,7 @@ struct SeriesCoverFan: View {
     let placeholderIcon: String
     @Binding var currentIndex: Int
     var onTapCenter: (() -> Void)? = nil
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var settledPosition: CGFloat = 0
     @State private var dragOffset: CGFloat = 0
     @State private var dragAxis: DragAxis = .undecided
@@ -72,7 +73,7 @@ struct SeriesCoverFan: View {
         let count = books.count
         guard count > 1 else { return }
         let next = (safeIndex + delta + count) % count
-        withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) {
+        withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.86)) {
             currentIndex = next
             settledPosition = CGFloat(next)
             dragOffset = 0
@@ -161,7 +162,7 @@ struct SeriesCoverFan: View {
         }
         let distance = abs(targetPosition - currentPosition)
         let response = min(0.55, 0.3 + 0.06 * distance)
-        withAnimation(.spring(response: response, dampingFraction: 0.86)) {
+        withAnimation(reduceMotion ? nil : .spring(response: response, dampingFraction: 0.86)) {
             currentIndex = resolvedIndex
             settledPosition = targetPosition
             dragOffset = 0

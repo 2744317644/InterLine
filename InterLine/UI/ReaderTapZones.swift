@@ -334,6 +334,8 @@ private struct TapZoneRatioSlider: View {
     @Binding var splits: [Double]
 
     @State private var activeThumb: Int?
+    /// 本次拖动已判定为纵向：交给表单滚动，不再改比例。
+    @State private var isVerticalDrag = false
 
     private let thumbSize: CGFloat = 22
     private let haloSize: CGFloat = 40
@@ -389,13 +391,22 @@ private struct TapZoneRatioSlider: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
-                .highPriorityGesture(
-                    DragGesture(minimumDistance: 0)
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 4)
                         .onChanged { drag in
+                            if isVerticalDrag { return }
                             let thumb: Int
                             if let activeThumb {
                                 thumb = activeThumb
                             } else {
+                                // 首次判定方向：横向才接管比例，纵向留给表单滚动。
+                                // 配合 minimumDistance 与 simultaneousGesture，避免手指一落下就改掉分割线、
+                                // 或从这一行起手滚动页面时把列表滚动抢走。
+                                let translation = drag.translation
+                                guard abs(translation.width) >= abs(translation.height) else {
+                                    isVerticalDrag = true
+                                    return
+                                }
                                 let d0 = abs(drag.startLocation.x - x0)
                                 let d1 = abs(drag.startLocation.x - x1)
                                 thumb = d0 <= d1 ? 0 : 1
@@ -406,6 +417,7 @@ private struct TapZoneRatioSlider: View {
                         }
                         .onEnded { _ in
                             activeThumb = nil
+                            isVerticalDrag = false
                         }
                 )
             }

@@ -55,8 +55,11 @@ final class PendingDeletion: ObservableObject {
             }
             guard let self, !Task.isCancelled, self.pending?.id == batch.id else { return }
             self.pending = nil
-            self.message = nil
-            self.remainingSeconds = 0
+            // 到期与撤销、出现时用同一条过渡，避免倒数到 0 时提示瞬消。
+            withAnimation(deletionAnimation) {
+                self.message = nil
+                self.remainingSeconds = 0
+            }
             self.settle(batch)
         }
     }
@@ -81,8 +84,10 @@ final class PendingDeletion: ObservableObject {
         pending = nil
         countdown?.cancel()
         countdown = nil
-        message = nil
-        remainingSeconds = 0
+        withAnimation(deletionAnimation) {
+            message = nil
+            remainingSeconds = 0
+        }
         settle(batch)
     }
 

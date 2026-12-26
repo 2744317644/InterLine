@@ -568,7 +568,7 @@ private struct ComicCustomizeSettingsView: View {
             } header: {
                 Text("画面与缩放")
             } footer: {
-                Text("流畅模式按屏幕尺寸下采样以节省内存；高清模式保留原图分辨率。关闭双击放大时，点按屏幕中央呼出工具栏零延迟；双指捏合缩放始终可用。")
+                Text("流畅模式按屏幕尺寸下采样以节省内存；高清模式保留原图分辨率。关闭双击放大时，点按屏幕中央呼出工具栏零延迟；双指捏合缩放始终可用。连续纵向（条漫）模式下放大倍数最高 3×。")
             }
             .listRowBackground(panelRow)
 

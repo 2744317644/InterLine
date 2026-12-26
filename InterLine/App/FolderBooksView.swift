@@ -19,6 +19,8 @@ struct FolderBooksView: View {
 
     @State private var isSelecting = false
     @State private var selectedBookIDs: Set<UUID> = []
+    /// 仅在用户真正切换选中状态时递增，用于选择态触觉反馈（程序性清空不再震动）。
+    @State private var selectionFeedback = 0
     @State private var deletionError: String?
     @State private var selectedBook: Book?
     @State private var editingBook: Book?
@@ -34,6 +36,8 @@ struct FolderBooksView: View {
     @State private var isRenamePresented = false
     @State private var renameText = ""
     @State private var fanIndex = 0
+    /// 当前居中的卷 id：增删书籍后用它保持浏览位置，而不是跳回「上次阅读卷」。
+    @State private var fanCenteredID: UUID?
     @State private var backdropImage: UIImage?
     @State private var backdropHash: String?
     @State private var coverRevision = 0
@@ -125,7 +129,7 @@ struct FolderBooksView: View {
             backdropHash = nil
             coverRevision += 1
         }
-        .appSensoryFeedback(.selection, trigger: selectedBookIDs.count)
+        .appSensoryFeedback(.selection, trigger: selectionFeedback)
         .appSensoryFeedback(.impact(weight: .medium), trigger: deleteFeedback)
     }
 
@@ -330,7 +334,8 @@ struct FolderBooksView: View {
                 .padding(.top, -200)
         }
         .onAppear { positionFanAtLastRead() }
-        .onChange(of: books.map(\.id)) { _, _ in positionFanAtLastRead() }
+        .onChange(of: fanIndex) { _, _ in fanCenteredID = fanCenterBook?.id }
+        .onChange(of: books.map(\.id)) { _, _ in keepFanPosition() }
     }
 
     @ViewBuilder
@@ -393,6 +398,18 @@ struct FolderBooksView: View {
         fanIndex = index
     }
 
+    /// 增删书籍后保持当前浏览的卷：它还在列表里就只修正索引，
+    /// 只有它被移除（或索引越界）才就近落位，不再无条件跳回「上次阅读卷」。
+    private func keepFanPosition() {
+        guard !fanBooks.isEmpty else { return }
+        if let id = fanCenteredID, let index = fanBooks.firstIndex(where: { $0.id == id }) {
+            if index != fanIndex { fanIndex = index }
+        } else {
+            fanIndex = min(max(fanIndex, 0), fanBooks.count - 1)
+        }
+        fanCenteredID = fanCenterBook?.id
+    }
+
     private var heroBackground: some View {
         ZStack {
             if let image = backdropImage {
@@ -402,6 +419,9 @@ struct FolderBooksView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .blur(radius: 40, opaque: true)
                     .scaleEffect(1.25)
+                    // 换卷时按 id 重建并交叉淡化：原地替换 Image 内容不是可动画属性，否则背景会硬切。
+                    .id(backdropHash)
+                    .transition(.opacity)
             } else {
                 LinearGradient(
                     colors: [Color.accentColor.opacity(0.22), Color(.systemGroupedBackground)],
@@ -419,7 +439,7 @@ struct FolderBooksView: View {
         }
         .clipped()
         .allowsHitTesting(false)
-        .animation(.easeInOut(duration: 0.3), value: backdropHash)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: backdropHash)
     }
 
     private var grid: some View {
@@ -458,7 +478,7 @@ struct FolderBooksView: View {
                     .font(.headline)
                     .lineLimit(1)
                     .contentTransition(.numericText())
-                    .animation(.easeInOut(duration: 0.15), value: selectedBookIDs.count)
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: selectedBookIDs.count)
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Button("完成") { exitSelection() }
@@ -672,6 +692,7 @@ struct FolderBooksView: View {
         } else {
             selectedBookIDs.insert(id)
         }
+        selectionFeedback += 1
     }
 
     private func toggleSelectAll() {
@@ -680,6 +701,7 @@ struct FolderBooksView: View {
         } else {
             selectedBookIDs = Set(books.map(\.id))
         }
+        selectionFeedback += 1
     }
 
     private func exitSelection() {

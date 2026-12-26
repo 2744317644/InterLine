@@ -271,7 +271,8 @@ private struct ReaderContent: View {
             do { try await Task.sleep(for: .seconds(interval)) } catch { return }
             guard !Task.isCancelled else { return }
             let moved = await viewModel.advance(forward: true)
-            if !moved { return }
+            // 到书末后不再翻页，但保持任务存活：用户往回翻后下一轮继续自动翻页。
+            if !moved { continue }
         }
     }
 
