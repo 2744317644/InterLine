@@ -109,7 +109,6 @@ private struct ComicReaderContent: View {
     @State private var jumpInputPresented = false
     @State private var jumpText = ""
     @State private var pendingDismissAfterSaveFailure = false
-    @Namespace private var sheetTransition
     @AppStorage("reader.statusBarMode") private var statusBarMode: ReaderStatusBarMode = .immersive
     @AppStorage("reading.volumeKeys") private var volumeKeys = false
 
@@ -182,7 +181,6 @@ private struct ComicReaderContent: View {
         .sheet(isPresented: $isSettingsPresented) {
             ComicSettingsFlow(settingsStore: settingsStore)
                 .preferredColorScheme(settings.resolvedBackground.preferredColorScheme)
-                .adaptiveZoomSheetTransition(sourceID: "comicSettings", in: sheetTransition)
         }
     }
 
@@ -688,7 +686,6 @@ private struct ComicReaderContent: View {
             showsBottomScrubber: settings.layout != .vertical,
             viewModel: viewModel,
             settingsStore: settingsStore,
-            sheetTransition: sheetTransition,
             marked: marked,
             onBack: {
                 if viewModel.flush() {
@@ -755,7 +752,6 @@ private struct ComicChromeOverlay: View {
     let showsBottomScrubber: Bool
     @ObservedObject var viewModel: ComicReaderViewModel
     @ObservedObject var settingsStore: ComicSettingsStore
-    let sheetTransition: Namespace.ID
     let marked: Bool
     let onBack: () -> Void
     let onBookmarks: () -> Void
@@ -836,7 +832,6 @@ private struct ComicChromeOverlay: View {
             .padding(.horizontal, 6)
             .frame(height: 48)
             .toolbarGlass(in: Capsule(), interactive: true)
-            .adaptiveMatchedTransitionSource(id: "comicSettings", in: sheetTransition)
         }
     }
 

@@ -225,7 +225,6 @@ private struct ReaderContent: View {
                 await viewModel.currentPagePreviewText()
             })
             .preferredColorScheme(controlsScheme)
-            .adaptiveZoomSheetTransition(sourceID: "readerSettings", in: sheetTransition)
         }
     }
 
@@ -376,7 +375,6 @@ private struct ReadingBar: View {
                                 store: viewModel.settingsStore,
                                 onOpenSettings: onSettings
                             )
-                            .adaptiveMatchedTransitionSource(id: "readerSettings", in: sheetTransition)
                         }
                         .transition(reduceMotion ? .opacity : .scale(scale: 0.85).combined(with: .opacity))
                     }
