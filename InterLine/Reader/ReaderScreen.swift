@@ -73,7 +73,6 @@ private struct ReaderContent: View {
     @State private var isSettingsPresented = false
     @State private var pendingDismissAfterSaveFailure = false
     @State private var clock = Date()
-    @Namespace private var sheetTransition
     @AppStorage("reader.statusBarMode") private var statusBarMode: ReaderStatusBarMode = .immersive
     @AppStorage("reading.volumeKeys") private var volumeKeys = false
     @AppStorage("reading.edge") private var edgeWidth = 0.3
@@ -212,7 +211,6 @@ private struct ReaderContent: View {
         .sheet(isPresented: $isTOCPresented) {
             TableOfContentsView(viewModel: viewModel)
                 .preferredColorScheme(controlsScheme)
-                .adaptiveZoomSheetTransition(sourceID: "readerTOC", in: sheetTransition)
         }
         .sheet(item: $viewModel.footnote) { footnote in
             FootnotePopupView(footnote: footnote) {
@@ -305,7 +303,6 @@ private struct ReaderContent: View {
         ) {
             ReadingBar(
                 viewModel: viewModel,
-                sheetTransition: sheetTransition,
                 onContents: { isTOCPresented = true },
                 onSettings: { isSettingsPresented = true }
             )
@@ -316,7 +313,6 @@ private struct ReaderContent: View {
 
 private struct ReadingBar: View {
     @ObservedObject var viewModel: ReaderViewModel
-    let sheetTransition: Namespace.ID
     let onContents: () -> Void
     let onSettings: () -> Void
 
@@ -369,7 +365,6 @@ private struct ReadingBar: View {
                     if !hidesFlankingButtons {
                         HStack(spacing: 0) {
                             ReadingCircleButton(label: "目录与书签", icon: "list.bullet", action: onContents)
-                                .adaptiveMatchedTransitionSource(id: "readerTOC", in: sheetTransition)
                             Spacer(minLength: 0)
                             ReaderQuickMenu(
                                 store: viewModel.settingsStore,
