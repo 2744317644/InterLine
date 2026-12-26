@@ -79,16 +79,28 @@ struct ComicPagedRepresentable: UIViewControllerRepresentable {
             onToggleChrome: onToggleChrome,
             onHideChrome: onHideChrome
         )
-        snapshotter.attach(viewController: controller) { [weak controller] page in
-            controller?.prepareForSnapshot(at: page)
-        }
+        snapshotter.attach(
+            viewController: controller,
+            preparePage: { [weak controller] page in
+                controller?.prepareForSnapshot(at: page)
+            },
+            capturePage: { [weak controller] page, afterUpdates in
+                controller?.captureHeroPage(at: page, afterUpdates: afterUpdates)
+            }
+        )
         return controller
     }
 
     func updateUIViewController(_ controller: ComicPagerHostController, context: Context) {
-        snapshotter.attach(viewController: controller) { [weak controller] page in
-            controller?.prepareForSnapshot(at: page)
-        }
+        snapshotter.attach(
+            viewController: controller,
+            preparePage: { [weak controller] page in
+                controller?.prepareForSnapshot(at: page)
+            },
+            capturePage: { [weak controller] page, afterUpdates in
+                controller?.captureHeroPage(at: page, afterUpdates: afterUpdates)
+            }
+        )
         controller.update(
             pageIndex: pageIndex,
             lastChangeAnimated: lastChangeAnimated,
@@ -262,6 +274,21 @@ final class ComicPagerHostController: UIViewController,
             transition(to: desiredAnchor, direction: .forward, animated: false, notifySwiftUI: false)
         }
         view.layoutIfNeeded()
+    }
+
+    /// 精确采集当前阅读页（单页或双页对开）在屏幕全局坐标系中的真实显示区域与画面，排除上下留白边。
+    func captureHeroPage(at page: Int, afterUpdates: Bool) -> ComicHeroCapture? {
+        guard config.layout.count > 0, view.window != nil, view.bounds.width > 1, view.bounds.height > 1 else {
+            return nil
+        }
+        if afterUpdates {
+            view.layoutIfNeeded()
+        }
+        return currentSpreadController?.captureHeroPage(
+            preferredPage: page,
+            afterUpdates: afterUpdates,
+            inHost: view
+        )
     }
 
     // MARK: - 邻页计算与工厂
@@ -621,6 +648,147 @@ final class ComicSpreadPageViewController: UIViewController, UIScrollViewDelegat
             height: height
         )
         scrollView.zoom(to: rect, animated: true)
+    }
+
+    /// 提取当前页或当前对开在全局窗口坐标系中的精确画面与显示矩形（剔除上下留白边）。
+    func captureHeroPage(
+        preferredPage: Int,
+        afterUpdates: Bool,
+        inHost hostView: UIView
+    ) -> ComicHeroCapture? {
+        if afterUpdates {
+            view.layoutIfNeeded()
+        }
+        let hostRectInWindow = hostView.convert(hostView.bounds, to: nil)
+        guard hostRectInWindow.width > 1, hostRectInWindow.height > 1 else { return nil }
+
+        if config.layout.double {
+            let pages = config.layout.pages(at: anchor)
+            guard !pages.isEmpty else { return nil }
+
+            let slotRects: [(page: Int, imageView: UIImageView, rectInWindow: CGRect, image: UIImage?)] = pages.enumerated().compactMap { slot, page in
+                guard slot < doubleImageViews.count else { return nil }
+                let imageView = doubleImageViews[slot]
+                let img = imageView.image ?? source.cachedThumbnail(at: page)
+                let size = img?.size ?? source.pageSize(at: page)
+                let fittedLocal = ComicHeroGeometry.aspectFitRect(imageSize: size, in: imageView.bounds)
+                let rectInWindow = imageView.convert(fittedLocal, to: nil)
+                guard rectInWindow.width > 1, rectInWindow.height > 1 else { return nil }
+                return (page, imageView, rectInWindow, img)
+            }
+
+            guard !slotRects.isEmpty else { return nil }
+
+            if slotRects.count == 1, let single = slotRects.first {
+                guard let image = single.image ?? renderRegion(of: hostView, windowRect: single.rectInWindow, afterUpdates: afterUpdates) else {
+                    return nil
+                }
+                return ComicHeroCapture(
+                    image: image,
+                    windowFrame: single.rectInWindow,
+                    matchedPages: [single.page],
+                    cropAlignment: .center
+                )
+            }
+
+            let unionRect = slotRects.reduce(CGRect.null) { $0.union($1.rectInWindow) }
+            let primarySlot = slotRects.first(where: { $0.page == preferredPage }) ?? slotRects[0]
+            let fallback: ComicHeroCapture.SinglePageFallback? = primarySlot.image.map {
+                ComicHeroCapture.SinglePageFallback(
+                    page: primarySlot.page,
+                    image: $0,
+                    windowFrame: primarySlot.rectInWindow
+                )
+            }
+
+            if !unionRect.isNull,
+               unionRect.width > 1,
+               unionRect.height > 1,
+               let spreadImage = renderRegion(of: hostView, windowRect: unionRect, afterUpdates: afterUpdates) {
+                return ComicHeroCapture(
+                    image: spreadImage,
+                    windowFrame: unionRect,
+                    matchedPages: slotRects.map(\.page),
+                    cropAlignment: .center,
+                    singlePageFallback: fallback
+                )
+            }
+
+            if let fallback {
+                return ComicHeroCapture(
+                    image: fallback.image,
+                    windowFrame: fallback.windowFrame,
+                    matchedPages: [fallback.page],
+                    cropAlignment: .center
+                )
+            }
+            return nil
+        }
+
+        let displayScale = traitCollection.displayScale > 0 ? traitCollection.displayScale : 3
+        let target = ComicPagedSizing.targetPixelSize(
+            for: anchor,
+            viewport: view.bounds.size,
+            isDouble: false,
+            fit: config.fit,
+            displayScale: displayScale,
+            source: source
+        )
+        let resolvedImage = singleImageView.image
+            ?? source.cachedImage(at: anchor, targetSize: target, options: config.renderOptions)
+            ?? source.cachedThumbnail(at: anchor)
+        let aspectSize = resolvedImage?.size ?? source.pageSize(at: anchor)
+        let fittedLocal = ComicHeroGeometry.aspectFitRect(imageSize: aspectSize, in: singleImageView.bounds)
+        let rawRectInWindow = singleImageView.convert(fittedLocal, to: nil)
+        guard rawRectInWindow.width > 1, rawRectInWindow.height > 1 else { return nil }
+
+        // 放大态或适宽/适高超出视口时，直接截取屏幕内可见画幅，确保起飞瞬间与画面零跳变。
+        if scrollView.zoomScale > 1.01
+            || rawRectInWindow.width > hostRectInWindow.width + 2
+            || rawRectInWindow.height > hostRectInWindow.height + 2 {
+            let visibleRect = rawRectInWindow.intersection(hostRectInWindow)
+            if visibleRect.width > 1,
+               visibleRect.height > 1,
+               let clippedImage = renderRegion(of: hostView, windowRect: visibleRect, afterUpdates: afterUpdates) {
+                return ComicHeroCapture(
+                    image: clippedImage,
+                    windowFrame: visibleRect,
+                    matchedPages: [anchor],
+                    cropAlignment: .center
+                )
+            }
+        }
+
+        if let resolvedImage {
+            return ComicHeroCapture(
+                image: resolvedImage,
+                windowFrame: rawRectInWindow,
+                matchedPages: [anchor],
+                cropAlignment: .center
+            )
+        }
+        if let rendered = renderRegion(of: hostView, windowRect: rawRectInWindow, afterUpdates: afterUpdates) {
+            return ComicHeroCapture(
+                image: rendered,
+                windowFrame: rawRectInWindow,
+                matchedPages: [anchor],
+                cropAlignment: .center
+            )
+        }
+        return nil
+    }
+
+    private func renderRegion(of hostView: UIView, windowRect: CGRect, afterUpdates: Bool) -> UIImage? {
+        let localRect = hostView.convert(windowRect, from: nil)
+        guard localRect.width > 1, localRect.height > 1 else { return nil }
+        let format = UIGraphicsImageRendererFormat()
+        format.opaque = true
+        format.scale = hostView.traitCollection.displayScale > 0 ? hostView.traitCollection.displayScale : 2
+        let renderer = UIGraphicsImageRenderer(size: localRect.size, format: format)
+        return renderer.image { context in
+            context.cgContext.translateBy(x: -localRect.minX, y: -localRect.minY)
+            hostView.drawHierarchy(in: hostView.bounds, afterScreenUpdates: afterUpdates)
+        }
     }
 
     // MARK: - 布局

@@ -85,17 +85,21 @@ private struct ComicReaderContent: View {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var isSettingsPresented = false
     @State private var isBookmarksPresented = false
+    @State private var bookmarksInitialPage = 0
+    @State private var bookmarksInitialMatchedPages: [Int] = []
+    @State private var bookmarksHiddenPages: Set<Int> = []
+    @State private var directoryOpacity: Double = 1
+    @State private var exitVeilOpacity: Double = 0
     @State private var canvasSnapshotter = ComicCanvasSnapshotter()
-    @State private var fullCanvasFrame: CGRect = .zero
-    @State private var gridPageFrames: [Int: CGRect] = [:]
-    @State private var transitionSnapshot: UIImage?
-    @State private var heroFrame: CGRect = .zero
+    @State private var directoryGridBridge = ComicBookmarksGridBridge()
+    @State private var heroImage: UIImage?
+    @State private var heroCropAlignment: Alignment = .center
+    @State private var heroWindowFrame: CGRect = .zero
     @State private var heroCornerRadius: CGFloat = 0
     @State private var heroShadowOpacity: Double = 0
     @State private var heroOpacity: Double = 1
-    @State private var heroBackdropDim: Double = 0
     @State private var transitionToken = UUID()
-    @State private var pendingEnterTargetPage: Int?
+    @State private var pendingEnterCapture: ComicHeroCapture?
     @State private var pendingEnterToken: UUID?
     @State private var isChromeVisible = true
     @State private var isVerticalSidebarOpen = false
@@ -111,7 +115,7 @@ private struct ComicReaderContent: View {
 
     private var settings: ComicReaderSettings { settingsStore.settings }
     private var isSidebarVisible: Bool { settings.layout == .vertical && isVerticalSidebarOpen }
-    private var isGridActive: Bool { isBookmarksPresented || transitionSnapshot != nil }
+    private var isGridActive: Bool { isBookmarksPresented || heroImage != nil }
     private var showsProgressPill: Bool {
         viewModel.pageCount > 0 && (isChromeVisible || isSidebarVisible || isScrolling || showRecentProgressPill)
     }
@@ -182,97 +186,128 @@ private struct ComicReaderContent: View {
         }
     }
 
-    private func validTileFrame(for page: Int, in frames: [Int: CGRect]) -> CGRect? {
-        guard let frame = frames[page],
-              frame.width > 10,
-              frame.height > 10 else { return nil }
-        if fullCanvasFrame.width > 1, fullCanvasFrame.height > 1 {
-            guard frame.intersects(fullCanvasFrame) else { return nil }
-        }
-        return frame
-    }
-
-    private func fallbackTileFrame(for page: Int) -> CGRect {
-        let base = fullCanvasFrame.width > 1 ? fullCanvasFrame : CGRect(x: 0, y: 0, width: 390, height: 844)
-        let tileWidth = max(60, (base.width - 42) / 4)
-        let tileHeight = tileWidth * 1.45
-        let anchor = ComicBookmarksView.zoomAnchor(forPage: page, rightToLeft: settings.rightToLeft)
-        let centerX = base.minX + base.width * anchor.x
-        let centerY = base.minY + base.height * anchor.y
-        return CGRect(
-            x: centerX - tileWidth / 2,
-            y: centerY - tileHeight / 2,
-            width: tileWidth,
-            height: tileHeight
-        )
-    }
-
-    private func resolvedTileFrame(for page: Int) -> CGRect {
-        validTileFrame(for: page, in: gridPageFrames) ?? fallbackTileFrame(for: page)
-    }
-
     private func openBookmarks() {
         guard !isBookmarksPresented else { return }
         let token = UUID()
         transitionToken = token
-        pendingEnterTargetPage = nil
+        pendingEnterCapture = nil
         pendingEnterToken = nil
+        isVerticalSidebarOpen = false
 
-        if reduceMotion || fullCanvasFrame.width <= 1 {
-            heroBackdropDim = 0
-            transitionSnapshot = nil
+        let currentPage = viewModel.currentPageIndex
+        bookmarksInitialPage = currentPage
+        exitVeilOpacity = 0
+
+        if reduceMotion {
+            bookmarksInitialMatchedPages = [currentPage]
+            bookmarksHiddenPages = []
+            heroImage = nil
+            directoryOpacity = 0
+            isBookmarksPresented = true
             withAnimation(.easeInOut(duration: 0.2)) {
-                isBookmarksPresented = true
+                directoryOpacity = 1
             }
             return
         }
 
-        guard let snapshot = canvasSnapshotter.capture(afterUpdates: false) else {
-            heroBackdropDim = 0
+        guard let capture = canvasSnapshotter.capturePage(at: currentPage, afterUpdates: false) else {
+            bookmarksInitialMatchedPages = [currentPage]
+            bookmarksHiddenPages = []
+            heroImage = nil
+            directoryOpacity = 0
+            isBookmarksPresented = true
             withAnimation(.easeInOut(duration: 0.22)) {
-                isBookmarksPresented = true
+                directoryOpacity = 1
             }
             return
         }
 
-        let targetPage = viewModel.currentPageIndex
-        gridPageFrames = [:]
-        transitionSnapshot = snapshot
-        heroFrame = fullCanvasFrame
+        // 当前漫画页立刻以浮窗固定在原始屏幕位置（零跳变），目录页在下方透明挂载并同步滚动定位到该页。
+        bookmarksInitialMatchedPages = capture.matchedPages
+        bookmarksHiddenPages = Set(capture.matchedPages)
+        heroImage = capture.image
+        heroCropAlignment = capture.cropAlignment
+        heroWindowFrame = capture.windowFrame
         heroCornerRadius = 0
         heroShadowOpacity = 0
         heroOpacity = 1
-        heroBackdropDim = 0.22
-        pendingEnterTargetPage = targetPage
+        directoryOpacity = 0
+        pendingEnterCapture = capture
         pendingEnterToken = token
         isBookmarksPresented = true
 
-        // 兜底：若目标缩略图因极端情况未在 60ms 内上报坐标，则回退至对应列居中位置起飞，避免卡住。
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
+        // 极端保底：若视图树在挂载瞬间被系统打断未触发回调，确保目录正常显示不卡死。
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
             guard transitionToken == token, pendingEnterToken == token else { return }
-            pendingEnterTargetPage = nil
-            pendingEnterToken = nil
-            launchEnterFlight(to: resolvedTileFrame(for: targetPage), token: token)
+            let fallbackTarget = directoryGridBridge.visibleTarget(forPages: capture.matchedPages)
+                ?? directoryGridBridge.visibleTarget(forPages: [currentPage])
+            handleInitialDirectoryLayoutReady(fallbackTarget, token: token)
         }
     }
 
-    private func launchEnterFlight(to targetFrame: CGRect, token: UUID) {
-        guard transitionToken == token else { return }
-        withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
-            heroFrame = targetFrame
-            heroCornerRadius = 6
-            heroShadowOpacity = 0.24
-            heroBackdropDim = 0
+    private func handleInitialDirectoryLayoutReady(_ match: ComicDirectoryTargetMatch?, token: UUID) {
+        guard transitionToken == token,
+              pendingEnterToken == token,
+              let capture = pendingEnterCapture else {
+            return
         }
-        withAnimation(.easeOut(duration: 0.12).delay(0.26)) {
-            heroOpacity = 0
+        pendingEnterToken = nil
+        pendingEnterCapture = nil
+
+        guard let match else {
+            bookmarksHiddenPages = []
+            directoryGridBridge.setHiddenPages([])
+            withAnimation(.easeInOut(duration: 0.22)) {
+                directoryOpacity = 1
+                heroOpacity = 0
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.24) {
+                guard transitionToken == token else { return }
+                heroImage = nil
+                heroOpacity = 1
+                heroShadowOpacity = 0
+            }
+            return
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.40) {
+
+        // 双页模式遇到跨卡对开时，降级为单页浮窗精准飞入单页格。
+        if !match.isWholeSpread,
+           capture.matchedPages.count >= 2,
+           let single = capture.singlePageFallback {
+            heroImage = single.image
+            heroWindowFrame = single.windowFrame
+            heroCropAlignment = .center
+        }
+
+        let targetHidden = Set(match.matchedPages)
+        bookmarksHiddenPages = targetHidden
+        directoryGridBridge.setHiddenPages(targetHidden)
+
+        DispatchQueue.main.async {
             guard transitionToken == token else { return }
-            transitionSnapshot = nil
-            heroShadowOpacity = 0
-            heroOpacity = 1
-            heroBackdropDim = 0
+            withAnimation(.easeOut(duration: 0.22)) {
+                directoryOpacity = 1
+            }
+            withAnimation(.spring(response: 0.40, dampingFraction: 0.86)) {
+                heroWindowFrame = match.windowFrame
+                heroCornerRadius = match.isWholeSpread ? 8 : 6
+                heroShadowOpacity = 0.26
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.36) {
+                guard transitionToken == token else { return }
+                bookmarksHiddenPages = []
+                directoryGridBridge.setHiddenPages([])
+                withAnimation(.easeOut(duration: 0.08)) {
+                    heroOpacity = 0
+                    heroShadowOpacity = 0
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.09) {
+                    guard transitionToken == token else { return }
+                    heroImage = nil
+                    heroOpacity = 1
+                    heroShadowOpacity = 0
+                }
+            }
         }
     }
 
@@ -280,72 +315,97 @@ private struct ComicReaderContent: View {
         guard isBookmarksPresented else { return }
         let token = UUID()
         transitionToken = token
-        pendingEnterTargetPage = nil
+        pendingEnterCapture = nil
         pendingEnterToken = nil
 
         let targetPage = page ?? viewModel.currentPageIndex
-        let startFrame = resolvedTileFrame(for: targetPage)
+        let queryPages = (page == nil && targetPage == bookmarksInitialPage && !bookmarksInitialMatchedPages.isEmpty)
+            ? bookmarksInitialMatchedPages
+            : [targetPage]
+        let startMatch = directoryGridBridge.visibleTarget(forPages: queryPages)
+
         if let page, page != viewModel.currentPageIndex {
             viewModel.setPage(page, animated: false)
         }
         canvasSnapshotter.preparePage?(targetPage)
 
-        if reduceMotion || fullCanvasFrame.width <= 1 {
-            transitionSnapshot = nil
-            heroBackdropDim = 0
-            withAnimation(.easeInOut(duration: 0.2)) {
-                isBookmarksPresented = false
-            }
+        if reduceMotion {
+            finishDismissImmediately()
             return
         }
 
-        guard let snapshot = canvasSnapshotter.capture(afterUpdates: true) else {
-            heroBackdropDim = 0
+        // 若点关闭按钮且当前页已滚出目录可视区域，则直接柔和淡出目录，不从屏外闪飞。
+        guard let startMatch,
+              let destCapture = canvasSnapshotter.capturePage(at: targetPage, afterUpdates: true) else {
             withAnimation(.easeInOut(duration: 0.22)) {
-                isBookmarksPresented = false
+                directoryOpacity = 0
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.23) {
+                guard transitionToken == token else { return }
+                finishDismissImmediately()
             }
             return
         }
 
-        transitionSnapshot = snapshot
-        heroFrame = startFrame
-        heroCornerRadius = 6
-        heroShadowOpacity = 0.24
+        let resolvedDestFrame: CGRect
+        let resolvedDestImage: UIImage
+        if !startMatch.isWholeSpread,
+           destCapture.matchedPages.count >= 2,
+           let single = destCapture.singlePageFallback {
+            resolvedDestFrame = single.windowFrame
+            resolvedDestImage = single.image
+        } else {
+            resolvedDestFrame = destCapture.windowFrame
+            resolvedDestImage = destCapture.image
+        }
+
+        let hidden = Set(startMatch.matchedPages)
+        bookmarksHiddenPages = hidden
+        directoryGridBridge.setHiddenPages(hidden)
+
+        heroImage = resolvedDestImage
+        heroCropAlignment = destCapture.cropAlignment
+        heroWindowFrame = startMatch.windowFrame
+        heroCornerRadius = startMatch.isWholeSpread ? 8 : 6
+        heroShadowOpacity = 0.26
         heroOpacity = 1
-        heroBackdropDim = 0
+        exitVeilOpacity = 1
+        directoryOpacity = 1
 
         DispatchQueue.main.async {
             guard transitionToken == token else { return }
-            withAnimation(.spring(response: 0.36, dampingFraction: 0.88)) {
-                heroFrame = fullCanvasFrame
+            withAnimation(.easeOut(duration: 0.20)) {
+                directoryOpacity = 0
+            }
+            withAnimation(.spring(response: 0.38, dampingFraction: 0.88)) {
+                heroWindowFrame = resolvedDestFrame
                 heroCornerRadius = 0
                 heroShadowOpacity = 0
-                heroBackdropDim = 0.22
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.38) {
+            withAnimation(.easeOut(duration: 0.14).delay(0.20)) {
+                exitVeilOpacity = 0
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.39) {
                 guard transitionToken == token else { return }
-                isBookmarksPresented = false
-                transitionSnapshot = nil
-                heroBackdropDim = 0
+                finishDismissImmediately()
             }
         }
+    }
+
+    private func finishDismissImmediately() {
+        isBookmarksPresented = false
+        heroImage = nil
+        heroOpacity = 1
+        heroShadowOpacity = 0
+        directoryOpacity = 1
+        exitVeilOpacity = 0
+        bookmarksHiddenPages = []
+        directoryGridBridge.setHiddenPages([])
     }
 
     private var canvas: some View {
         ZStack {
             settings.resolvedBackground.color.ignoresSafeArea()
-
-            GeometryReader { fullGeo in
-                Color.clear
-                    .onAppear {
-                        fullCanvasFrame = fullGeo.frame(in: .named("comicReaderCanvas"))
-                    }
-                    .onChange(of: fullGeo.size) { _, _ in
-                        fullCanvasFrame = fullGeo.frame(in: .named("comicReaderCanvas"))
-                    }
-            }
-            .ignoresSafeArea()
-            .allowsHitTesting(false)
 
             HStack(spacing: 0) {
                 ZStack {
@@ -387,11 +447,26 @@ private struct ComicReaderContent: View {
             .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.86), value: isSidebarVisible)
             .zIndex(0)
 
+            if exitVeilOpacity > 0.001 {
+                settings.resolvedBackground.color
+                    .opacity(exitVeilOpacity)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+                    .zIndex(0.5)
+            }
+
             if isBookmarksPresented {
                 ComicBookmarksView(
                     viewModel: viewModel,
                     rightToLeft: settings.rightToLeft,
                     background: settings.resolvedBackground,
+                    initialScrollPage: bookmarksInitialPage,
+                    initialMatchedPages: bookmarksInitialMatchedPages,
+                    hiddenPages: bookmarksHiddenPages,
+                    gridBridge: directoryGridBridge,
+                    onInitialLayoutReady: { match in
+                        handleInitialDirectoryLayoutReady(match, token: transitionToken)
+                    },
                     onSelectPage: { page in
                         closeBookmarks(selectingPage: page)
                     },
@@ -399,35 +474,35 @@ private struct ComicReaderContent: View {
                         closeBookmarks(selectingPage: nil)
                     }
                 )
-                .allowsHitTesting(transitionSnapshot == nil)
+                .opacity(directoryOpacity)
+                .allowsHitTesting(heroImage == nil)
                 .zIndex(1)
             }
 
-            if transitionSnapshot != nil {
-                Color.black
-                    .opacity(heroBackdropDim)
-                    .ignoresSafeArea()
-                    .allowsHitTesting(false)
-                    .zIndex(1.5)
-            }
-
-            if let snapshot = transitionSnapshot,
-               heroFrame.width > 1,
-               heroFrame.height > 1 {
-                Image(uiImage: snapshot)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-                    .frame(
-                        width: heroFrame.width,
-                        height: heroFrame.height,
-                        alignment: settings.layout == .vertical ? .top : .center
-                    )
-                    .clipShape(RoundedRectangle(cornerRadius: heroCornerRadius, style: .continuous))
-                    .shadow(color: .black.opacity(heroShadowOpacity), radius: 14, y: 6)
-                    .position(x: heroFrame.midX, y: heroFrame.midY)
-                    .opacity(heroOpacity)
-                    .allowsHitTesting(false)
-                    .zIndex(2)
+            if let heroImage,
+               heroWindowFrame.width > 1,
+               heroWindowFrame.height > 1 {
+                GeometryReader { overlayGeo in
+                    let origin = overlayGeo.frame(in: .global).origin
+                    Image(uiImage: heroImage)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .frame(
+                            width: heroWindowFrame.width,
+                            height: heroWindowFrame.height,
+                            alignment: heroCropAlignment
+                        )
+                        .clipShape(RoundedRectangle(cornerRadius: heroCornerRadius, style: .continuous))
+                        .shadow(color: .black.opacity(heroShadowOpacity), radius: 14, y: 6)
+                        .position(
+                            x: heroWindowFrame.midX - origin.x,
+                            y: heroWindowFrame.midY - origin.y
+                        )
+                        .opacity(heroOpacity)
+                }
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+                .zIndex(2)
             }
 
             if volumeKeys {
@@ -440,20 +515,6 @@ private struct ComicReaderContent: View {
                 .frame(width: 1, height: 1)
                 .opacity(0.01)
                 .allowsHitTesting(false)
-            }
-        }
-        .coordinateSpace(name: "comicReaderCanvas")
-        .onPreferenceChange(ComicGridPageFramesKey.self) { frames in
-            gridPageFrames = frames
-            if let target = pendingEnterTargetPage,
-               let token = pendingEnterToken,
-               token == transitionToken,
-               let exact = validTileFrame(for: target, in: frames) {
-                pendingEnterTargetPage = nil
-                pendingEnterToken = nil
-                DispatchQueue.main.async {
-                    launchEnterFlight(to: exact, token: token)
-                }
             }
         }
         .alert("书签", isPresented: Binding(
@@ -644,18 +705,27 @@ private struct ComicReaderContent: View {
     }
 }
 
-/// 捕获漫画阅读画布实时快照并同步预定位目标页：让目录缩放转场在静态快照层完成，避免直接缩放 UICollectionView 造成黑闪或单元格延迟刷新。
+/// 捕获漫画阅读画布中当前页的精确画面与屏幕坐标，并同步预定位目标页，供目录双向浮窗转场使用。
 @MainActor
 final class ComicCanvasSnapshotter {
     private weak var hostController: UIViewController?
     var preparePage: ((Int) -> Void)?
+    private var capturePageHandler: ((Int, Bool) -> ComicHeroCapture?)?
 
-    func attach(viewController: UIViewController, preparePage: @escaping (Int) -> Void) {
+    func attach(
+        viewController: UIViewController,
+        preparePage: @escaping (Int) -> Void,
+        capturePage: @escaping (Int, Bool) -> ComicHeroCapture?
+    ) {
         self.hostController = viewController
         self.preparePage = preparePage
+        self.capturePageHandler = capturePage
     }
 
-    func capture(afterUpdates: Bool = false) -> UIImage? {
+    func capturePage(at page: Int, afterUpdates: Bool = false) -> ComicHeroCapture? {
+        if let exact = capturePageHandler?(page, afterUpdates) {
+            return exact
+        }
         guard let view = hostController?.view,
               view.window != nil,
               view.bounds.width > 1,
@@ -669,9 +739,11 @@ final class ComicCanvasSnapshotter {
         format.opaque = true
         format.scale = view.traitCollection.displayScale > 0 ? view.traitCollection.displayScale : 2
         let renderer = UIGraphicsImageRenderer(bounds: view.bounds, format: format)
-        return renderer.image { _ in
+        let image = renderer.image { _ in
             view.drawHierarchy(in: view.bounds, afterScreenUpdates: afterUpdates)
         }
+        let windowFrame = view.convert(view.bounds, to: nil)
+        return ComicHeroCapture(image: image, windowFrame: windowFrame, matchedPages: [page])
     }
 }
 

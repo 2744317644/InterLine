@@ -905,6 +905,69 @@ final class SettingsAndBackupTests: XCTestCase {
         manager.setForegroundForTesting(false)
         XCTAssertFalse(manager.shouldRunDisplayLink)
     }
+
+    func testComicBookmarksGridLayoutAndHeroGeometry() {
+        // LTR 5 页 -> [0,1], [2,3], [4]
+        let ltrSpreads = ComicBookmarksGridLayoutModel.allSpreads(pageCount: 5, rightToLeft: false)
+        XCTAssertEqual(ltrSpreads.map(\.pages), [[0, 1], [2, 3], [4]])
+        let ltrSlots = ComicBookmarksGridLayoutModel.orderedForTwoColumnGrid(ltrSpreads, rightToLeft: false)
+        XCTAssertEqual(ltrSlots.count, 3)
+        XCTAssertEqual(ComicBookmarksGridLayoutModel.slotIndex(containingPage: 0, in: ltrSlots), 0)
+        XCTAssertEqual(ComicBookmarksGridLayoutModel.slotIndex(containingPage: 3, in: ltrSlots), 1)
+        XCTAssertEqual(ComicBookmarksGridLayoutModel.slotIndex(containingPage: 4, in: ltrSlots), 2)
+
+        // RTL 5 页 -> spreads: [1,0], [3,2], [4]; 2 列行内从右往左排，最后单卡靠右对齐
+        let rtlSpreads = ComicBookmarksGridLayoutModel.allSpreads(pageCount: 5, rightToLeft: true)
+        XCTAssertEqual(rtlSpreads.map(\.pages), [[1, 0], [3, 2], [4]])
+        let rtlSlots = ComicBookmarksGridLayoutModel.orderedForTwoColumnGrid(rtlSpreads, rightToLeft: true)
+        XCTAssertEqual(rtlSlots.count, 4)
+        XCTAssertEqual(rtlSlots[0]?.pages, [3, 2])
+        XCTAssertEqual(rtlSlots[1]?.pages, [1, 0])
+        XCTAssertNil(rtlSlots[2])
+        XCTAssertEqual(rtlSlots[3]?.pages, [4])
+        XCTAssertEqual(ComicBookmarksGridLayoutModel.slotIndex(containingPage: 2, in: rtlSlots), 0)
+        XCTAssertEqual(ComicBookmarksGridLayoutModel.slotIndex(containingPage: 0, in: rtlSlots), 1)
+        XCTAssertEqual(ComicBookmarksGridLayoutModel.slotIndex(containingPage: 4, in: rtlSlots), 3)
+
+        // aspectFitRect: 竖屏漫画在更高容器中上下居中留白，不含多余边距
+        let fitted = ComicHeroGeometry.aspectFitRect(
+            imageSize: CGSize(width: 1000, height: 1500),
+            in: CGRect(x: 0, y: 0, width: 390, height: 844)
+        )
+        XCTAssertEqual(fitted.width, 390, accuracy: 0.5)
+        XCTAssertEqual(fitted.height, 585, accuracy: 0.5)
+        XCTAssertEqual(fitted.minX, 0, accuracy: 0.5)
+        XCTAssertEqual(fitted.minY, 129.5, accuracy: 0.5)
+
+        // centeredOffsetY: 首页贴顶(-topInset)、中间页严格居中、尾页贴底
+        let topOffset = ComicHeroGeometry.centeredOffsetY(
+            forItemFrame: CGRect(x: 14, y: 8, width: 174, height: 126),
+            contentHeight: 4000,
+            viewportHeight: 844,
+            topInset: 125,
+            bottomInset: 34
+        )
+        XCTAssertEqual(topOffset, -125, accuracy: 0.5)
+
+        let midOffset = ComicHeroGeometry.centeredOffsetY(
+            forItemFrame: CGRect(x: 14, y: 2000, width: 174, height: 126),
+            contentHeight: 4000,
+            viewportHeight: 844,
+            topInset: 125,
+            bottomInset: 34
+        )
+        // 可视区高度 = 844 - 125 - 34 = 685，中心在 125 + 342.5 = 467.5，item midY = 2063 -> 1595.5
+        XCTAssertEqual(midOffset, 1595.5, accuracy: 0.5)
+
+        let bottomOffset = ComicHeroGeometry.centeredOffsetY(
+            forItemFrame: CGRect(x: 14, y: 3860, width: 174, height: 126),
+            contentHeight: 4000,
+            viewportHeight: 844,
+            topInset: 125,
+            bottomInset: 34
+        )
+        XCTAssertEqual(bottomOffset, 3190, accuracy: 0.5)
+    }
 }
 
 private final class DummyComicSource: ComicPageSource {

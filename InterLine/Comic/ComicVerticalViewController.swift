@@ -129,16 +129,28 @@ struct ComicVerticalRepresentable: UIViewControllerRepresentable {
             onToggleChrome: onToggleChrome,
             onHideChrome: onHideChrome
         )
-        snapshotter.attach(viewController: controller) { [weak controller] page in
-            controller?.prepareForSnapshot(at: page)
-        }
+        snapshotter.attach(
+            viewController: controller,
+            preparePage: { [weak controller] page in
+                controller?.prepareForSnapshot(at: page)
+            },
+            capturePage: { [weak controller] page, afterUpdates in
+                controller?.captureHeroPage(at: page, afterUpdates: afterUpdates)
+            }
+        )
         return controller
     }
 
     func updateUIViewController(_ controller: ComicVerticalHostController, context: Context) {
-        snapshotter.attach(viewController: controller) { [weak controller] page in
-            controller?.prepareForSnapshot(at: page)
-        }
+        snapshotter.attach(
+            viewController: controller,
+            preparePage: { [weak controller] page in
+                controller?.prepareForSnapshot(at: page)
+            },
+            capturePage: { [weak controller] page, afterUpdates in
+                controller?.captureHeroPage(at: page, afterUpdates: afterUpdates)
+            }
+        )
         controller.update(
             pageIndex: pageIndex,
             lastChangeAnimated: lastChangeAnimated,
@@ -337,6 +349,92 @@ final class ComicVerticalHostController: UIViewController,
             configure(cell: pageCell, at: indexPath.item)
         }
         prefetchAround(clamped)
+    }
+
+    /// 精确采集指定页在屏幕全局坐标系中的区域与图像（不含上下相邻页），用于目录双向浮窗转场。
+    func captureHeroPage(at page: Int, afterUpdates: Bool) -> ComicHeroCapture? {
+        guard config.pageCount > 0, view.window != nil, view.bounds.width > 1, view.bounds.height > 1 else {
+            return nil
+        }
+        let clamped = min(max(page, 0), config.pageCount - 1)
+        if afterUpdates {
+            view.layoutIfNeeded()
+            collectionView.layoutIfNeeded()
+        }
+
+        let hostRectInWindow = view.convert(view.bounds, to: nil)
+        let indexPath = IndexPath(item: clamped, section: 0)
+        let cell = collectionView.cellForItem(at: indexPath) as? ComicVerticalPageCell
+
+        let rawRectInWindow: CGRect
+        if let cell {
+            rawRectInWindow = cell.convert(cell.bounds, to: nil)
+        } else if let layoutFrame = layout.frameForPage(clamped) {
+            rawRectInWindow = collectionView.convert(layoutFrame, to: nil)
+        } else {
+            return nil
+        }
+
+        guard rawRectInWindow.width > 1, rawRectInWindow.height > 1 else { return nil }
+
+        let resolvedImage = cell?.renderedImage
+            ?? source.cachedImage(at: clamped, targetSize: targetPixelSize(for: clamped), options: config.renderOptions)
+            ?? source.cachedThumbnail(at: clamped)
+
+        // 超长条漫（高度超过视口 1.35 倍）优先截取当前可见切片，避免浮窗初始比例过长。
+        if rawRectInWindow.height > hostRectInWindow.height * 1.35 {
+            let visibleRect = rawRectInWindow.intersection(hostRectInWindow)
+            if visibleRect.width > 1, visibleRect.height > 1 {
+                if let cell, let slice = renderSlice(of: cell, windowRect: visibleRect, afterUpdates: afterUpdates) {
+                    return ComicHeroCapture(
+                        image: slice,
+                        windowFrame: visibleRect,
+                        matchedPages: [clamped],
+                        cropAlignment: .top
+                    )
+                }
+                if let resolvedImage {
+                    return ComicHeroCapture(
+                        image: resolvedImage,
+                        windowFrame: visibleRect,
+                        matchedPages: [clamped],
+                        cropAlignment: .top
+                    )
+                }
+            }
+        }
+
+        if let resolvedImage {
+            return ComicHeroCapture(
+                image: resolvedImage,
+                windowFrame: rawRectInWindow,
+                matchedPages: [clamped],
+                cropAlignment: .center
+            )
+        }
+
+        if let cell, let rendered = renderSlice(of: cell, windowRect: rawRectInWindow, afterUpdates: afterUpdates) {
+            return ComicHeroCapture(
+                image: rendered,
+                windowFrame: rawRectInWindow,
+                matchedPages: [clamped],
+                cropAlignment: .center
+            )
+        }
+        return nil
+    }
+
+    private func renderSlice(of cell: UIView, windowRect: CGRect, afterUpdates: Bool) -> UIImage? {
+        let localRect = cell.convert(windowRect, from: nil)
+        guard localRect.width > 1, localRect.height > 1 else { return nil }
+        let format = UIGraphicsImageRendererFormat()
+        format.opaque = true
+        format.scale = view.traitCollection.displayScale > 0 ? view.traitCollection.displayScale : 2
+        let renderer = UIGraphicsImageRenderer(size: localRect.size, format: format)
+        return renderer.image { context in
+            context.cgContext.translateBy(x: -localRect.minX, y: -localRect.minY)
+            cell.drawHierarchy(in: cell.bounds, afterScreenUpdates: afterUpdates)
+        }
     }
 
     // MARK: - 滚动与缩放
@@ -545,6 +643,7 @@ private final class ComicVerticalPageCell: UICollectionViewCell {
     static let reuseID = "ComicVerticalPageCell"
 
     private let imageView = UIImageView()
+    var renderedImage: UIImage? { imageView.image }
     private let spinner = UIActivityIndicatorView(style: .medium)
     private let errorImageView = UIImageView(image: UIImage(systemName: "photo"))
     private var loadTask: Task<Void, Never>?
