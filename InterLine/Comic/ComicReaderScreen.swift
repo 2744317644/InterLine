@@ -528,7 +528,7 @@ private struct ComicReaderContent: View {
 
     private var floatingProgressPillOverlay: some View {
         let isCompact = verticalSizeClass == .compact
-        let topOffset: CGFloat = isChromeVisible ? (isCompact ? 50 : 60) : (isCompact ? 4 : 6)
+        let topOffset: CGFloat = isChromeVisible ? (isCompact ? 68 : 78) : (isCompact ? 4 : 6)
         return VStack(spacing: 0) {
             HStack {
                 Spacer(minLength: 0)
