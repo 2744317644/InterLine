@@ -44,20 +44,6 @@ extension View {
         }
     }
 
-    /// 阅读器悬浮控制层专用纯透液态玻璃（iOS 26+ 使用 `Glass.clear`）：
-    /// 避免 `Glass.regular` 在深色模式或漫画亮底页面上叠加暗黑磨砂底色，保留纯透折射与镜面高光。
-    @ViewBuilder
-    func readerGlass<S: InsettableShape>(
-        in shape: S,
-        interactive: Bool = false
-    ) -> some View {
-        if #available(iOS 26.0, *) {
-            self.glassEffect(clearGlassEffectValue(interactive: interactive), in: shape)
-        } else {
-            toolbarGlass(in: shape, interactive: interactive)
-        }
-    }
-
     /// iOS 26+ 绑定弹窗的非线性液态玻璃展开源（从底部圆形玻璃按钮向上平滑形变展开）。
     @ViewBuilder
     func adaptiveMatchedTransitionSource<ID: Hashable>(
@@ -107,12 +93,6 @@ private struct LegacyGlassModifier<S: InsettableShape>: ViewModifier {
 @available(iOS 26.0, *)
 private func glassEffectValue(interactive: Bool) -> Glass {
     let base = Glass.regular
-    return interactive ? base.interactive() : base
-}
-
-@available(iOS 26.0, *)
-private func clearGlassEffectValue(interactive: Bool) -> Glass {
-    let base = Glass.clear
     return interactive ? base.interactive() : base
 }
 

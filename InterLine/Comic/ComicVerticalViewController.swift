@@ -205,7 +205,7 @@ final class ComicVerticalHostController: UIViewController,
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = UIColor(config.background.color)
+        view.backgroundColor = config.background.uiColor
 
         layout.pageCount = config.pageCount
         layout.spacing = config.spacing
@@ -215,7 +215,7 @@ final class ComicVerticalHostController: UIViewController,
 
         collectionView.frame = view.bounds
         collectionView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        collectionView.backgroundColor = UIColor(config.background.color)
+        collectionView.backgroundColor = config.background.uiColor
         collectionView.contentInsetAdjustmentBehavior = .never
         collectionView.showsHorizontalScrollIndicator = false
         collectionView.showsVerticalScrollIndicator = true
@@ -285,7 +285,7 @@ final class ComicVerticalHostController: UIViewController,
 
         let oldConfig = self.config
         self.config = newConfig
-        let bgColor = UIColor(newConfig.background.color)
+        let bgColor = newConfig.background.uiColor
         view.backgroundColor = bgColor
         collectionView.backgroundColor = bgColor
         doubleTapGesture?.isEnabled = newConfig.doubleTapZoomEnabled
@@ -605,10 +605,9 @@ private final class ComicVerticalPageCell: UICollectionViewCell {
         options: ComicPageRenderOptions,
         background: ComicBackground
     ) {
-        contentView.backgroundColor = UIColor(background.color)
-        let isDark = background.isDark
-        spinner.color = isDark ? .white : .gray
-        errorImageView.tintColor = isDark ? UIColor.white.withAlphaComponent(0.55) : .secondaryLabel
+        contentView.backgroundColor = background.uiColor
+        spinner.color = .secondaryLabel
+        errorImageView.tintColor = .secondaryLabel
 
         let key = "\(index)-\(Int(targetSize.width))x\(Int(targetSize.height))-\(options.quality.rawValue)-\(options.trimWhiteBorders ? 1 : 0)"
         if key == currentKey, isFullResLoaded, imageView.image != nil {

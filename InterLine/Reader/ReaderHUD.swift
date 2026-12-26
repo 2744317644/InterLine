@@ -149,10 +149,9 @@ private struct ReaderHUDStatus: View {
             }
             .font(.system(size: 11, weight: .semibold))
             .foregroundStyle(.primary)
-            .shadow(color: .black.opacity(0.28), radius: 2, y: 0.5)
             .padding(.horizontal, 10)
             .padding(.vertical, 3)
-            .readerGlass(in: Capsule())
+            .toolbarGlass(in: Capsule())
         }
     }
 

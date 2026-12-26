@@ -120,7 +120,7 @@ struct ComicBookmarksView: View {
                 }
                 .padding(4)
                 .frame(height: 48)
-                .readerGlass(in: Capsule(), interactive: true)
+                .toolbarGlass(in: Capsule(), interactive: true)
 
                 // 右侧：圆形玻璃关闭按钮
                 HStack {
@@ -129,12 +129,11 @@ struct ComicBookmarksView: View {
                         Image(systemName: "xmark")
                             .font(.system(size: 18, weight: .medium))
                             .foregroundStyle(.primary)
-                            .shadow(color: background.isDark ? .black.opacity(0.28) : .clear, radius: 2, y: 0.5)
                             .frame(width: 48, height: 48)
                             .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
-                    .readerGlass(in: Circle(), interactive: true)
+                    .toolbarGlass(in: Circle(), interactive: true)
                     .accessibilityLabel("关闭")
                 }
             }
@@ -155,7 +154,6 @@ struct ComicBookmarksView: View {
             Image(systemName: icon)
                 .font(.system(size: 17, weight: .medium))
                 .foregroundStyle(active ? .primary : .secondary)
-                .shadow(color: background.isDark ? .black.opacity(0.28) : .clear, radius: 2, y: 0.5)
                 .frame(width: 48, height: 40)
                 .background {
                     if active {
@@ -299,7 +297,7 @@ private struct ComicSpreadGridCard: View {
         .clipShape(shape)
         .overlay {
             shape.strokeBorder(
-                containsCurrent ? Color.accentColor : Color.white.opacity(0.16),
+                containsCurrent ? Color.accentColor : Color.primary.opacity(0.14),
                 lineWidth: containsCurrent ? 2 : 0.5
             )
         }
@@ -344,6 +342,14 @@ private struct ComicSpreadGridCard: View {
                 .background(Color.white.opacity(0.92), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
                 .padding(4)
         }
+        .background {
+            GeometryReader { proxy in
+                Color.clear.preference(
+                    key: ComicGridPageFramesKey.self,
+                    value: [page: proxy.frame(in: .named("comicReaderCanvas"))]
+                )
+            }
+        }
         .contentShape(Rectangle())
     }
 
@@ -357,5 +363,14 @@ private struct ComicSpreadGridCard: View {
                 images[page] = loaded
             }
         }
+    }
+}
+
+/// 上报目录缩略图网格中每个可见页在阅读器画布坐标系中的精确位置，供进出目录页的窗口飞入/展开动画对齐目标页。
+struct ComicGridPageFramesKey: PreferenceKey {
+    static var defaultValue: [Int: CGRect] = [:]
+
+    static func reduce(value: inout [Int: CGRect], nextValue: () -> [Int: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
     }
 }

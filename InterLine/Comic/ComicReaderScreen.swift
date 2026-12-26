@@ -87,13 +87,17 @@ private struct ComicReaderContent: View {
     @State private var isSettingsPresented = false
     @State private var isBookmarksPresented = false
     @State private var canvasSnapshotter = ComicCanvasSnapshotter()
+    @State private var fullCanvasFrame: CGRect = .zero
+    @State private var gridPageFrames: [Int: CGRect] = [:]
     @State private var transitionSnapshot: UIImage?
-    @State private var transitionAnchor: UnitPoint = .center
-    @State private var isSnapshotShrunk = false
-    @State private var snapshotOpacity: Double = 1
-    @State private var gridOverlayScale: CGFloat = 1
+    @State private var heroFrame: CGRect = .zero
+    @State private var heroCornerRadius: CGFloat = 0
+    @State private var heroShadowOpacity: Double = 0
+    @State private var heroOpacity: Double = 1
     @State private var gridOverlayOpacity: Double = 1
     @State private var transitionToken = UUID()
+    @State private var pendingEnterTargetPage: Int?
+    @State private var pendingEnterToken: UUID?
     @State private var isChromeVisible = true
     @State private var isVerticalSidebarOpen = false
     @State private var isScrolling = false
@@ -121,7 +125,7 @@ private struct ComicReaderContent: View {
 
     var body: some View {
         canvas
-        .preferredColorScheme(settings.resolvedBackground.isDark ? .dark : .light)
+        .preferredColorScheme(settings.resolvedBackground.preferredColorScheme)
         .statusBarHidden(statusBarMode.isHidden(chromeVisible: isChromeVisible || isBookmarksPresented))
         .task(id: autoTurnKey) { await runAutoTurn() }
         .onChange(of: scenePhase, initial: true) { _, phase in
@@ -174,18 +178,48 @@ private struct ComicReaderContent: View {
         }
         .sheet(isPresented: $isSettingsPresented) {
             ComicSettingsFlow(settingsStore: settingsStore)
-                .preferredColorScheme(settings.resolvedBackground.isDark ? .dark : .light)
+                .preferredColorScheme(settings.resolvedBackground.preferredColorScheme)
                 .adaptiveZoomSheetTransition(sourceID: "comicSettings", in: sheetTransition)
         }
+    }
+
+    private func validTileFrame(for page: Int, in frames: [Int: CGRect]) -> CGRect? {
+        guard let frame = frames[page],
+              frame.width > 10,
+              frame.height > 10 else { return nil }
+        if fullCanvasFrame.width > 1, fullCanvasFrame.height > 1 {
+            guard frame.intersects(fullCanvasFrame) else { return nil }
+        }
+        return frame
+    }
+
+    private func fallbackTileFrame(for page: Int) -> CGRect {
+        let base = fullCanvasFrame.width > 1 ? fullCanvasFrame : CGRect(x: 0, y: 0, width: 390, height: 844)
+        let tileWidth = max(60, (base.width - 42) / 4)
+        let tileHeight = tileWidth * 1.45
+        let anchor = ComicBookmarksView.zoomAnchor(forPage: page, rightToLeft: settings.rightToLeft)
+        let centerX = base.minX + base.width * anchor.x
+        let centerY = base.minY + base.height * anchor.y
+        return CGRect(
+            x: centerX - tileWidth / 2,
+            y: centerY - tileHeight / 2,
+            width: tileWidth,
+            height: tileHeight
+        )
+    }
+
+    private func resolvedTileFrame(for page: Int) -> CGRect {
+        validTileFrame(for: page, in: gridPageFrames) ?? fallbackTileFrame(for: page)
     }
 
     private func openBookmarks() {
         guard !isBookmarksPresented else { return }
         let token = UUID()
         transitionToken = token
+        pendingEnterTargetPage = nil
+        pendingEnterToken = nil
 
-        if reduceMotion {
-            gridOverlayScale = 1
+        if reduceMotion || fullCanvasFrame.width <= 1 {
             gridOverlayOpacity = 1
             transitionSnapshot = nil
             withAnimation(.easeInOut(duration: 0.2)) {
@@ -194,12 +228,7 @@ private struct ComicReaderContent: View {
             return
         }
 
-        let anchor = ComicBookmarksView.zoomAnchor(
-            forPage: viewModel.currentPageIndex,
-            rightToLeft: settings.rightToLeft
-        )
         guard let snapshot = canvasSnapshotter.capture(afterUpdates: false) else {
-            gridOverlayScale = 1
             gridOverlayOpacity = 1
             withAnimation(.easeInOut(duration: 0.22)) {
                 isBookmarksPresented = true
@@ -207,27 +236,42 @@ private struct ComicReaderContent: View {
             return
         }
 
-        transitionAnchor = anchor
+        let targetPage = viewModel.currentPageIndex
+        gridPageFrames = [:]
         transitionSnapshot = snapshot
-        isSnapshotShrunk = false
-        snapshotOpacity = 1
-        gridOverlayScale = 1.06
+        heroFrame = fullCanvasFrame
+        heroCornerRadius = 0
+        heroShadowOpacity = 0
+        heroOpacity = 1
         gridOverlayOpacity = 1
+        pendingEnterTargetPage = targetPage
+        pendingEnterToken = token
         isBookmarksPresented = true
 
-        DispatchQueue.main.async {
+        // 兜底：若目标缩略图因极端情况未在 60ms 内上报坐标，则回退至对应列居中位置起飞，避免卡住。
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
+            guard transitionToken == token, pendingEnterToken == token else { return }
+            pendingEnterTargetPage = nil
+            pendingEnterToken = nil
+            launchEnterFlight(to: resolvedTileFrame(for: targetPage), token: token)
+        }
+    }
+
+    private func launchEnterFlight(to targetFrame: CGRect, token: UUID) {
+        guard transitionToken == token else { return }
+        withAnimation(.spring(response: 0.40, dampingFraction: 0.86)) {
+            heroFrame = targetFrame
+            heroCornerRadius = 6
+            heroShadowOpacity = 0.22
+        }
+        withAnimation(.easeOut(duration: 0.14).delay(0.26)) {
+            heroOpacity = 0
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.42) {
             guard transitionToken == token else { return }
-            withAnimation(.spring(response: 0.36, dampingFraction: 0.88)) {
-                isSnapshotShrunk = true
-                gridOverlayScale = 1.0
-            }
-            withAnimation(.easeOut(duration: 0.18).delay(0.12)) {
-                snapshotOpacity = 0
-            }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.38) {
-                guard transitionToken == token else { return }
-                transitionSnapshot = nil
-            }
+            transitionSnapshot = nil
+            heroShadowOpacity = 0
+            heroOpacity = 1
         }
     }
 
@@ -235,14 +279,17 @@ private struct ComicReaderContent: View {
         guard isBookmarksPresented else { return }
         let token = UUID()
         transitionToken = token
+        pendingEnterTargetPage = nil
+        pendingEnterToken = nil
 
         let targetPage = page ?? viewModel.currentPageIndex
+        let startFrame = resolvedTileFrame(for: targetPage)
         if let page, page != viewModel.currentPageIndex {
             viewModel.setPage(page, animated: false)
         }
         canvasSnapshotter.preparePage?(targetPage)
 
-        if reduceMotion {
+        if reduceMotion || fullCanvasFrame.width <= 1 {
             transitionSnapshot = nil
             withAnimation(.easeInOut(duration: 0.2)) {
                 isBookmarksPresented = false
@@ -250,10 +297,6 @@ private struct ComicReaderContent: View {
             return
         }
 
-        let anchor = ComicBookmarksView.zoomAnchor(
-            forPage: targetPage,
-            rightToLeft: settings.rightToLeft
-        )
         guard let snapshot = canvasSnapshotter.capture(afterUpdates: true) else {
             withAnimation(.easeInOut(duration: 0.22)) {
                 isBookmarksPresented = false
@@ -261,29 +304,26 @@ private struct ComicReaderContent: View {
             return
         }
 
-        transitionAnchor = anchor
         transitionSnapshot = snapshot
-        isSnapshotShrunk = true
-        snapshotOpacity = 0
-        gridOverlayScale = 1.0
-        gridOverlayOpacity = 1.0
+        heroFrame = startFrame
+        heroCornerRadius = 6
+        heroShadowOpacity = 0.22
+        heroOpacity = 1
+        gridOverlayOpacity = 1
 
         DispatchQueue.main.async {
             guard transitionToken == token else { return }
-            withAnimation(.easeOut(duration: 0.10)) {
-                snapshotOpacity = 1.0
+            withAnimation(.spring(response: 0.36, dampingFraction: 0.88)) {
+                heroFrame = fullCanvasFrame
+                heroCornerRadius = 0
+                heroShadowOpacity = 0
+                gridOverlayOpacity = 0
             }
-            withAnimation(.spring(response: 0.34, dampingFraction: 0.88)) {
-                isSnapshotShrunk = false
-                gridOverlayScale = 1.06
-                gridOverlayOpacity = 0.0
-            }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.36) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.38) {
                 guard transitionToken == token else { return }
                 isBookmarksPresented = false
                 transitionSnapshot = nil
-                gridOverlayScale = 1.0
-                gridOverlayOpacity = 1.0
+                gridOverlayOpacity = 1
             }
         }
     }
@@ -291,6 +331,18 @@ private struct ComicReaderContent: View {
     private var canvas: some View {
         ZStack {
             settings.resolvedBackground.color.ignoresSafeArea()
+
+            GeometryReader { fullGeo in
+                Color.clear
+                    .onAppear {
+                        fullCanvasFrame = fullGeo.frame(in: .named("comicReaderCanvas"))
+                    }
+                    .onChange(of: fullGeo.size) { _, _ in
+                        fullCanvasFrame = fullGeo.frame(in: .named("comicReaderCanvas"))
+                    }
+            }
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
 
             HStack(spacing: 0) {
                 ZStack {
@@ -342,19 +394,22 @@ private struct ComicReaderContent: View {
                         closeBookmarks(selectingPage: nil)
                     }
                 )
-                .scaleEffect(gridOverlayScale, anchor: transitionAnchor)
                 .opacity(gridOverlayOpacity)
                 .allowsHitTesting(transitionSnapshot == nil)
                 .zIndex(1)
             }
 
-            if let snapshot = transitionSnapshot {
+            if let snapshot = transitionSnapshot,
+               heroFrame.width > 1,
+               heroFrame.height > 1 {
                 Image(uiImage: snapshot)
                     .resizable()
-                    .clipShape(RoundedRectangle(cornerRadius: isSnapshotShrunk ? 18 : 0, style: .continuous))
-                    .ignoresSafeArea()
-                    .scaleEffect(isSnapshotShrunk ? 0.44 : 1.0, anchor: transitionAnchor)
-                    .opacity(snapshotOpacity)
+                    .aspectRatio(contentMode: .fill)
+                    .frame(width: heroFrame.width, height: heroFrame.height, alignment: .top)
+                    .clipShape(RoundedRectangle(cornerRadius: heroCornerRadius, style: .continuous))
+                    .shadow(color: .black.opacity(heroShadowOpacity), radius: 14, y: 6)
+                    .position(x: heroFrame.midX, y: heroFrame.midY)
+                    .opacity(heroOpacity)
                     .allowsHitTesting(false)
                     .zIndex(2)
             }
@@ -369,6 +424,20 @@ private struct ComicReaderContent: View {
                 .frame(width: 1, height: 1)
                 .opacity(0.01)
                 .allowsHitTesting(false)
+            }
+        }
+        .coordinateSpace(name: "comicReaderCanvas")
+        .onPreferenceChange(ComicGridPageFramesKey.self) { frames in
+            gridPageFrames = frames
+            if let target = pendingEnterTargetPage,
+               let token = pendingEnterToken,
+               token == transitionToken,
+               let exact = validTileFrame(for: target, in: frames) {
+                pendingEnterTargetPage = nil
+                pendingEnterToken = nil
+                DispatchQueue.main.async {
+                    launchEnterFlight(to: exact, token: token)
+                }
             }
         }
         .alert("书签", isPresented: Binding(
@@ -399,13 +468,12 @@ private struct ComicReaderContent: View {
                             }
                         }
                         .foregroundStyle(.primary)
-                        .shadow(color: settings.resolvedBackground.isDark ? .black.opacity(0.28) : .clear, radius: 2, y: 0.5)
                         .padding(.horizontal, 12)
                         .frame(height: 32)
                         .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
-                    .readerGlass(in: Capsule(), interactive: true)
+                    .toolbarGlass(in: Capsule(), interactive: true)
                     .appSensoryFeedback(.selection, trigger: isSidebarVisible)
                     .transition(.opacity)
                     .accessibilityLabel(
@@ -633,29 +701,26 @@ private struct ComicChromeOverlay: View {
     }
 
     private var topBar: some View {
-        let glyphShadow: Color = settingsStore.settings.resolvedBackground.isDark ? .black.opacity(0.28) : .clear
-        return HStack(spacing: 10) {
+        HStack(spacing: 10) {
             HStack(spacing: 10) {
                 Button(action: onBack) {
                     Image(systemName: "xmark")
                         .font(.system(size: 18, weight: .medium))
-                        .shadow(color: glyphShadow, radius: 2, y: 0.5)
                         .frame(width: 48, height: 48)
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .readerGlass(in: Circle(), interactive: true)
+                .toolbarGlass(in: Circle(), interactive: true)
                 .accessibilityLabel("关闭")
 
                 Button(action: onBookmarks) {
                     Image(systemName: "list.bullet")
                         .font(.system(size: 18, weight: .medium))
-                        .shadow(color: glyphShadow, radius: 2, y: 0.5)
                         .frame(width: 48, height: 48)
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .readerGlass(in: Circle(), interactive: true)
+                .toolbarGlass(in: Circle(), interactive: true)
                 .accessibilityLabel("查看页面与书签")
             }
 
@@ -668,12 +733,11 @@ private struct ComicChromeOverlay: View {
                     icon: "ellipsis",
                     onOpenSettings: onSettings
                 )
-                .shadow(color: glyphShadow, radius: 2, y: 0.5)
 
                 Button(action: onToggleBookmark) {
                     Image(systemName: marked ? "bookmark.fill" : "bookmark")
                         .font(.system(size: 18, weight: .medium))
-                        .shadow(color: glyphShadow, radius: 2, y: 0.5)
+                        .foregroundStyle(marked ? Color.red : Color.primary)
                         .frame(width: 44, height: 48)
                         .contentShape(Rectangle())
                 }
@@ -683,7 +747,7 @@ private struct ComicChromeOverlay: View {
             }
             .padding(.horizontal, 6)
             .frame(height: 48)
-            .readerGlass(in: Capsule(), interactive: true)
+            .toolbarGlass(in: Capsule(), interactive: true)
             .adaptiveMatchedTransitionSource(id: "comicSettings", in: sheetTransition)
         }
     }

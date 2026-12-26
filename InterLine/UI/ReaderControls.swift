@@ -61,7 +61,7 @@ struct ReaderControls<BottomBar: View>: View {
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .readerGlass(in: Circle(), interactive: true)
+        .toolbarGlass(in: Circle(), interactive: true)
         .accessibilityLabel(Text(label))
     }
 }
@@ -84,7 +84,7 @@ struct ReadingCircleButton: View {
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .readerGlass(in: Circle(), interactive: true)
+        .adaptiveGlass(in: Circle(), interactive: true)
         .accessibilityLabel(Text(label))
     }
 }
@@ -111,7 +111,7 @@ struct ReadingCircleMenu<Content: View>: View {
         }
         .menuOrder(.fixed)
         .buttonStyle(.plain)
-        .readerGlass(in: Circle(), interactive: true)
+        .adaptiveGlass(in: Circle(), interactive: true)
         .accessibilityLabel(Text(label))
     }
 }

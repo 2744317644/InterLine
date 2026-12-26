@@ -149,7 +149,7 @@ final class ComicPagerHostController: UIViewController,
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = UIColor(config.background.color)
+        view.backgroundColor = config.background.uiColor
 
         addChild(pageViewController)
         pageViewController.view.frame = view.bounds
@@ -210,7 +210,7 @@ final class ComicPagerHostController: UIViewController,
 
         let oldConfig = self.config
         self.config = newConfig
-        view.backgroundColor = UIColor(newConfig.background.color)
+        view.backgroundColor = newConfig.background.uiColor
         doubleTapGesture?.isEnabled = newConfig.canZoom && newConfig.doubleTapZoomEnabled
 
         let desiredAnchor = newConfig.layout.pages(at: pageIndex).first ?? 0
@@ -652,9 +652,8 @@ final class ComicSpreadPageViewController: UIViewController, UIScrollViewDelegat
     }
 
     private func applyAppearance() {
-        let isDark = config.background.isDark
-        spinner.color = isDark ? .white : .gray
-        errorImageView.tintColor = isDark ? UIColor.white.withAlphaComponent(0.55) : .secondaryLabel
+        spinner.color = .secondaryLabel
+        errorImageView.tintColor = .secondaryLabel
     }
 
     private func layoutContent(resetZoomScale: Bool) {

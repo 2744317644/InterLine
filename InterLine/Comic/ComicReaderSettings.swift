@@ -1,6 +1,7 @@
 import Combine
 import Foundation
 import SwiftUI
+import UIKit
 
 enum ComicLayoutMode: String, Codable, CaseIterable, Identifiable {
     case single
@@ -19,27 +20,56 @@ enum ComicLayoutMode: String, Codable, CaseIterable, Identifiable {
 }
 
 enum ComicBackground: String, Codable, CaseIterable, Identifiable {
-    case black, darkGray, white
+    case system, white, darkGray, black
 
     var id: String { rawValue }
 
     var displayName: String {
         switch self {
-        case .black: return "黑色"
-        case .darkGray: return "深灰"
+        case .system: return "跟随系统"
         case .white: return "白色"
+        case .darkGray: return "深灰"
+        case .black: return "黑色"
         }
     }
 
+    /// 供 SwiftUI 使用的原生动态背景色：`.system` 自动跟随系统浅色/深色（浅色纯白、深色纯黑）。
     var color: Color {
+        Color(uiColor: uiColor)
+    }
+
+    /// 供 UIKit 使用的动态背景色，系统外观切换时自动实时生效。
+    var uiColor: UIColor {
         switch self {
-        case .black: return .black
-        case .darkGray: return Color(red: 0.11, green: 0.11, blue: 0.12)
-        case .white: return .white
+        case .system:
+            return UIColor { traits in
+                traits.userInterfaceStyle == .dark ? .black : .white
+            }
+        case .white:
+            return .white
+        case .darkGray:
+            return UIColor(red: 0.11, green: 0.11, blue: 0.12, alpha: 1)
+        case .black:
+            return .black
         }
     }
 
-    var isDark: Bool { self != .white }
+    /// 固定偏好外观；`.system` 返回 `nil` 以原生跟随系统浅色/深色模式。
+    var preferredColorScheme: ColorScheme? {
+        switch self {
+        case .system: return nil
+        case .white: return .light
+        case .darkGray, .black: return .dark
+        }
+    }
+
+    func isDark(for colorScheme: ColorScheme) -> Bool {
+        switch self {
+        case .system: return colorScheme == .dark
+        case .white: return false
+        case .darkGray, .black: return true
+        }
+    }
 }
 
 enum ComicImageQuality: String, Codable, CaseIterable, Identifiable {
@@ -63,7 +93,7 @@ struct ComicReaderSettings: Codable, Equatable {
     var coverAlone: Bool = true
     /// 连续纵向页间距（pt）；nil = 默认 0。
     var verticalSpacing: Double?
-    /// 阅读器背景；nil = 黑色。
+    /// 阅读器背景；nil = 跟随系统。
     var background: ComicBackground?
     /// 图片解码清晰度；nil = 流畅。
     var imageQuality: ComicImageQuality?
@@ -81,7 +111,7 @@ struct ComicReaderSettings: Codable, Equatable {
     }
 
     var resolvedBackground: ComicBackground {
-        background ?? .black
+        background ?? .system
     }
 
     var resolvedImageQuality: ComicImageQuality {

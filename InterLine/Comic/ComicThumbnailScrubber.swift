@@ -82,7 +82,7 @@ struct ComicThumbnailScrubber: View {
                 }
                 .frame(width: trackWidth, height: barHeight)
                 .padding(.horizontal, horizontalInset)
-                .readerGlass(in: Capsule())
+                .toolbarGlass(in: Capsule())
                 .contentShape(Capsule())
                 .highPriorityGesture(
                     DragGesture(minimumDistance: 0)
@@ -221,7 +221,7 @@ struct ComicThumbnailScrubber: View {
         }
         .padding(8)
         .frame(height: previewCardHeight)
-        .readerGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .adaptiveGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .background {
             GeometryReader { proxy in
                 Color.clear

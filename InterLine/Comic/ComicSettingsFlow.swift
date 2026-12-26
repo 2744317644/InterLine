@@ -92,6 +92,7 @@ private enum ComicCustomizeRoute: Hashable {
 struct ComicSettingsFlow: View {
     @ObservedObject var settingsStore: ComicSettingsStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
@@ -118,8 +119,8 @@ struct ComicSettingsFlow: View {
         return [Self.compactHeight]
     }
 
-    private var activeColorScheme: ColorScheme {
-        settings.resolvedBackground.isDark ? .dark : .light
+    private var activeColorScheme: ColorScheme? {
+        settings.resolvedBackground.preferredColorScheme
     }
 
     var body: some View {
@@ -325,14 +326,14 @@ struct ComicSettingsFlow: View {
     }
 
     private var backgroundPresetRow: some View {
-        let columns = Array(repeating: GridItem(.flexible(), spacing: 12), count: 3)
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 10), count: 4)
         let activeBackground = settings.resolvedBackground
 
-        return LazyVGrid(columns: columns, spacing: 12) {
+        return LazyVGrid(columns: columns, spacing: 10) {
             ForEach(ComicBackground.allCases) { option in
                 let selected = activeBackground == option
                 let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-                let fg: Color = option.isDark ? .white : .black
+                let fg: Color = option.isDark(for: colorScheme) ? .white : .black
 
                 Button {
                     if !selected {
@@ -342,13 +343,15 @@ struct ComicSettingsFlow: View {
                 } label: {
                     VStack(spacing: 6) {
                         Image(systemName: backgroundSymbol(option))
-                            .font(.system(size: 22, weight: .medium))
+                            .font(.system(size: 20, weight: .medium))
                         Text(option.displayName)
-                            .font(.system(size: 14, weight: .medium))
+                            .font(.system(size: 13, weight: .medium))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
                     }
                     .foregroundStyle(fg)
                     .frame(maxWidth: .infinity)
-                    .frame(height: 88)
+                    .frame(height: 82)
                     .background(option.color, in: shape)
                     .overlay {
                         shape.strokeBorder(
@@ -403,9 +406,10 @@ struct ComicSettingsFlow: View {
 
     private func backgroundSymbol(_ background: ComicBackground) -> String {
         switch background {
-        case .black: return "moon.fill"
-        case .darkGray: return "circle.lefthalf.filled"
+        case .system: return "circle.lefthalf.filled"
         case .white: return "sun.max.fill"
+        case .darkGray: return "circle.fill"
+        case .black: return "moon.fill"
         }
     }
 

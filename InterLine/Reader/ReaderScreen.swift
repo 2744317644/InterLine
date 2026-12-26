@@ -346,7 +346,7 @@ private struct ReadingBar: View {
                             .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
-                    .readerGlass(in: Capsule(), interactive: true)
+                    .adaptiveGlass(in: Capsule(), interactive: true)
                     .transition(.opacity)
                 }
 
