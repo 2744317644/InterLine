@@ -117,6 +117,7 @@ struct ComicThumbnailScrubber: View {
                     previewCard(page: scrubPage, x: horizontalInset + thumbCenterX, capsuleWidth: capsuleWidth)
                 }
             }
+            .animation(.spring(response: 0.24, dampingFraction: 0.86), value: scrubPage != nil)
             .frame(width: capsuleWidth, height: barHeight)
             .task(id: "\(count)-\(slotCount)-\(mirrored)") {
                 await loadFilmstrip(pages: pages)

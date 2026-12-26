@@ -390,8 +390,12 @@ private struct ReadingBar: View {
             }
         }
         .onChange(of: viewModel.isChromeVisible) { _, visible in
-            if visible {
-                dismissingAfterScrub = false
+            if visible, dismissingAfterScrub {
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) {
+                    dismissingAfterScrub = false
+                }
             }
         }
         .animation(.easeInOut(duration: 0.2), value: viewModel.jumpBackLocator != nil)

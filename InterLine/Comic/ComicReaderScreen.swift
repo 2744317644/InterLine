@@ -94,7 +94,7 @@ private struct ComicReaderContent: View {
     @State private var heroCornerRadius: CGFloat = 0
     @State private var heroShadowOpacity: Double = 0
     @State private var heroOpacity: Double = 1
-    @State private var gridOverlayOpacity: Double = 1
+    @State private var heroBackdropDim: Double = 0
     @State private var transitionToken = UUID()
     @State private var pendingEnterTargetPage: Int?
     @State private var pendingEnterToken: UUID?
@@ -220,7 +220,7 @@ private struct ComicReaderContent: View {
         pendingEnterToken = nil
 
         if reduceMotion || fullCanvasFrame.width <= 1 {
-            gridOverlayOpacity = 1
+            heroBackdropDim = 0
             transitionSnapshot = nil
             withAnimation(.easeInOut(duration: 0.2)) {
                 isBookmarksPresented = true
@@ -229,7 +229,7 @@ private struct ComicReaderContent: View {
         }
 
         guard let snapshot = canvasSnapshotter.capture(afterUpdates: false) else {
-            gridOverlayOpacity = 1
+            heroBackdropDim = 0
             withAnimation(.easeInOut(duration: 0.22)) {
                 isBookmarksPresented = true
             }
@@ -243,7 +243,7 @@ private struct ComicReaderContent: View {
         heroCornerRadius = 0
         heroShadowOpacity = 0
         heroOpacity = 1
-        gridOverlayOpacity = 1
+        heroBackdropDim = 0.22
         pendingEnterTargetPage = targetPage
         pendingEnterToken = token
         isBookmarksPresented = true
@@ -259,19 +259,21 @@ private struct ComicReaderContent: View {
 
     private func launchEnterFlight(to targetFrame: CGRect, token: UUID) {
         guard transitionToken == token else { return }
-        withAnimation(.spring(response: 0.40, dampingFraction: 0.86)) {
+        withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
             heroFrame = targetFrame
             heroCornerRadius = 6
-            heroShadowOpacity = 0.22
+            heroShadowOpacity = 0.24
+            heroBackdropDim = 0
         }
-        withAnimation(.easeOut(duration: 0.14).delay(0.26)) {
+        withAnimation(.easeOut(duration: 0.12).delay(0.26)) {
             heroOpacity = 0
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.42) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.40) {
             guard transitionToken == token else { return }
             transitionSnapshot = nil
             heroShadowOpacity = 0
             heroOpacity = 1
+            heroBackdropDim = 0
         }
     }
 
@@ -291,6 +293,7 @@ private struct ComicReaderContent: View {
 
         if reduceMotion || fullCanvasFrame.width <= 1 {
             transitionSnapshot = nil
+            heroBackdropDim = 0
             withAnimation(.easeInOut(duration: 0.2)) {
                 isBookmarksPresented = false
             }
@@ -298,6 +301,7 @@ private struct ComicReaderContent: View {
         }
 
         guard let snapshot = canvasSnapshotter.capture(afterUpdates: true) else {
+            heroBackdropDim = 0
             withAnimation(.easeInOut(duration: 0.22)) {
                 isBookmarksPresented = false
             }
@@ -307,9 +311,9 @@ private struct ComicReaderContent: View {
         transitionSnapshot = snapshot
         heroFrame = startFrame
         heroCornerRadius = 6
-        heroShadowOpacity = 0.22
+        heroShadowOpacity = 0.24
         heroOpacity = 1
-        gridOverlayOpacity = 1
+        heroBackdropDim = 0
 
         DispatchQueue.main.async {
             guard transitionToken == token else { return }
@@ -317,13 +321,13 @@ private struct ComicReaderContent: View {
                 heroFrame = fullCanvasFrame
                 heroCornerRadius = 0
                 heroShadowOpacity = 0
-                gridOverlayOpacity = 0
+                heroBackdropDim = 0.22
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.38) {
                 guard transitionToken == token else { return }
                 isBookmarksPresented = false
                 transitionSnapshot = nil
-                gridOverlayOpacity = 1
+                heroBackdropDim = 0
             }
         }
     }
@@ -358,9 +362,11 @@ private struct ComicReaderContent: View {
 
                     chrome
                         .opacity(isGridActive ? 0 : 1)
+                        .animation(.easeInOut(duration: 0.18), value: isGridActive)
 
                     floatingProgressPillOverlay
                         .opacity(isGridActive ? 0 : 1)
+                        .animation(.easeInOut(duration: 0.18), value: isGridActive)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
@@ -394,9 +400,16 @@ private struct ComicReaderContent: View {
                         closeBookmarks(selectingPage: nil)
                     }
                 )
-                .opacity(gridOverlayOpacity)
                 .allowsHitTesting(transitionSnapshot == nil)
                 .zIndex(1)
+            }
+
+            if transitionSnapshot != nil {
+                Color.black
+                    .opacity(heroBackdropDim)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+                    .zIndex(1.5)
             }
 
             if let snapshot = transitionSnapshot,
@@ -405,7 +418,11 @@ private struct ComicReaderContent: View {
                 Image(uiImage: snapshot)
                     .resizable()
                     .aspectRatio(contentMode: .fill)
-                    .frame(width: heroFrame.width, height: heroFrame.height, alignment: .top)
+                    .frame(
+                        width: heroFrame.width,
+                        height: heroFrame.height,
+                        alignment: settings.layout == .vertical ? .top : .center
+                    )
                     .clipShape(RoundedRectangle(cornerRadius: heroCornerRadius, style: .continuous))
                     .shadow(color: .black.opacity(heroShadowOpacity), radius: 14, y: 6)
                     .position(x: heroFrame.midX, y: heroFrame.midY)
@@ -490,7 +507,7 @@ private struct ComicReaderContent: View {
             Spacer(minLength: 0)
         }
         .animation(.easeInOut(duration: 0.2), value: showsProgressPill)
-        .animation(.easeInOut(duration: 0.2), value: isChromeVisible)
+        .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.86), value: isChromeVisible)
     }
 
     private func handleProgressPillTap() {
