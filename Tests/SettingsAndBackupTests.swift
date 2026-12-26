@@ -1,6 +1,7 @@
 import XCTest
 import SwiftData
 import UIKit
+import WebKit
 @testable import InterLine
 
 @MainActor
@@ -967,6 +968,35 @@ final class SettingsAndBackupTests: XCTestCase {
             bottomInset: 34
         )
         XCTAssertEqual(bottomOffset, 3190, accuracy: 0.5)
+    }
+
+    func testApplyCanvasColorDoesNotPaintOverlaySiblings() {
+        let root = UIView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let paginationScroll = UIScrollView(frame: root.bounds)
+        let spreadContainer = UIView(frame: root.bounds)
+        let webView = WKWebView(frame: root.bounds)
+        let overlaySiblingInsideScroll = UIView(frame: root.bounds)
+        overlaySiblingInsideScroll.backgroundColor = nil
+        let overlaySiblingInsideSpread = UIView(frame: root.bounds)
+        overlaySiblingInsideSpread.backgroundColor = .clear
+
+        spreadContainer.addSubview(webView)
+        spreadContainer.addSubview(overlaySiblingInsideSpread)
+        paginationScroll.addSubview(spreadContainer)
+        paginationScroll.addSubview(overlaySiblingInsideScroll)
+        root.addSubview(paginationScroll)
+
+        let targetColor = UIColor(red: 0.96, green: 0.94, blue: 0.90, alpha: 1)
+        let found = ReaderViewModel.applyCanvasColor(targetColor, in: root, preservesPublisherCanvas: false)
+
+        XCTAssertTrue(found)
+        XCTAssertEqual(paginationScroll.backgroundColor, targetColor)
+        XCTAssertEqual(spreadContainer.backgroundColor, targetColor)
+        XCTAssertEqual(webView.scrollView.backgroundColor, targetColor)
+        XCTAssertEqual(webView.underPageBackgroundColor, targetColor)
+        // 绝不涂抹 WKWebView 兄弟/浮层视图，防止 iOS 26 内部浮层变不透明白屏。
+        XCTAssertNil(overlaySiblingInsideScroll.backgroundColor)
+        XCTAssertEqual(overlaySiblingInsideSpread.backgroundColor, .clear)
     }
 }
 

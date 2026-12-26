@@ -411,6 +411,7 @@ private struct ComicReaderContent: View {
                         pageContent(size: geo.size)
                     }
                     .clipShape(RoundedRectangle(cornerRadius: isSidebarVisible ? 12 : 0, style: .continuous))
+                    .comicScrollEdgeEffectsHidden()
                     .ignoresSafeArea()
 
                     ComicReaderHUD(viewModel: viewModel)
@@ -526,29 +527,32 @@ private struct ComicReaderContent: View {
     }
 
     private var floatingProgressPillOverlay: some View {
-        let topOffset: CGFloat = isChromeVisible ? (verticalSizeClass == .compact ? 58 : 66) : 10
+        let isCompact = verticalSizeClass == .compact
+        let topOffset: CGFloat = isChromeVisible ? (isCompact ? 50 : 60) : (isCompact ? 4 : 6)
         return VStack(spacing: 0) {
             HStack {
                 Spacer(minLength: 0)
                 if showsProgressPill {
-                    Button(action: handleProgressPillTap) {
-                        HStack(spacing: 6) {
-                            Text("\(viewModel.rangeLabel)/\(viewModel.pageCount) 页")
-                                .font(.system(size: 14, weight: .semibold))
-                                .monospacedDigit()
-                            if settings.layout == .vertical {
-                                Image(systemName: "sidebar.right")
-                                    .font(.system(size: 14, weight: .medium))
-                                    .symbolVariant(isSidebarVisible ? .fill : .none)
+                    GlassToolbar {
+                        Button(action: handleProgressPillTap) {
+                            HStack(spacing: 8) {
+                                Text("\(viewModel.rangeLabel)/\(viewModel.pageCount) 页")
+                                    .font(.system(size: isCompact ? 14 : 15, weight: .medium))
+                                    .monospacedDigit()
+                                if settings.layout == .vertical {
+                                    Image(systemName: "sidebar.right")
+                                        .font(.system(size: isCompact ? 14 : 15, weight: .regular))
+                                        .symbolVariant(isSidebarVisible ? .fill : .none)
+                                }
                             }
+                            .foregroundStyle(.primary)
+                            .padding(.horizontal, 14)
+                            .frame(height: isCompact ? 32 : 36)
+                            .contentShape(Capsule())
                         }
-                        .foregroundStyle(.primary)
-                        .padding(.horizontal, 12)
-                        .frame(height: 32)
-                        .contentShape(Capsule())
+                        .buttonStyle(.plain)
+                        .toolbarGlass(in: Capsule(), interactive: true)
                     }
-                    .buttonStyle(.plain)
-                    .toolbarGlass(in: Capsule(), interactive: true)
                     .appSensoryFeedback(.selection, trigger: isSidebarVisible)
                     .transition(.opacity)
                     .accessibilityLabel(
@@ -761,6 +765,9 @@ private struct ComicChromeOverlay: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
+    private var isCompact: Bool { verticalSizeClass == .compact }
+    private var barHeight: CGFloat { isCompact ? 40 : 44 }
+
     var body: some View {
         VStack(spacing: 0) {
             if isVisible {
@@ -780,7 +787,8 @@ private struct ComicChromeOverlay: View {
         }
         .frame(maxWidth: 620)
         .padding(.horizontal, 16)
-        .padding(.vertical, verticalSizeClass == .compact ? 6 : 10)
+        .padding(.top, isCompact ? 4 : 6)
+        .padding(.bottom, isCompact ? 6 : 10)
         .animation(.easeInOut(duration: 0.2), value: isVisible)
     }
 
@@ -789,8 +797,8 @@ private struct ComicChromeOverlay: View {
             HStack(spacing: 10) {
                 Button(action: onBack) {
                     Image(systemName: "xmark")
-                        .font(.system(size: 18, weight: .medium))
-                        .frame(width: 48, height: 48)
+                        .font(.system(size: 17, weight: .medium))
+                        .frame(width: barHeight, height: barHeight)
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
@@ -799,8 +807,8 @@ private struct ComicChromeOverlay: View {
 
                 Button(action: onBookmarks) {
                     Image(systemName: "list.bullet")
-                        .font(.system(size: 18, weight: .medium))
-                        .frame(width: 48, height: 48)
+                        .font(.system(size: 17, weight: .medium))
+                        .frame(width: barHeight, height: barHeight)
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
@@ -820,23 +828,34 @@ private struct ComicChromeOverlay: View {
 
                 Button(action: onToggleBookmark) {
                     Image(systemName: marked ? "bookmark.fill" : "bookmark")
-                        .font(.system(size: 18, weight: .medium))
+                        .font(.system(size: 17, weight: .medium))
                         .foregroundStyle(marked ? Color.red : Color.primary)
-                        .frame(width: 44, height: 48)
+                        .frame(width: 38, height: barHeight)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .disabled(viewModel.pageCount == 0)
                 .accessibilityLabel(marked ? "移除书签" : "添加书签")
             }
-            .padding(.horizontal, 6)
-            .frame(height: 48)
-            .toolbarGlass(in: Capsule(), interactive: true)
+            .padding(.horizontal, 8)
+            .frame(height: barHeight)
+            .toolbarGlass(in: Capsule())
         }
     }
 
     private func transition(from edge: Edge) -> AnyTransition {
         reduceMotion ? .opacity : .move(edge: edge).combined(with: .opacity)
+    }
+}
+
+private extension View {
+    @ViewBuilder
+    func comicScrollEdgeEffectsHidden() -> some View {
+        if #available(iOS 26.0, *) {
+            scrollEdgeEffectHidden(true, for: .all)
+        } else {
+            self
+        }
     }
 }
 

@@ -176,6 +176,10 @@ final class ComicPagerHostController: UIViewController,
         // 被动监听 UIPageViewController 内部 UIScrollView 的拖动手势，用户刚开始滑页立刻收起悬浮工具栏。
         if let internalScroll = pageViewController.view.subviews.compactMap({ $0 as? UIScrollView }).first {
             internalScroll.panGestureRecognizer.addTarget(self, action: #selector(handleInternalPan(_:)))
+            if #available(iOS 26.0, *) {
+                internalScroll.topEdgeEffect.isHidden = true
+                internalScroll.bottomEdgeEffect.isHidden = true
+            }
         }
 
         doubleTapGesture = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTap(_:)))
@@ -560,6 +564,10 @@ final class ComicSpreadPageViewController: UIViewController, UIScrollViewDelegat
         scrollView.showsHorizontalScrollIndicator = false
         scrollView.showsVerticalScrollIndicator = false
         scrollView.contentInsetAdjustmentBehavior = .never
+        if #available(iOS 26.0, *) {
+            scrollView.topEdgeEffect.isHidden = true
+            scrollView.bottomEdgeEffect.isHidden = true
+        }
         scrollView.bouncesZoom = true
         scrollView.alwaysBounceHorizontal = false
         scrollView.alwaysBounceVertical = false

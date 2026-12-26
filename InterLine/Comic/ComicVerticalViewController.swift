@@ -229,6 +229,10 @@ final class ComicVerticalHostController: UIViewController,
         collectionView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         collectionView.backgroundColor = config.background.uiColor
         collectionView.contentInsetAdjustmentBehavior = .never
+        if #available(iOS 26.0, *) {
+            collectionView.topEdgeEffect.isHidden = true
+            collectionView.bottomEdgeEffect.isHidden = true
+        }
         collectionView.showsHorizontalScrollIndicator = false
         collectionView.showsVerticalScrollIndicator = true
         collectionView.alwaysBounceVertical = true

@@ -90,6 +90,7 @@ final class ReaderViewModel: ObservableObject {
     private var saveTask: Task<Void, Never>?
     private var tapToken: InputObservableToken?
     private var systemIsDark: Bool
+    private var lastAppliedSystemIsDark: Bool
     private var isSceneActive = true
 
     private let session = ReadingSession()
@@ -116,6 +117,7 @@ final class ReaderViewModel: ObservableObject {
         self.context = context
         self.settingsStore = settingsStore
         self.systemIsDark = systemIsDark
+        self.lastAppliedSystemIsDark = systemIsDark
         self.interaction = interaction
         currentLocator = book.locator
         totalProgression = book.totalProgression
@@ -246,7 +248,8 @@ final class ReaderViewModel: ObservableObject {
         )
     }
 
-    /// 同步更新 navigator 与各层 UIKit 容器背景色，消除切换主题时正文与上下留白不同步变色的延迟。
+    /// 同步更新 navigator 与 WKWebView 祖先容器背景色，消除切换主题时正文与上下留白不同步变色的延迟。
+    /// 仅修改包含 WKWebView 的祖先层级，绝不给 iOS 26 UIScrollView 内部浮层/指示器等兄弟视图涂上不透明底色，防止切回前台后遮挡正文变空白。
     func syncCanvasBackgroundColor() {
         let canvasColor = effectiveCanvasUIColor
         let preservesPublisherCanvas = pageBackground != nil
@@ -256,31 +259,49 @@ final class ReaderViewModel: ObservableObject {
             defer { CATransaction.commit() }
             navigator.view.backgroundColor = canvasColor
             navigator.view.superview?.backgroundColor = canvasColor
-            Self.applyCanvasColor(canvasColor, in: navigator.view, preservesPublisherCanvas: preservesPublisherCanvas)
+            _ = Self.applyCanvasColor(canvasColor, in: navigator.view, preservesPublisherCanvas: preservesPublisherCanvas)
         }
     }
 
-    private static func applyCanvasColor(_ color: UIColor, in root: UIView, preservesPublisherCanvas: Bool) {
+    @discardableResult
+    static func applyCanvasColor(_ color: UIColor, in root: UIView, preservesPublisherCanvas: Bool) -> Bool {
+        var containsWebView = false
         for child in root.subviews {
             if let webView = child as? WKWebView {
+                containsWebView = true
+                if #available(iOS 26.0, *) {
+                    webView.scrollView.topEdgeEffect.isHidden = true
+                    webView.scrollView.bottomEdgeEffect.isHidden = true
+                }
                 if !preservesPublisherCanvas {
                     webView.superview?.backgroundColor = color
                     webView.scrollView.backgroundColor = color
                     webView.underPageBackgroundColor = color
                 }
             } else {
-                if !preservesPublisherCanvas || child is UIScrollView {
-                    child.backgroundColor = color
+                let childHasWebView = applyCanvasColor(color, in: child, preservesPublisherCanvas: preservesPublisherCanvas)
+                if childHasWebView {
+                    containsWebView = true
+                    if let scrollView = child as? UIScrollView {
+                        if #available(iOS 26.0, *) {
+                            scrollView.topEdgeEffect.isHidden = true
+                            scrollView.bottomEdgeEffect.isHidden = true
+                        }
+                        scrollView.backgroundColor = color
+                    } else if !preservesPublisherCanvas {
+                        child.backgroundColor = color
+                    }
                 }
-                applyCanvasColor(color, in: child, preservesPublisherCanvas: preservesPublisherCanvas)
             }
         }
+        return containsWebView
     }
 
     func applyPreferences() {
         applyInteractionSettings()
         navigationAdapter.animatedTransition = settingsStore.settings.isPageTurnAnimated
             && settingsStore.settings.resolvedPageTurnStyle == .slide
+        lastAppliedSystemIsDark = systemIsDark
         syncCanvasBackgroundColor()
         navigator.submitPreferences(currentPreferences())
         refreshPagination()
@@ -453,8 +474,42 @@ final class ReaderViewModel: ObservableObject {
             rebuildNavigator()
         } else if pendingAppearanceUpdate {
             pendingAppearanceUpdate = false
-            applyPreferences()
+            // iOS 切后台截屏会短暂来回切换浅色/深色；仅在实际外观真的变化时才提交偏好，
+            // 且延后到下一帧待 Readium 收到 didBecomeActive 后再提交。
+            if systemIsDark != lastAppliedSystemIsDark {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.isSceneActive, self.systemIsDark != self.lastAppliedSystemIsDark else { return }
+                    self.applyPreferences()
+                }
+            }
         }
+        DispatchQueue.main.async { [weak self] in
+            self?.recoverTerminatedWebViewsIfNeeded()
+        }
+    }
+
+    private func recoverTerminatedWebViewsIfNeeded() {
+        guard isSceneActive, let root = navigator.view else { return }
+        let webViews = Self.collectWebViews(in: root)
+        guard !webViews.isEmpty else { return }
+        let hasUnloadedActiveWebView = webViews.contains { webView in
+            !webView.isLoading && webView.url == nil
+        }
+        if hasUnloadedActiveWebView {
+            rebuildNavigator()
+        }
+    }
+
+    private static func collectWebViews(in root: UIView) -> [WKWebView] {
+        var result: [WKWebView] = []
+        for child in root.subviews {
+            if let webView = child as? WKWebView {
+                result.append(webView)
+            } else {
+                result.append(contentsOf: collectWebViews(in: child))
+            }
+        }
+        return result
     }
 
     /// 重建 navigator，使 CJK 注入开关对当前章节、已预加载章节和后续新章节
@@ -476,6 +531,7 @@ final class ReaderViewModel: ObservableObject {
         paginationHref = nil
         pageBackgrounds.removeAll()
         pageBackground = nil
+        lastAppliedSystemIsDark = systemIsDark
         navigator = rebuilt
         bind(rebuilt)
         syncContentInsets()

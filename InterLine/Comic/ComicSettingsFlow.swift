@@ -29,9 +29,9 @@ struct ComicQuickMenu: View {
                 menuContent
             } label: {
                 Image(systemName: icon)
-                    .font(.system(size: 18, weight: .medium))
+                    .font(.system(size: 17, weight: .medium))
                     .foregroundStyle(.primary)
-                    .frame(width: 44, height: 48)
+                    .frame(width: 38, height: 44)
                     .contentShape(Rectangle())
             }
             .menuOrder(.fixed)
