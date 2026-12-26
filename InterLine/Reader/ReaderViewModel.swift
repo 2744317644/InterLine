@@ -74,6 +74,14 @@ final class ReaderViewModel: ObservableObject {
     /// 跳转 / 重建会递增它：被这类取消打断的预捕获不再抢回导航。
     private var curlCaptureToken = 0
     private var curlTurnContinuation: CheckedContinuation<Bool, Never>?
+    /// 卷页提交后真实翻页（navigator.goForward/Backward）的进行中任务；后续翻页需等它落定。
+    private var curlCommitTask: Task<Void, Never>?
+    private var curlCommitID = 0
+    /// 最近一次预捕获任务（取消后也保留），新一轮预捕获先等它退出，避免两轮往返导航交错。
+    private var lastCurlCaptureTask: Task<Void, Never>?
+    /// 当前快照对应的阅读位置；位置在卷页引擎之外变化（跳转 / 重排）时据此重新同步快照。
+    private var curlSnapshotLocator: Locator?
+    private var curlResyncTask: Task<Void, Never>?
     /// 当前进行中的翻页任务与最多 1 次待合并的下一次翻页请求（避免无限排队且支持跳转时立即取消）。
     private var turnTask: Task<Bool, Never>?
     private var pendingTurn: (forward: Bool, animated: Bool?)?
@@ -173,6 +181,8 @@ final class ReaderViewModel: ObservableObject {
         turnTask?.cancel()
         jumpBackTask?.cancel()
         curlCaptureTask?.cancel()
+        curlCommitTask?.cancel()
+        curlResyncTask?.cancel()
         curlTurnContinuation?.resume(returning: false)
     }
 
@@ -210,6 +220,8 @@ final class ReaderViewModel: ObservableObject {
             curlCaptureToken += 1
             curlCaptureTask?.cancel()
             curlCaptureTask = nil
+            curlResyncTask?.cancel()
+            curlResyncTask = nil
             isCurlCapturing = false
             resumeCurlTurnContinuation(false)
             removeCurlPager()
@@ -230,14 +242,22 @@ final class ReaderViewModel: ObservableObject {
             guard let self else { return }
             self.hideChrome()
             self.curlPager?.rotate(forward: forward)
-            Task { @MainActor [weak self] in
+            // 记录提交任务：真实翻页落定前到来的点击 / 音量键要等它，
+            // 否则会在邻居快照为空时走无卷页兜底并与这次导航并发。
+            let previousCommit = self.curlCommitTask
+            self.curlCommitID += 1
+            let commitID = self.curlCommitID
+            self.curlCommitTask = Task { @MainActor [weak self] in
+                await previousCommit?.value
                 guard let self else { return }
                 let options = NavigatorGoOptions(animated: false)
-                _ = forward
+                let moved = forward
                     ? await self.navigator.goForward(options: options)
                     : await self.navigator.goBackward(options: options)
-                self.resumeCurlTurnContinuation(true)
-                self.refreshCurlSnapshots()
+                if self.curlCommitID == commitID { self.curlCommitTask = nil }
+                self.resumeCurlTurnContinuation(moved)
+                // 翻页失败（如章节加载失败）时快照已轮转，需要按真实画面重新同步。
+                self.refreshCurlSnapshots(resyncCurrent: !moved)
             }
         }
         pager.onTurnInterrupted = { [weak self] in
@@ -290,43 +310,50 @@ final class ReaderViewModel: ObservableObject {
 
     /// 空闲时预捕获上/下一页快照：先截当前页盖住画面，再静默往返相邻页截图，
     /// 全程抑制位置保存，结束后回到原页并刷新邻居。
-    private func refreshCurlSnapshots() {
+    /// `resyncCurrent`：位置在卷页引擎之外变化过（跳转 / 无卷页兜底翻页 / 重排），
+    /// 先按真实画面重截当前页，否则卷页层会一直盖着旧页、看起来「翻不动」。
+    private func refreshCurlSnapshots(resyncCurrent: Bool = false) {
         guard let pager = curlPager, !isCurlCapturing, isSceneActive else { return }
         curlCaptureTask?.cancel()
+        curlResyncTask?.cancel()
+        curlResyncTask = nil
         let token = curlCaptureToken
-        let origin = navigator.currentLocation ?? currentLocator
+        let previousCapture = lastCurlCaptureTask
         isCurlCapturing = true
         pager.setNeighbors(next: nil, previous: nil)
-        curlCaptureTask = Task { @MainActor [weak self] in
+        let task = Task { @MainActor [weak self] in
+            // 被跳转取消的上一轮可能还卡在 await 导航上，等它退出再开始往返，避免两轮导航交错。
+            await previousCapture?.value
             guard let self else { return }
             defer {
                 // 被跳转取消时状态已由 cancelPendingTurns 接管，避免清掉新任务。
                 if token == self.curlCaptureToken {
                     self.isCurlCapturing = false
                     self.curlCaptureTask = nil
+                    // 切后台中断的预捕获：回前台时的刷新会因仍在捕获而被跳过，这里补一次，
+                    // 否则邻居快照一直为空。
+                    if Task.isCancelled, self.isSceneActive, self.curlPager === pager {
+                        DispatchQueue.main.async { [weak self] in self?.refreshCurlSnapshots() }
+                    }
                 }
                 self.refreshPagination()
             }
-            let options = NavigatorGoOptions(animated: false)
-            var displaced = false
-            var nextImage: UIImage?
+            guard token == self.curlCaptureToken else { return }
+            let origin = self.navigator.currentLocation ?? self.currentLocator
+            if resyncCurrent {
+                await self.waitCurlRender()
+                guard token == self.curlCaptureToken, self.curlPager === pager else { return }
+                pager.setCurrent(image: self.renderCurlSnapshot(afterScreenUpdates: true))
+            }
+            let next = await self.captureCurlNeighbor(forward: true, token: token)
+            var displaced = next.displaced
             var previousImage: UIImage?
-            if !Task.isCancelled, await self.navigator.goForward(options: options) {
-                displaced = true
-                await self.waitCurlRender()
-                nextImage = self.renderCurlSnapshot(afterScreenUpdates: true)
-                _ = await self.navigator.goBackward(options: options)
-                await self.waitCurlRender()
-                displaced = false
+            if !displaced {
+                let previous = await self.captureCurlNeighbor(forward: false, token: token)
+                previousImage = previous.image
+                displaced = previous.displaced
             }
-            if !Task.isCancelled, await self.navigator.goBackward(options: options) {
-                displaced = true
-                await self.waitCurlRender()
-                previousImage = self.renderCurlSnapshot(afterScreenUpdates: true)
-                _ = await self.navigator.goForward(options: options)
-                await self.waitCurlRender()
-                displaced = false
-            }
+            let nextImage = next.image
             // 被跳转取消时导航归跳转所有；其余取消（切后台 / 退出模式）仍回到原页。
             if displaced, token == self.curlCaptureToken, let origin {
                 _ = await self.navigator.go(to: origin)
@@ -335,7 +362,51 @@ final class ReaderViewModel: ObservableObject {
             guard token == self.curlCaptureToken, self.curlPager === pager else { return }
             pager.setCurrent(image: self.renderCurlSnapshot(afterScreenUpdates: false))
             pager.setNeighbors(next: nextImage, previous: previousImage)
+            self.curlSnapshotLocator = origin
         }
+        curlCaptureTask = task
+        lastCurlCaptureTask = task
+    }
+
+    /// 往返一页截图。只要 token 变了（跳转接管了导航）就不再做任何返程导航，
+    /// 否则返程会把跳转目标再挪一页。`displaced` 表示结束时 navigator 可能没回到原页。
+    private func captureCurlNeighbor(forward: Bool, token: Int) async -> (image: UIImage?, displaced: Bool) {
+        guard !Task.isCancelled, token == curlCaptureToken else { return (nil, false) }
+        let options = NavigatorGoOptions(animated: false)
+        let moved = forward
+            ? await navigator.goForward(options: options)
+            : await navigator.goBackward(options: options)
+        guard moved else { return (nil, false) }
+        await waitCurlRender()
+        guard token == curlCaptureToken else { return (nil, true) }
+        let image = renderCurlSnapshot(afterScreenUpdates: true)
+        let returned = forward
+            ? await navigator.goBackward(options: options)
+            : await navigator.goForward(options: options)
+        await waitCurlRender()
+        return (image, !returned)
+    }
+
+    /// 阅读位置在卷页引擎之外发生变化（目录 / 进度条 / 书签跳转、重排后的位置修正等）时，
+    /// 防抖后重新同步卷页快照。卷页提交、翻页任务与预捕获自身引起的变化不在这里处理。
+    private func scheduleCurlResyncIfNeeded(for locator: Locator) {
+        guard curlPager != nil, turnTask == nil, curlCommitTask == nil, !isCurlCapturing else { return }
+        if let snapshot = curlSnapshotLocator, Self.isSameCurlPosition(snapshot, locator) { return }
+        curlResyncTask?.cancel()
+        curlResyncTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(120))
+            guard let self, !Task.isCancelled else { return }
+            guard self.turnTask == nil, self.curlCommitTask == nil else { return }
+            self.curlResyncTask = nil
+            self.refreshCurlSnapshots(resyncCurrent: true)
+        }
+    }
+
+    private static func isSameCurlPosition(_ lhs: Locator, _ rhs: Locator) -> Bool {
+        guard lhs.href == rhs.href else { return false }
+        let l = lhs.locations.progression ?? -1
+        let r = rhs.locations.progression ?? -1
+        return abs(l - r) < 0.0001
     }
 
     private func waitCurlRender() async {
@@ -547,8 +618,12 @@ final class ReaderViewModel: ObservableObject {
         curlCaptureToken += 1
         curlCaptureTask?.cancel()
         curlCaptureTask = nil
+        curlResyncTask?.cancel()
+        curlResyncTask = nil
+        curlSnapshotLocator = nil
         isCurlCapturing = false
         curlPager?.reset()
+        curlPager?.setNeighbors(next: nil, previous: nil)
         resumeCurlTurnContinuation(false)
     }
 
@@ -559,12 +634,28 @@ final class ReaderViewModel: ObservableObject {
         let style = settingsStore.settings.resolvedPageTurnStyle
 
         if shouldAnimate, !settingsStore.settings.scroll, style == .curl, let pager = curlPager {
+            // 先等上一次手势卷页的真实翻页落定（它结束时会启动新一轮预捕获），再等预捕获完成。
+            await curlCommitTask?.value
             await curlCaptureTask?.value
+            guard !Task.isCancelled else { return false }
             if curlPager === pager, pager.canAnimateTurn(forward: forward) {
+                resumeCurlTurnContinuation(false)
                 return await withCheckedContinuation { continuation in
                     curlTurnContinuation = continuation
-                    pager.animateTurn(forward: forward)
+                    if !pager.animateTurn(forward: forward) {
+                        resumeCurlTurnContinuation(false)
+                    }
                 }
+            }
+            if curlPager === pager {
+                // 没有邻居快照（边界 / 捕获失败）：卷页层盖在阅读视图上，
+                // 不能在它下面做覆盖层过渡（用户看不到），直接翻页后重新同步快照。
+                let options = NavigatorGoOptions(animated: false)
+                let moved = forward
+                    ? await navigator.goForward(options: options)
+                    : await navigator.goBackward(options: options)
+                if moved { refreshCurlSnapshots(resyncCurrent: true) }
+                return moved
             }
         }
 
@@ -1338,6 +1429,7 @@ extension ReaderViewModel: EPUBNavigatorDelegate {
         // 卷页预捕获的往返导航不产生真实阅读位置，跳过保存与 HUD 刷新。
         guard !isCurlCapturing else { return }
         currentLocator = locator
+        scheduleCurlResyncIfNeeded(for: locator)
         syncCurrentPageBackground()
         refreshPagination()
         chapterTitle = locator.title
