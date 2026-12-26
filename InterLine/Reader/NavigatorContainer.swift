@@ -55,16 +55,19 @@ final class NavigatorHostController: UIViewController, UIGestureRecognizerDelega
 struct NavigatorContainer: UIViewControllerRepresentable {
     let navigator: EPUBNavigatorViewController
     var onUserDrag: () -> Void = {}
+    var onNavigatorInstalled: () -> Void = {}
 
     func makeUIViewController(context: Context) -> NavigatorHostController {
         let host = NavigatorHostController()
         host.onUserDrag = onUserDrag
         host.install(navigator)
+        onNavigatorInstalled()
         return host
     }
 
     func updateUIViewController(_ uiViewController: NavigatorHostController, context: Context) {
         uiViewController.onUserDrag = onUserDrag
         uiViewController.install(navigator)
+        onNavigatorInstalled()
     }
 }

@@ -67,6 +67,13 @@ final class ReaderViewModel: ObservableObject {
     private var advancing = false
     /// 卷页 / 快速淡入淡出翻页时盖在阅读视图上的旧页快照，用于在翻页完成后做真实过渡。
     private weak var pageTurnOverlay: UIView?
+    /// 交互式横向卷页引擎（卷页模式且动画开启时挂载）。
+    private var curlPager: PageCurlPager?
+    private var curlCaptureTask: Task<Void, Never>?
+    private var isCurlCapturing = false
+    /// 跳转 / 重建会递增它：被这类取消打断的预捕获不再抢回导航。
+    private var curlCaptureToken = 0
+    private var curlTurnContinuation: CheckedContinuation<Bool, Never>?
     /// 当前进行中的翻页任务与最多 1 次待合并的下一次翻页请求（避免无限排队且支持跳转时立即取消）。
     private var turnTask: Task<Bool, Never>?
     private var pendingTurn: (forward: Bool, animated: Bool?)?
@@ -165,6 +172,8 @@ final class ReaderViewModel: ObservableObject {
         scrollNavigationTask?.cancel()
         turnTask?.cancel()
         jumpBackTask?.cancel()
+        curlCaptureTask?.cancel()
+        curlTurnContinuation?.resume(returning: false)
     }
 
     /// 挂 delegate、翻页适配器与自定义点击手势。
@@ -186,6 +195,168 @@ final class ReaderViewModel: ObservableObject {
         navigationAdapter.pointerPolicy.edges = (zones.preset == .custom || settingsStore.settings.scroll || usesCustomTransition)
             ? [] : .horizontal
         navigationAdapter.pointerPolicy.horizontalEdgeThresholdPercent = UserDefaults.standard.object(forKey: "reading.edge") as? Double ?? 0.3
+        let curlActive = style == .curl
+            && !settingsStore.settings.scroll
+            && settingsStore.settings.isPageTurnAnimated
+            && !UIAccessibility.isReduceMotionEnabled
+        updateCurlPager(active: curlActive)
+    }
+
+    // MARK: - 交互式横向卷页
+
+    private func updateCurlPager(active: Bool) {
+        if !active {
+            guard curlPager != nil else { return }
+            curlCaptureToken += 1
+            curlCaptureTask?.cancel()
+            curlCaptureTask = nil
+            isCurlCapturing = false
+            resumeCurlTurnContinuation(false)
+            removeCurlPager()
+            setInternalPagingScrollEnabled(true)
+            return
+        }
+        if let pager = curlPager {
+            pager.canvasColor = effectiveCanvasUIColor
+            if navigator.parent != nil, pager.controller.parent === navigator.parent { return }
+            removeCurlPager()
+        }
+        guard let host = navigator.parent, let view = navigator.view else { return }
+        let pager = PageCurlPager()
+        pager.isRTL = navigator.presentation.readingProgression == .rtl
+        pager.canvasColor = effectiveCanvasUIColor
+        pager.setCurrent(image: renderCurlSnapshot(afterScreenUpdates: false))
+        pager.onCommitTurn = { [weak self] forward in
+            guard let self else { return }
+            self.hideChrome()
+            self.curlPager?.rotate(forward: forward)
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let options = NavigatorGoOptions(animated: false)
+                _ = forward
+                    ? await self.navigator.goForward(options: options)
+                    : await self.navigator.goBackward(options: options)
+                self.resumeCurlTurnContinuation(true)
+                self.refreshCurlSnapshots()
+            }
+        }
+        pager.onTurnInterrupted = { [weak self] in
+            self?.resumeCurlTurnContinuation(false)
+        }
+        pager.onTap = { [weak self] point in
+            guard let self, let bounds = self.navigator.view?.bounds else { return }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                _ = await self.handleTap(at: point, in: bounds)
+            }
+        }
+        pager.onFallbackSwipe = { [weak self] forward in
+            guard let self else { return }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.hideChrome()
+                _ = await self.turnPage(forward: forward)
+            }
+        }
+        host.addChild(pager.controller)
+        pager.controller.view.frame = view.frame
+        pager.controller.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        host.view.addSubview(pager.controller.view)
+        pager.controller.didMove(toParent: host)
+        curlPager = pager
+        setInternalPagingScrollEnabled(false)
+        refreshCurlSnapshots()
+    }
+
+    private func removeCurlPager() {
+        guard let pager = curlPager else { return }
+        pager.controller.willMove(toParent: nil)
+        pager.controller.view.removeFromSuperview()
+        pager.controller.removeFromParent()
+        curlPager = nil
+    }
+
+    /// 卷页模式下禁用 Readium 内部分页滚动，横向手势交给卷页引擎；程序化翻页不受影响。
+    private func setInternalPagingScrollEnabled(_ enabled: Bool) {
+        guard let root = navigator.view else { return }
+        func walk(_ view: UIView) {
+            if let collectionView = view as? UICollectionView {
+                collectionView.isScrollEnabled = enabled
+            }
+            for child in view.subviews { walk(child) }
+        }
+        walk(root)
+    }
+
+    /// 空闲时预捕获上/下一页快照：先截当前页盖住画面，再静默往返相邻页截图，
+    /// 全程抑制位置保存，结束后回到原页并刷新邻居。
+    private func refreshCurlSnapshots() {
+        guard let pager = curlPager, !isCurlCapturing, isSceneActive else { return }
+        curlCaptureTask?.cancel()
+        let token = curlCaptureToken
+        let origin = navigator.currentLocation ?? currentLocator
+        isCurlCapturing = true
+        pager.setNeighbors(next: nil, previous: nil)
+        curlCaptureTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                // 被跳转取消时状态已由 cancelPendingTurns 接管，避免清掉新任务。
+                if token == self.curlCaptureToken {
+                    self.isCurlCapturing = false
+                    self.curlCaptureTask = nil
+                }
+                self.refreshPagination()
+            }
+            let options = NavigatorGoOptions(animated: false)
+            var displaced = false
+            var nextImage: UIImage?
+            var previousImage: UIImage?
+            if !Task.isCancelled, await self.navigator.goForward(options: options) {
+                displaced = true
+                await self.waitCurlRender()
+                nextImage = self.renderCurlSnapshot(afterScreenUpdates: true)
+                _ = await self.navigator.goBackward(options: options)
+                await self.waitCurlRender()
+                displaced = false
+            }
+            if !Task.isCancelled, await self.navigator.goBackward(options: options) {
+                displaced = true
+                await self.waitCurlRender()
+                previousImage = self.renderCurlSnapshot(afterScreenUpdates: true)
+                _ = await self.navigator.goForward(options: options)
+                await self.waitCurlRender()
+                displaced = false
+            }
+            // 被跳转取消时导航归跳转所有；其余取消（切后台 / 退出模式）仍回到原页。
+            if displaced, token == self.curlCaptureToken, let origin {
+                _ = await self.navigator.go(to: origin)
+                await self.waitCurlRender()
+            }
+            guard token == self.curlCaptureToken, self.curlPager === pager else { return }
+            pager.setCurrent(image: self.renderCurlSnapshot(afterScreenUpdates: false))
+            pager.setNeighbors(next: nextImage, previous: previousImage)
+        }
+    }
+
+    private func waitCurlRender() async {
+        try? await Task.sleep(for: .milliseconds(60))
+        navigator.view?.layoutIfNeeded()
+    }
+
+    private func renderCurlSnapshot(afterScreenUpdates: Bool) -> UIImage? {
+        guard let view = navigator.view, view.bounds.width > 1, view.bounds.height > 1 else { return nil }
+        let format = UIGraphicsImageRendererFormat()
+        format.opaque = true
+        format.scale = view.traitCollection.displayScale > 0 ? view.traitCollection.displayScale : UIScreen.main.scale
+        let renderer = UIGraphicsImageRenderer(bounds: view.bounds, format: format)
+        return renderer.image { _ in
+            view.drawHierarchy(in: view.bounds, afterScreenUpdates: afterScreenUpdates)
+        }
+    }
+
+    private func resumeCurlTurnContinuation(_ moved: Bool) {
+        curlTurnContinuation?.resume(returning: moved)
+        curlTurnContinuation = nil
     }
 
     func hideChrome() {
@@ -329,6 +500,8 @@ final class ReaderViewModel: ObservableObject {
         guard size.width > 0, size.height > 0 else { return }
         let landscape = size.width > size.height
         refreshPagination()
+        applyInteractionSettings()
+        refreshCurlSnapshots()
         guard landscape != isLandscape else { return }
         isLandscape = landscape
         if settingsStore.settings.landscapeTwoColumnsEnabled {
@@ -371,6 +544,12 @@ final class ReaderViewModel: ObservableObject {
         turnTask = nil
         pageTurnOverlay?.removeFromSuperview()
         pageTurnOverlay = nil
+        curlCaptureToken += 1
+        curlCaptureTask?.cancel()
+        curlCaptureTask = nil
+        isCurlCapturing = false
+        curlPager?.reset()
+        resumeCurlTurnContinuation(false)
     }
 
     private func performTurn(forward: Bool, animated: Bool?) async -> Bool {
@@ -378,6 +557,16 @@ final class ReaderViewModel: ObservableObject {
         let shouldAnimate = (animated ?? settingsStore.settings.isPageTurnAnimated)
             && !UIAccessibility.isReduceMotionEnabled
         let style = settingsStore.settings.resolvedPageTurnStyle
+
+        if shouldAnimate, !settingsStore.settings.scroll, style == .curl, let pager = curlPager {
+            await curlCaptureTask?.value
+            if curlPager === pager, pager.canAnimateTurn(forward: forward) {
+                return await withCheckedContinuation { continuation in
+                    curlTurnContinuation = continuation
+                    pager.animateTurn(forward: forward)
+                }
+            }
+        }
 
         if shouldAnimate, !settingsStore.settings.scroll, (style == .curl || style == .fastFade) {
             return await turnPageWithSnapshotTransition(forward: forward, style: style)
@@ -553,7 +742,11 @@ final class ReaderViewModel: ObservableObject {
     func scenePhaseChanged(isActive: Bool, background: Bool = false) {
         if background { backgroundWindowSize = windowSize }
         isSceneActive = isActive
-        guard isActive else { flushProgress(); return }
+        guard isActive else {
+            curlCaptureTask?.cancel()
+            flushProgress()
+            return
+        }
         session.resume()
         if saveFailed { persist() }
         let sizeChanged = backgroundWindowSize != nil && backgroundWindowSize != windowSize
@@ -575,6 +768,7 @@ final class ReaderViewModel: ObservableObject {
         DispatchQueue.main.async { [weak self] in
             self?.recoverTerminatedWebViewsIfNeeded()
         }
+        refreshCurlSnapshots()
     }
 
     private func recoverTerminatedWebViewsIfNeeded() {
@@ -605,7 +799,8 @@ final class ReaderViewModel: ObservableObject {
     /// 全部一致生效（setupUserScripts 在每个 WebView 创建时读取最新开关）。
     /// 通过 currentLocation 保留阅读位置。
     func rebuildNavigator() {
-        let location = navigator.currentLocation ?? currentLocator
+        // 预捕获期间 navigator 可能停在相邻页，真实位置以被抑制更新的 currentLocator 为准。
+        let location = isCurlCapturing ? currentLocator : (navigator.currentLocation ?? currentLocator)
         guard let rebuilt = try? EPUBNavigatorViewController(
             publication: publication,
             initialLocation: location,
@@ -1140,6 +1335,8 @@ extension ReaderViewModel: EPUBNavigatorDelegate {
 
     func navigator(_ navigator: Navigator, locationDidChange locator: Locator) {
         guard (navigator as? EPUBNavigatorViewController) === self.navigator else { return }
+        // 卷页预捕获的往返导航不产生真实阅读位置，跳过保存与 HUD 刷新。
+        guard !isCurlCapturing else { return }
         currentLocator = locator
         syncCurrentPageBackground()
         refreshPagination()

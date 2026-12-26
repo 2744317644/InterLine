@@ -100,6 +100,8 @@ private struct ReaderContent: View {
 
             NavigatorContainer(navigator: viewModel.navigator) {
                 viewModel.hideChrome()
+            } onNavigatorInstalled: {
+                viewModel.applyInteractionSettings()
             }
             .ignoresSafeArea()
 
