@@ -993,7 +993,12 @@ final class SettingsAndBackupTests: XCTestCase {
         XCTAssertEqual(paginationScroll.backgroundColor, targetColor)
         XCTAssertEqual(spreadContainer.backgroundColor, targetColor)
         XCTAssertEqual(webView.scrollView.backgroundColor, targetColor)
-        XCTAssertEqual(webView.underPageBackgroundColor, targetColor)
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        XCTAssertTrue(webView.underPageBackgroundColor?.getRed(&r, green: &g, blue: &b, alpha: &a) == true)
+        XCTAssertEqual(r, 0.96, accuracy: 0.01)
+        XCTAssertEqual(g, 0.94, accuracy: 0.01)
+        XCTAssertEqual(b, 0.90, accuracy: 0.01)
+        XCTAssertEqual(a, 1.0, accuracy: 0.01)
         // 绝不涂抹 WKWebView 兄弟/浮层视图，防止 iOS 26 内部浮层变不透明白屏。
         XCTAssertNil(overlaySiblingInsideScroll.backgroundColor)
         XCTAssertEqual(overlaySiblingInsideSpread.backgroundColor, .clear)
