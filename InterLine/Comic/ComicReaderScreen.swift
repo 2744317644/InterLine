@@ -399,12 +399,13 @@ private struct ComicReaderContent: View {
                             }
                         }
                         .foregroundStyle(.primary)
+                        .shadow(color: settings.resolvedBackground.isDark ? .black.opacity(0.28) : .clear, radius: 2, y: 0.5)
                         .padding(.horizontal, 12)
                         .frame(height: 32)
                         .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
-                    .toolbarGlass(in: Capsule(), interactive: true)
+                    .readerGlass(in: Capsule(), interactive: true)
                     .appSensoryFeedback(.selection, trigger: isSidebarVisible)
                     .transition(.opacity)
                     .accessibilityLabel(
@@ -632,26 +633,29 @@ private struct ComicChromeOverlay: View {
     }
 
     private var topBar: some View {
-        HStack(spacing: 10) {
+        let glyphShadow: Color = settingsStore.settings.resolvedBackground.isDark ? .black.opacity(0.28) : .clear
+        return HStack(spacing: 10) {
             HStack(spacing: 10) {
                 Button(action: onBack) {
                     Image(systemName: "xmark")
                         .font(.system(size: 18, weight: .medium))
+                        .shadow(color: glyphShadow, radius: 2, y: 0.5)
                         .frame(width: 48, height: 48)
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .toolbarGlass(in: Circle(), interactive: true)
+                .readerGlass(in: Circle(), interactive: true)
                 .accessibilityLabel("关闭")
 
                 Button(action: onBookmarks) {
                     Image(systemName: "list.bullet")
                         .font(.system(size: 18, weight: .medium))
+                        .shadow(color: glyphShadow, radius: 2, y: 0.5)
                         .frame(width: 48, height: 48)
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .toolbarGlass(in: Circle(), interactive: true)
+                .readerGlass(in: Circle(), interactive: true)
                 .accessibilityLabel("查看页面与书签")
             }
 
@@ -664,10 +668,12 @@ private struct ComicChromeOverlay: View {
                     icon: "ellipsis",
                     onOpenSettings: onSettings
                 )
+                .shadow(color: glyphShadow, radius: 2, y: 0.5)
 
                 Button(action: onToggleBookmark) {
                     Image(systemName: marked ? "bookmark.fill" : "bookmark")
                         .font(.system(size: 18, weight: .medium))
+                        .shadow(color: glyphShadow, radius: 2, y: 0.5)
                         .frame(width: 44, height: 48)
                         .contentShape(Rectangle())
                 }
@@ -677,7 +683,7 @@ private struct ComicChromeOverlay: View {
             }
             .padding(.horizontal, 6)
             .frame(height: 48)
-            .toolbarGlass(in: Capsule(), interactive: true)
+            .readerGlass(in: Capsule(), interactive: true)
             .adaptiveMatchedTransitionSource(id: "comicSettings", in: sheetTransition)
         }
     }

@@ -147,12 +147,12 @@ private struct ReaderHUDStatus: View {
                     }
                 }
             }
-            .font(.system(size: 11, weight: .medium))
-            .foregroundStyle(.white.opacity(0.92))
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(.primary)
+            .shadow(color: .black.opacity(0.28), radius: 2, y: 0.5)
             .padding(.horizontal, 10)
             .padding(.vertical, 3)
-            .background(Color.black.opacity(0.46), in: Capsule())
-            .overlay(Capsule().strokeBorder(.white.opacity(0.14), lineWidth: 0.5))
+            .readerGlass(in: Capsule())
         }
     }
 

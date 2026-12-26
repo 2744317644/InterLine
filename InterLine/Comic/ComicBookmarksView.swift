@@ -111,29 +111,32 @@ struct ComicBookmarksView: View {
     // MARK: - 顶部悬浮液态玻璃控制栏
 
     private var floatingTopBar: some View {
-        ZStack {
-            // 中间：悬浮玻璃分段胶囊（全部页面网格 / 书签）
-            HStack(spacing: 4) {
-                tabButton(tab: .pages, icon: "square.grid.3x2", label: "全部页面")
-                tabButton(tab: .bookmarks, icon: "bookmark", label: "书签")
-            }
-            .padding(4)
-            .frame(height: 48)
-            .toolbarGlass(in: Capsule(), interactive: true)
-
-            // 右侧：圆形玻璃关闭按钮
-            HStack {
-                Spacer(minLength: 0)
-                Button(action: closeView) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 18, weight: .medium))
-                        .foregroundStyle(.primary)
-                        .frame(width: 48, height: 48)
-                        .contentShape(Circle())
+        GlassToolbar {
+            ZStack {
+                // 中间：悬浮玻璃分段胶囊（全部页面网格 / 书签）
+                HStack(spacing: 4) {
+                    tabButton(tab: .pages, icon: "square.grid.3x2", label: "全部页面")
+                    tabButton(tab: .bookmarks, icon: "bookmark", label: "书签")
                 }
-                .buttonStyle(.plain)
-                .toolbarGlass(in: Circle(), interactive: true)
-                .accessibilityLabel("关闭")
+                .padding(4)
+                .frame(height: 48)
+                .readerGlass(in: Capsule(), interactive: true)
+
+                // 右侧：圆形玻璃关闭按钮
+                HStack {
+                    Spacer(minLength: 0)
+                    Button(action: closeView) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 18, weight: .medium))
+                            .foregroundStyle(.primary)
+                            .shadow(color: background.isDark ? .black.opacity(0.28) : .clear, radius: 2, y: 0.5)
+                            .frame(width: 48, height: 48)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .readerGlass(in: Circle(), interactive: true)
+                    .accessibilityLabel("关闭")
+                }
             }
         }
         .padding(.horizontal, 16)
@@ -152,6 +155,7 @@ struct ComicBookmarksView: View {
             Image(systemName: icon)
                 .font(.system(size: 17, weight: .medium))
                 .foregroundStyle(active ? .primary : .secondary)
+                .shadow(color: background.isDark ? .black.opacity(0.28) : .clear, radius: 2, y: 0.5)
                 .frame(width: 48, height: 40)
                 .background {
                     if active {
