@@ -21,6 +21,7 @@ final class PageCurlPager: NSObject, CurlPaging, UIPageViewControllerDataSource,
     }
     var needsNext: Bool { nextView == nil }
     var needsPrevious: Bool { previousView == nil }
+    var needsCurrent: Bool { currentVC.pageView == nil }
 
     private let currentVC = CurlPageViewController()
     /// 向左卷（UIPageViewController 的 after）：LTR 是下一页，RTL 是上一页。

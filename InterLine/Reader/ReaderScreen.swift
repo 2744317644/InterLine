@@ -102,6 +102,8 @@ private struct ReaderContent: View {
                 viewModel.hideChrome()
             } onNavigatorInstalled: {
                 viewModel.applyInteractionSettings()
+            } onNavigatorDidAppear: {
+                viewModel.curlPagerDidAppear()
             }
             .ignoresSafeArea()
 

@@ -355,6 +355,12 @@ final class ReaderViewModel: ObservableObject {
         refreshCurlSnapshots()
     }
 
+    /// 阅读宿主上窗后重捕卷页快照：安装阶段视图未上窗不截图，由此钩子补第一帧。
+    func curlPagerDidAppear() {
+        CurlLog.log("pager: host appeared")
+        refreshCurlSnapshots(resyncCurrent: true)
+    }
+
     private func removeCurlPager() {
         guard let pager = curlPager else { return }
         pager.hostController.willMove(toParent: nil)
@@ -521,6 +527,12 @@ final class ReaderViewModel: ObservableObject {
                     if Task.isCancelled, self.isSceneActive, self.curlPager === pager {
                         DispatchQueue.main.async { [weak self] in self?.refreshCurlSnapshots() }
                     }
+                    // 当前页快照仍缺失（未上窗 / 渲染未完成 / 栅格化失败）：稍后自愈重捕。
+                    if !Task.isCancelled, self.isSceneActive, self.curlPager === pager, pager.needsCurrent {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+                            self?.refreshCurlSnapshots(resyncCurrent: true)
+                        }
+                    }
                 }
                 self.refreshPagination()
             }
@@ -550,7 +562,11 @@ final class ReaderViewModel: ObservableObject {
                 await self.waitCurlRender()
             }
             guard token == self.curlCaptureToken, self.curlPager === pager else { return }
-            if !resyncCurrent { pager.setCurrent(view: self.captureCurlPageView()) }
+            if !resyncCurrent {
+                await self.waitCurlRender()
+                guard token == self.curlCaptureToken, self.curlPager === pager else { return }
+                pager.setCurrent(view: self.captureCurlPageView())
+            }
             // 未重捕的一侧恢复轮转保留的旧快照，下一轮翻页才能继续复用。
             pager.setNext(needNext ? nextView : retained.next)
             pager.setPrevious(needPrevious ? previousView : retained.previous)
@@ -628,8 +644,12 @@ final class ReaderViewModel: ObservableObject {
             CurlLog.log("capture: no navigator view")
             return nil
         }
-        // 视图尚未挂到窗口时（安装/重建早期）不强制提交渲染，避免层级外观检查异常。
-        let forceUpdate = afterScreenUpdates && view.window != nil
+        // 未上窗时 drawHierarchy 截到空白：不截，露出真实阅读视图，等上窗后再捕。
+        guard view.window != nil else {
+            CurlLog.log("capture: skip, not in window")
+            return nil
+        }
+        let forceUpdate = afterScreenUpdates
         let format = UIGraphicsImageRendererFormat.default()
         format.scale = view.window?.screen.scale ?? UIScreen.main.scale
         format.opaque = true

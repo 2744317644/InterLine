@@ -7,6 +7,7 @@ import UIKit
 final class NavigatorHostController: UIViewController, UIGestureRecognizerDelegate {
     private(set) var current: EPUBNavigatorViewController?
     var onUserDrag: (() -> Void)?
+    var onDidAppear: (() -> Void)?
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -34,6 +35,11 @@ final class NavigatorHostController: UIViewController, UIGestureRecognizerDelega
         current = navigator
     }
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        onDidAppear?()
+    }
+
     @objc private func handlePan(_ recognizer: UIPanGestureRecognizer) {
         guard recognizer.state == .began || recognizer.state == .changed else { return }
         let delta = recognizer.translation(in: view)
@@ -56,10 +62,12 @@ struct NavigatorContainer: UIViewControllerRepresentable {
     let navigator: EPUBNavigatorViewController
     var onUserDrag: () -> Void = {}
     var onNavigatorInstalled: () -> Void = {}
+    var onNavigatorDidAppear: () -> Void = {}
 
     func makeUIViewController(context: Context) -> NavigatorHostController {
         let host = NavigatorHostController()
         host.onUserDrag = onUserDrag
+        host.onDidAppear = onNavigatorDidAppear
         host.install(navigator)
         onNavigatorInstalled()
         return host
@@ -67,6 +75,7 @@ struct NavigatorContainer: UIViewControllerRepresentable {
 
     func updateUIViewController(_ uiViewController: NavigatorHostController, context: Context) {
         uiViewController.onUserDrag = onUserDrag
+        uiViewController.onDidAppear = onNavigatorDidAppear
         uiViewController.install(navigator)
         onNavigatorInstalled()
     }
