@@ -88,11 +88,14 @@ final class ReaderViewModel: ObservableObject {
     private final class CurlPrefetch {
         let forward: Bool
         let token: Int
+        /// 对应的程序化翻页次号：过期预取收尾时不得误恢复下一轮的 continuation。
+        let ticket: Int
         var result = CurlPrefetchResult()
         var task: Task<Void, Never>?
-        init(forward: Bool, token: Int) {
+        init(forward: Bool, token: Int, ticket: Int) {
             self.forward = forward
             self.token = token
+            self.ticket = ticket
         }
     }
     private struct CurlPrefetchResult {
@@ -102,9 +105,13 @@ final class ReaderViewModel: ObservableObject {
     }
     /// 每次卷页提交递增：预取结果落地前若已有新的交互式卷页接管，丢弃过期结果。
     private var curlTurnGeneration = 0
-    /// 当前进行中的翻页任务与最多 1 次待合并的下一次翻页请求（避免无限排队且支持跳转时立即取消）。
+    /// 程序化卷页 continuation 的归属次号：迟到的预取收尾只能恢复自己那一轮。
+    private var curlTurnTicket = 0
+    private var activeCurlTurnTicket: Int?
+    /// 当前进行中的翻页任务与连点队列（最多保留 4 项待执行请求，避免无限排队且支持跳转时立即取消）。
     private var turnTask: Task<Bool, Never>?
-    private var pendingTurn: (forward: Bool, animated: Bool?)?
+    private var pendingTurns: [(forward: Bool, animated: Bool?)] = []
+    private let maxPendingTurns = 4
     /// 大幅跳转后短暂提供的「返回原位置」目标。
     @Published private(set) var jumpBackLocator: Locator?
     private var jumpBackTask: Task<Void, Never>?
@@ -294,17 +301,28 @@ final class ReaderViewModel: ObservableObject {
                 self.resumeCurlTurnContinuation(false)
                 return
             }
-            // 程序化预取已启动（可能已推进 navigator）：作废旧任务，待其退出后按真实画面重同步。
+            // 程序化预取已启动（可能已推进/位移 navigator）：作废旧任务并等它退出，
+            // 再回到被中断前的确认位置（预取可能停在往返中的邻页），最后按真实画面重同步。
             self.curlPrefetch = nil
             self.curlCaptureToken += 1
+            let token = self.curlCaptureToken
             self.curlCaptureTask?.cancel()
             self.curlCaptureTask = nil
             self.isCurlCapturing = false
-            if let locator = self.navigator.currentLocation ?? self.currentLocator {
-                self.applyLocationChange(locator, allowCurlResync: false)
-            }
             self.curlSnapshotLocator = nil
-            self.refreshCurlSnapshots(resyncCurrent: true)
+            let previous = self.lastCurlCaptureTask
+            let restore = self.currentLocator
+            Task { @MainActor [weak self] in
+                await previous?.value
+                guard let self, self.curlCaptureToken == token else { return }
+                if let restore,
+                   !Self.isSameCurlPosition(self.navigator.currentLocation ?? restore, restore) {
+                    _ = await self.navigator.go(to: restore)
+                    await self.waitCurlRender()
+                }
+                guard self.curlCaptureToken == token else { return }
+                self.refreshCurlSnapshots(resyncCurrent: true)
+            }
             self.resumeCurlTurnContinuation(false)
         }
         pager.onTap = { [weak self] point in
@@ -343,10 +361,10 @@ final class ReaderViewModel: ObservableObject {
     /// 程序化卷页开始播放时调用：动画期间下层 navigator 被快照页盖住，
     /// 立即并行执行真实翻页并预捕获同方向下一侧快照，动画结束时结果基本就绪，
     /// 连点或下一次点击不再排队等捕获完成。
-    private func beginCurlProgrammaticPrefetch(forward: Bool) {
+    private func beginCurlProgrammaticPrefetch(forward: Bool, ticket: Int) {
         let token = curlCaptureToken
         isCurlCapturing = true
-        let prefetch = CurlPrefetch(forward: forward, token: token)
+        let prefetch = CurlPrefetch(forward: forward, token: token, ticket: ticket)
         let task = Task { @MainActor [weak self, weak prefetch] in
             var result = CurlPrefetchResult()
             defer {
@@ -389,7 +407,7 @@ final class ReaderViewModel: ObservableObject {
             await prefetch.task?.value
             guard let self else { return }
             guard prefetch.token == self.curlCaptureToken, self.curlPager === pager else {
-                self.resumeCurlTurnContinuation(false)
+                self.resumeCurlTurnContinuation(false, ticket: prefetch.ticket)
                 return
             }
             // 预取落地前已有新的卷页提交接管：不再覆盖当前状态。
@@ -410,7 +428,7 @@ final class ReaderViewModel: ObservableObject {
                 // 翻页失败（如章节加载失败）时快照已轮转，需要按真实画面重新同步。
                 self.refreshCurlSnapshots(resyncCurrent: true)
             }
-            self.resumeCurlTurnContinuation(result.moved)
+            self.resumeCurlTurnContinuation(result.moved, ticket: prefetch.ticket)
         }
     }
 
@@ -432,7 +450,9 @@ final class ReaderViewModel: ObservableObject {
     /// `resyncCurrent`：位置在卷页引擎之外变化过（跳转 / 无卷页兜底翻页 / 重排 / 视口变化），
     /// 先按真实画面重截当前页并重捕两侧，否则卷页层会一直盖着旧页、看起来「翻不动」。
     private func refreshCurlSnapshots(resyncCurrent: Bool = false) {
-        guard let pager = curlPager, !isCurlCapturing, isSceneActive else { return }
+        // curlPrefetch != nil 表示程序化卷页动画仍在进行：此时不能动 pager / 往返导航，
+        // 否则会清掉正在卷曲动画里的快照页或与预取导航交错。
+        guard let pager = curlPager, !isCurlCapturing, curlPrefetch == nil, isSceneActive else { return }
         let needNext = resyncCurrent || pager.needsNext
         let needPrevious = resyncCurrent || pager.needsPrevious
         guard needNext || needPrevious else { return }
@@ -560,7 +580,9 @@ final class ReaderViewModel: ObservableObject {
         return view.snapshotView(afterScreenUpdates: afterScreenUpdates)
     }
 
-    private func resumeCurlTurnContinuation(_ moved: Bool) {
+    private func resumeCurlTurnContinuation(_ moved: Bool, ticket: Int? = nil) {
+        if let ticket, ticket != activeCurlTurnTicket { return }
+        activeCurlTurnTicket = nil
         curlTurnContinuation?.resume(returning: moved)
         curlTurnContinuation = nil
     }
@@ -730,16 +752,17 @@ final class ReaderViewModel: ObservableObject {
 
     @discardableResult
     func turnPage(forward: Bool, animated: Bool? = nil) async -> Bool {
-        // 串行化并限流：翻页动画进行中最多合并保留 1 次待执行请求，避免连点形成不可打断的长队列。
+        // 串行化并限流：翻页动画进行中最多保留 4 项待执行请求，连点逐页翻动且不会形成不可打断的长队列。
         if let active = turnTask {
-            pendingTurn = (forward: forward, animated: animated)
+            pendingTurns.append((forward: forward, animated: animated))
+            if pendingTurns.count > maxPendingTurns { pendingTurns.removeFirst() }
             return await active.value
         }
         let task = Task { [weak self] () -> Bool in
             guard let self else { return false }
             var moved = await self.performTurn(forward: forward, animated: animated)
-            while !Task.isCancelled, let next = self.pendingTurn {
-                self.pendingTurn = nil
+            while !Task.isCancelled, !self.pendingTurns.isEmpty {
+                let next = self.pendingTurns.removeFirst()
                 // 连点时给系统转场一点收尾时间，避免下一次程序化卷页与上一次 completion 贴太近被系统忽略。
                 try? await Task.sleep(for: .milliseconds(50))
                 moved = await self.performTurn(forward: next.forward, animated: next.animated)
@@ -752,7 +775,7 @@ final class ReaderViewModel: ObservableObject {
     }
 
     private func cancelPendingTurns() {
-        pendingTurn = nil
+        pendingTurns.removeAll()
         turnTask?.cancel()
         turnTask = nil
         pageTurnOverlay?.removeFromSuperview()
@@ -783,14 +806,17 @@ final class ReaderViewModel: ObservableObject {
             guard !Task.isCancelled else { return false }
             if curlPager === pager, pager.canAnimateTurn(forward: forward) {
                 resumeCurlTurnContinuation(false)
+                curlTurnTicket += 1
+                let ticket = curlTurnTicket
+                activeCurlTurnTicket = ticket
                 var animated = false
                 let moved = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
                     curlTurnContinuation = continuation
                     if pager.animateTurn(forward: forward) {
                         animated = true
-                        beginCurlProgrammaticPrefetch(forward: forward)
+                        beginCurlProgrammaticPrefetch(forward: forward, ticket: ticket)
                     } else {
-                        resumeCurlTurnContinuation(false)
+                        resumeCurlTurnContinuation(false, ticket: ticket)
                     }
                 }
                 if animated { return moved }
