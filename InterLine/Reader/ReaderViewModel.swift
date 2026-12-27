@@ -108,10 +108,9 @@ final class ReaderViewModel: ObservableObject {
     /// 程序化卷页 continuation 的归属次号：迟到的预取收尾只能恢复自己那一轮。
     private var curlTurnTicket = 0
     private var activeCurlTurnTicket: Int?
-    /// 当前进行中的翻页任务与连点队列（最多保留 4 项待执行请求，避免无限排队且支持跳转时立即取消）。
+    /// 当前进行中的翻页任务与连点队列（每次点击都计数、逐页依次执行；跳转时整体清空取消）。
     private var turnTask: Task<Bool, Never>?
     private var pendingTurns: [(forward: Bool, animated: Bool?)] = []
-    private let maxPendingTurns = 4
     /// 大幅跳转后短暂提供的「返回原位置」目标。
     @Published private(set) var jumpBackLocator: Locator?
     private var jumpBackTask: Task<Void, Never>?
@@ -752,10 +751,9 @@ final class ReaderViewModel: ObservableObject {
 
     @discardableResult
     func turnPage(forward: Bool, animated: Bool? = nil) async -> Bool {
-        // 串行化并限流：翻页动画进行中最多保留 4 项待执行请求，连点逐页翻动且不会形成不可打断的长队列。
+        // 串行化：翻页动画进行中把点击逐个排队，每次点击都计数并依次翻页，不丢请求。
         if let active = turnTask {
             pendingTurns.append((forward: forward, animated: animated))
-            if pendingTurns.count > maxPendingTurns { pendingTurns.removeFirst() }
             return await active.value
         }
         let task = Task { [weak self] () -> Bool in
