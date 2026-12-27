@@ -68,7 +68,7 @@ final class ReaderViewModel: ObservableObject {
     /// 卷页 / 快速淡入淡出翻页时盖在阅读视图上的旧页快照，用于在翻页完成后做真实过渡。
     private weak var pageTurnOverlay: UIView?
     /// 交互式横向卷页引擎（卷页模式且动画开启时挂载）。
-    private var curlPager: PageCurlPager?
+    private var curlPager: (any CurlPaging)?
     private var curlCaptureTask: Task<Void, Never>?
     private var isCurlCapturing = false
     /// 跳转 / 重建会递增它：被这类取消打断的预捕获不再抢回导航。
@@ -257,11 +257,13 @@ final class ReaderViewModel: ObservableObject {
         }
         if let pager = curlPager {
             pager.canvasColor = effectiveCanvasUIColor
-            if navigator.parent != nil, pager.controller.parent === navigator.parent { return }
+            if navigator.parent != nil, pager.hostController.parent === navigator.parent { return }
             removeCurlPager()
         }
         guard let host = navigator.parent, let view = navigator.view else { return }
-        let pager = PageCurlPager()
+        // 研究分支默认自研 Metal 卷页；UserDefaults "reading.curl.metal" = false 回退系统卷页对照。
+        let useMetal = UserDefaults.standard.object(forKey: "reading.curl.metal") as? Bool ?? true
+        let pager: any CurlPaging = (useMetal ? MetalCurlPager.make() : nil) ?? PageCurlPager()
         pager.isRTL = navigator.presentation.readingProgression == .rtl
         pager.canvasColor = effectiveCanvasUIColor
         // 安装阶段处于 SwiftUI makeUIViewController 期间、视图尚未上窗，不能用强制提交截图
@@ -341,11 +343,11 @@ final class ReaderViewModel: ObservableObject {
                 _ = await self.turnPage(forward: forward)
             }
         }
-        host.addChild(pager.controller)
-        pager.controller.view.frame = view.frame
-        pager.controller.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        host.view.addSubview(pager.controller.view)
-        pager.controller.didMove(toParent: host)
+        host.addChild(pager.hostController)
+        pager.hostController.view.frame = view.frame
+        pager.hostController.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        host.view.addSubview(pager.hostController.view)
+        pager.hostController.didMove(toParent: host)
         curlPager = pager
         setInternalPagingScrollEnabled(false)
         refreshCurlSnapshots()
@@ -353,9 +355,9 @@ final class ReaderViewModel: ObservableObject {
 
     private func removeCurlPager() {
         guard let pager = curlPager else { return }
-        pager.controller.willMove(toParent: nil)
-        pager.controller.view.removeFromSuperview()
-        pager.controller.removeFromParent()
+        pager.hostController.willMove(toParent: nil)
+        pager.hostController.view.removeFromSuperview()
+        pager.hostController.removeFromParent()
         curlPager = nil
     }
 
@@ -403,7 +405,7 @@ final class ReaderViewModel: ObservableObject {
 
     /// 动画结束（didFinishAnimating 已触发并轮转）后应用预取结果：补位置状态并挂上下一侧邻居快照，
     /// 完成后才释放翻页串行化 continuation，保证紧随其后的点击能直接开始下一次卷页。
-    private func finishCurlPrefetch(_ prefetch: CurlPrefetch, pager: PageCurlPager, generation: Int) {
+    private func finishCurlPrefetch(_ prefetch: CurlPrefetch, pager: any CurlPaging, generation: Int) {
         Task { @MainActor [weak self] in
             await prefetch.task?.value
             guard let self else { return }
@@ -436,7 +438,7 @@ final class ReaderViewModel: ObservableObject {
     /// 连点快翻（排队中的点击）：像 Apple Books 那样连续点击时不再逐页播放完整卷曲动画，
     /// 直接把相邻页快照轮转为当前页（瞬时切页、点击即响应），同时并行提交真实翻页并预取下一侧快照；
     /// 松手时页面已翻到位，下一轮单点仍恢复完整卷页动画。
-    private func performInstantCurlTurn(forward: Bool, pager: PageCurlPager) async -> Bool {
+    private func performInstantCurlTurn(forward: Bool, pager: any CurlPaging) async -> Bool {
         guard curlPager === pager, pager.canAnimateTurn(forward: forward) else { return false }
         curlTurnGeneration += 1
         let generation = curlTurnGeneration
