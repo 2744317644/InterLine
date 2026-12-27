@@ -108,9 +108,9 @@ final class ReaderViewModel: ObservableObject {
     /// 程序化卷页 continuation 的归属次号：迟到的预取收尾只能恢复自己那一轮。
     private var curlTurnTicket = 0
     private var activeCurlTurnTicket: Int?
-    /// 当前进行中的翻页任务与连点队列（每次点击都计数、逐页依次执行；跳转时整体清空取消）。
+    /// 当前进行中的翻页任务与连点队列（每次点击都计数；排队中的后续点击按「连点快翻」瞬时执行，跳转时整体清空取消）。
     private var turnTask: Task<Bool, Never>?
-    private var pendingTurns: [(forward: Bool, animated: Bool?)] = []
+    private var pendingTurns: [(forward: Bool, animated: Bool?, rapid: Bool)] = []
     /// 大幅跳转后短暂提供的「返回原位置」目标。
     @Published private(set) var jumpBackLocator: Locator?
     private var jumpBackTask: Task<Void, Never>?
@@ -429,6 +429,41 @@ final class ReaderViewModel: ObservableObject {
             }
             self.resumeCurlTurnContinuation(result.moved, ticket: prefetch.ticket)
         }
+    }
+
+    /// 连点快翻（排队中的点击）：像 Apple Books 那样连续点击时不再逐页播放完整卷曲动画，
+    /// 直接把相邻页快照轮转为当前页（瞬时切页、点击即响应），同时并行提交真实翻页并预取下一侧快照；
+    /// 松手时页面已翻到位，下一轮单点仍恢复完整卷页动画。
+    private func performInstantCurlTurn(forward: Bool, pager: PageCurlPager) async -> Bool {
+        guard curlPager === pager, pager.canAnimateTurn(forward: forward) else { return false }
+        curlTurnGeneration += 1
+        let generation = curlTurnGeneration
+        pager.rotate(forward: forward)
+        curlTurnTicket += 1
+        let ticket = curlTurnTicket
+        activeCurlTurnTicket = ticket
+        beginCurlProgrammaticPrefetch(forward: forward, ticket: ticket)
+        guard let prefetch = curlPrefetch else { return false }
+        curlPrefetch = nil
+        await prefetch.task?.value
+        guard prefetch.token == curlCaptureToken, curlPager === pager else { return false }
+        guard generation == curlTurnGeneration else { return false }
+        let result = prefetch.result
+        if result.moved {
+            if let locator = navigator.currentLocation ?? currentLocator {
+                applyLocationChange(locator, allowCurlResync: false)
+                curlSnapshotLocator = locator
+            }
+            if prefetch.forward {
+                pager.setNext(result.neighborView)
+            } else {
+                pager.setPrevious(result.neighborView)
+            }
+        } else {
+            // 已到边界 / 翻页失败：快照已轮转，需要按真实画面重新同步。
+            refreshCurlSnapshots(resyncCurrent: true)
+        }
+        return result.moved
     }
 
     /// 卷页模式下禁用 Readium 内部分页滚动，横向手势交给卷页引擎；程序化翻页不受影响。
@@ -752,8 +787,10 @@ final class ReaderViewModel: ObservableObject {
     @discardableResult
     func turnPage(forward: Bool, animated: Bool? = nil) async -> Bool {
         // 串行化：翻页动画进行中把点击逐个排队，每次点击都计数并依次翻页，不丢请求。
+        // 排队中的点击属于连点节奏，执行时走瞬时快翻（见 performInstantCurlTurn），
+        // 像 Apple Books 一样连点时页面立刻跟上、松手即翻完。
         if let active = turnTask {
-            pendingTurns.append((forward: forward, animated: animated))
+            pendingTurns.append((forward: forward, animated: animated, rapid: true))
             return await active.value
         }
         let task = Task { [weak self] () -> Bool in
@@ -761,9 +798,9 @@ final class ReaderViewModel: ObservableObject {
             var moved = await self.performTurn(forward: forward, animated: animated)
             while !Task.isCancelled, !self.pendingTurns.isEmpty {
                 let next = self.pendingTurns.removeFirst()
-                // 连点时给系统转场一点收尾时间，避免下一次程序化卷页与上一次 completion 贴太近被系统忽略。
+                // 连点时给系统转场一点收尾时间，避免下一次卷页与上一次 completion 贴太近被系统忽略。
                 try? await Task.sleep(for: .milliseconds(50))
-                moved = await self.performTurn(forward: next.forward, animated: next.animated)
+                moved = await self.performTurn(forward: next.forward, animated: next.animated, rapid: next.rapid)
             }
             self.turnTask = nil
             return moved
@@ -791,7 +828,7 @@ final class ReaderViewModel: ObservableObject {
         resumeCurlTurnContinuation(false)
     }
 
-    private func performTurn(forward: Bool, animated: Bool?) async -> Bool {
+    private func performTurn(forward: Bool, animated: Bool?, rapid: Bool = false) async -> Bool {
         guard !Task.isCancelled else { return false }
         let shouldAnimate = (animated ?? settingsStore.settings.isPageTurnAnimated)
             && !UIAccessibility.isReduceMotionEnabled
@@ -802,6 +839,10 @@ final class ReaderViewModel: ObservableObject {
             await curlCommitTask?.value
             await curlCaptureTask?.value
             guard !Task.isCancelled else { return false }
+            if rapid, curlPager === pager, pager.canAnimateTurn(forward: forward) {
+                // 连点快翻：跳过系统卷曲动画，瞬时切到下一页快照并并行提交真实翻页。
+                return await performInstantCurlTurn(forward: forward, pager: pager)
+            }
             if curlPager === pager, pager.canAnimateTurn(forward: forward) {
                 resumeCurlTurnContinuation(false)
                 curlTurnTicket += 1
