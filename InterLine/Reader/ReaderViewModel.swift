@@ -826,10 +826,18 @@ final class ReaderViewModel: ObservableObject {
             guard let self else { return false }
             var moved = await self.performTurn(forward: forward, animated: animated)
             while !Task.isCancelled, !self.pendingTurns.isEmpty {
-                let next = self.pendingTurns.removeFirst()
-                // 连点时给系统转场一点收尾时间，避免下一次卷页与上一次 completion 贴太近被系统忽略。
-                try? await Task.sleep(for: .milliseconds(50))
-                moved = await self.performTurn(forward: next.forward, animated: next.animated, rapid: next.rapid)
+                // 连点批量合并：排队的点击一次性消费（视觉一步反馈 + 底层连续快翻），
+                // 避免逐 tap 等快照往返导致松手后仍持续翻页数秒。
+                let batch = self.pendingTurns
+                self.pendingTurns.removeAll()
+                var i = 0
+                while i < batch.count, !Task.isCancelled {
+                    let direction = batch[i].forward
+                    var j = i
+                    while j < batch.count, batch[j].forward == direction { j += 1 }
+                    moved = await self.performBurstTurn(forward: direction, count: j - i)
+                    i = j
+                }
             }
             self.turnTask = nil
             return moved
@@ -919,6 +927,38 @@ final class ReaderViewModel: ObservableObject {
         return forward
             ? await navigator.goForward(options: options)
             : await navigator.goBackward(options: options)
+    }
+
+    /// 连点批量翻页：视觉立即轮转一步快照作反馈，底层不等待渲染连续翻 count 页，
+    /// 结束后一次性同步位置与快照。松手后的残余翻页时间与人手点击间隔同量级。
+    private func performBurstTurn(forward: Bool, count: Int) async -> Bool {
+        CurlLog.log("burst: forward=\(forward) count=\(count)")
+        let style = settingsStore.settings.resolvedPageTurnStyle
+        if style == .curl, !settingsStore.settings.scroll, let pager = curlPager {
+            await curlCommitTask?.value
+            guard !Task.isCancelled else { return false }
+            if curlPager === pager, pager.canAnimateTurn(forward: forward) {
+                curlTurnGeneration += 1
+                pager.rotate(forward: forward)
+            }
+        }
+        let options = NavigatorGoOptions(animated: false)
+        var moved = false
+        for _ in 0..<count {
+            guard !Task.isCancelled else { break }
+            moved = forward
+                ? await navigator.goForward(options: options)
+                : await navigator.goBackward(options: options)
+            if !moved { break }
+        }
+        if style == .curl, curlPager != nil {
+            if let locator = navigator.currentLocation ?? currentLocator {
+                applyLocationChange(locator, allowCurlResync: false)
+                curlSnapshotLocator = locator
+            }
+            refreshCurlSnapshots(resyncCurrent: true)
+        }
+        return moved
     }
 
     /// 卷页 / 快速淡入淡出翻页：先把当前画面截成覆盖层盖在阅读视图上，无动画翻页后再让覆盖层退场。
