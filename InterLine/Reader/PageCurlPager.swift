@@ -90,7 +90,10 @@ final class PageCurlPager: NSObject, UIPageViewControllerDataSource, UIPageViewC
     /// 提交翻页后轮转快照：目标页成为当前页，旧当前页成为反方向邻居。
     func rotate(forward: Bool) {
         let oldCurrent = currentVC.pageView
-        let incoming = forward ? (isRTL ? rightVC.pageView : leftVC.pageView) : (isRTL ? leftVC.pageView : rightVC.pageView)
+        let sourceVC = forward ? (isRTL ? rightVC : leftVC) : (isRTL ? leftVC : rightVC)
+        let incoming = sourceVC.pageView
+        // 先从来源 VC 摘掉引用，避免共享快照视图挂到当前页后又被来源 VC 的清理误移除（白屏）。
+        sourceVC.pageView = nil
         currentVC.pageView = incoming
         if forward {
             if isRTL { previousView = oldCurrent; nextView = nil } else { nextView = nil; previousView = oldCurrent }
@@ -150,8 +153,10 @@ final class PageCurlPager: NSObject, UIPageViewControllerDataSource, UIPageViewC
 
     /// 取消进行中的卷页动画并抑制其完成回调（跳转 / 退出模式时用）。
     func reset() {
+        // 程序化转场由次号失效忽略迟到 completion，不需要 suppressCommit 兜底；
+        // 若误置 true 会把下一次程序化翻页的 completion 误吞。
+        suppressCommit = isAnimating && activeProgrammaticID == nil
         activeProgrammaticID = nil
-        suppressCommit = isAnimating
         isAnimating = false
         controller.setViewControllers([currentVC], direction: .forward, animated: false)
     }
@@ -260,7 +265,9 @@ final class PageCurlPager: NSObject, UIPageViewControllerDataSource, UIPageViewC
 private final class CurlPageViewController: UIViewController {
     var pageView: UIView? {
         didSet {
-            oldValue?.removeFromSuperview()
+            // 只移除仍挂在本容器上的旧视图：rotate 会复用同一快照视图，
+            // 此时旧值可能已被挪到别的容器，不能误删（否则当前页被清空白屏）。
+            if oldValue?.superview === view { oldValue?.removeFromSuperview() }
             if let pageView {
                 pageView.frame = view.bounds
                 pageView.autoresizingMask = [.flexibleWidth, .flexibleHeight]

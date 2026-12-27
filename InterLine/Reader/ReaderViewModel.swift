@@ -538,12 +538,24 @@ final class ReaderViewModel: ObservableObject {
     }
 
     private func waitCurlRender() async {
+        // 章节切换等场景新 WebView 异步加载，等可见 WebView 不再 loading 再留一小段合成时间，
+        // 避免快照截到空白页（白屏 / 白闪）。
+        let deadline = ContinuousClock.now + .milliseconds(900)
+        while ContinuousClock.now < deadline, !Task.isCancelled, let root = navigator.view {
+            let loadingVisible = Self.collectWebViews(in: root).contains { webView in
+                guard webView.isLoading else { return false }
+                return root.bounds.intersects(webView.convert(webView.bounds, to: root))
+            }
+            if !loadingVisible { break }
+            try? await Task.sleep(for: .milliseconds(40))
+        }
         try? await Task.sleep(for: .milliseconds(60))
         navigator.view?.layoutIfNeeded()
     }
 
     /// GPU 侧快照（snapshotView），不做 drawHierarchy 的整屏 CPU 重绘，也不常驻全屏位图。
-    private func captureCurlPageView(afterScreenUpdates: Bool = false) -> UIView? {
+    /// 默认强制提交待显示的更新，避免 WKWebView 刚导航完截到空白帧。
+    private func captureCurlPageView(afterScreenUpdates: Bool = true) -> UIView? {
         guard let view = navigator.view, view.bounds.width > 1, view.bounds.height > 1 else { return nil }
         return view.snapshotView(afterScreenUpdates: afterScreenUpdates)
     }
@@ -728,6 +740,8 @@ final class ReaderViewModel: ObservableObject {
             var moved = await self.performTurn(forward: forward, animated: animated)
             while !Task.isCancelled, let next = self.pendingTurn {
                 self.pendingTurn = nil
+                // 连点时给系统转场一点收尾时间，避免下一次程序化卷页与上一次 completion 贴太近被系统忽略。
+                try? await Task.sleep(for: .milliseconds(50))
                 moved = await self.performTurn(forward: next.forward, animated: next.animated)
             }
             self.turnTask = nil
@@ -769,14 +783,20 @@ final class ReaderViewModel: ObservableObject {
             guard !Task.isCancelled else { return false }
             if curlPager === pager, pager.canAnimateTurn(forward: forward) {
                 resumeCurlTurnContinuation(false)
-                return await withCheckedContinuation { continuation in
+                var animated = false
+                let moved = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
                     curlTurnContinuation = continuation
                     if pager.animateTurn(forward: forward) {
+                        animated = true
                         beginCurlProgrammaticPrefetch(forward: forward)
                     } else {
                         resumeCurlTurnContinuation(false)
                     }
                 }
+                if animated { return moved }
+                // 卷页层暂不可动（系统仍在收尾上一次转场等）：清掉残留动画状态，退回直接翻页并重同步，
+                // 避免点击被静默丢弃。
+                if curlPager === pager { pager.reset() }
             }
             if curlPager === pager {
                 // 没有邻居快照（边界 / 捕获失败）：卷页层盖在阅读视图上，
