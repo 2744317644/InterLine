@@ -270,7 +270,7 @@ final class ReaderViewModel: ObservableObject {
         pager.canvasColor = effectiveCanvasUIColor
         // 安装阶段处于 SwiftUI makeUIViewController 期间、视图尚未上窗，不能用强制提交截图
         // （会走临时窗口路径触发 UIKit 控制器层级检查异常导致闪退）；初始快照稍后由刷新任务重截。
-        pager.setCurrent(view: captureCurlPageView(afterScreenUpdates: false))
+        pager.setCurrent(view: nil)
         pager.onCommitTurn = { [weak self] forward in
             guard let self else { return }
             CurlLog.log("commit: forward=\(forward) prefetch=\(self.curlPrefetch != nil)")
@@ -550,7 +550,7 @@ final class ReaderViewModel: ObservableObject {
             if resyncCurrent {
                 await self.waitCurlRender()
                 guard token == self.curlCaptureToken, self.curlPager === pager else { return }
-                pager.setCurrent(view: self.captureCurlPageView())
+                pager.setCurrent(view: await self.captureCurlPageView())
             }
             var displaced = false
             var nextView: UIView?
@@ -581,7 +581,7 @@ final class ReaderViewModel: ObservableObject {
             if !resyncCurrent {
                 await self.waitCurlRender()
                 guard token == self.curlCaptureToken, self.curlPager === pager else { return }
-                pager.setCurrent(view: self.captureCurlPageView())
+                pager.setCurrent(view: await self.captureCurlPageView())
             }
             if !pager.needsCurrent { self.curlHealAttempts = 0 }
             // 未重捕的一侧恢复轮转保留的旧快照，下一轮翻页才能继续复用。
@@ -607,7 +607,7 @@ final class ReaderViewModel: ObservableObject {
         }
         await waitCurlRender()
         guard token == curlCaptureToken else { return (nil, true) }
-        let view = captureCurlPageView(afterScreenUpdates: true)
+        let view = await captureCurlPageView()
         let returned = forward
             ? await navigator.goBackward(options: options)
             : await navigator.goForward(options: options)
@@ -654,20 +654,48 @@ final class ReaderViewModel: ObservableObject {
         navigator.view?.layoutIfNeeded()
     }
 
-    /// GPU 侧快照（snapshotView）：WKWebView 是跨进程渲染，drawHierarchy 截活视图只会得白图；
-    /// snapshotView 走渲染服务快照，layer 自带位图，Metal 栅格化与系统卷页容器都能可靠读取。
-    private func captureCurlPageView(afterScreenUpdates: Bool = true) -> UIView? {
+    /// 用 WKWebView 官方 takeSnapshot 合成当前页快照：snapshotView / drawHierarchy
+    /// 都拿不到远程渲染层的新帧（白图或定格加载帧），takeSnapshot 是唯一可靠路径。
+    private func captureCurlPageView() async -> UIView? {
         guard let view = navigator.view, view.bounds.width > 1, view.bounds.height > 1 else {
             CurlLog.log("capture: no navigator view")
             return nil
         }
-        // 未上窗时不截（snapshotView 强制提交会做 VC 层级外观检查），露出真实阅读视图等上窗后再捕。
         guard view.window != nil else {
             CurlLog.log("capture: skip, not in window")
             return nil
         }
-        CurlLog.log("capture: window=true force=\(afterScreenUpdates)")
-        return view.snapshotView(afterScreenUpdates: afterScreenUpdates)
+        let visible = Self.collectWebViews(in: view).filter { webView in
+            view.bounds.intersects(webView.convert(webView.bounds, to: view))
+        }
+        guard !visible.isEmpty else {
+            CurlLog.log("capture: no visible webview")
+            return nil
+        }
+        var snaps: [(frame: CGRect, image: UIImage)] = []
+        for webView in visible {
+            guard let image = try? await webView.takeSnapshot(configuration: nil) else { continue }
+            snaps.append((webView.convert(webView.bounds, to: view), image))
+        }
+        guard !snaps.isEmpty else {
+            CurlLog.log("capture: takeSnapshot failed")
+            return nil
+        }
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = view.window?.screen.scale ?? UIScreen.main.scale
+        format.opaque = true
+        let image = UIGraphicsImageRenderer(bounds: view.bounds, format: format).image { _ in
+            self.effectiveCanvasUIColor.setFill()
+            UIRectFill(view.bounds)
+            for snap in snaps {
+                snap.image.draw(in: snap.frame)
+            }
+        }
+        CurlLog.log("capture: composite \(snaps.count) webviews px=\(Int(image.size.width * image.scale))x\(Int(image.size.height * image.scale))")
+        let imageView = UIImageView(image: image)
+        imageView.frame = view.bounds
+        imageView.contentMode = .scaleToFill
+        return imageView
     }
 
     private func resumeCurlTurnContinuation(_ moved: Bool, ticket: Int? = nil) {
