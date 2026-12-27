@@ -4,7 +4,7 @@ import UIKit
 /// 页面内容是阅读视图的 GPU 快照视图（snapshotView，不做 CPU 重绘）。
 /// 叠在 Readium navigator 之上，手势完成后由 ReaderViewModel 提交真实翻页并刷新快照。
 @MainActor
-final class PageCurlPager: NSObject, UIPageViewControllerDataSource, UIPageViewControllerDelegate, UIGestureRecognizerDelegate {
+final class PageCurlPager: NSObject, CurlPaging, UIPageViewControllerDataSource, UIPageViewControllerDelegate, UIGestureRecognizerDelegate {
     let controller: UIPageViewController
     /// 手势卷页完成后的真实翻页提交（logical forward，已换算 RTL）。
     var onCommitTurn: ((Bool) -> Void)?
