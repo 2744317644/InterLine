@@ -82,6 +82,8 @@ final class ReaderViewModel: ObservableObject {
     /// 当前快照对应的阅读位置；位置在卷页引擎之外变化（跳转 / 重排）时据此重新同步快照。
     private var curlSnapshotLocator: Locator?
     private var curlResyncTask: Task<Void, Never>?
+    /// 降级自愈重捕计数：成功截到当前页或用户翻页 / 回前台时清零。
+    private var curlHealAttempts = 0
     /// 程序化卷页（点击 / 音量键 / 自动）动画期间并行执行的提交预取；
     /// 动画结束后由 onCommitTurn 应用，把真实翻页与下一侧捕获藏进动画时长。
     private var curlPrefetch: CurlPrefetch?
@@ -527,10 +529,17 @@ final class ReaderViewModel: ObservableObject {
                     if Task.isCancelled, self.isSceneActive, self.curlPager === pager {
                         DispatchQueue.main.async { [weak self] in self?.refreshCurlSnapshots() }
                     }
-                    // 当前页快照仍缺失（未上窗 / 渲染未完成 / 栅格化失败）：稍后自愈重捕。
+                    // 当前页快照仍缺失（未上窗 / 渲染未完成 / 栅格化失败）：退避自愈重捕，
+                    // 超过 4 次放弃，避免无限循环；用户翻页 / 回前台会重置计数。
                     if !Task.isCancelled, self.isSceneActive, self.curlPager === pager, pager.needsCurrent {
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-                            self?.refreshCurlSnapshots(resyncCurrent: true)
+                        self.curlHealAttempts += 1
+                        if self.curlHealAttempts <= 4 {
+                            let delay = 0.3 * Double(self.curlHealAttempts)
+                            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                                self?.refreshCurlSnapshots(resyncCurrent: true)
+                            }
+                        } else {
+                            CurlLog.log("refresh: heal gave up after \(self.curlHealAttempts) attempts")
                         }
                     }
                 }
@@ -546,20 +555,27 @@ final class ReaderViewModel: ObservableObject {
             var displaced = false
             var nextView: UIView?
             var previousView: UIView?
-            if needNext {
-                let next = await self.captureCurlNeighbor(forward: true, token: token)
-                displaced = next.displaced
-                nextView = next.view
-            }
-            if needPrevious, !displaced {
-                let previous = await self.captureCurlNeighbor(forward: false, token: token)
-                displaced = previous.displaced
-                previousView = previous.view
-            }
-            // 被跳转取消时导航归跳转所有；其余取消（切后台 / 退出模式）仍回到原页。
-            if displaced, token == self.curlCaptureToken, let origin {
-                _ = await self.navigator.go(to: origin)
-                await self.waitCurlRender()
+            // 降级模式（当前页纹理缺失、Metal 层隐藏露出真实页）：不做往返导航，
+            // 否则捕获循环会把真实页面来回翻动，看起来像「界面一直切换」。
+            let degraded = pager.needsCurrent
+            if degraded {
+                CurlLog.log("refresh: degraded, skip neighbor round-trips")
+            } else {
+                if needNext {
+                    let next = await self.captureCurlNeighbor(forward: true, token: token)
+                    displaced = next.displaced
+                    nextView = next.view
+                }
+                if needPrevious, !displaced {
+                    let previous = await self.captureCurlNeighbor(forward: false, token: token)
+                    displaced = previous.displaced
+                    previousView = previous.view
+                }
+                // 被跳转取消时导航归跳转所有；其余取消（切后台 / 退出模式）仍回到原页。
+                if displaced, token == self.curlCaptureToken, let origin {
+                    _ = await self.navigator.go(to: origin)
+                    await self.waitCurlRender()
+                }
             }
             guard token == self.curlCaptureToken, self.curlPager === pager else { return }
             if !resyncCurrent {
@@ -567,9 +583,10 @@ final class ReaderViewModel: ObservableObject {
                 guard token == self.curlCaptureToken, self.curlPager === pager else { return }
                 pager.setCurrent(view: self.captureCurlPageView())
             }
+            if !pager.needsCurrent { self.curlHealAttempts = 0 }
             // 未重捕的一侧恢复轮转保留的旧快照，下一轮翻页才能继续复用。
-            pager.setNext(needNext ? nextView : retained.next)
-            pager.setPrevious(needPrevious ? previousView : retained.previous)
+            pager.setNext(needNext && !degraded ? nextView : retained.next)
+            pager.setPrevious(needPrevious && !degraded ? previousView : retained.previous)
             self.curlSnapshotLocator = origin
         }
         curlCaptureTask = task
@@ -834,6 +851,7 @@ final class ReaderViewModel: ObservableObject {
         }
         let task = Task { [weak self] () -> Bool in
             guard let self else { return false }
+            self.curlHealAttempts = 0
             var moved = await self.performTurn(forward: forward, animated: animated)
             while !Task.isCancelled, !self.pendingTurns.isEmpty {
                 // 连点批量合并：排队的点击一次性消费（视觉一步反馈 + 底层连续快翻），
@@ -1164,6 +1182,7 @@ final class ReaderViewModel: ObservableObject {
         DispatchQueue.main.async { [weak self] in
             self?.recoverTerminatedWebViewsIfNeeded()
         }
+        curlHealAttempts = 0
         refreshCurlSnapshots()
     }
 

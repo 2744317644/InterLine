@@ -259,15 +259,30 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
 
     private func makeTexture(from view: UIView?) -> MTLTexture? {
         guard let view, view.bounds.width > 1, view.bounds.height > 1 else { return nil }
-        let format = UIGraphicsImageRendererFormat.default()
-        format.scale = view.window?.screen.scale ?? UIScreen.main.scale
-        let image = UIGraphicsImageRenderer(bounds: view.bounds, format: format).image { _ in
-            view.drawHierarchy(in: view.bounds, afterScreenUpdates: false)
+        // snapshotView 的位图就在 layer.contents 里，直接取用最可靠；
+        // drawHierarchy 对未上窗的快照视图可能渲染不出内容。
+        var sourceImage: CGImage?
+        var fromContents = false
+        if let contents = view.layer.contents {
+            let ref = contents as! CFTypeRef
+            if CFGetTypeID(ref) == CGImage.typeID {
+                sourceImage = ref as! CGImage
+                fromContents = true
+            }
         }
-        guard let cgImage = image.cgImage else {
+        if sourceImage == nil {
+            let format = UIGraphicsImageRendererFormat.default()
+            format.scale = view.window?.screen.scale ?? UIScreen.main.scale
+            let image = UIGraphicsImageRenderer(bounds: view.bounds, format: format).image { _ in
+                view.drawHierarchy(in: view.bounds, afterScreenUpdates: false)
+            }
+            sourceImage = image.cgImage
+        }
+        guard let cgImage = sourceImage else {
             CurlLog.log("raster: \(type(of: view)) no cgImage")
             return nil
         }
+        CurlLog.log("raster: source=\(fromContents ? "contents" : "draw") \(cgImage.width)x\(cgImage.height)")
         if Self.isBlank(cgImage) {
             CurlLog.log("raster: blank image rejected")
             return nil
@@ -315,7 +330,7 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
             space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
         ) else { return false }
-        context.interpolationQuality = .low
+        context.interpolationQuality = .none
         context.draw(cgImage, in: CGRect(x: 0, y: 0, width: n, height: n))
         var minL = 255
         var maxL = 0
@@ -324,7 +339,8 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
             minL = min(minL, l)
             maxL = max(maxL, l)
         }
-        return maxL - minL < 3
+        // 只拒「均匀且近白」的未渲染画面；纯黑底页是合法内容，不算空白。
+        return maxL - minL < 3 && minL > 200
     }
 
     // MARK: - 程序化卷页
