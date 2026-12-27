@@ -16,6 +16,7 @@ protocol CurlPaging: AnyObject {
     var canvasColor: UIColor { get set }
     var needsNext: Bool { get }
     var needsPrevious: Bool { get }
+    var needsCurrent: Bool { get }
 
     func setCurrent(view: UIView?)
     func setNext(_ view: UIView?)
@@ -49,6 +50,7 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
     }
     var needsNext: Bool { nextTexture == nil }
     var needsPrevious: Bool { previousTexture == nil }
+    var needsCurrent: Bool { currentTexture == nil }
 
     private let metalView: CurlMetalView
     private let device: MTLDevice
@@ -387,6 +389,13 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
             lastFrameTime = CACurrentMediaTime()
             startDisplayLink()
         case .changed:
+            // 程序化卷页播放期间忽略早先手势的后续事件，避免弹簧覆盖定时动画、
+            // 丢失 completion 后被看门狗误判中断。
+            if case .timed = animation {
+                dragDirection = nil
+                dragLocked = false
+                return
+            }
             guard let forward = dragDirection else {
                 // 目标侧快照缺失：轻微橡皮筋提示，松手走兜底翻页
                 let x = Float(location.x)
@@ -405,6 +414,11 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
             progress = min(max(p, 0), 1)
             render()
         case .ended:
+            if case .timed = animation {
+                dragDirection = nil
+                dragLocked = false
+                return
+            }
             let translation = recognizer.translation(in: metalView)
             let velocity = recognizer.velocity(in: metalView)
             guard let forward = dragDirection else {
@@ -431,6 +445,11 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
             lastFrameTime = CACurrentMediaTime()
             startDisplayLink()
         case .cancelled, .failed:
+            if case .timed = animation {
+                dragDirection = nil
+                dragLocked = false
+                return
+            }
             dragDirection = nil
             dragLocked = false
             animation = .spring(target: 0, velocity: 0, commit: nil)
