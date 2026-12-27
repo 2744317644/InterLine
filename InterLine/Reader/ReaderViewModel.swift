@@ -264,7 +264,9 @@ final class ReaderViewModel: ObservableObject {
         let pager = PageCurlPager()
         pager.isRTL = navigator.presentation.readingProgression == .rtl
         pager.canvasColor = effectiveCanvasUIColor
-        pager.setCurrent(view: captureCurlPageView())
+        // 安装阶段处于 SwiftUI makeUIViewController 期间、视图尚未上窗，不能用强制提交截图
+        // （会走临时窗口路径触发 UIKit 控制器层级检查异常导致闪退）；初始快照稍后由刷新任务重截。
+        pager.setCurrent(view: captureCurlPageView(afterScreenUpdates: false))
         pager.onCommitTurn = { [weak self] forward in
             guard let self else { return }
             self.hideChrome()
@@ -611,7 +613,10 @@ final class ReaderViewModel: ObservableObject {
     /// 默认强制提交待显示的更新，避免 WKWebView 刚导航完截到空白帧。
     private func captureCurlPageView(afterScreenUpdates: Bool = true) -> UIView? {
         guard let view = navigator.view, view.bounds.width > 1, view.bounds.height > 1 else { return nil }
-        return view.snapshotView(afterScreenUpdates: afterScreenUpdates)
+        // snapshotView(afterScreenUpdates: true) 会把视图临时挪到临时窗口并做控制器层级外观检查，
+        // 视图尚未挂到窗口时（安装/重建早期）会抛层级不一致异常，只在上窗后才允许强制提交。
+        let forceUpdate = afterScreenUpdates && view.window != nil
+        return view.snapshotView(afterScreenUpdates: forceUpdate)
     }
 
     private func resumeCurlTurnContinuation(_ moved: Bool, ticket: Int? = nil) {
