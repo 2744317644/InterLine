@@ -132,6 +132,12 @@ final class PageCurlPager: NSObject, UIPageViewControllerDataSource, UIPageViewC
                 self?.finishProgrammaticTurn(to: target, finished: finished, id: id)
             }
         }
+        // 看门狗：若系统吞掉了这次转场、completion 永不回调，超时按中断收尾，避免翻页状态永久卡死。
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(1500))
+            guard let self, self.activeProgrammaticID == id else { return }
+            self.finishProgrammaticTurn(to: target, finished: false, id: id)
+        }
         return true
     }
 
