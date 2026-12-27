@@ -802,8 +802,10 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
     vertex VertexOut curlVertex(VertexIn in [[stage_in]],
                                 constant CurlUniforms &u [[buffer(1)]]) {
         VertexOut out;
+        // 网格顶点存的是归一化坐标，卷曲模型在像素空间计算。
+        float2 pixel = in.position * u.viewport;
         float2 center = u.viewport * 0.5;
-        float2 lp = rot2(in.position - center, -u.tilt) + center;
+        float2 lp = rot2(pixel - center, -u.tilt) + center;
         float3 normal;
         float shade;
         float z;
