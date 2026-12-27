@@ -656,7 +656,7 @@ final class ReaderViewModel: ObservableObject {
 
     /// 用 WKWebView 官方 takeSnapshot 合成当前页快照：snapshotView / drawHierarchy
     /// 都拿不到远程渲染层的新帧（白图或定格加载帧），takeSnapshot 是唯一可靠路径。
-    private func captureCurlPageView() async -> UIView? {
+    func captureCurlPageView() async -> UIView? {
         guard let view = navigator.view, view.bounds.width > 1, view.bounds.height > 1 else {
             CurlLog.log("capture: no navigator view")
             return nil

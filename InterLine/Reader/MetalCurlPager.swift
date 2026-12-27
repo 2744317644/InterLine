@@ -318,7 +318,7 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
     }
 
     /// 纯白/纯色图检测：截到未渲染画面时宁可隐藏 Metal 层露出真实页面，也不盖白图。
-    private static func isBlank(_ cgImage: CGImage) -> Bool {
+    static func isBlank(_ cgImage: CGImage) -> Bool {
         let n = 32
         var data = [UInt8](repeating: 0, count: n * n * 4)
         guard let context = CGContext(
@@ -665,6 +665,80 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
         commandBuffer.present(drawable)
         commandBuffer.commit()
     }
+
+    // MARK: - 测试钩子
+
+    #if DEBUG
+    /// 离屏渲染单帧卷页画面（固定 400×800），供 CI 单测断言与截图导出。
+    func debugRenderFrame(progress: Float, sigma: Float = 1) -> UIImage? {
+        guard let currentTexture else { return nil }
+        let width = 400, height = 800
+        let colorDescriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)
+        colorDescriptor.usage = [.renderTarget, .shaderRead]
+        colorDescriptor.storageMode = .shared
+        let depthDescriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .depth32Float, width: width, height: height, mipmapped: false)
+        depthDescriptor.usage = [.renderTarget]
+        depthDescriptor.storageMode = .private
+        guard let color = device.makeTexture(descriptor: colorDescriptor),
+              let depth = device.makeTexture(descriptor: depthDescriptor),
+              let commandBuffer = queue.makeCommandBuffer() else { return nil }
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = color
+        pass.colorAttachments[0].loadAction = .clear
+        pass.colorAttachments[0].clearColor = MTLClearColor(red: 1, green: 1, blue: 1, alpha: 1)
+        pass.depthAttachment.texture = depth
+        pass.depthAttachment.loadAction = .clear
+        pass.depthAttachment.clearDepth = 1
+        pass.depthAttachment.storeAction = .dontCare
+        guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else { return nil }
+        encoder.setRenderPipelineState(pipeline)
+        encoder.setDepthStencilState(depthState)
+        encoder.setVertexBuffer(vertexBuffer, offset: 0, index: 0)
+
+        var uniforms = Uniforms(
+            viewport: SIMD2(Float(width), Float(height)),
+            progress: progress,
+            sigma: sigma,
+            radius: Float(width) * (0.5 * pow(1 - progress, 1.5) + 0.015),
+            tangent: Float(width) * (1 - progress),
+            paper: SIMD4(1, 1, 1, 1),
+            tilt: 0.04 * sigma
+        )
+        let underlying = sigma > 0
+            ? (isRTL ? previousTexture : nextTexture)
+            : (isRTL ? nextTexture : previousTexture)
+        if let underlying, progress > 0.0001 {
+            var flat = uniforms
+            flat.progress = 0
+            encoder.setVertexBytes(&flat, length: MemoryLayout<Uniforms>.stride, index: 1)
+            encoder.setFragmentBytes(&flat, length: MemoryLayout<Uniforms>.stride, index: 1)
+            encoder.setFragmentTexture(underlying, index: 0)
+            encoder.setFragmentTexture(underlying, index: 1)
+            encoder.drawIndexedPrimitives(type: .triangle, indexCount: indexCount, indexType: .uint16, indexBuffer: indexBuffer, indexBufferOffset: 0)
+        }
+        encoder.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 1)
+        encoder.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 1)
+        encoder.setFragmentTexture(currentTexture, index: 0)
+        encoder.setFragmentTexture(currentTexture, index: 1)
+        encoder.drawIndexedPrimitives(type: .triangle, indexCount: indexCount, indexType: .uint16, indexBuffer: indexBuffer, indexBufferOffset: 0)
+        encoder.endEncoding()
+        commandBuffer.commit()
+        commandBuffer.waitUntilCompleted()
+
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        color.getBytes(&bytes, bytesPerRow: width * 4, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
+        guard let context = CGContext(
+            data: &bytes,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        ), let cgImage = context.makeImage() else { return nil }
+        return UIImage(cgImage: cgImage)
+    }
+    #endif
 
     // MARK: - Shader 源码
 

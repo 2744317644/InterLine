@@ -1,0 +1,158 @@
+import SwiftData
+import UIKit
+import XCTest
+@testable import InterLine
+
+/// 卷页引擎标准回归测试（CI iOS 模拟器可跑 Metal 与 WKWebView）：
+/// shader 编译、纯白检测、离屏卷页渲染帧、捕获时序门（加载中不得产出有效快照）。
+@MainActor
+final class CurlEngineTests: XCTestCase {
+    func testMetalPagerInitializesAndShaderCompiles() throws {
+        let pager = MetalCurlPager.make()
+        XCTAssertNotNil(pager, "模拟器 Metal 不可用或 shader 运行时编译失败")
+    }
+
+    func testBlankDetection() throws {
+        func makeImage(_ draw: (CGContext) -> Void) -> CGImage {
+            let format = UIGraphicsImageRendererFormat.default()
+            format.scale = 1
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 64), format: format).image { context in
+                draw(context.cgContext)
+            }
+            return image.cgImage!
+        }
+        let white = makeImage { context in
+            context.setFillColor(UIColor.white.cgColor)
+            context.fill(CGRect(x: 0, y: 0, width: 64, height: 64))
+        }
+        let black = makeImage { context in
+            context.setFillColor(UIColor.black.cgColor)
+            context.fill(CGRect(x: 0, y: 0, width: 64, height: 64))
+        }
+        let textLike = makeImage { context in
+            context.setFillColor(UIColor.white.cgColor)
+            context.fill(CGRect(x: 0, y: 0, width: 64, height: 64))
+            context.setFillColor(UIColor.black.cgColor)
+            for y in stride(from: 8, to: 56, by: 8) {
+                context.fill(CGRect(x: 8, y: y, width: 48, height: 3))
+            }
+        }
+        XCTAssertTrue(MetalCurlPager.isBlank(white), "纯白未渲染画面应判空白")
+        XCTAssertFalse(MetalCurlPager.isBlank(black), "纯黑底页是合法内容")
+        XCTAssertFalse(MetalCurlPager.isBlank(textLike), "含文字的画面不应判空白")
+    }
+
+    func testOffscreenCurlRenderFrames() throws {
+        let pager = try XCTUnwrap(MetalCurlPager.make())
+        pager.setCurrent(view: solidView(.red))
+        pager.setNext(solidView(.blue))
+        let frame0 = try XCTUnwrap(pager.debugRenderFrame(progress: 0))
+        let frameHalf = try XCTUnwrap(pager.debugRenderFrame(progress: 0.5))
+        let frame1 = try XCTUnwrap(pager.debugRenderFrame(progress: 1))
+        for (name, image) in [("curl-p0", frame0), ("curl-p50", frameHalf), ("curl-p100", frame1)] {
+            let attachment = XCTAttachment(image: image)
+            attachment.name = name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+        let c0 = colorRatios(frame0)
+        let cHalf = colorRatios(frameHalf)
+        let c1 = colorRatios(frame1)
+        XCTAssertGreaterThan(c0.red, 0.9, "progress=0 应整页当前页（红）")
+        XCTAssertGreaterThan(c1.blue, 0.8, "progress=1 应几乎整页下一页（蓝）")
+        XCTAssertGreaterThan(cHalf.red, 0.05, "半程应保留当前页平铺区")
+        XCTAssertGreaterThan(cHalf.blue, 0.2, "半程应露出下一页")
+        XCTAssertGreaterThan(cHalf.paper, 0.02, "半程应出现空白纸背面")
+    }
+
+    func testCaptureGateRejectsLoadingFrameAndAcceptsLoadedPage() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".epub")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try EPUBFixture.writeNovel(at: file)
+        let publication = try await ReadiumService.shared.open(fileURL: file)
+        let container = try ModelContainer(for: Book.self, ReadingRecord.self, BookFolder.self,
+                                           configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let book = Book(fileHash: "curl-gate-test", title: "Novel")
+        book.readingPreferences = try JSONEncoder().encode(ReaderSettings())
+        container.mainContext.insert(book)
+        let settings = ReaderSettingsStore(book: book, shared: ReaderSettingsStore())
+        let reader = try ReaderViewModel(book: book, publication: publication, context: container.mainContext,
+                                         settingsStore: settings, systemIsDark: true)
+        reader.settingsStore.settings.pageTurnStyle = .curl
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let host = UIViewController()
+        host.addChild(reader.navigator)
+        reader.navigator.view.frame = host.view.bounds
+        reader.navigator.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        host.view.addSubview(reader.navigator.view)
+        reader.navigator.didMove(toParent: host)
+        window.rootViewController = host
+        window.isHidden = false
+        defer { window.isHidden = true }
+        reader.applyInteractionSettings()
+
+        // 上窗即刻：WebView 必然未加载完，捕获不得产出「看起来有效」的画面。
+        let early = await reader.captureCurlPageView()
+        if let earlyView = early as? UIImageView, let cgImage = earlyView.image?.cgImage {
+            XCTAssertTrue(MetalCurlPager.isBlank(cgImage), "加载完成前截到的只能是空白/加载态帧")
+        }
+
+        var captured: UIView?
+        let deadline = ContinuousClock.now + .seconds(20)
+        while ContinuousClock.now < deadline {
+            captured = await reader.captureCurlPageView()
+            if captured != nil { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        let view = try XCTUnwrap(captured, "加载完成后捕获必须有效")
+        let imageView = try XCTUnwrap(view as? UIImageView)
+        let cgImage = try XCTUnwrap(imageView.image?.cgImage)
+        XCTAssertFalse(MetalCurlPager.isBlank(cgImage), "加载后的合成快照必须含真实内容")
+        let attachment = XCTAttachment(image: imageView.image!)
+        attachment.name = "curl-capture-loaded"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    // MARK: -  helpers
+
+    private func solidView(_ color: UIColor) -> UIImageView {
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 400, height: 800), format: format).image { context in
+            color.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 400, height: 800))
+        }
+        let view = UIImageView(image: image)
+        view.frame = CGRect(x: 0, y: 0, width: 400, height: 800)
+        return view
+    }
+
+    private func colorRatios(_ image: UIImage) -> (red: Double, blue: Double, paper: Double) {
+        guard let cgImage = image.cgImage else { return (0, 0, 0) }
+        let n = 64
+        var data = [UInt8](repeating: 0, count: n * n * 4)
+        guard let context = CGContext(
+            data: &data,
+            width: n,
+            height: n,
+            bitsPerComponent: 8,
+            bytesPerRow: n * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        ) else { return (0, 0, 0) }
+        context.interpolationQuality = .none
+        context.draw(cgImage, in: CGRect(x: 0, y: 0, width: n, height: n))
+        var red = 0, blue = 0, paper = 0
+        for i in stride(from: 0, to: data.count, by: 4) {
+            let b = Int(data[i]), g = Int(data[i + 1]), r = Int(data[i + 2])
+            if r > 150 && g < 100 && b < 100 { red += 1 }
+            else if b > 150 && r < 100 && g < 100 { blue += 1 }
+            else if r > 200 && g > 200 && b > 200 { paper += 1 }
+        }
+        let total = Double(n * n)
+        return (Double(red) / total, Double(blue) / total, Double(paper) / total)
+    }
+}
