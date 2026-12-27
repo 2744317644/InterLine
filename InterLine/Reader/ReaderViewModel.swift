@@ -533,7 +533,7 @@ final class ReaderViewModel: ObservableObject {
                     // 超过 4 次放弃，避免无限循环；用户翻页 / 回前台会重置计数。
                     if !Task.isCancelled, self.isSceneActive, self.curlPager === pager, pager.needsCurrent {
                         self.curlHealAttempts += 1
-                        if self.curlHealAttempts <= 4 {
+                        if self.curlHealAttempts <= 8 {
                             let delay = 0.3 * Double(self.curlHealAttempts)
                             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
                                 self?.refreshCurlSnapshots(resyncCurrent: true)
@@ -670,6 +670,11 @@ final class ReaderViewModel: ObservableObject {
         }
         guard !visible.isEmpty else {
             CurlLog.log("capture: no visible webview")
+            return nil
+        }
+        // 仍在加载时截到的是加载态帧（白页+spinner），视为无效：露出真实页等自愈重捕。
+        guard !visible.contains(where: { $0.isLoading }) else {
+            CurlLog.log("capture: webview loading, skip")
             return nil
         }
         var snaps: [(frame: CGRect, image: UIImage)] = []
@@ -1001,19 +1006,32 @@ final class ReaderViewModel: ObservableObject {
         }
         let options = NavigatorGoOptions(animated: false)
         var moved = false
-        for _ in 0..<count {
-            guard !Task.isCancelled else { break }
-            moved = forward
-                ? await navigator.goForward(options: options)
-                : await navigator.goBackward(options: options)
-            if !moved { break }
-        }
         if style == .curl, curlPager != nil {
+            for _ in 0..<count {
+                guard !Task.isCancelled else { break }
+                moved = forward
+                    ? await navigator.goForward(options: options)
+                    : await navigator.goBackward(options: options)
+                if !moved { break }
+            }
             if let locator = navigator.currentLocation ?? currentLocator {
                 applyLocationChange(locator, allowCurlResync: false)
                 curlSnapshotLocator = locator
             }
             refreshCurlSnapshots(resyncCurrent: true)
+        } else {
+            // 非卷页：逐页快闪，间隔随请求数收紧——连点越多翻得越快。
+            let interval = max(0.03, 0.3 / Double(count))
+            for i in 0..<count {
+                guard !Task.isCancelled else { break }
+                moved = forward
+                    ? await navigator.goForward(options: options)
+                    : await navigator.goBackward(options: options)
+                if !moved { break }
+                if i < count - 1 {
+                    try? await Task.sleep(for: .seconds(interval))
+                }
+            }
         }
         return moved
     }
