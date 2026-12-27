@@ -518,6 +518,15 @@ private struct AboutView: View {
                 LabeledContent("电子书引擎", value: "Readium Swift Toolkit")
             }
 
+            Section {
+                Toggle("卷页诊断日志", isOn: Binding(get: { CurlLog.isEnabled }, set: { CurlLog.isEnabled = $0 }))
+                ShareLink("导出卷页日志", item: CurlLog.exportURL())
+            } header: {
+                Text("诊断")
+            } footer: {
+                Text("开启后记录卷页引擎初始化、快照捕获与翻页决策，用于排查翻页手感问题；导出后通过分享把日志文件发给我即可。")
+            }
+
             Section("使用帮助") {
                 DisclosureGroup("如何批量导入？") {
                     Text("在书架左上角切换书库或漫画，点右上角的加号，再从文件中选择多本书。EPUB 图片包请从漫画导入。导入时会自动复制所选文件到应用内以保证离线稳定读取。")
