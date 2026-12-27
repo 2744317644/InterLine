@@ -229,7 +229,7 @@ final class ReaderViewModel: ObservableObject {
     func applyInteractionSettings() {
         let zones = interaction.layout
         let style = settingsStore.settings.resolvedPageTurnStyle
-        let usesCustomTransition = style == .curl || style == .fastFade
+        let usesCustomTransition = style == .curl || style == .fastFade || style == .slide
         navigationAdapter.pointerPolicy.edges = (zones.preset == .custom || settingsStore.settings.scroll || usesCustomTransition)
             ? [] : .horizontal
         navigationAdapter.pointerPolicy.horizontalEdgeThresholdPercent = UserDefaults.standard.object(forKey: "reading.edge") as? Double ?? 0.3
@@ -731,7 +731,8 @@ final class ReaderViewModel: ObservableObject {
             }
 
             let style = settingsStore.settings.resolvedPageTurnStyle
-            if style == .curl || style == .fastFade, bounds.width > 0 {
+            // slide 也自管边缘点击：Readium 内置边缘翻页在动画期间会忽略点击，连点会丢。
+            if style == .curl || style == .fastFade || style == .slide, bounds.width > 0 {
                 let edgeRatio = UserDefaults.standard.object(forKey: "reading.edge") as? Double ?? 0.3
                 let xRatio = Double(point.x / bounds.width)
                 let isRTL = navigator.presentation.readingProgression == .rtl
