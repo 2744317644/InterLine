@@ -83,6 +83,7 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
     private var programmaticTurnID = 0
     private var activeProgrammaticID: Int?
     private var suppressCommit = false
+    private var lastRenderBlock: String?
 
     private struct Uniforms {
         var viewport: SIMD2<Float>
@@ -128,8 +129,10 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
         do {
             library = try device.makeLibrary(source: Self.shaderSource, options: nil)
         } catch {
+            CurlLog.log("metal: shader compile FAILED: \(error)")
             return nil
         }
+        CurlLog.log("metal: shader compiled")
         guard let vertexFn = library.makeFunction(name: "curlVertex"),
               let fragmentFn = library.makeFunction(name: "curlFragment") else { return nil }
 
@@ -194,6 +197,7 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
         currentTexture = makeTexture(from: view)
         // 栅格化失败时露出真实阅读视图，翻页走 ViewModel 的无快照兜底，避免白屏盖住内容。
         metalView.isHidden = currentTexture == nil
+        CurlLog.log("setCurrent: texture=\(currentTexture != nil) hidden=\(metalView.isHidden)")
         progress = 0
         animation = nil
         stopDisplayLink()
@@ -203,12 +207,14 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
     func setNext(_ view: UIView?) {
         nextView = view
         nextTexture = makeTexture(from: view)
+        CurlLog.log("setNext: texture=\(nextTexture != nil)")
         render()
     }
 
     func setPrevious(_ view: UIView?) {
         previousView = view
         previousTexture = makeTexture(from: view)
+        CurlLog.log("setPrevious: texture=\(previousTexture != nil)")
         render()
     }
 
@@ -254,7 +260,10 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
         let image = UIGraphicsImageRenderer(bounds: view.bounds, format: format).image { _ in
             view.drawHierarchy(in: view.bounds, afterScreenUpdates: false)
         }
-        guard let cgImage = image.cgImage else { return nil }
+        guard let cgImage = image.cgImage else {
+            CurlLog.log("raster: \(type(of: view)) no cgImage")
+            return nil
+        }
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: .bgra8Unorm_srgb,
             width: cgImage.width,
@@ -281,6 +290,7 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
             withBytes: data,
             bytesPerRow: bytesPerRow
         )
+        CurlLog.log("raster: \(type(of: view)) -> \(cgImage.width)x\(cgImage.height)")
         return texture
     }
 
@@ -293,7 +303,11 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
     @discardableResult
     func animateTurn(forward: Bool) -> Bool {
         guard targetTexture(forward: forward) != nil,
-              animation == nil, activeProgrammaticID == nil, progress < 0.001 else { return false }
+              animation == nil, activeProgrammaticID == nil, progress < 0.001 else {
+            CurlLog.log("animateTurn: refused forward=\(forward) target=\(targetTexture(forward: forward) != nil) anim=\(animation != nil) prog=\(progress)")
+            return false
+        }
+        CurlLog.log("animateTurn: start forward=\(forward)")
         programmaticTurnID += 1
         let id = programmaticTurnID
         activeProgrammaticID = id
@@ -305,6 +319,7 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(1500))
             guard let self, self.activeProgrammaticID == id else { return }
+            CurlLog.log("animateTurn: watchdog fired id=\(id)")
             self.finishProgrammaticTurn(finished: false, id: id)
         }
         return true
@@ -312,6 +327,7 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
 
     private func finishProgrammaticTurn(finished: Bool, id: Int) {
         guard activeProgrammaticID == id else { return }
+        CurlLog.log("finishProgrammatic: finished=\(finished) suppress=\(suppressCommit)")
         activeProgrammaticID = nil
         animation = nil
         stopDisplayLink()
@@ -395,6 +411,7 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
                 stopDisplayLink()
                 guard abs(translation.x) > 36 || abs(velocity.x) > 300 else { return }
                 let towardLeft = abs(translation.x) > 8 ? translation.x < 0 : velocity.x < 0
+                CurlLog.log("pan: fallback swipe forward=\(!isRTL ? towardLeft : !towardLeft)")
                 onFallbackSwipe?(!isRTL ? towardLeft : !towardLeft)
                 return
             }
@@ -403,6 +420,7 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
             let towardLeft = sigma > 0
             let vx = Float(velocity.x) / width * (towardLeft ? -1 : 1)
             let complete = progress > 0.35 || vx > 0.9
+            CurlLog.log("pan: ended progress=\(progress) vx=\(vx) complete=\(complete)")
             if complete {
                 animation = .spring(target: 1, velocity: max(vx, 0.5), commit: forward)
             } else {
@@ -501,11 +519,18 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
     // MARK: - 渲染
 
     private func render() {
-        guard let drawable = metalView.nextDrawable(),
-              let currentTexture,
-              metalView.depthTexture != nil else { return }
+        var block: String?
+        defer {
+            if block != lastRenderBlock {
+                lastRenderBlock = block
+                if let block { CurlLog.log("render: blocked \(block)") }
+            }
+        }
+        guard let drawable = metalView.nextDrawable() else { block = "no drawable"; return }
+        guard let currentTexture else { block = "no current texture"; return }
+        guard metalView.depthTexture != nil else { block = "no depth texture"; return }
         let size = metalView.metalLayer.drawableSize
-        guard size.width > 1, size.height > 1 else { return }
+        guard size.width > 1, size.height > 1 else { block = "drawable size \(size)"; return }
 
         var uniforms = Uniforms(
             viewport: SIMD2(Float(size.width), Float(size.height)),

@@ -271,6 +271,7 @@ final class ReaderViewModel: ObservableObject {
         pager.setCurrent(view: captureCurlPageView(afterScreenUpdates: false))
         pager.onCommitTurn = { [weak self] forward in
             guard let self else { return }
+            CurlLog.log("commit: forward=\(forward) prefetch=\(self.curlPrefetch != nil)")
             self.hideChrome()
             self.curlTurnGeneration += 1
             self.curlPager?.rotate(forward: forward)
@@ -349,6 +350,7 @@ final class ReaderViewModel: ObservableObject {
         host.view.addSubview(pager.hostController.view)
         pager.hostController.didMove(toParent: host)
         curlPager = pager
+        CurlLog.log("pager: installed \(type(of: pager)) metal=\(useMetal)")
         setInternalPagingScrollEnabled(false)
         refreshCurlSnapshots()
     }
@@ -490,10 +492,14 @@ final class ReaderViewModel: ObservableObject {
     private func refreshCurlSnapshots(resyncCurrent: Bool = false) {
         // curlPrefetch != nil 表示程序化卷页动画仍在进行：此时不能动 pager / 往返导航，
         // 否则会清掉正在卷曲动画里的快照页或与预取导航交错。
-        guard let pager = curlPager, !isCurlCapturing, curlPrefetch == nil, isSceneActive else { return }
+        guard let pager = curlPager, !isCurlCapturing, curlPrefetch == nil, isSceneActive else {
+            CurlLog.log("refresh: skip pager=\(curlPager != nil) capturing=\(isCurlCapturing) prefetch=\(curlPrefetch != nil) scene=\(isSceneActive)")
+            return
+        }
         let needNext = resyncCurrent || pager.needsNext
         let needPrevious = resyncCurrent || pager.needsPrevious
         guard needNext || needPrevious else { return }
+        CurlLog.log("refresh: start resync=\(resyncCurrent) next=\(needNext) prev=\(needPrevious)")
         curlCaptureTask?.cancel()
         curlResyncTask?.cancel()
         curlResyncTask = nil
@@ -562,7 +568,10 @@ final class ReaderViewModel: ObservableObject {
         let moved = forward
             ? await navigator.goForward(options: options)
             : await navigator.goBackward(options: options)
-        guard moved else { return (nil, false) }
+        guard moved else {
+            CurlLog.log("neighbor: forward=\(forward) move failed")
+            return (nil, false)
+        }
         await waitCurlRender()
         guard token == curlCaptureToken else { return (nil, true) }
         let view = captureCurlPageView(afterScreenUpdates: true)
@@ -570,6 +579,7 @@ final class ReaderViewModel: ObservableObject {
             ? await navigator.goBackward(options: options)
             : await navigator.goForward(options: options)
         await waitCurlRender()
+        CurlLog.log("neighbor: forward=\(forward) view=\(view != nil) returned=\(returned)")
         return (view, !returned)
     }
 
@@ -611,14 +621,26 @@ final class ReaderViewModel: ObservableObject {
         navigator.view?.layoutIfNeeded()
     }
 
-    /// GPU 侧快照（snapshotView），不做 drawHierarchy 的整屏 CPU 重绘，也不常驻全屏位图。
-    /// 默认强制提交待显示的更新，避免 WKWebView 刚导航完截到空白帧。
+    /// 把活阅读视图栅格化成 UIImageView 快照：Metal 纹理与系统卷页容器都能从普通视图
+    /// 可靠读到内容（脱离窗口挂载的 snapshotView 内容为空，会截出白图）。
     private func captureCurlPageView(afterScreenUpdates: Bool = true) -> UIView? {
-        guard let view = navigator.view, view.bounds.width > 1, view.bounds.height > 1 else { return nil }
-        // snapshotView(afterScreenUpdates: true) 会把视图临时挪到临时窗口并做控制器层级外观检查，
-        // 视图尚未挂到窗口时（安装/重建早期）会抛层级不一致异常，只在上窗后才允许强制提交。
+        guard let view = navigator.view, view.bounds.width > 1, view.bounds.height > 1 else {
+            CurlLog.log("capture: no navigator view")
+            return nil
+        }
+        // 视图尚未挂到窗口时（安装/重建早期）不强制提交渲染，避免层级外观检查异常。
         let forceUpdate = afterScreenUpdates && view.window != nil
-        return view.snapshotView(afterScreenUpdates: forceUpdate)
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = view.window?.screen.scale ?? UIScreen.main.scale
+        format.opaque = true
+        let image = UIGraphicsImageRenderer(bounds: view.bounds, format: format).image { _ in
+            view.drawHierarchy(in: view.bounds, afterScreenUpdates: forceUpdate)
+        }
+        CurlLog.log("capture: window=\(view.window != nil) force=\(forceUpdate) px=\(Int(image.size.width * image.scale))x\(Int(image.size.height * image.scale))")
+        let imageView = UIImageView(image: image)
+        imageView.frame = view.bounds
+        imageView.contentMode = .scaleToFill
+        return imageView
     }
 
     private func resumeCurlTurnContinuation(_ moved: Bool, ticket: Int? = nil) {
@@ -848,6 +870,7 @@ final class ReaderViewModel: ObservableObject {
             guard !Task.isCancelled else { return false }
             if rapid, curlPager === pager, pager.canAnimateTurn(forward: forward) {
                 // 连点快翻：跳过系统卷曲动画，瞬时切到下一页快照并并行提交真实翻页。
+                CurlLog.log("turn: instant forward=\(forward)")
                 return await performInstantCurlTurn(forward: forward, pager: pager)
             }
             if curlPager === pager, pager.canAnimateTurn(forward: forward) {
@@ -865,9 +888,13 @@ final class ReaderViewModel: ObservableObject {
                         resumeCurlTurnContinuation(false, ticket: ticket)
                     }
                 }
-                if animated { return moved }
+                if animated {
+                    CurlLog.log("turn: curl animate forward=\(forward) moved=\(moved)")
+                    return moved
+                }
                 // 卷页层暂不可动（系统仍在收尾上一次转场等）：清掉残留动画状态，退回直接翻页并重同步，
                 // 避免点击被静默丢弃。
+                CurlLog.log("turn: animateTurn refused forward=\(forward)")
                 if curlPager === pager { pager.reset() }
             }
             if curlPager === pager {
@@ -877,6 +904,7 @@ final class ReaderViewModel: ObservableObject {
                 let moved = forward
                     ? await navigator.goForward(options: options)
                     : await navigator.goBackward(options: options)
+                CurlLog.log("turn: curl no-snapshot direct forward=\(forward) moved=\(moved)")
                 if moved { refreshCurlSnapshots(resyncCurrent: true) }
                 return moved
             }
@@ -887,6 +915,7 @@ final class ReaderViewModel: ObservableObject {
         }
 
         let options = NavigatorGoOptions(animated: shouldAnimate)
+        CurlLog.log("turn: navigator direct forward=\(forward) animated=\(shouldAnimate) style=\(style)")
         return forward
             ? await navigator.goForward(options: options)
             : await navigator.goBackward(options: options)
