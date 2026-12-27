@@ -637,30 +637,20 @@ final class ReaderViewModel: ObservableObject {
         navigator.view?.layoutIfNeeded()
     }
 
-    /// 把活阅读视图栅格化成 UIImageView 快照：Metal 纹理与系统卷页容器都能从普通视图
-    /// 可靠读到内容（脱离窗口挂载的 snapshotView 内容为空，会截出白图）。
+    /// GPU 侧快照（snapshotView）：WKWebView 是跨进程渲染，drawHierarchy 截活视图只会得白图；
+    /// snapshotView 走渲染服务快照，layer 自带位图，Metal 栅格化与系统卷页容器都能可靠读取。
     private func captureCurlPageView(afterScreenUpdates: Bool = true) -> UIView? {
         guard let view = navigator.view, view.bounds.width > 1, view.bounds.height > 1 else {
             CurlLog.log("capture: no navigator view")
             return nil
         }
-        // 未上窗时 drawHierarchy 截到空白：不截，露出真实阅读视图，等上窗后再捕。
+        // 未上窗时不截（snapshotView 强制提交会做 VC 层级外观检查），露出真实阅读视图等上窗后再捕。
         guard view.window != nil else {
             CurlLog.log("capture: skip, not in window")
             return nil
         }
-        let forceUpdate = afterScreenUpdates
-        let format = UIGraphicsImageRendererFormat.default()
-        format.scale = view.window?.screen.scale ?? UIScreen.main.scale
-        format.opaque = true
-        let image = UIGraphicsImageRenderer(bounds: view.bounds, format: format).image { _ in
-            view.drawHierarchy(in: view.bounds, afterScreenUpdates: forceUpdate)
-        }
-        CurlLog.log("capture: window=\(view.window != nil) force=\(forceUpdate) px=\(Int(image.size.width * image.scale))x\(Int(image.size.height * image.scale))")
-        let imageView = UIImageView(image: image)
-        imageView.frame = view.bounds
-        imageView.contentMode = .scaleToFill
-        return imageView
+        CurlLog.log("capture: window=true force=\(afterScreenUpdates)")
+        return view.snapshotView(afterScreenUpdates: afterScreenUpdates)
     }
 
     private func resumeCurlTurnContinuation(_ moved: Bool, ticket: Int? = nil) {

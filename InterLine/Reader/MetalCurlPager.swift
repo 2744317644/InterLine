@@ -268,6 +268,10 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
             CurlLog.log("raster: \(type(of: view)) no cgImage")
             return nil
         }
+        if Self.isBlank(cgImage) {
+            CurlLog.log("raster: blank image rejected")
+            return nil
+        }
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: .bgra8Unorm_srgb,
             width: cgImage.width,
@@ -296,6 +300,31 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
         )
         CurlLog.log("raster: \(type(of: view)) -> \(cgImage.width)x\(cgImage.height)")
         return texture
+    }
+
+    /// 纯白/纯色图检测：截到未渲染画面时宁可隐藏 Metal 层露出真实页面，也不盖白图。
+    private static func isBlank(_ cgImage: CGImage) -> Bool {
+        let n = 32
+        var data = [UInt8](repeating: 0, count: n * n * 4)
+        guard let context = CGContext(
+            data: &data,
+            width: n,
+            height: n,
+            bitsPerComponent: 8,
+            bytesPerRow: n * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        ) else { return false }
+        context.interpolationQuality = .low
+        context.draw(cgImage, in: CGRect(x: 0, y: 0, width: n, height: n))
+        var minL = 255
+        var maxL = 0
+        for i in stride(from: 0, to: data.count, by: 4) {
+            let l = (Int(data[i]) + Int(data[i + 1]) + Int(data[i + 2])) / 3
+            minL = min(minL, l)
+            maxL = max(maxL, l)
+        }
+        return maxL - minL < 3
     }
 
     // MARK: - 程序化卷页
