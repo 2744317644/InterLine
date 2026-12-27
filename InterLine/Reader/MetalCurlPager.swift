@@ -91,6 +91,8 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
         var sigma: Float
         var radius: Float
         var tangent: Float
+        var paper: SIMD4<Float>
+        var tilt: Float
     }
 
     private init(device: MTLDevice,
@@ -537,8 +539,16 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
             progress: progress,
             sigma: sigma,
             radius: 0,
-            tangent: 0
+            tangent: 0,
+            paper: SIMD4(1, 1, 1, 1),
+            tilt: 0.04 * sigma
         )
+        let comps = canvasColor.cgColor.components ?? [1, 1, 1, 1]
+        if comps.count >= 4 {
+            uniforms.paper = SIMD4(Float(comps[0]), Float(comps[1]), Float(comps[2]), Float(comps[3]))
+        } else if comps.count >= 2 {
+            uniforms.paper = SIMD4(Float(comps[0]), Float(comps[0]), Float(comps[0]), Float(comps[1]))
+        }
         // 折痕从右缘移向书脊；圆柱半径随进度收紧（起始宽卷、收尾紧致），
         // 卷起部分的投影轮廓大致跟随手指位置。
         let width = Float(size.width)
@@ -598,8 +608,9 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
     #include <metal_stdlib>
     using namespace metal;
 
-    // 圆柱卷页模型：折痕线右侧的纸张绕竖直圆柱卷起。
+    // 圆柱卷页模型：折痕线右侧的纸张绕竖直圆柱卷起，整体带几度自然倾斜。
     // progress 0 = 平铺，1 = 完全翻过；sigma = +1 向左卷（下一页），-1 向右卷（上一页）。
+    // 卷起部分的背面是空白纸（对齐系统图书 App），不是镜像文字。
 
     struct CurlUniforms {
         float2 viewport;
@@ -607,6 +618,8 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
         float sigma;
         float radius;
         float tangent;
+        float4 paper;
+        float tilt;
     };
 
     struct VertexIn {
@@ -621,18 +634,24 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
         float shade;
     };
 
-    static float2 curlPoint(float2 p, constant CurlUniforms &u, thread float3 &normal, thread float &shade) {
+    static float2 rot2(float2 p, float a) {
+        float c = cos(a), s = sin(a);
+        return float2(c * p.x - s * p.y, s * p.x + c * p.y);
+    }
+
+    static float2 curlPoint(float2 p, constant CurlUniforms &u, thread float3 &normal, thread float &shade, thread float &z) {
         float x = u.sigma > 0.0 ? p.x : u.viewport.x - p.x;
         float d = x - u.tangent;
         normal = float3(0.0, 0.0, 1.0);
         shade = 1.0;
+        z = 0.0;
         if (d <= 0.0 || u.progress <= 0.0001) {
             return p;
         }
         float r = max(u.radius, 1.0);
         float theta = d / r;
         float cx = u.tangent + r * sin(theta);
-        float z = r * (1.0 - cos(theta));
+        z = r * (1.0 - cos(theta));
         normal = float3(u.sigma * sin(theta), 0.0, cos(theta));
         // 卷曲表面光照：掠射角压暗 + 圆柱顶部高光带
         float grazing = 1.0 - abs(normal.z);
@@ -645,16 +664,20 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
     vertex VertexOut curlVertex(VertexIn in [[stage_in]],
                                 constant CurlUniforms &u [[buffer(1)]]) {
         VertexOut out;
+        float2 center = u.viewport * 0.5;
+        float2 lp = rot2(in.position - center, -u.tilt) + center;
         float3 normal;
         float shade;
-        float2 p = curlPoint(in.position, u, normal, shade);
+        float z;
+        float2 cp = curlPoint(lp, u, normal, shade, z);
+        float2 wp = rot2(cp - center, u.tilt) + center;
         // Metal NDC z：0 近 1 远；卷起（z 越大）越靠近观察者
-        float zNdc = 1.0 - clamp(p.z / (u.viewport.x * 0.5), 0.0, 0.999);
-        out.position = float4(p.x / u.viewport.x * 2.0 - 1.0,
-                              1.0 - p.y / u.viewport.y * 2.0,
+        float zNdc = 1.0 - clamp(z / (u.viewport.x * 0.5), 0.0, 0.999);
+        out.position = float4(wp.x / u.viewport.x * 2.0 - 1.0,
+                              1.0 - wp.y / u.viewport.y * 2.0,
                               zNdc, 1.0);
         out.uv = in.uv;
-        out.normal = normal;
+        out.normal = float3(rot2(normal.xy, u.tilt), normal.z);
         out.shade = shade;
         return out;
     }
@@ -664,31 +687,31 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
                                  texture2d<float> backTex [[texture(1)]],
                                  constant CurlUniforms &u [[buffer(1)]]) {
         constexpr sampler s(filter::linear, address::clamp_to_edge);
-        bool isBack = in.normal.z < 0.0;
-        float2 uv = isBack ? float2(1.0 - in.uv.x, in.uv.y) : in.uv;
-        float4 color = isBack ? backTex.sample(s, uv) : frontTex.sample(s, uv);
-
-        float x = u.sigma > 0.0 ? in.uv.x * u.viewport.x : (1.0 - in.uv.x) * u.viewport.x;
+        float2 center = u.viewport * 0.5;
+        float2 lp = rot2(in.uv * u.viewport - center, -u.tilt) + center;
+        float x = u.sigma > 0.0 ? lp.x : u.viewport.x - lp.x;
         float d = x - u.tangent;
         float r = max(u.radius, 1.0);
+        bool isBack = in.normal.z < 0.0;
 
+        if (isBack) {
+            // 空白纸背面：随卷曲角度的明暗渐变 + 掠射光照
+            float theta = max(d, 0.0) / r;
+            float grad = 0.86 + 0.12 * cos(min(theta, 3.14159265));
+            return float4(u.paper.rgb * grad * in.shade, 1.0);
+        }
+
+        float4 color = frontTex.sample(s, in.uv);
         if (d <= 0.0) {
-            // 平铺区：折痕附近的软阴影 + 接触暗部，随卷曲进度增强
+            // 平铺区：折痕附近的宽软阴影 + 接触暗部，随卷曲进度增强
             float lift = smoothstep(0.0, 0.25, u.progress);
-            float shadow = exp(-max(-d, 0.0) / (r * 1.1)) * 0.38 * lift;
-            float contact = exp(-max(-d, 0.0) / 6.0) * 0.18 * lift;
+            float shadow = exp(-max(-d, 0.0) / (r * 1.6)) * 0.30 * lift;
+            float contact = exp(-max(-d, 0.0) / 8.0) * 0.14 * lift;
             color.rgb *= 1.0 - shadow - contact;
         } else {
             color.rgb *= in.shade;
-            if (isBack) {
-                // 纸张背面：压暗 + 随卷曲角度的明暗渐变
-                float theta = d / r;
-                float grad = 0.82 + 0.14 * cos(min(theta, 3.14159265));
-                color.rgb *= 0.80 * grad;
-            } else {
-                // 卷起部分在折痕处的自阴影
-                color.rgb *= 1.0 - 0.22 * exp(-d / (r * 0.45));
-            }
+            // 卷起部分在折痕处的自阴影
+            color.rgb *= 1.0 - 0.22 * exp(-d / (r * 0.45));
         }
         return color;
     }
