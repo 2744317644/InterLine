@@ -85,10 +85,15 @@ final class ReaderViewModel: ObservableObject {
     /// 程序化卷页（点击 / 音量键 / 自动）动画期间并行执行的提交预取；
     /// 动画结束后由 onCommitTurn 应用，把真实翻页与下一侧捕获藏进动画时长。
     private var curlPrefetch: CurlPrefetch?
-    private struct CurlPrefetch {
+    private final class CurlPrefetch {
         let forward: Bool
         let token: Int
-        let task: Task<CurlPrefetchResult, Never>
+        var result = CurlPrefetchResult()
+        var task: Task<Void, Never>?
+        init(forward: Bool, token: Int) {
+            self.forward = forward
+            self.token = token
+        }
     }
     private struct CurlPrefetchResult {
         var moved = false
@@ -295,8 +300,9 @@ final class ReaderViewModel: ObservableObject {
             self.curlCaptureTask?.cancel()
             self.curlCaptureTask = nil
             self.isCurlCapturing = false
-            let locator = self.navigator.currentLocation ?? self.currentLocator
-            self.applyLocationChange(locator, allowCurlResync: false)
+            if let locator = self.navigator.currentLocation ?? self.currentLocator {
+                self.applyLocationChange(locator, allowCurlResync: false)
+            }
             self.curlSnapshotLocator = nil
             self.refreshCurlSnapshots(resyncCurrent: true)
             self.resumeCurlTurnContinuation(false)
@@ -340,45 +346,47 @@ final class ReaderViewModel: ObservableObject {
     private func beginCurlProgrammaticPrefetch(forward: Bool) {
         let token = curlCaptureToken
         isCurlCapturing = true
-        let task = Task { @MainActor [weak self] () -> CurlPrefetchResult in
+        let prefetch = CurlPrefetch(forward: forward, token: token)
+        let task = Task { @MainActor [weak self, weak prefetch] in
             var result = CurlPrefetchResult()
-            guard let self else { return result }
             defer {
-                if token == self.curlCaptureToken {
+                prefetch?.result = result
+                if let self, token == self.curlCaptureToken {
                     self.isCurlCapturing = false
                     self.curlCaptureTask = nil
                     self.refreshPagination()
                 }
             }
+            guard let self else { return }
             let options = NavigatorGoOptions(animated: false)
             let moved = forward
                 ? await self.navigator.goForward(options: options)
                 : await self.navigator.goBackward(options: options)
             result.moved = moved
-            guard moved, token == self.curlCaptureToken else { return result }
+            guard moved, token == self.curlCaptureToken else { return }
             let committed = self.navigator.currentLocation ?? self.currentLocator
             await self.waitCurlRender()
-            guard token == self.curlCaptureToken else { return result }
+            guard token == self.curlCaptureToken else { return }
             let neighbor = await self.captureCurlNeighbor(forward: forward, token: token)
             result.neighborView = neighbor.view
             result.displaced = neighbor.displaced
             // 返程失败且未被跳转接管时，回到提交后的位置。
-            if neighbor.displaced, token == self.curlCaptureToken {
+            if neighbor.displaced, token == self.curlCaptureToken, let committed {
                 _ = await self.navigator.go(to: committed)
                 await self.waitCurlRender()
             }
-            return result
         }
+        prefetch.task = task
         curlCaptureTask = task
         lastCurlCaptureTask = task
-        curlPrefetch = CurlPrefetch(forward: forward, token: token, task: task)
+        curlPrefetch = prefetch
     }
 
     /// 动画结束（didFinishAnimating 已触发并轮转）后应用预取结果：补位置状态并挂上下一侧邻居快照，
     /// 完成后才释放翻页串行化 continuation，保证紧随其后的点击能直接开始下一次卷页。
     private func finishCurlPrefetch(_ prefetch: CurlPrefetch, pager: PageCurlPager, generation: Int) {
         Task { @MainActor [weak self] in
-            let result = await prefetch.task.value
+            await prefetch.task?.value
             guard let self else { return }
             guard prefetch.token == self.curlCaptureToken, self.curlPager === pager else {
                 self.resumeCurlTurnContinuation(false)
@@ -386,11 +394,13 @@ final class ReaderViewModel: ObservableObject {
             }
             // 预取落地前已有新的卷页提交接管：不再覆盖当前状态。
             guard generation == self.curlTurnGeneration else { return }
+            let result = prefetch.result
             if result.moved {
                 // 预取期间位置回调被抑制，这里补上真实阅读位置的状态更新。
-                let locator = self.navigator.currentLocation ?? self.currentLocator
-                self.applyLocationChange(locator, allowCurlResync: false)
-                self.curlSnapshotLocator = locator
+                if let locator = self.navigator.currentLocation ?? self.currentLocator {
+                    self.applyLocationChange(locator, allowCurlResync: false)
+                    self.curlSnapshotLocator = locator
+                }
                 if prefetch.forward {
                     pager.setNext(result.neighborView)
                 } else {
