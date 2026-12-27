@@ -30,25 +30,28 @@ jobs:
           key: spm-${{ runner.os }}-${{ hashFiles('project.yml') }}
           restore-keys: spm-${{ runner.os }}-
 
-      - name: Build (iOS Simulator, unsigned)
+      - name: Pick iPhone simulator
+        run: |
+          DEVICE_ID=$(xcrun simctl list devices available --json | ruby -rjson -e 'j=JSON.parse(STDIN.read); puts j["devices"].values.flatten.find { |d| d["name"].start_with?("iPhone") }["udid"]')
+          echo "DEVICE_ID=$DEVICE_ID" >> "$GITHUB_ENV"
+
+      - name: Build for testing (unsigned)
         run: |
           set -o pipefail
-          xcodebuild \
-            -project InterLine.xcodeproj \
-            -scheme InterLine \
-            -configuration Debug \
-            -destination 'generic/platform=iOS Simulator' \
+          xcodebuild build-for-testing \
+            -project InterLine.xcodeproj -scheme InterLineTests \
+            -destination "platform=iOS Simulator,id=$DEVICE_ID" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -clonedSourcePackagesDirPath .spm \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
-            build
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
 
       - name: Run settings and backup tests
         run: |
           set -o pipefail
-          DEVICE_ID=$(xcrun simctl list devices available --json | ruby -rjson -e 'j=JSON.parse(STDIN.read); puts j["devices"].values.flatten.find { |d| d["name"].start_with?("iPhone") }["udid"]')
-          xcodebuild test \
+          xcodebuild test-without-building \
             -project InterLine.xcodeproj -scheme InterLineTests \
             -destination "platform=iOS Simulator,id=$DEVICE_ID" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -clonedSourcePackagesDirPath .spm \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
             -resultBundlePath "$RUNNER_TEMP/InterLineTests.xcresult" \
