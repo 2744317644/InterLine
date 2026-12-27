@@ -82,6 +82,21 @@ final class ReaderViewModel: ObservableObject {
     /// 当前快照对应的阅读位置；位置在卷页引擎之外变化（跳转 / 重排）时据此重新同步快照。
     private var curlSnapshotLocator: Locator?
     private var curlResyncTask: Task<Void, Never>?
+    /// 程序化卷页（点击 / 音量键 / 自动）动画期间并行执行的提交预取；
+    /// 动画结束后由 onCommitTurn 应用，把真实翻页与下一侧捕获藏进动画时长。
+    private var curlPrefetch: CurlPrefetch?
+    private struct CurlPrefetch {
+        let forward: Bool
+        let token: Int
+        let task: Task<CurlPrefetchResult, Never>
+    }
+    private struct CurlPrefetchResult {
+        var moved = false
+        var neighborView: UIView?
+        var displaced = false
+    }
+    /// 每次卷页提交递增：预取结果落地前若已有新的交互式卷页接管，丢弃过期结果。
+    private var curlTurnGeneration = 0
     /// 当前进行中的翻页任务与最多 1 次待合并的下一次翻页请求（避免无限排队且支持跳转时立即取消）。
     private var turnTask: Task<Bool, Never>?
     private var pendingTurn: (forward: Bool, animated: Bool?)?
@@ -223,6 +238,7 @@ final class ReaderViewModel: ObservableObject {
             curlResyncTask?.cancel()
             curlResyncTask = nil
             isCurlCapturing = false
+            curlPrefetch = nil
             resumeCurlTurnContinuation(false)
             removeCurlPager()
             setInternalPagingScrollEnabled(true)
@@ -241,7 +257,14 @@ final class ReaderViewModel: ObservableObject {
         pager.onCommitTurn = { [weak self] forward in
             guard let self else { return }
             self.hideChrome()
+            self.curlTurnGeneration += 1
             self.curlPager?.rotate(forward: forward)
+            if let prefetch = self.curlPrefetch, prefetch.forward == forward {
+                self.curlPrefetch = nil
+                self.finishCurlPrefetch(prefetch, pager: pager, generation: self.curlTurnGeneration)
+                return
+            }
+            // 手势卷页的提交：真实翻页与下一轮预捕获在动画结束后串行进行。
             // 记录提交任务：真实翻页落定前到来的点击 / 音量键要等它，
             // 否则会在邻居快照为空时走无卷页兜底并与这次导航并发。
             let previousCommit = self.curlCommitTask
@@ -294,6 +317,75 @@ final class ReaderViewModel: ObservableObject {
         pager.controller.view.removeFromSuperview()
         pager.controller.removeFromParent()
         curlPager = nil
+    }
+
+    /// 程序化卷页开始播放时调用：动画期间下层 navigator 被快照页盖住，
+    /// 立即并行执行真实翻页并预捕获同方向下一侧快照，动画结束时结果基本就绪，
+    /// 连点或下一次点击不再排队等捕获完成。
+    private func beginCurlProgrammaticPrefetch(forward: Bool) {
+        let token = curlCaptureToken
+        isCurlCapturing = true
+        let task = Task { @MainActor [weak self] () -> CurlPrefetchResult in
+            var result = CurlPrefetchResult()
+            guard let self else { return result }
+            defer {
+                if token == self.curlCaptureToken {
+                    self.isCurlCapturing = false
+                    self.curlCaptureTask = nil
+                    self.refreshPagination()
+                }
+            }
+            let options = NavigatorGoOptions(animated: false)
+            let moved = forward
+                ? await self.navigator.goForward(options: options)
+                : await self.navigator.goBackward(options: options)
+            result.moved = moved
+            guard moved, token == self.curlCaptureToken else { return result }
+            let committed = self.navigator.currentLocation ?? self.currentLocator
+            await self.waitCurlRender()
+            guard token == self.curlCaptureToken else { return result }
+            let neighbor = await self.captureCurlNeighbor(forward: forward, token: token)
+            result.neighborView = neighbor.view
+            result.displaced = neighbor.displaced
+            // 返程失败且未被跳转接管时，回到提交后的位置。
+            if neighbor.displaced, token == self.curlCaptureToken {
+                _ = await self.navigator.go(to: committed)
+                await self.waitCurlRender()
+            }
+            return result
+        }
+        curlCaptureTask = task
+        curlPrefetch = CurlPrefetch(forward: forward, token: token, task: task)
+    }
+
+    /// 动画结束（didFinishAnimating 已触发并轮转）后应用预取结果：补位置状态并挂上下一侧邻居快照，
+    /// 完成后才释放翻页串行化 continuation，保证紧随其后的点击能直接开始下一次卷页。
+    private func finishCurlPrefetch(_ prefetch: CurlPrefetch, pager: PageCurlPager, generation: Int) {
+        Task { @MainActor [weak self] in
+            let result = await prefetch.task.value
+            guard let self else { return }
+            guard prefetch.token == self.curlCaptureToken, self.curlPager === pager else {
+                self.resumeCurlTurnContinuation(false)
+                return
+            }
+            // 预取落地前已有新的卷页提交接管：不再覆盖当前状态。
+            guard generation == self.curlTurnGeneration else { return }
+            if result.moved {
+                // 预取期间位置回调被抑制，这里补上真实阅读位置的状态更新。
+                let locator = self.navigator.currentLocation ?? self.currentLocator
+                self.applyLocationChange(locator, allowCurlResync: false)
+                self.curlSnapshotLocator = locator
+                if prefetch.forward {
+                    pager.setNext(result.neighborView)
+                } else {
+                    pager.setPrevious(result.neighborView)
+                }
+            } else {
+                // 翻页失败（如章节加载失败）时快照已轮转，需要按真实画面重新同步。
+                self.refreshCurlSnapshots(resyncCurrent: true)
+            }
+            self.resumeCurlTurnContinuation(result.moved)
+        }
     }
 
     /// 卷页模式下禁用 Readium 内部分页滚动，横向手势交给卷页引擎；程序化翻页不受影响。
@@ -632,6 +724,7 @@ final class ReaderViewModel: ObservableObject {
         curlResyncTask = nil
         curlSnapshotLocator = nil
         isCurlCapturing = false
+        curlPrefetch = nil
         curlPager?.reset()
         curlPager?.clearNeighbors()
         resumeCurlTurnContinuation(false)
@@ -652,7 +745,9 @@ final class ReaderViewModel: ObservableObject {
                 resumeCurlTurnContinuation(false)
                 return await withCheckedContinuation { continuation in
                     curlTurnContinuation = continuation
-                    if !pager.animateTurn(forward: forward) {
+                    if pager.animateTurn(forward: forward) {
+                        beginCurlProgrammaticPrefetch(forward: forward)
+                    } else {
                         resumeCurlTurnContinuation(false)
                     }
                 }
@@ -1438,8 +1533,13 @@ extension ReaderViewModel: EPUBNavigatorDelegate {
         guard (navigator as? EPUBNavigatorViewController) === self.navigator else { return }
         // 卷页预捕获的往返导航不产生真实阅读位置，跳过保存与 HUD 刷新。
         guard !isCurlCapturing else { return }
+        applyLocationChange(locator, allowCurlResync: true)
+    }
+
+    /// 真实阅读位置变化后的统一状态更新（位置回调与卷页程序化提交共用）。
+    private func applyLocationChange(_ locator: Locator, allowCurlResync: Bool) {
         currentLocator = locator
-        scheduleCurlResyncIfNeeded(for: locator)
+        if allowCurlResync { scheduleCurlResyncIfNeeded(for: locator) }
         syncCurrentPageBackground()
         refreshPagination()
         chapterTitle = locator.title
