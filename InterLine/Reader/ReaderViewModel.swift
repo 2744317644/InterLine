@@ -284,7 +284,22 @@ final class ReaderViewModel: ObservableObject {
             }
         }
         pager.onTurnInterrupted = { [weak self] in
-            self?.resumeCurlTurnContinuation(false)
+            guard let self else { return }
+            guard self.curlPrefetch != nil else {
+                self.resumeCurlTurnContinuation(false)
+                return
+            }
+            // 程序化预取已启动（可能已推进 navigator）：作废旧任务，待其退出后按真实画面重同步。
+            self.curlPrefetch = nil
+            self.curlCaptureToken += 1
+            self.curlCaptureTask?.cancel()
+            self.curlCaptureTask = nil
+            self.isCurlCapturing = false
+            let locator = self.navigator.currentLocation ?? self.currentLocator
+            self.applyLocationChange(locator, allowCurlResync: false)
+            self.curlSnapshotLocator = nil
+            self.refreshCurlSnapshots(resyncCurrent: true)
+            self.resumeCurlTurnContinuation(false)
         }
         pager.onTap = { [weak self] point in
             guard let self, let bounds = self.navigator.view?.bounds else { return }
@@ -355,6 +370,7 @@ final class ReaderViewModel: ObservableObject {
             return result
         }
         curlCaptureTask = task
+        lastCurlCaptureTask = task
         curlPrefetch = CurlPrefetch(forward: forward, token: token, task: task)
     }
 
@@ -836,11 +852,14 @@ final class ReaderViewModel: ObservableObject {
     /// （保留 10% 重叠），到达资源边界后再切换资源，书末返回 false 停止。
     @discardableResult
     func advance(forward: Bool) async -> Bool {
+        hideChrome()
+        guard settingsStore.settings.scroll, publication.metadata.layout != .fixed else {
+            // 分页模式交给 turnPage 的 turnTask / pendingTurn 串行合并，连续按音量键不会被挡掉。
+            return await turnPage(forward: forward)
+        }
         guard !advancing else { return false }
         advancing = true
         defer { advancing = false }
-        hideChrome()
-        guard settingsStore.settings.scroll, publication.metadata.layout != .fixed else { return await turnPage(forward: forward) }
         return await scrollByScreen(forward: forward)
     }
 
