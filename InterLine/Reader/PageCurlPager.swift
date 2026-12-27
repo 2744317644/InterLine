@@ -103,11 +103,12 @@ final class PageCurlPager: NSObject, UIPageViewControllerDataSource, UIPageViewC
         targetVC(forward: forward).pageView != nil
     }
 
-    func animateTurn(forward: Bool) {
+    func animateTurn(forward: Bool) -> Bool {
         let target = targetVC(forward: forward)
-        guard target.pageView != nil else { return }
+        guard target.pageView != nil else { return false }
         isAnimating = true
         controller.setViewControllers([target], direction: target === leftVC ? .forward : .reverse, animated: true)
+        return true
     }
 
     /// 取消进行中的卷页动画并抑制其完成回调（跳转 / 退出模式时用）。
