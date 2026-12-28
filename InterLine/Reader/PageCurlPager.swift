@@ -17,7 +17,7 @@ final class PageCurlPager: NSObject, CurlPaging, UIPageViewControllerDataSource,
         didSet { relayoutNeighbors() }
     }
     var canvasColor: UIColor = .white {
-        didSet { applyCanvasColor() }
+        didSet { if canvasColor != oldValue { applyCanvasColor() } }
     }
     var needsNext: Bool { nextView == nil }
     var needsPrevious: Bool { previousView == nil }

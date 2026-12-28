@@ -238,6 +238,9 @@ final class ReaderViewModel: ObservableObject {
             && settingsStore.settings.isPageTurnAnimated
             && !UIAccessibility.isReduceMotionEnabled
         updateCurlPager(active: curlActive)
+        // 卷页激活时每次都重放一遍禁用：Readium 重建内部 UICollectionView 后，
+        // 只在安装时遍历一次是不够的，重新可滚会与卷页 pan 同时生效。
+        if curlActive { setInternalPagingScrollEnabled(false) }
     }
 
     // MARK: - 交互式横向卷页
@@ -335,6 +338,9 @@ final class ReaderViewModel: ObservableObject {
             guard let self, let bounds = self.navigator.view?.bounds else { return }
             Task { @MainActor [weak self] in
                 guard let self else { return }
+                // 卷页层盖住了 WKWebView，正文里的链接 / 脚注引用收不到触摸：
+                // 非翻页热区的点击先探一次可交互元素，命中就交给网页自己处理。
+                if await self.activateInteractiveElementIfNeeded(at: point, in: bounds) { return }
                 _ = await self.handleTap(at: point, in: bounds)
             }
         }
@@ -353,7 +359,6 @@ final class ReaderViewModel: ObservableObject {
         pager.hostController.didMove(toParent: host)
         curlPager = pager
         CurlLog.log("pager: installed \(type(of: pager)) metal=\(useMetal)")
-        setInternalPagingScrollEnabled(false)
         refreshCurlSnapshots()
     }
 
@@ -365,6 +370,9 @@ final class ReaderViewModel: ObservableObject {
 
     private func removeCurlPager() {
         guard let pager = curlPager else { return }
+        // 先收尾再摘除：Metal 引擎的显示链接与在飞的提交弹簧只认 pager 自己，
+        // 不 reset 会让迟到的 onCommitTurn 对 navigator 发一次无动画的真实翻页。
+        pager.reset()
         pager.hostController.willMove(toParent: nil)
         pager.hostController.view.removeFromSuperview()
         pager.hostController.removeFromParent()
@@ -679,6 +687,49 @@ final class ReaderViewModel: ObservableObject {
         if isChromeVisible {
             isChromeVisible = false
         }
+    }
+
+    /// 卷页层吞掉了全部触摸，正文链接与脚注引用无法响应。
+    /// 只在「这次点击不会翻页」时探测点击处的可交互元素，命中则派发 click 并吃掉这次点击；
+    /// 翻页热区不探测，保证点击翻页仍是 0ms。
+    private func activateInteractiveElementIfNeeded(at point: CGPoint, in bounds: CGRect) async -> Bool {
+        guard !curlTapWouldTurnPage(at: point, in: bounds) else { return false }
+        guard let root = navigator.view else { return false }
+        let webViews = Self.collectWebViews(in: root).filter { root.bounds.intersects($0.convert($0.bounds, to: root)) }
+        for webView in webViews {
+            let local = webView.convert(point, from: root)
+            guard webView.bounds.contains(local) else { continue }
+            let zoom = webView.scrollView.zoomScale
+            let script = """
+            (function () {
+                var e = document.elementFromPoint(\(local.x / zoom), \(local.y / zoom));
+                if (!e) return null;
+                var t = e.closest('a[href], [epub\\:type="noteref"], [role="doc-noteref"], [role="link"]');
+                if (!t) return null;
+                t.click();
+                return t.tagName;
+            })()
+            """
+            guard let result = try? await webView.evaluateJavaScript(script), !(result is NSNull) else { continue }
+            CurlLog.log("tap: activated \(result)")
+            return true
+        }
+        return false
+    }
+
+    /// 这次点击是否会翻页（判定与 handleTap 的热区逻辑保持一致）。
+    private func curlTapWouldTurnPage(at point: CGPoint, in bounds: CGRect) -> Bool {
+        guard !settingsStore.settings.scroll, bounds.width > 0 else { return false }
+        let zones = interaction.layout
+        if zones.preset == .custom {
+            switch zones.action(at: point, in: bounds.size) {
+            case .previousPage, .nextPage: return true
+            case .toggleMenu, .none: return false
+            }
+        }
+        let edgeRatio = UserDefaults.standard.object(forKey: "reading.edge") as? Double ?? 0.3
+        let xRatio = Double(point.x / bounds.width)
+        return xRatio <= edgeRatio || xRatio >= 1.0 - edgeRatio
     }
 
     private func handleTap(at point: CGPoint, in bounds: CGRect) async -> Bool {

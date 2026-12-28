@@ -45,9 +45,15 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
     var onTurnInterrupted: (() -> Void)?
     var onTap: ((CGPoint) -> Void)?
     var onFallbackSwipe: ((Bool) -> Void)?
-    var isRTL = false
+    var isRTL = false {
+        didSet { if isRTL != oldValue { render() } }
+    }
     var canvasColor: UIColor = .white {
-        didSet { metalView.canvasColor = canvasColor; render() }
+        didSet {
+            guard canvasColor != oldValue else { return }
+            metalView.canvasColor = canvasColor
+            render()
+        }
     }
     var needsNext: Bool { nextTexture == nil }
     var needsPrevious: Bool { previousTexture == nil }
@@ -69,6 +75,9 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
     private var currentView: UIView?
     private var nextView: UIView?
     private var previousView: UIView?
+    /// suspendNeighbors 期间收起的邻居（视图 + 纹理）：归还同一批视图时直接复用纹理。
+    private var stashedNext: (view: UIView?, texture: MTLTexture?)?
+    private var stashedPrevious: (view: UIView?, texture: MTLTexture?)?
 
     /// 0 = 平铺，1 = 完全翻过（页角到达对侧边缘）。
     private var progress: Float = 0
@@ -116,6 +125,7 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
         metalView = CurlMetalView(device: device)
         controller = UIViewController()
         super.init()
+        metalView.owner = self
         controller.view = metalView
 
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
@@ -163,8 +173,9 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
         depthDescriptor.isDepthWriteEnabled = true
         guard let depthState = device.makeDepthStencilState(descriptor: depthDescriptor) else { return nil }
 
-        // 网格：48×64 单元，足够平滑呈现锥形卷曲
-        let cols = 48, rows = 64
+        // 网格：96×128 单元。卷筒半径下限是页宽的 5%，直径约跨 10 格，
+        // 斜向折痕的轮廓才不会呈现多边形折线（48×64 时直径只跨 2 格）。
+        let cols = 96, rows = 128
         var vertices: [SIMD2<Float>] = []
         vertices.reserveCapacity((cols + 1) * (rows + 1) * 2)
         for j in 0...rows {
@@ -199,6 +210,7 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
     // MARK: - 快照纹理
 
     func setCurrent(view: UIView?) {
+        cancelProgrammaticTurnIfNeeded()
         currentView = view
         currentTexture = makeTexture(from: view)
         // 栅格化失败时露出真实阅读视图，翻页走 ViewModel 的无快照兜底，避免白屏盖住内容。
@@ -213,14 +225,16 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
 
     func setNext(_ view: UIView?) {
         nextView = view
-        nextTexture = makeTexture(from: view)
+        nextTexture = restoredTexture(stashedNext, for: view) ?? makeTexture(from: view)
+        stashedNext = nil
         CurlLog.log("setNext: texture=\(nextTexture != nil)")
         render()
     }
 
     func setPrevious(_ view: UIView?) {
         previousView = view
-        previousTexture = makeTexture(from: view)
+        previousTexture = restoredTexture(stashedPrevious, for: view) ?? makeTexture(from: view)
+        stashedPrevious = nil
         CurlLog.log("setPrevious: texture=\(previousTexture != nil)")
         render()
     }
@@ -230,16 +244,45 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
         previousView = nil
         nextTexture = nil
         previousTexture = nil
+        stashedNext = nil
+        stashedPrevious = nil
         render()
     }
 
     func suspendNeighbors() -> (next: UIView?, previous: UIView?) {
         let retained = (nextView, previousView)
-        clearNeighbors()
+        // 纹理一并收进暂存：ViewModel 之后把同一批视图还回来时直接复用，
+        // 不必再走一遍整页 CPU 光栅化。
+        stashedNext = (view: nextView, texture: nextTexture)
+        stashedPrevious = (view: previousView, texture: previousTexture)
+        nextView = nil
+        previousView = nil
+        nextTexture = nil
+        previousTexture = nil
+        render()
         return retained
     }
 
+    private func restoredTexture(_ stash: (view: UIView?, texture: MTLTexture?)?, for view: UIView?) -> MTLTexture? {
+        guard let stash, stash.view === view else { return nil }
+        return stash.texture
+    }
+
+    /// 重同步撞上程序化翻页：丢弃这次转场并通知宿主，避免 continuation 悬挂、
+    /// 之后 1.5s 内的 animateTurn 全被看门狗次号拒绝。
+    private func cancelProgrammaticTurnIfNeeded() {
+        guard activeProgrammaticID != nil else { return }
+        activeProgrammaticID = nil
+        animation = nil
+        stopDisplayLink()
+        suppressCommit = false
+        onTurnInterrupted?()
+    }
+
     func rotate(forward: Bool) {
+        cancelProgrammaticTurnIfNeeded()
+        stashedNext = nil
+        stashedPrevious = nil
         let sourceView = forward ? (isRTL ? previousView : nextView) : (isRTL ? nextView : previousView)
         let sourceTexture = forward ? (isRTL ? previousTexture : nextTexture) : (isRTL ? nextTexture : previousTexture)
         let oldCurrentView = currentView
@@ -290,8 +333,11 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
             CurlLog.log("raster: blank image rejected")
             return nil
         }
+        // 必须与 CurlMetalView 的 drawable 像素格式一致（都是非 sRGB 的 bgra8Unorm）：
+        // 纹理用 _srgb 会把采样值线性化，而 drawable 不做编码，写出去就是压暗的中间调，
+        // 整页颜色与真实阅读视图对不上；clearColor / paper 又是按 sRGB 原值写入的。
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(
-            pixelFormat: .bgra8Unorm_srgb,
+            pixelFormat: .bgra8Unorm,
             width: cgImage.width,
             height: cgImage.height,
             mipmapped: false
@@ -321,8 +367,10 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
     }
 
     /// 纯白/纯色图检测：截到未渲染画面时宁可隐藏 Metal 层露出真实页面，也不盖白图。
+    /// 用 64×64 面积平均降采样：最近邻点采样（.none + 32×32）只取 1024 个像素点，
+    /// 一整页只有一行短标题时可能全部落在留白上，把真实内容误判成空白。
     static func isBlank(_ cgImage: CGImage) -> Bool {
-        let n = 32
+        let n = 64
         var data = [UInt8](repeating: 0, count: n * n * 4)
         guard let context = CGContext(
             data: &data,
@@ -333,7 +381,7 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
             space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
         ) else { return false }
-        context.interpolationQuality = .none
+        context.interpolationQuality = .low
         context.draw(cgImage, in: CGRect(x: 0, y: 0, width: n, height: n))
         var minL = 255
         var maxL = 0
@@ -416,6 +464,14 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
     private func finishProgrammaticTurn(finished: Bool, id: Int) {
         guard activeProgrammaticID == id else { return }
         CurlLog.log("finishProgrammatic: finished=\(finished) suppress=\(suppressCommit)")
+        // 方向取自定时动画自身：动画期间的手指事件会把 curlForward 清空，
+        // 用它提交会把「向后翻」变成「向前翻」，收尾那帧也会露出错误的下层页。
+        let direction: Bool
+        if case .timed(_, _, _, _, let commitDirection) = animation {
+            direction = commitDirection
+        } else {
+            direction = curlForward ?? true
+        }
         activeProgrammaticID = nil
         animation = nil
         stopDisplayLink()
@@ -428,8 +484,9 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
         }
         if finished {
             progress = 1
+            curlForward = direction
             render()
-            onCommitTurn?(curlForward ?? true)
+            onCommitTurn?(direction)
         } else {
             progress = 0
             curlForward = nil
@@ -465,21 +522,21 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
         guard size.x > 1 else { return }
         switch recognizer.state {
         case .began:
+            if case .timed = animation { return }
             animation = nil
-            let velocity = recognizer.velocity(in: metalView)
-            let towardLeft = velocity.x < 0
-            let forward = towardLeft ? !isRTL : isRTL
-            curlCorner = corner(for: forward, at: location, size: size)
-            curlForward = targetTexture(forward: forward) != nil ? forward : nil
+            // 方向等位移过阈值再锁定：.began 时的 velocity 常接近 0，
+            // 慢拖会把「向后翻」判成「向前翻」，折痕出现在错误一侧并按错方向提交。
+            curlForward = nil
             dragLocked = false
-            updateGeometry(finger: location)
+            curlCorner = location
+            curlFinger = location
+            progress = 0
             lastFrameTime = CACurrentMediaTime()
             startDisplayLink()
         case .changed:
-            // 程序化卷页播放期间忽略早先手势的后续事件，避免弹簧覆盖定时动画、
-            // 丢失 completion 后被看门狗误判中断。
+            // 程序化卷页播放期间忽略早先手势的后续事件：既不能覆盖定时动画，
+            // 也不能清空 curlForward——render 靠它选下层页，清空会露出错误的一页。
             if case .timed = animation {
-                curlForward = nil
                 dragLocked = false
                 return
             }
@@ -487,13 +544,18 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
                 let translation = recognizer.translation(in: metalView)
                 guard abs(translation.x) > 6 || abs(translation.y) > 6 else { return }
                 dragLocked = true
+                // 以位移方向为准；纯纵向起手时退化到速度方向。
+                let velocity = recognizer.velocity(in: metalView)
+                let towardLeft = abs(translation.x) >= abs(translation.y) ? translation.x < 0 : velocity.x < 0
+                let forward = towardLeft ? !isRTL : isRTL
+                curlCorner = corner(for: forward, at: location, size: size)
+                curlForward = targetTexture(forward: forward) != nil ? forward : nil
             }
             updateGeometry(finger: location)
             if curlForward == nil { progress = min(progress, 0.06) }
             render()
         case .ended:
             if case .timed = animation {
-                curlForward = nil
                 dragLocked = false
                 return
             }
@@ -524,7 +586,6 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
             startDisplayLink()
         case .cancelled, .failed:
             if case .timed = animation {
-                curlForward = nil
                 dragLocked = false
                 return
             }
@@ -556,9 +617,18 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
 
     // MARK: - 动画驱动
 
+    /// CADisplayLink 会强引用 target：直接挂 self 会形成循环，deinit 永远跑不到
+    /// （表现为退出卷页模式后 pager 连同三张纹理一起泄漏）。
+    @MainActor
+    private final class DisplayLinkProxy: NSObject {
+        weak var owner: MetalCurlPager?
+        init(owner: MetalCurlPager) { self.owner = owner }
+        @objc func step(_ link: CADisplayLink) { owner?.stepFrame(link) }
+    }
+
     private func startDisplayLink() {
         guard displayLink == nil else { return }
-        let link = CADisplayLink(target: self, selector: #selector(stepFrame(_:)))
+        let link = CADisplayLink(target: DisplayLinkProxy(owner: self), selector: #selector(DisplayLinkProxy.step(_:)))
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
         link.add(to: .main, forMode: .common)
         displayLink = link
@@ -632,7 +702,7 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
         var uniforms = Uniforms(
             viewport: size,
             progress: progress,
-            radius: max(distance / .pi * (1 - 0.85 * progress), size.x * 0.02),
+            radius: max(distance / .pi * (1 - 0.85 * progress), size.x * 0.05),
             origin: finger,
             nDir: n,
             paper: SIMD4(1, 1, 1, 1)
@@ -668,7 +738,7 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
         encoder.drawIndexedPrimitives(type: .triangle, indexCount: indexCount, indexType: .uint16, indexBuffer: indexBuffer, indexBufferOffset: 0)
     }
 
-    private func render() {
+    fileprivate func render() {
         var block: String?
         defer {
             if block != lastRenderBlock {
@@ -676,11 +746,14 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
                 if let block { CurlLog.log("render: blocked \(block)") }
             }
         }
-        guard let drawable = metalView.nextDrawable() else { block = "no drawable"; return }
+        // 所有前置校验必须排在 nextDrawable 之前：取到 drawable 却不 present 会白白占用
+        // CAMetalLayer 的 drawable 池，累积几次后 nextDrawable 开始阻塞甚至返回 nil。
+        guard !metalView.isHidden else { block = "hidden"; return }
         guard let currentTexture else { block = "no current texture"; return }
         guard metalView.depthTexture != nil else { block = "no depth texture"; return }
         let size = drawableSize
         guard size.x > 1, size.y > 1 else { block = "drawable size \(size)"; return }
+        guard let drawable = metalView.nextDrawable() else { block = "no drawable"; return }
 
         let uniforms = makeUniforms(size: size, progress: progress, finger: curlFinger, corner: curlCorner)
         let pass = MTLRenderPassDescriptor()
@@ -840,7 +913,8 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
                                  texture2d<float> backTex [[texture(1)]],
                                  constant CurlUniforms &u [[buffer(1)]]) {
         constexpr sampler s(filter::linear, address::clamp_to_edge);
-        float2 rel = in.uv * u.viewport - u.origin;
+        float2 pixel = in.uv * u.viewport;
+        float2 rel = pixel - u.origin;
         float b = dot(rel, u.nDir);
         float r = max(u.radius, 1.0);
         bool isBack = in.normal.z < 0.0;
@@ -850,7 +924,9 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
             // 随卷曲角度的明暗渐变 + 掠射光照
             float phi = max(b, 0.0) / r;
             float grad = 0.86 + 0.12 * cos(min(phi, 3.14159265));
-            float2 muv = float2(1.0 - in.uv.x, in.uv.y);
+            // 透字必须关于折痕镜像：把平铺位置沿 nDir 反射回折痕另一侧。
+            // 按屏幕竖直中线镜像（1 - uv.x）只在折痕严格竖直时成立，斜折痕下文字会漂移。
+            float2 muv = (pixel - 2.0 * b * u.nDir) / u.viewport;
             float3 through = frontTex.sample(s, muv).rgb;
             float3 paper = u.paper.rgb;
             return float4(mix(paper, through, 0.30) * grad * in.shade, 1.0);
@@ -878,6 +954,9 @@ private final class CurlMetalView: UIView {
     override class var layerClass: AnyClass { CAMetalLayer.self }
     var metalLayer: CAMetalLayer { layer as! CAMetalLayer }
     var depthTexture: MTLTexture?
+    /// 尺寸变化后由 pager 重绘：否则旋转 / 边距变化后会一直显示拉伸的旧帧。
+    weak var owner: MetalCurlPager?
+    private var lastDrawableSize: CGSize = .zero
     var canvasColor: UIColor = .white {
         didSet { backgroundColor = canvasColor }
     }
@@ -911,6 +990,10 @@ private final class CurlMetalView: UIView {
             descriptor.usage = [.renderTarget]
             descriptor.storageMode = .private
             depthTexture = metalLayer.device?.makeTexture(descriptor: descriptor)
+        }
+        if metalLayer.drawableSize != lastDrawableSize {
+            lastDrawableSize = metalLayer.drawableSize
+            owner?.render()
         }
     }
 
