@@ -126,6 +126,105 @@ final class CurlEngineTests: XCTestCase {
         add(attachment)
     }
 
+    func testCoordinateScaleInvarianceAcrossScreenScales() {
+        let bounds = CGSize(width: 390, height: 844)
+        let point = CGPoint(x: 350, y: 700)
+        let velocity = CGPoint(x: -500, y: 0)
+        let normal = SIMD2<Float>(1, 0)
+
+        for scale in [Float(1), Float(2), Float(3)] {
+            let drawable = SIMD2<Float>(Float(bounds.width) * scale, Float(bounds.height) * scale)
+            let px = MetalCurlPager.pixelPoint(point, bounds: bounds, drawableSize: drawable)
+            XCTAssertEqual(px.x / drawable.x, Float(point.x / bounds.width), accuracy: 1e-4, "scale=\(scale) x 归一化坐标必须一致")
+            XCTAssertEqual(px.y / drawable.y, Float(point.y / bounds.height), accuracy: 1e-4, "scale=\(scale) y 归一化坐标必须一致")
+
+            let vx = MetalCurlPager.normalizedSwipeVelocity(velocity, normal: normal, bounds: bounds, drawableSize: drawable)
+            XCTAssertEqual(vx, Float(500.0 / 390.0), accuracy: 1e-3, "scale=\(scale) 归一化甩页速度必须一致")
+        }
+    }
+
+    func testRTLRotateMaintainsLogicalSlots() throws {
+        let pager = try XCTUnwrap(MetalCurlPager.make())
+        pager.isRTL = true
+        pager.setCurrent(view: solidView(.red))
+        pager.setNext(solidView(.blue))
+        pager.setPrevious(solidView(.green))
+
+        // RTL 下逻辑前翻（forward: true）：next(蓝) 变 current，旧 current(红) 变 previous，next 清空
+        pager.rotate(forward: true)
+        XCTAssertTrue(pager.needsNext, "前翻后逻辑下一页槽位应清空等待预捕获")
+        XCTAssertFalse(pager.needsPrevious, "前翻后旧当前页应保留在逻辑上一页槽位")
+        let afterForward = try XCTUnwrap(pager.debugRenderFrame(progress: 0))
+        let cFwd = colorRatios(afterForward)
+        if cFwd.red + cFwd.blue + cFwd.paper > 0 && cFwd.paper < 0.99 {
+            XCTAssertGreaterThan(cFwd.blue, 0.9, "RTL 前翻后当前页应为原逻辑下一页（蓝）")
+        }
+
+        // 再逻辑后翻（forward: false）：previous(红) 回到 current，旧 current(蓝) 变 next，previous 清空
+        pager.rotate(forward: false)
+        XCTAssertTrue(pager.needsPrevious, "后翻后逻辑上一页槽位应清空")
+        XCTAssertFalse(pager.needsNext, "后翻后旧当前页应回到逻辑下一页槽位")
+        let afterBackward = try XCTUnwrap(pager.debugRenderFrame(progress: 0))
+        let cBack = colorRatios(afterBackward)
+        if cBack.red + cBack.blue + cBack.paper > 0 && cBack.paper < 0.99 {
+            XCTAssertGreaterThan(cBack.red, 0.9, "RTL 后翻后当前页应回到原页（红）")
+        }
+    }
+
+    func testCancelDragPreservesForwardAndDefersSetCurrent() throws {
+        let pager = try XCTUnwrap(MetalCurlPager.make())
+        pager.setCurrent(view: solidView(.red))
+        pager.setNext(solidView(.blue))
+
+        // 拖拽进行中到达的异步 setCurrent 必须延迟，不得打断当前手势
+        pager.debugSimulateDragStart(forward: true)
+        pager.setCurrent(view: solidView(.green))
+        XCTAssertTrue(pager.debugHasPendingCurrent, "拖拽期间 setCurrent 应暂存而不是立即重置")
+        XCTAssertEqual(pager.debugCurlForward, true, "拖拽期间 curlForward 不得被异步刷新清空")
+
+        // 手势取消进入回弹态，curlForward 仍须保留以维持正确底层页
+        pager.debugSimulateDragCancel()
+        XCTAssertEqual(pager.debugCurlForward, true, "取消回弹期间必须保留原翻页方向")
+    }
+
+    func testCanvasColorRGBAHandlesGrayscaleAndDisplayP3() {
+        let white = MetalCurlPager.rgbaComponents(of: .white)
+        XCTAssertEqual(white.x, 1, accuracy: 1e-3)
+        XCTAssertEqual(white.y, 1, accuracy: 1e-3)
+        XCTAssertEqual(white.z, 1, accuracy: 1e-3)
+
+        let black = MetalCurlPager.rgbaComponents(of: .black)
+        XCTAssertEqual(black.x, 0, accuracy: 1e-3)
+        XCTAssertEqual(black.y, 0, accuracy: 1e-3)
+        XCTAssertEqual(black.z, 0, accuracy: 1e-3)
+
+        let gray = MetalCurlPager.rgbaComponents(of: UIColor(white: 0.25, alpha: 1))
+        XCTAssertEqual(gray.x, 0.25, accuracy: 1e-2)
+        XCTAssertEqual(gray.y, 0.25, accuracy: 1e-2)
+        XCTAssertEqual(gray.z, 0.25, accuracy: 1e-2)
+
+        let p3 = MetalCurlPager.rgbaComponents(of: UIColor(displayP3Red: 0.9, green: 0.85, blue: 0.75, alpha: 1))
+        XCTAssertGreaterThan(p3.x, 0.8)
+        XCTAssertGreaterThan(p3.y, 0.75)
+        XCTAssertGreaterThan(p3.z, 0.65)
+    }
+
+    func testHighProgressCurlRendersWithoutWrapStriping() throws {
+        let pager = try XCTUnwrap(MetalCurlPager.make())
+        pager.canvasColor = .white
+        pager.setCurrent(view: solidView(.red))
+        pager.setNext(solidView(.blue))
+
+        let frameHigh = try XCTUnwrap(pager.debugRenderFrame(progress: 0.92))
+        let c = colorRatios(frameHigh)
+        if c.red + c.blue + c.paper == 0 || c.paper > 0.99 {
+            throw XCTSkip("模拟器 Metal 未产出几何，跳过像素断言")
+        }
+        // 高进度时（phi > pi 分段生效）应以底层下一页为主，不出现大面积正面红页穿模回卷
+        XCTAssertGreaterThan(c.blue, 0.7, "高进度卷页应露出大面积下一页（蓝）")
+        XCTAssertLessThan(c.red, 0.15, "phi > pi 分段展开后不应出现正面红页回卷穿模")
+    }
+
     // MARK: -  helpers
 
     private func solidView(_ color: UIColor) -> UIImageView {

@@ -503,7 +503,7 @@ final class ReaderViewModel: ObservableObject {
                         DispatchQueue.main.async { [weak self] in self?.refreshCurlSnapshots() }
                     }
                     // 当前页快照仍缺失（未上窗 / 渲染未完成 / 栅格化失败）：退避自愈重捕，
-                    // 超过 4 次放弃，避免无限循环；用户翻页 / 回前台会重置计数。
+                    // 超过 8 次放弃，避免无限循环；用户翻页 / 回前台会重置计数。
                     if !Task.isCancelled, self.isSceneActive, self.curlPager === pager, pager.needsCurrent {
                         self.curlHealAttempts += 1
                         if self.curlHealAttempts <= 8 {
