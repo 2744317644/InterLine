@@ -225,6 +225,46 @@ final class CurlEngineTests: XCTestCase {
         XCTAssertLessThan(c.red, 0.15, "phi > pi 分段展开后不应出现正面红页回卷穿模")
     }
 
+    func testMiddleScreenDragStartsSmoothlyWithoutJumpingToOne() {
+        let size = SIMD2<Float>(1179, 2556) // 3x iPhone
+        let start = SIMD2<Float>(900, 1400) // 屏幕中部起手
+        let moved = SIMD2<Float>(879, 1400) // 左滑 7pt (21px)
+        let metrics = MetalCurlPager.dragMetrics(
+            from: start,
+            to: moved,
+            rightSide: true,
+            anchorY: start.y,
+            size: size
+        )
+        XCTAssertLessThan(metrics.progress, 0.05, "屏幕中部起手拖动 7pt 不得跳变到高进度")
+        XCTAssertGreaterThan(metrics.progress, 0.01, "拖动 7pt 应产生平滑的起始进度")
+        XCTAssertLessThanOrEqual(abs(metrics.tilt), 0.38, "折痕倾角必须限制在 ±22° 内，避免从底边往上掀")
+    }
+
+    func testCreaseOriginOvershootsOppositeEdgeAtFullProgress() {
+        let size = SIMD2<Float>(400, 800)
+        let r = MetalCurlPager.curlRadius(progress: 1.0, width: size.x)
+        let originRight = MetalCurlPager.creaseOrigin(progress: 1.0, rightSide: true, anchorY: 400, size: size, radius: r)
+        XCTAssertLessThan(originRight.x + r, 0, "右侧起卷在 progress=1 时整个卷筒必须彻底移出左边界")
+
+        let originLeft = MetalCurlPager.creaseOrigin(progress: 1.0, rightSide: false, anchorY: 400, size: size, radius: r)
+        XCTAssertGreaterThan(originLeft.x - r, size.x, "左侧起卷在 progress=1 时整个卷筒必须彻底移出右边界")
+    }
+
+    func testAccelerateActiveTurnCompressesRemainingDuration() throws {
+        let pager = try XCTUnwrap(MetalCurlPager.make())
+        pager.setCurrent(view: solidView(.red))
+        pager.setNext(solidView(.blue))
+        XCTAssertTrue(pager.animateTurn(forward: true, duration: 0.45))
+        let before = try XCTUnwrap(pager.debugTimedRemainingDuration)
+        XCTAssertGreaterThan(before, 0.25)
+
+        pager.accelerateActiveTurn()
+        let after = try XCTUnwrap(pager.debugTimedRemainingDuration)
+        XCTAssertLessThanOrEqual(after, 0.07, "连点到来时应把剩余动画压缩到 60ms 内收尾")
+        pager.reset()
+    }
+
     // MARK: -  helpers
 
     private func solidView(_ color: UIColor) -> UIImageView {

@@ -403,6 +403,8 @@ final class ReaderViewModel: ObservableObject {
                 : await self.navigator.goBackward(options: options)
             result.moved = moved
             guard moved, token == self.curlCaptureToken else { return }
+            // 连点积压时跳过中间页的邻居往返预捕获，立即释放串行队列进入快进，避免松手后拖尾。
+            guard self.pendingTurns.isEmpty else { return }
             let committed = self.navigator.currentLocation ?? self.currentLocator
             await self.waitCurlRender()
             guard token == self.curlCaptureToken else { return }
@@ -896,17 +898,40 @@ final class ReaderViewModel: ObservableObject {
         // 卷页连点每击播短卷曲动画（节奏对齐 Books）；非卷页连点批量快闪、速率随请求数。
         if let active = turnTask {
             pendingTurns.append((forward: forward, animated: animated, rapid: true))
+            if settingsStore.settings.resolvedPageTurnStyle == .curl, !settingsStore.settings.scroll {
+                curlPager?.accelerateActiveTurn()
+            }
             return await active.value
         }
         let task = Task { [weak self] () -> Bool in
             guard let self else { return false }
             self.curlHealAttempts = 0
             var moved = await self.performTurn(forward: forward, animated: animated)
+            var needsCurlResync = false
             while !Task.isCancelled, !self.pendingTurns.isEmpty {
                 let style = self.settingsStore.settings.resolvedPageTurnStyle
                 if style == .curl, !self.settingsStore.settings.scroll {
-                    let next = self.pendingTurns.removeFirst()
-                    moved = await self.performTurn(forward: next.forward, animated: next.animated, rapid: true)
+                    // 仅积压 1 次点击且邻页就绪时播一次紧凑卷页；多击积压直接快进合并，松手即停在目标页。
+                    if self.pendingTurns.count == 1,
+                       let pager = self.curlPager,
+                       pager.canAnimateTurn(forward: self.pendingTurns[0].forward) {
+                        let next = self.pendingTurns.removeFirst()
+                        moved = await self.performTurn(forward: next.forward, animated: next.animated, rapid: true)
+                    } else {
+                        let batch = self.pendingTurns
+                        self.pendingTurns.removeAll()
+                        var i = 0
+                        while i < batch.count, !Task.isCancelled {
+                            let direction = batch[i].forward
+                            var j = i
+                            while j < batch.count, batch[j].forward == direction { j += 1 }
+                            if await self.performCurlBurstTurn(forward: direction, count: j - i) {
+                                moved = true
+                                needsCurlResync = true
+                            }
+                            i = j
+                        }
+                    }
                 } else {
                     let batch = self.pendingTurns
                     self.pendingTurns.removeAll()
@@ -921,6 +946,15 @@ final class ReaderViewModel: ObservableObject {
                 }
             }
             self.turnTask = nil
+            if needsCurlResync, !Task.isCancelled {
+                // 连点快进不经过 onCommitTurn：方向不匹配时残留的 curlPrefetch 会让 refreshCurlSnapshots
+                // 的 guard 挡掉重同步，卷页层会一直隐藏。先等残留预捕获收尾，再重同步最终页快照。
+                let stale = self.curlPrefetch
+                self.curlPrefetch = nil
+                await stale?.task?.value
+                if self.curlPrefetch == nil { self.isCurlCapturing = false }
+                self.refreshCurlSnapshots(resyncCurrent: true)
+            }
             return moved
         }
         turnTask = task
@@ -965,7 +999,7 @@ final class ReaderViewModel: ObservableObject {
                 var animated = false
                 let moved = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
                     curlTurnContinuation = continuation
-                    if pager.animateTurn(forward: forward, duration: rapid ? 0.22 : 0.45) {
+                    if pager.animateTurn(forward: forward, duration: rapid ? 0.14 : 0.45) {
                         animated = true
                         beginCurlProgrammaticPrefetch(forward: forward, ticket: ticket)
                     } else {
@@ -1003,6 +1037,33 @@ final class ReaderViewModel: ObservableObject {
         return forward
             ? await navigator.goForward(options: options)
             : await navigator.goBackward(options: options)
+    }
+
+    /// 卷页模式连点快进：先收起旧快照露出底层真实页面，连续直达翻页不做中间页截图，
+    /// 队列清空后再异步重同步最终页快照，实现「连点 N 下、松手即停在第 N 页」。
+    private func performCurlBurstTurn(forward: Bool, count: Int) async -> Bool {
+        CurlLog.log("curlBurst: forward=\(forward) count=\(count)")
+        if let pager = curlPager {
+            pager.reset()
+            pager.clearNeighbors()
+            pager.setCurrent(view: nil)
+        }
+        let options = NavigatorGoOptions(animated: false)
+        var moved = false
+        // 与非卷页批量翻页一致：页间留出节流，避免 WebView 位置尚未解析时 goForward 提前返回 false 而少翻页。
+        let interval = max(0.03, 0.3 / Double(max(count, 1)))
+        for i in 0..<count {
+            guard !Task.isCancelled else { break }
+            let step = forward
+                ? await navigator.goForward(options: options)
+                : await navigator.goBackward(options: options)
+            if !step { break }
+            moved = true
+            if i < count - 1 {
+                try? await Task.sleep(for: .seconds(interval))
+            }
+        }
+        return moved
     }
 
     /// 非卷页连点批量翻页：逐页快闪，间隔随请求数收紧——连点越多翻得越快，松手即停。
