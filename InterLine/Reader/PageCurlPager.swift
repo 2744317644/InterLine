@@ -115,7 +115,7 @@ final class PageCurlPager: NSObject, CurlPaging, UIPageViewControllerDataSource,
     /// 程序化 `setViewControllers(animated:)` 不会触发它，必须用 completion 提交翻页；
     /// 否则真实翻页永远不提交、翻页 continuation 永远挂起，之后所有翻页（点击 / 音量键）都排在它后面「翻不动」。
     @discardableResult
-    func animateTurn(forward: Bool) -> Bool {
+    func animateTurn(forward: Bool, duration: Double) -> Bool {
         let target = targetVC(forward: forward)
         guard target.pageView != nil, !isAnimating, activeProgrammaticID == nil,
               controller.viewControllers?.first === currentVC else { return false }
