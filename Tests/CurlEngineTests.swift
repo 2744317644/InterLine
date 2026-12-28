@@ -160,7 +160,7 @@ final class CurlEngineTests: XCTestCase {
             let b = Int(data[i]), g = Int(data[i + 1]), r = Int(data[i + 2])
             if r > 150 && g < 100 && b < 100 { red += 1 }
             else if b > 150 && r < 100 && g < 100 { blue += 1 }
-            else if max(r, g, b) - min(r, g, b) < 12 && min(r, g, b) > 140 { paper += 1 }
+            else if max(r, g, b) - min(r, g, b) < 80 && min(r, g, b) > 120 { paper += 1 }
         }
         let total = Double(n * n)
         return (Double(red) / total, Double(blue) / total, Double(paper) / total)

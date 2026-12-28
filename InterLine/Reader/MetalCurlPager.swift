@@ -846,10 +846,14 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
         bool isBack = in.normal.z < 0.0;
 
         if (isBack) {
-            // 空白纸背面：随卷曲角度的明暗渐变 + 掠射光照
+            // 空白纸背面 + 淡镜像透字（纸张透墨感，旧系统引擎的背面透字观感）：
+            // 随卷曲角度的明暗渐变 + 掠射光照
             float phi = max(b, 0.0) / r;
             float grad = 0.86 + 0.12 * cos(min(phi, 3.14159265));
-            return float4(u.paper.rgb * grad * in.shade, 1.0);
+            float2 muv = float2(1.0 - in.uv.x, in.uv.y);
+            float3 through = frontTex.sample(s, muv).rgb;
+            float3 paper = u.paper.rgb;
+            return float4(mix(paper, through, 0.30) * grad * in.shade, 1.0);
         }
 
         float4 color = frontTex.sample(s, in.uv);
