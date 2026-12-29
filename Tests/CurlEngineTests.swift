@@ -260,8 +260,12 @@ final class CurlEngineTests: XCTestCase {
         XCTAssertGreaterThan(before, 0.25)
 
         pager.accelerateActiveTurn()
-        let after = try XCTUnwrap(pager.debugTimedRemainingDuration)
-        XCTAssertLessThanOrEqual(after, 0.07, "连点到来时应把剩余动画压缩到 60ms 内收尾")
+        let afterDefault = try XCTUnwrap(pager.debugTimedRemainingDuration)
+        XCTAssertLessThanOrEqual(afterDefault, 0.135, "默认加速应把剩余动画压缩到 120ms 左右收尾")
+
+        pager.accelerateActiveTurn(targetDuration: 0.075)
+        let afterFast = try XCTUnwrap(pager.debugTimedRemainingDuration)
+        XCTAssertLessThanOrEqual(afterFast, 0.09, "极速无级加速应进一步把剩余动画压缩到 75ms 左右收尾")
         pager.reset()
     }
 
