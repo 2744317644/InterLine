@@ -56,11 +56,35 @@ enum CurlGeometry {
         return SIMD4(1, 1, 1, 1)
     }
 
-    /// 平滑纸张卷筒半径：起手与收尾略微收紧，中段保持稳定自然曲率，避免忽大忽小。
+    /// 纤薄真纸卷筒半径（对标 Apple Books）：起止柔和收紧，中段保持精致紧致的圆柱弧宽。
     static func curlRadius(progress: Float, width: Float) -> Float {
         let p = min(max(progress, 0), 1)
-        let base = max(width * 0.085, 1)
-        return base * (0.45 + 0.55 * sin(p * .pi * 0.85))
+        let base = max(width * 0.058, 1)
+        return base * (0.48 + 0.52 * sin(p * .pi * 0.88))
+    }
+
+    /// Apple Books 风格程序化翻页时间曲线（cubic-bezier(0.28, 0.48, 0.32, 1.00)）：
+    /// 起步干脆零粘滞，中段轻快掠过屏幕，尾段丝滑减速贴合。
+    static func programmaticEase(_ rawT: Float) -> Float {
+        let t = min(max(rawT, 0), 1)
+        if t <= 0 { return 0 }
+        if t >= 1 { return 1 }
+        let x1: Float = 0.28, y1: Float = 0.48
+        let x2: Float = 0.32, y2: Float = 1.00
+        let cx = 3 * x1
+        let bx = 3 * (x2 - x1) - cx
+        let ax = 1 - cx - bx
+        let cy = 3 * y1
+        let by = 3 * (y2 - y1) - cy
+        let ay = 1 - cy - by
+        var u = t
+        for _ in 0..<5 {
+            let x = ((ax * u + bx) * u + cx) * u - t
+            let dx = (3 * ax * u + 2 * bx) * u + cx
+            if abs(dx) < 1e-5 { break }
+            u = min(max(u - x / dx, 0), 1)
+        }
+        return min(max(((ay * u + by) * u + cy) * u, 0), 1)
     }
 
     /// 根据自由页边侧与折痕倾角计算指向卷起侧的单位法向（倾角限制在 ±22°，杜绝从底边往上掀）。
@@ -82,7 +106,7 @@ enum CurlGeometry {
         return SIMD2(x, anchorY)
     }
 
-    /// 按水平有效位移与微倾角更新拖拽几何：无论从屏幕上/中/下部起手，progress 均从 0 平滑线性增长。
+    /// 按水平有效位移与克制微倾角更新拖拽几何：无论从屏幕上/中/下部起手，progress 均从 0 平滑线性增长。
     static func dragMetrics(
         from start: SIMD2<Float>,
         to current: SIMD2<Float>,
@@ -92,16 +116,16 @@ enum CurlGeometry {
     ) -> (progress: Float, tilt: Float) {
         let dx = rightSide ? (start.x - current.x) : (current.x - start.x)
         let progress = min(max(dx / max(size.x * 0.85, 1), 0), 1)
-        let posBias = (anchorY / max(size.y, 1) - 0.5) * 0.32
-        let dyBias = ((current.y - start.y) / max(size.y, 1)) * 0.55
-        let tilt = min(max(posBias + dyBias, -0.38), 0.38)
+        let posBias = (anchorY / max(size.y, 1) - 0.5) * 0.24
+        let dyBias = ((current.y - start.y) / max(size.y, 1)) * 0.42
+        let tilt = min(max(posBias + dyBias, -0.32), 0.32)
         return (progress, tilt)
     }
 
-    /// 根据点击高度估算程序化翻页中段的自然峰值倾角：点上半屏右上起卷，点下半屏右下起卷。
+    /// 根据点击高度估算程序化翻页中段的克制自然倾角：点上半屏右上微倾起卷，点下半屏右下微倾起卷。
     static func programmaticPeakTilt(originYRatio: Float) -> Float {
         let clamped = min(max(originYRatio, 0.15), 0.85)
-        return min(max((clamped - 0.5) * 0.65, -0.26), 0.26)
+        return min(max((clamped - 0.5) * 0.40, -0.16), 0.16)
     }
 
     /// 阴影与透视抬升系数：在 meshProgress 接近 0 或 1 时平滑归零，消除首尾硬跳变。
@@ -197,10 +221,10 @@ enum CurlGeometry {
         if (phi <= 3.14159265) {
             z = r * (1.0 - cos(phi));
             normal = float3(u.nDir * sin(phi), cos(phi));
-            // 卷曲表面漫反射压暗 + 圆柱脊线加性高光（深色主题下也能看出曲率）
+            // 柔和细腻的卷曲柱面漫反射 + 精致脊线高光（对标 Apple Books 纤薄纸脊，边缘不发黑）
             float grazing = 1.0 - abs(normal.z);
-            shade = 1.0 - 0.28 * grazing;
-            spec = 0.085 * exp(-pow((phi - 1.48) / 0.50, 2.0));
+            shade = 1.0 - 0.18 * grazing;
+            spec = 0.075 * exp(-pow((phi - 1.52) / 0.42, 2.0));
             return u.origin + dDir * a + u.nDir * (r * sin(phi));
         } else {
             // 超过半圆后沿圆柱顶部切线平铺展开，保持 C1 连续并杜绝多圈自穿模与法向翻转
@@ -224,10 +248,10 @@ enum CurlGeometry {
         float z;
         float localR;
         float2 wp = curlPoint(pixel, u, normal, shade, spec, z, localR);
-        // 轻量透视抬升：z=0 时缩放恒为 1（与原生 WebView 像素级一致），抬起时略微向镜头靠近。
+        // 轻量透视抬升：z=0 时缩放恒为 1（与原生 WebView 像素级一致），抬起时轻盈向镜头靠近。
         if (z > 0.001) {
             float2 center = u.viewport * 0.5;
-            float persp = 1.0 + clamp(z / max(u.viewport.x, 1.0), 0.0, 0.35) * 0.08;
+            float persp = 1.0 + clamp(z / max(u.viewport.x, 1.0), 0.0, 0.35) * 0.11;
             wp = center + (wp - center) * persp;
         }
         // Metal NDC z：0 近 1 远；卷起（z 越大）越靠近观察者
@@ -252,40 +276,43 @@ enum CurlGeometry {
         float b = dot(rel, u.nDir);
         float r = max(in.localR, 1.0);
 
-        // 第一层：静止底层页（仅在卷筒外侧露出区投射宽软阴影，随 lift 平滑渐入渐出）
+        // 第一层：静止底层页（紧贴卷筒的干净接触暗影 + 轻柔宽软投影，不把下一页压灰）
         if (u.isUnderlying > 0.5) {
             float4 color = frontTex.sample(s, in.uv);
             if (b > 0.0 && u.lift > 0.0001) {
                 float d = max(b - r * 0.85, 0.0);
-                float wideShadow = exp(-d / (r * 1.2)) * 0.30 * u.lift;
-                float tightShadow = exp(-d / max(r * 0.32, 6.0)) * 0.14 * u.lift;
+                float wideShadow = exp(-d / (r * 1.15)) * 0.20 * u.lift;
+                float tightShadow = exp(-d / max(r * 0.28, 5.0)) * 0.16 * u.lift;
                 color.rgb *= max(1.0 - wideShadow - tightShadow, 0.0);
             }
             return color;
         }
 
-        // 第二层：纸张背面（空白纸底 + 淡镜像透字 + 圆柱脊线加性高光 + 深色模式纸背微提亮 + 纸边微光）
+        // 第二层：纸张背面（折痕窄带柔和过渡 + 平铺纸背保持洁净清亮 + 淡雅镜像透字 + 纸边微光）
         if (in.normal.z < 0.0) {
             float phi = max(b, 0.0) / r;
-            float grad = 0.88 + 0.10 * cos(min(phi, 3.14159265));
+            // 仅在折痕圆弧内侧保留柔和弯折暗带，平铺展开区恢复洁净纸白（~0.96–0.985），避免整片发灰
+            float creaseShade = mix(0.91, 0.985, smoothstep(1.5708, 3.80, phi));
+            float farFade = 1.0 - 0.025 * smoothstep(3.80, 14.0, phi);
+            float backTone = creaseShade * farFade;
             float3 through = frontTex.sample(s, in.uv).rgb;
             float3 paper = u.paper.rgb;
             float paperLum = dot(paper, float3(0.299, 0.587, 0.114));
             float darkFactor = smoothstep(0.16, 0.0, paperLum);
             // 纯黑 / 极暗主题下把纸背底色微微抬至炭灰，让翻起的纸页层次清晰可见
             float3 backPaper = mix(paper, max(paper, float3(0.085, 0.085, 0.095)), darkFactor);
-            float3 base = mix(backPaper, through, 0.20) * grad * in.shade;
+            float3 base = mix(backPaper, through, 0.15) * backTone * in.shade;
             // 加性脊线高光：浅色柔和、深色略增强以勾勒卷筒曲面
             float specBoost = 1.0 + 0.85 * darkFactor;
             base += float3(in.spec * specBoost);
             // 纸张自由边 1.5px 极淡纸边反光，模拟物理纸张厚度
             float edgeDist = min(in.uv.x, 1.0 - in.uv.x) * u.viewport.x;
-            float rim = smoothstep(3.0, 0.0, edgeDist) * (0.04 + 0.06 * darkFactor);
+            float rim = smoothstep(3.0, 0.0, edgeDist) * (0.035 + 0.055 * darkFactor);
             base += float3(rim);
             return float4(clamp(base, 0.0, 1.0), 1.0);
         }
 
-        // 第三层：卷曲页正面（平铺区接收翻起纸背前缘的悬空软投影；卷曲段叠加漫反射与轻高光）
+        // 第三层：卷曲页正面（平铺区接收翻起纸背前缘的利落悬空软投影；卷曲段叠加细腻明暗与高光）
         float4 color = frontTex.sample(s, in.uv);
         if (u.progress <= 0.0001) {
             return color;
@@ -300,13 +327,13 @@ enum CurlGeometry {
             float maxB = max(b + max(tMax, 0.0), 0.0);
             float flapExtent = max(maxB - 3.14159265 * r, 0.0);
             float distPastFlap = max(-(b + flapExtent), 0.0);
-            float flapShadow = exp(-distPastFlap / (r * 1.1)) * 0.24 * u.lift;
-            float contactShadow = exp(-distPastFlap / max(r * 0.25, 8.0)) * 0.10 * u.lift;
+            float flapShadow = exp(-distPastFlap / (r * 0.95)) * 0.16 * u.lift;
+            float contactShadow = exp(-distPastFlap / max(r * 0.22, 6.0)) * 0.14 * u.lift;
             color.rgb *= max(1.0 - flapShadow - contactShadow, 0.0);
         } else {
             color.rgb *= in.shade;
-            color.rgb *= 1.0 - 0.16 * exp(-b / (r * 0.5));
-            color.rgb += float3(in.spec * 0.45);
+            color.rgb *= 1.0 - 0.11 * exp(-b / (r * 0.45));
+            color.rgb += float3(in.spec * 0.42);
         }
         return float4(clamp(color.rgb, 0.0, 1.0), color.a);
     }

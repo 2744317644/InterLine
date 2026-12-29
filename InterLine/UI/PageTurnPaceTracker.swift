@@ -3,7 +3,7 @@ import QuartzCore
 
 /// 翻页速度无级自适应跟踪器（电子书与漫画共用）：
 /// 通过对连续点击间隔做指数平滑（EMA）与 smoothstep 映射，将翻页动画时长严格匹配在点击节奏以内：
-/// - 正常阅读单点（间隔 ≥ 0.72s）：全时长舒展动画（卷页 0.36s / 滑动 0.30s / 淡入 0.16s）；
+/// - 正常阅读单点（间隔 ≥ 0.72s）：全时长舒展动画（卷页 0.34s / 滑动 0.30s / 淡入 0.16s）；
 /// - 中速至极速连续翻页（间隔 0.72s → 0.12s）：时长无级收紧至 0.085s（淡入 0.07s），
 ///   且始终短于实际点击间隔，同时把在飞动画无级压缩至 0.045s–0.10s，保证「跟手不积压、最后按的一刻即最后一次翻页」。
 struct PageTurnPaceTracker: Equatable, Sendable {
@@ -67,7 +67,7 @@ struct PageTurnPaceTracker: Equatable, Sendable {
         let f = min(max(rawFactor, 0.0), 1.0)
         return Pace(
             factor: f,
-            curlDuration: lerp(0.085, 0.36, f),
+            curlDuration: lerp(0.085, 0.34, f),
             slideDuration: lerp(0.085, 0.30, f),
             fastFadeDuration: lerp(0.07, 0.16, f),
             accelerateDuration: lerp(0.045, 0.10, f)

@@ -18,6 +18,7 @@ extension ReaderViewModel {
             curlResyncTask = nil
             isCurlCapturing = false
             isDeferringCurlMaskForResync = false
+            isFinishingCurlPrefetch = false
             curlPrefetch = nil
             curlCommitNeedsResync = false
             curlSettlingTurnUntil = 0
@@ -49,6 +50,7 @@ extension ReaderViewModel {
             pager.setMaskingLiveView(true)
             self.curlPager?.rotate(forward: forward)
             if let prefetch = self.curlPrefetch, prefetch.forward == forward {
+                self.isFinishingCurlPrefetch = true
                 self.curlPrefetch = nil
                 self.finishCurlPrefetch(prefetch, pager: pager, generation: self.curlTurnGeneration)
                 return
@@ -62,11 +64,24 @@ extension ReaderViewModel {
             self.curlCommitTask = Task { @MainActor [weak self] in
                 await previousCommit?.value
                 guard let self else { return }
+                let beforeAnchor = self.currentCurlScrollAnchor()
                 let options = NavigatorGoOptions(animated: false)
                 let moved = forward
                     ? await self.navigator.goForward(options: options)
                     : await self.navigator.goBackward(options: options)
-                if !moved { self.curlCommitNeedsResync = true }
+                if moved {
+                    if self.hasLoadingVisibleWebView() {
+                        await self.waitCurlRender(sameChapterFast: false)
+                    } else {
+                        let changed = await self.waitUntilCurlAnchorChanges(from: beforeAnchor, timeoutMs: 120)
+                        if !changed {
+                            CurlLog.log("commit: anchor unchanged after gesture go forward=\(forward)")
+                            self.curlCommitNeedsResync = true
+                        }
+                    }
+                } else {
+                    self.curlCommitNeedsResync = true
+                }
                 self.resumeCurlTurnContinuation(moved)
                 // 仅在自己是最新一笔提交时才触发快照刷新：避免连续手势翻页时前一次提交刚完成
                 // 就启动往返预捕获，与排在后面的下一次真实翻页并发抢占 navigator。
@@ -92,6 +107,7 @@ extension ReaderViewModel {
             // 程序化预取已启动（可能已推进/位移 navigator）：作废旧任务并等它退出，
             // 再回到被中断前的确认位置（预取可能停在往返中的邻页），最后按真实画面重同步。
             self.curlPrefetch = nil
+            self.isFinishingCurlPrefetch = false
             self.curlCaptureToken += 1
             let token = self.curlCaptureToken
             self.curlCaptureTask?.cancel()
@@ -163,10 +179,13 @@ extension ReaderViewModel {
         curlPager = nil
     }
 
-    /// 统一同步卷页遮罩态：仅在后台往返预捕获、手势提交翻页或程序化预取进行中持续遮罩真实页面，
-    /// 静止阅读及 `resyncCurrent` 重捕当前页前保持透传，避免把旧页快照闪现到新页面上。
+    /// 统一同步卷页遮罩态：仅在后台往返预捕获、手势提交翻页、程序化预取或收尾落定期间持续遮罩真实页面，
+    /// 静止阅读及 `resyncCurrent` 重捕当前页前保持透传，避免把旧页快照闪现到新页面上或提前露出未回正的 WebView。
     func syncCurlMaskingState() {
-        let masking = (isCurlCapturing && !isDeferringCurlMaskForResync) || curlCommitTask != nil || curlPrefetch != nil
+        let masking = (isCurlCapturing && !isDeferringCurlMaskForResync)
+            || curlCommitTask != nil
+            || curlPrefetch != nil
+            || isFinishingCurlPrefetch
         curlPager?.setMaskingLiveView(masking)
     }
 
@@ -183,6 +202,7 @@ extension ReaderViewModel {
         curlResyncTask = nil
         isCurlCapturing = false
         isDeferringCurlMaskForResync = false
+        isFinishingCurlPrefetch = false
         curlPrefetch = nil
         curlSnapshotLocator = nil
         curlSettlingTurnUntil = 0
@@ -221,23 +241,43 @@ extension ReaderViewModel {
                 }
             }
             guard let self else { return }
+            let beforeTurnAnchor = self.currentCurlScrollAnchor()
+            let beforeTurnLocator = self.navigator.currentLocation ?? self.currentLocator
             let options = NavigatorGoOptions(animated: false)
             let moved = forward
                 ? await self.navigator.goForward(options: options)
                 : await self.navigator.goBackward(options: options)
             result.moved = moved
             guard moved, token == self.curlCaptureToken else { return }
-            let committed = self.navigator.currentLocation ?? self.currentLocator
-            // 无需在 N+1 空等 60ms（我们不截 N+1，而是直接前进一步去截 N+2），
-            // 仅在刚跨章且新 WebView 仍在加载时等其就绪，大幅压低连点页间延迟。
+            // 先确认本次真实翻页（N → N+1）已经在 WKWebView 滚动偏移上落稳，再发起邻页往返探测：
+            // 否则两次连续 goForward 撞在同一渲染帧时，第二次没离开 N+1，随后的返程 goBackward 会把真实页面退回原页 N！
             if self.hasLoadingVisibleWebView() {
                 await self.waitCurlRender(sameChapterFast: false)
                 guard token == self.curlCaptureToken else { return }
+            } else {
+                let anchorChanged = await self.waitUntilCurlAnchorChanges(from: beforeTurnAnchor, timeoutMs: 120)
+                guard token == self.curlCaptureToken else { return }
+                if !anchorChanged {
+                    CurlLog.log("prefetch: anchor unchanged after go forward=\(forward), skip neighbor")
+                    result.moved = false
+                    return
+                }
             }
+            let currentAfterGo = self.navigator.currentLocation
+            // 仅当 Readium 已经把 currentLocation 推进到新页时才记为 committedLocator，
+            // 避免滞留在旧页的 currentLocation 在后续被误当成目标页恢复从而把画面跳回原页。
+            let committed: Locator?
+            if let currentAfterGo,
+               beforeTurnLocator == nil || !Self.isSameCurlPosition(currentAfterGo, beforeTurnLocator!) {
+                committed = currentAfterGo
+            } else {
+                committed = nil
+            }
+            result.committedLocator = committed
             let neighbor = await self.captureCurlNeighbor(forward: forward, token: token)
             result.neighborView = neighbor.view
             result.displaced = neighbor.displaced
-            // 返程失败且未被跳转接管时，回到提交后的位置。
+            // 返程失败且未被跳转接管时，仅在持有已确认推进后的新位置时才执行 go(to:)，绝不用旧页位置覆盖。
             if neighbor.displaced, token == self.curlCaptureToken, let committed {
                 _ = await self.navigator.go(to: committed)
                 await self.waitCurlRender(sameChapterFast: false)
@@ -251,12 +291,18 @@ extension ReaderViewModel {
     }
 
     /// 动画结束（onCommitTurn 已触发并轮转）后应用预取结果：补位置状态并挂上下一侧邻居快照，
-    /// 完成后才释放翻页串行化 continuation，保证紧随其后的点击能直接开始下一次卷页。
+    /// 完成后才释放翻页串行化 continuation 与 Metal 遮罩，保证底层 WebView 已稳稳停在目标页，
+    /// 且紧随其后的点击能直接开始下一次卷页。
     func finishCurlPrefetch(_ prefetch: CurlPrefetch, pager: any CurlPaging, generation: Int) {
         Task { @MainActor [weak self] in
             await prefetch.task?.value
             guard let self else { return }
-            defer { self.syncCurlMaskingState() }
+            defer {
+                if generation == self.curlTurnGeneration {
+                    self.isFinishingCurlPrefetch = false
+                }
+                self.syncCurlMaskingState()
+            }
             guard prefetch.token == self.curlCaptureToken, self.curlPager === pager else {
                 self.resumeCurlTurnContinuation(false, ticket: prefetch.ticket)
                 return
@@ -268,7 +314,7 @@ extension ReaderViewModel {
                 // 预取期间位置回调被抑制；设置短窗口吸收 Readium 随后异步回报的新位置，
                 // 避免把本次刚翻完的页误判成外部跳转而触发 500ms 三页全量重捕。
                 self.curlSettlingTurnUntil = CACurrentMediaTime() + 0.60
-                if let locator = self.navigator.currentLocation ?? self.currentLocator {
+                if let locator = result.committedLocator ?? self.navigator.currentLocation ?? self.currentLocator {
                     self.applyLocationChange(locator, allowCurlResync: false)
                     self.curlSnapshotLocator = locator
                 }
@@ -278,7 +324,7 @@ extension ReaderViewModel {
                     pager.setPrevious(result.neighborView)
                 }
             } else {
-                // 翻页失败（如章节加载失败）时快照已轮转，需要按真实画面重新同步。
+                // 翻页失败或锚点未移动时快照已轮转，按真实画面重新同步。
                 self.curlSettlingTurnUntil = 0
                 self.refreshCurlSnapshots(resyncCurrent: true)
             }
@@ -396,7 +442,7 @@ extension ReaderViewModel {
                 }
             }
             guard token == self.curlCaptureToken, self.curlPager === pager else { return }
-            if !resyncCurrent {
+            if !resyncCurrent && (pager.needsCurrent || displaced) {
                 await self.waitCurlRender()
                 guard token == self.curlCaptureToken, self.curlPager === pager else { return }
                 pager.setCurrent(view: await self.captureCurlPageView())
@@ -429,13 +475,38 @@ extension ReaderViewModel {
         let device: MTLDevice?
     }
 
+    /// 可见 WKWebView 的原生同步滚动锚点（零 JS IPC 开销）：
+    /// 结合最大交集面积 WebView 的章节路径、滚动偏移与当前定位键，
+    /// 用于在往返邻页前后核对底层页面是否真正发生了位移以及返程是否准确归位，
+    /// 彻底避免「前进一步被吞步但返程把真实页面退回原页」的错位回跳。
+    struct CurlScrollAnchor: Equatable {
+        let href: String
+        let offsetX: Int
+        let offsetY: Int
+        let locatorKey: String
+
+        /// 比较两个锚点是否处于同一渲染视口（仅比 WebView 路径与 ±2px 滚动偏移，
+        /// 避免 Readium 异步滞后的 `currentLocation` 误判返程归位失败）。
+        func sameViewport(as other: CurlScrollAnchor) -> Bool {
+            href == other.href
+                && abs(offsetX - other.offsetX) <= 2
+                && abs(offsetY - other.offsetY) <= 2
+        }
+
+        static func hasChanged(from before: CurlScrollAnchor?, to after: CurlScrollAnchor?) -> Bool {
+            guard let before, let after else { return true }
+            return !after.sameViewport(as: before) || after.locatorKey != before.locatorKey
+        }
+    }
+
     /// 往返一页截图。只要 token 变了（跳转接管了导航）就不再做任何返程导航，
     /// 否则返程会把跳转目标再挪一页。`displaced` 表示结束时 navigator 可能没回到原页。
     /// 拍完邻页原始截图后，立即在后台线程并发执行整屏合成与 GPU 纹理上传，同时主线程直接发起返程导航，
-    /// 把同章往返耗时从 ~250ms 压低到 ~60ms，且 120Hz 卷页动画期间主线程零重度 CPU 阻塞。
+    /// 并核对返程后的原生滚动锚点确保底层 WebView 精准回到原页后再释放遮罩。
     func captureCurlNeighbor(forward: Bool, token: Int) async -> (view: UIView?, displaced: Bool) {
         guard !Task.isCancelled, token == curlCaptureToken else { return (nil, false) }
-        let beforeHref = currentVisibleWebViewHref()
+        let baseAnchor = currentCurlScrollAnchor()
+        let beforeHref = baseAnchor?.href ?? currentVisibleWebViewHref()
         let options = NavigatorGoOptions(animated: false)
         let moved = forward
             ? await navigator.goForward(options: options)
@@ -446,8 +517,24 @@ extension ReaderViewModel {
         }
         let afterHref = currentVisibleWebViewHref()
         let sameChapter = beforeHref != nil && beforeHref == afterHref && !hasLoadingVisibleWebView()
-        await waitCurlRender(sameChapterFast: sameChapter)
+        if sameChapter {
+            let movedAnchor = await waitUntilCurlAnchorChanges(from: baseAnchor, timeoutMs: 100)
+            guard token == curlCaptureToken else { return (nil, true) }
+            if !movedAnchor {
+                // Readium 返回 true 但同章滚动偏移原地未动：绝不能执行返程导航，否则会把当前页硬退回上一页！
+                CurlLog.log("neighbor: forward=\(forward) anchor unchanged, skip return")
+                return (nil, false)
+            }
+            await waitCurlRender(sameChapterFast: true)
+        } else {
+            await waitCurlRender(sameChapterFast: false)
+        }
         guard token == curlCaptureToken else { return (nil, true) }
+
+        if let baseAnchor, let nowAnchor = currentCurlScrollAnchor(), nowAnchor.sameViewport(as: baseAnchor) {
+            CurlLog.log("neighbor: forward=\(forward) still at base anchor, skip return")
+            return (nil, false)
+        }
 
         let raw = await captureCurlPageRaw()
         guard token == curlCaptureToken else { return (nil, true) }
@@ -471,7 +558,20 @@ extension ReaderViewModel {
         let returned = forward
             ? await navigator.goBackward(options: options)
             : await navigator.goForward(options: options)
-        await waitCurlRender(sameChapterFast: sameChapter)
+        var anchorRestored = true
+        if returned {
+            if sameChapter, let baseAnchor {
+                anchorRestored = await waitUntilCurlAnchorMatches(baseAnchor, timeoutMs: 120)
+                await waitCurlRender(sameChapterFast: true)
+            } else {
+                await waitCurlRender(sameChapterFast: false)
+                if let baseAnchor, let afterReturn = currentCurlScrollAnchor() {
+                    anchorRestored = afterReturn.sameViewport(as: baseAnchor)
+                }
+            }
+        } else {
+            anchorRestored = false
+        }
         let built = await buildTask?.value
         let view: UIView?
         if let raw, let built {
@@ -479,8 +579,69 @@ extension ReaderViewModel {
         } else {
             view = nil
         }
-        CurlLog.log("neighbor: forward=\(forward) view=\(view != nil) returned=\(returned) fast=\(sameChapter)")
-        return (view, !returned)
+        CurlLog.log("neighbor: forward=\(forward) view=\(view != nil) returned=\(returned) restored=\(anchorRestored) fast=\(sameChapter)")
+        return (view, !returned || !anchorRestored)
+    }
+
+    /// 读取当前屏幕主体可见 WKWebView（按交集面积最大选取，避免被边缘 1px 邻章干扰）的滚动偏移与定位键。
+    func currentCurlScrollAnchor() -> CurlScrollAnchor? {
+        guard let root = navigator.view else { return nil }
+        let webViews = Self.collectWebViews(in: root)
+        var primary: WKWebView?
+        var bestArea: CGFloat = 0
+        for webView in webViews {
+            let intersection = root.bounds.intersection(webView.convert(webView.bounds, to: root))
+            guard !intersection.isNull, !intersection.isEmpty else { continue }
+            let area = intersection.width * intersection.height
+            if area > bestArea {
+                bestArea = area
+                primary = webView
+            }
+        }
+        guard let webView = primary else { return nil }
+        let href = webView.url?.path ?? ""
+        let offset = webView.scrollView.contentOffset
+        let locKey: String
+        if let loc = navigator.currentLocation {
+            let prog = Int(round((loc.locations.progression ?? -1) * 10000))
+            locKey = "\(loc.href.string)|\(prog)"
+        } else {
+            locKey = ""
+        }
+        return CurlScrollAnchor(
+            href: href,
+            offsetX: Int(round(offset.x)),
+            offsetY: Int(round(offset.y)),
+            locatorKey: locKey
+        )
+    }
+
+    /// 等待可见 WebView 滚动锚点离开 `before`（同章通常 0–16ms 立即满足，最多等 `timeoutMs`）。
+    private func waitUntilCurlAnchorChanges(from before: CurlScrollAnchor?, timeoutMs: Int) async -> Bool {
+        guard let before else { return true }
+        let deadline = ContinuousClock.now + .milliseconds(timeoutMs)
+        while !Task.isCancelled {
+            if let current = currentCurlScrollAnchor(), CurlScrollAnchor.hasChanged(from: before, to: current) {
+                return true
+            }
+            if ContinuousClock.now >= deadline { break }
+            try? await Task.sleep(for: .milliseconds(8))
+        }
+        return CurlScrollAnchor.hasChanged(from: before, to: currentCurlScrollAnchor())
+    }
+
+    /// 等待返程后的可见 WebView 渲染视口回到 `expected`（只比路径与像素偏移，不受异步滞后 `currentLocation` 干扰）。
+    private func waitUntilCurlAnchorMatches(_ expected: CurlScrollAnchor, timeoutMs: Int) async -> Bool {
+        let deadline = ContinuousClock.now + .milliseconds(timeoutMs)
+        while !Task.isCancelled {
+            if let current = currentCurlScrollAnchor(), current.sameViewport(as: expected) {
+                return true
+            }
+            if ContinuousClock.now >= deadline { break }
+            try? await Task.sleep(for: .milliseconds(8))
+        }
+        guard let current = currentCurlScrollAnchor() else { return true }
+        return current.sameViewport(as: expected)
     }
 
     /// 阅读位置在卷页引擎之外发生变化（目录 / 进度条 / 书签跳转、重排后的位置修正等）时，

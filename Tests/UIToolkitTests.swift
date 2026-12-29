@@ -147,7 +147,7 @@ final class UIToolkitTests: XCTestCase {
         // 首次点击或停顿超过 slowInterval 后均应恢复最舒展的满时长。
         let first = tracker.recordTap(at: 10.0)
         XCTAssertEqual(first.factor, 1.0, accuracy: 0.001)
-        XCTAssertEqual(first.curlDuration, 0.36, accuracy: 0.001)
+        XCTAssertEqual(first.curlDuration, 0.34, accuracy: 0.001)
         XCTAssertEqual(first.slideDuration, 0.30, accuracy: 0.001)
 
         // 中速连点（0.40s 间隔）：时长应严格介于极速与慢速之间，且短于点击间隔避免积压。
@@ -171,6 +171,6 @@ final class UIToolkitTests: XCTestCase {
         // 停顿 1.0s 后再次点击：自动平滑复位到满时长。
         let resumed = tracker.recordTap(at: 11.70)
         XCTAssertEqual(resumed.factor, 1.0, accuracy: 0.001)
-        XCTAssertEqual(resumed.curlDuration, 0.36, accuracy: 0.001)
+        XCTAssertEqual(resumed.curlDuration, 0.34, accuracy: 0.001)
     }
 }

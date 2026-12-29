@@ -76,6 +76,8 @@ final class ReaderViewModel: ObservableObject {
     var isCurlCapturing = false
     /// resyncCurrent 重捕当前页期间暂不亮起旧快照遮罩，待新当前页纹理就位后再遮罩邻页往返，避免闪出旧页文字。
     var isDeferringCurlMaskForResync = false
+    /// 动画已结束轮转但程序化预取仍在落地收尾中：保持 Metal 遮罩覆盖，避免提前露出尚未返程落稳的底层 WebView。
+    var isFinishingCurlPrefetch = false
     /// 跳转 / 重建 / 视觉变更会递增它：被这类取消打断的预捕获不再抢回导航。
     var curlCaptureToken = 0
     var curlTurnContinuation: CheckedContinuation<Bool, Never>?
@@ -113,6 +115,8 @@ final class ReaderViewModel: ObservableObject {
         var moved = false
         var neighborView: UIView?
         var displaced = false
+        /// 真实翻页落定后的位置（在邻页往返之前采集，避免返程延迟回报时误用邻章位置导致底色闪烁）。
+        var committedLocator: Locator?
     }
     /// 每次卷页提交递增：预取结果落地前若已有新的交互式卷页接管，丢弃过期结果。
     var curlTurnGeneration = 0
@@ -616,8 +620,9 @@ extension ReaderViewModel: EPUBNavigatorDelegate {
 
     func navigator(_ navigator: Navigator, locationDidChange locator: Locator) {
         guard (navigator as? EPUBNavigatorViewController) === self.navigator else { return }
-        // 卷页预捕获的往返导航不产生真实阅读位置，跳过保存与 HUD 刷新。
-        guard !isCurlCapturing else { return }
+        // 卷页预捕获往返、程序化预取在飞或收尾落定期间，屏蔽 Readium 异步回报的中间页/延迟位置，
+        // 防止误改当前页底色、覆盖位置或触发整轮三页重捕。
+        guard !isCurlCapturing, curlPrefetch == nil, !isFinishingCurlPrefetch else { return }
         if CACurrentMediaTime() < curlSettlingTurnUntil, turnTask == nil, curlCommitTask == nil {
             // 程序化卷页刚提交后 Readium 异步 JS 回报的最终页位置：
             // 同步阅读位置与基准快照 locator，不再误触发整轮 500ms 三页重捕。

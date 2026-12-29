@@ -568,6 +568,122 @@ final class CurlEngineTests: XCTestCase {
         )
     }
 
+    func testProgrammaticCurlEaseAndAppleBooksGeometry() throws {
+        // 验证 Apple Books 风格三次贝塞尔曲线：端点精确、单调递增、起步干脆无粘滞。
+        XCTAssertEqual(CurlGeometry.programmaticEase(0), 0, accuracy: 1e-4)
+        XCTAssertEqual(CurlGeometry.programmaticEase(1), 1, accuracy: 1e-4)
+        var prev: Float = -1
+        for i in 0...20 {
+            let t = Float(i) / 20.0
+            let v = CurlGeometry.programmaticEase(t)
+            XCTAssertGreaterThanOrEqual(v, prev, "程序化卷页曲线必须单调非降")
+            prev = v
+        }
+        let early = CurlGeometry.programmaticEase(0.2)
+        XCTAssertGreaterThan(early, 0.28, "起步应干脆利落，避免旧版 easeInOutCubic 的前段粘滞感")
+        XCTAssertLessThan(early, 0.55)
+
+        // 验证纤薄纸张卷筒半径处于 Apple Books 比例区间。
+        let midRadius = CurlGeometry.curlRadius(progress: 0.5, width: 1000)
+        XCTAssertGreaterThan(midRadius, 35)
+        XCTAssertLessThan(midRadius, 62, "卷筒半径应纤薄紧致，避免偏粗大圆筒感")
+
+        // 验证白纸背面平铺区保持洁净清亮（不再被旧 shader 的 0.78 整体压成脏灰）。
+        let pager = try XCTUnwrap(MetalCurlPager.make())
+        pager.canvasColor = .white
+        pager.setCurrent(view: textPageView())
+        pager.setNext(solidView(.blue))
+        let frameHalf = try XCTUnwrap(pager.debugRenderFrame(progress: 0.5))
+        let c = colorRatios(frameHalf)
+        if c.red + c.blue + c.paper == 0 || c.paper > 0.99 {
+            throw XCTSkip("模拟器 Metal 未产出几何，跳过像素断言")
+        }
+        let maxPaperLum = peakPaperLuminance(frameHalf)
+        XCTAssertGreaterThan(maxPaperLum, 225, "白纸背面平铺区应保持洁净高亮度，不得被整体压成灰暗")
+    }
+
+    func testCurlScrollAnchorAndPrefetchMaskingLifecycle() async throws {
+        // 1. 验证 CurlScrollAnchor 变更判定逻辑。
+        let a = ReaderViewModel.CurlScrollAnchor(href: "/ch1.xhtml", offsetX: 0, offsetY: 0, locatorKey: "ch1|0")
+        let same = ReaderViewModel.CurlScrollAnchor(href: "/ch1.xhtml", offsetX: 0, offsetY: 0, locatorKey: "ch1|0")
+        let movedX = ReaderViewModel.CurlScrollAnchor(href: "/ch1.xhtml", offsetX: 390, offsetY: 0, locatorKey: "ch1|0")
+        let movedChapter = ReaderViewModel.CurlScrollAnchor(href: "/ch2.xhtml", offsetX: 0, offsetY: 0, locatorKey: "ch2|0")
+        XCTAssertFalse(ReaderViewModel.CurlScrollAnchor.hasChanged(from: a, to: same), "相同滚动锚点不得误判为已翻页")
+        XCTAssertTrue(ReaderViewModel.CurlScrollAnchor.hasChanged(from: a, to: movedX), "同章水平滚动偏移变化应立即识别为已翻页")
+        XCTAssertTrue(ReaderViewModel.CurlScrollAnchor.hasChanged(from: a, to: movedChapter), "跨章路径变化应识别为已翻页")
+        XCTAssertTrue(ReaderViewModel.CurlScrollAnchor.hasChanged(from: nil, to: a), "缺少基线锚点时应保守放行")
+        let laggedLocatorSameViewport = ReaderViewModel.CurlScrollAnchor(href: "/ch1.xhtml", offsetX: 1, offsetY: 0, locatorKey: "ch1|500")
+        XCTAssertTrue(laggedLocatorSameViewport.sameViewport(as: a), "返程归位判定应只看 WebView 路径与 ±2px 视口偏移，避免异步滞后的 locatorKey 误判")
+
+        // 2. 验证 isFinishingCurlPrefetch 期间 Metal 遮罩保持覆盖，收尾后才恢复空闲透传。
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".epub")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try EPUBFixture.writeNovel(at: file)
+        let publication = try await ReadiumService.shared.open(fileURL: file)
+        let container = try ModelContainer(for: Book.self, ReadingRecord.self, BookFolder.self,
+                                           configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let book = Book(fileHash: "curl-finish-mask-test", title: "Novel")
+        book.readingPreferences = try JSONEncoder().encode(ReaderSettings())
+        container.mainContext.insert(book)
+        let settings = ReaderSettingsStore(book: book, shared: ReaderSettingsStore())
+        let reader = try ReaderViewModel(book: book, publication: publication, context: container.mainContext,
+                                         settingsStore: settings, systemIsDark: false)
+        let pager = try XCTUnwrap(MetalCurlPager.make())
+        pager.setCurrent(view: solidView(.red))
+        reader.debugInstallCurlPager(pager)
+
+        reader.isFinishingCurlPrefetch = true
+        reader.syncCurlMaskingState()
+        XCTAssertFalse(pager.debugIsMetalHidden, "预取收尾期间必须继续保持 Metal 遮罩，避免提前露出未回正的 WebView")
+
+        reader.isFinishingCurlPrefetch = false
+        reader.syncCurlMaskingState()
+        XCTAssertTrue(pager.debugIsMetalHidden, "预取彻底落定后应恢复空闲透传隐藏")
+    }
+
+    private func textPageView() -> UIImageView {
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 400, height: 800), format: format).image { context in
+            UIColor.white.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 400, height: 800))
+            UIColor.black.setFill()
+            for y in stride(from: 60, to: 740, by: 40) {
+                context.fill(CGRect(x: 40, y: y, width: 320, height: 6))
+            }
+        }
+        let view = UIImageView(image: image)
+        view.frame = CGRect(x: 0, y: 0, width: 400, height: 800)
+        return view
+    }
+
+    private func peakPaperLuminance(_ image: UIImage) -> Int {
+        guard let cgImage = image.cgImage else { return 0 }
+        let n = 64
+        var data = [UInt8](repeating: 0, count: n * n * 4)
+        guard let context = CGContext(
+            data: &data,
+            width: n,
+            height: n,
+            bitsPerComponent: 8,
+            bytesPerRow: n * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        ) else { return 0 }
+        context.interpolationQuality = .none
+        context.draw(cgImage, in: CGRect(x: 0, y: 0, width: n, height: n))
+        var maxLum = 0
+        for i in stride(from: 0, to: data.count, by: 4) {
+            let b = Int(data[i]), g = Int(data[i + 1]), r = Int(data[i + 2])
+            // 仅统计接近灰白的纸背像素，排除纯蓝底层页
+            if max(r, g, b) - min(r, g, b) < 25 {
+                let lum = (r + g + b) / 3
+                if lum > maxLum { maxLum = lum }
+            }
+        }
+        return maxLum
+    }
+
     private final class ZoomScrollDelegate: NSObject, UIScrollViewDelegate {
         let target: UIView
         init(target: UIView) { self.target = target }

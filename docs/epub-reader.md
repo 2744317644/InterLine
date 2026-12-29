@@ -66,7 +66,7 @@ flowchart LR
 | --- | --- |
 | `Engine/Curl/CurlPaging.swift` | 卷页引擎统一协议 `CurlPaging`（含 `setMaskingLiveView` 与 `attachGestureHost` 空闲透传钩子）。 |
 | `Engine/Curl/CurlGeometry.swift` | 纯几何数学、坐标/速度归一化、实体书脊前/后翻进度映射、锥化参数与内嵌 Metal Shader 源码（无状态，便于单测直接验证）。 |
-| `Engine/Curl/CurlMetalRenderer.swift` | Metal 渲染管线、96×128 网格缓冲、深度状态、`bgra8Unorm` 纹理上传、64×64 面积降采样判空、`CurlMetalView` 及离屏回归渲染钩子（电子书与漫画共用）。 |
+| `Engine/Curl/CurlMetalRenderer.swift` | Metal 渲染管线、72×96 卷曲网格与 2 三角形静止平面缓冲、深度状态、离主线程 BGRA32 零拷贝纹理直传、64×64 面积降采样判空、`CurlMetalView` 及离屏回归渲染钩子（电子书与漫画共用）。 |
 | `Engine/Curl/MetalCurlPager.swift` | 自研 Metal 卷页交互控制器（默认）：手势状态机（支持 `canBeginDrag` 缩放拦截与选字手柄放行）、实体书脊双面调度、空闲透传显隐管理、120Hz `CADisplayLink` 弹簧/定时动画与边界软弹簧回弹。 |
 | `Engine/Curl/PageCurlPager.swift` | 系统 `UIPageViewController(.pageCurl)` 兜底引擎，共用 `CurlPaging`。 |
 | `Engine/Curl/ReaderViewModel+Curl.swift` | 宿主协同层：快照合成、程序化并行预取、往返预捕获、遮罩态统一同步（`syncCurlMaskingState`）、手势提交防竞态、视觉变更实时失效重捕与遮罩期链接/脚注点击透传。 |
@@ -88,18 +88,20 @@ flowchart LR
 1. **空闲透传与原生体验无妥协**：
    - 静止阅读（`!isMaskingLiveView && !dragLocked && animation == nil && progress <= 0.0001`）时 `metalView.isHidden = true`、`isUserInteractionEnabled = false`，横向拖拽手势挂在宿主容器 `host.view` 上并放行文本选区手柄与控件。
    - **原生 `WKWebView` 矢量清晰度、长按选字/查词/复制、正文链接/脚注以及设置面板实时预览全部 100% 恢复**；仅在后台往返预捕获、手势提交翻页或程序化预取期间锁定遮罩态防止底图闪烁。
-2. **实体书脊几何与三层阴影**：
+2. **实体书脊几何、Apple Books 风格纸感与三层阴影**：
    - 前翻从自由边（LTR 右侧 / RTL 左侧）掀走当前页露出下一页（`meshProgress: 0 → 1`）；后翻从书脊边把上一页拉回盖在当前页上（`meshProgress: 1 → 0`，底层静止为当前页）。
-   - 顶点着色器叠加轻量透视抬升与沿折痕轻微锥化，`phi > π` 沿顶部切线平铺防穿模；片元着色器分三层渲染（底层页宽软投影、纸背前缘落在正面平铺区的悬空投影、纸背镜像透墨 + 深色模式炭灰微提亮与加性脊线高光），首尾均受 `shadowLift` 平滑调制。
+   - 卷筒半径收紧至纤薄纸张比例（`0.058 × 屏宽`），点击曲线采用 `cubic-bezier(0.28, 0.48, 0.32, 1.00)` 起步干脆零粘滞，手势提交弹簧在卷筒飞出屏幕外缘（`progress >= 0.992`）立即落定消除 250ms 无谓拖尾。
+   - 顶点着色器叠加轻量透视抬升与沿折痕轻微锥化，`phi > π` 沿顶部切线平铺防穿模；片元着色器仅在折痕窄带施加柔和弯折明暗、平铺纸背保持洁净高亮度并叠加淡雅镜像透墨与三层干净软阴影，首尾均受 `shadowLift` 平滑调制。
 3. **快照管线与样式变更联动**：
-   - `WKWebView.takeSnapshot` 逐个合成可见 WebView → `UIImageView` → `CurlMetalRenderer.makeTexture` 光栅化为非 sRGB `bgra8Unorm` 纹理（与 `CAMetalLayer` 一致，防止中间调偏暗）。
+   - `WKWebView.takeSnapshot` 采集原始位图后，在后台线程单缓冲合成、判空并零拷贝直传非 sRGB `bgra8Unorm` 纹理（与 `CAMetalLayer` 一致，防止中间调偏暗与主线程掉帧）。
    - 主题、字号、排版、上下边距或单页装帧底色变化时，调用 `invalidateCurlSnapshotsForVisualChange()` 立即撤下旧快照露出实时页面，防抖 220ms 后重捕三页纹理。
-4. **预捕获、提交串行与无缝交接**：
-   - 往返捕获期间 `isCurlCapturing = true` 丢弃 `locationDidChange`；跳转 / 切后台 / 样式变化通过递增 `curlCaptureToken` 作废整轮任务。
+4. **预捕获防回退锚点校验、提交串行与遮罩闭环**：
+   - 往返捕获前后同步采集主可见 `WKWebView` 的原生滚动锚点 `CurlScrollAnchor`（章节路径 + `contentOffset` + 定位键）：真实翻页落稳后再发起邻页往返；若邻页前进后锚点未变则禁止执行返程导航，返程后核对锚点归位，彻底杜绝「翻页显示一瞬下一页又退回原页」。
+   - 预取转交 `finishCurlPrefetch` 期间由 `isFinishingCurlPrefetch` 接力保持 Metal 遮罩并屏蔽 `locationDidChange`，防止提前揭开未回正的底层 WebView 或误同步邻章底色。
    - 手势连续提交按 `curlCommitID` 排队，仅最新一笔提交完成后才触发 `refreshCurlSnapshots`；弹簧飞向提交态途中若再次起手拖拽，`settleInFlightSpringForNewGesture()` 先结算并轮转上一页再锁定新拖拽，不断档也不丢页。
 5. **`suspendNeighbors` 暂存纹理、边界手感与降级自愈**：
    - 预捕获期间收起邻居时连同纹理暂存，原视图归还时直接复用；`render()` 所有前置校验排在 `nextDrawable()` 之前，避免耗尽 drawable 池。
-   - 边界轻拉采用软弹簧回弹 + 轻触觉反馈（受 `app.haptics` 开关控制）；纹理缺失时自动隐藏 Metal 层露出真实页面并退避重捕（最多 8 次）；翻页热区 0ms 直出并带入点击高度 `originYRatio`（默认时长 `0.38s`）。
+   - 边界轻拉采用软弹簧回弹 + 轻触觉反馈（受 `app.haptics` 开关控制）；纹理缺失时自动隐藏 Metal 层露出真实页面并退避重捕（最多 8 次）；翻页热区 0ms 直出并带入点击高度 `originYRatio`（单点默认时长 `0.34s`，连点无级压缩至 `0.085s`）。
 
 ### 调试开关
 

@@ -615,11 +615,11 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
                 drawableSize: size
             )
             let complete = progress > 0.35 || vx > 0.9
-            // 弹簧刚度随甩手速度无级增强：轻拉柔和舒展（~210），快甩干脆利落（~520）。
-            let adaptiveStiffness: Float = min(520, max(200, 210 + max(0, abs(vx) - 0.5) * 90))
+            // 弹簧刚度随甩手速度无级增强：轻拉舒展流畅（~260），快甩干脆利落（~620）。
+            let adaptiveStiffness: Float = min(620, max(250, 260 + max(0, abs(vx) - 0.4) * 110))
             CurlLog.log("pan: ended progress=\(progress) vx=\(vx) stiffness=\(Int(adaptiveStiffness)) complete=\(complete)")
             if complete {
-                animation = .spring(target: 1, velocity: max(vx, 0.5), stiffness: adaptiveStiffness, commit: forward)
+                animation = .spring(target: 1, velocity: max(vx, 0.8), stiffness: adaptiveStiffness, commit: forward)
             } else {
                 animation = .spring(target: 0, velocity: vx, stiffness: adaptiveStiffness, commit: nil)
             }
@@ -778,7 +778,13 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
                 progress = 1
                 if velocity > 0 { velocity = 0 }
             }
-            if abs(target - progress) < 0.002 && abs(velocity) < 0.02 {
+            // 提交态（target == 1）：书页卷筒在 progress >= 0.992 时已完全飞出屏幕边界，
+            // 无需等临界阻尼在可视区外干耗 ~250ms 减速到速度为 0，直接干脆收尾提交；
+            // 取消回弹（target == 0）保持临界阻尼平滑贴合回原页。
+            let reachedTarget: Bool = (target == 1)
+                ? (progress >= 0.992)
+                : (abs(target - progress) < 0.004 && abs(velocity) < 0.06)
+            if reachedTarget {
                 progress = target
                 self.animation = nil
                 stopDisplayLink()
@@ -802,14 +808,14 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
                 return
             }
             // 松手后保留当前折痕倾角并平滑回正，彻底消除松手第 1 帧折痕甩跳。
-            curlTilt *= exp(-6.0 * dt)
+            curlTilt *= exp(-7.5 * dt)
             self.animation = .spring(target: target, velocity: velocity, stiffness: stiffness, commit: commit)
         case .timed(let from, let to, let start, let duration, let peakTilt, let commitDirection):
             let t = Float(min(max((presentNow - start) / max(duration, 0.001), 0), 1))
-            let eased = t < 0.5 ? 4 * t * t * t : 1 - pow(-2 * t + 2, 3) / 2
+            let eased = CurlGeometry.programmaticEase(t)
             progress = from + (to - from) * eased
-            // 程序化翻页中段按点击高度产生自然倾角，起止归零平滑贴边。
-            curlTilt = sin(progress * .pi) * peakTilt
+            // 程序化翻页按点击高度建立克制自然微倾，前段迅速成形、后段平稳贴边回正。
+            curlTilt = sin(pow(progress, 0.75) * .pi) * peakTilt
             if t >= 1 {
                 if let id = activeProgrammaticID {
                     finishProgrammaticTurn(finished: true, id: id)

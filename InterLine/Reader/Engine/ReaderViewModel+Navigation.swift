@@ -123,6 +123,7 @@ extension ReaderViewModel {
         curlSettlingTurnUntil = 0
         isCurlCapturing = false
         isDeferringCurlMaskForResync = false
+        isFinishingCurlPrefetch = false
         curlPrefetch = nil
         curlCommitNeedsResync = false
         syncCurlMaskingState()
