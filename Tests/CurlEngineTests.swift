@@ -265,6 +265,98 @@ final class CurlEngineTests: XCTestCase {
         pager.reset()
     }
 
+    func testBackwardTurnLaysPreviousPageFromSpineOverCurrent() throws {
+        // 验证纯几何映射：前翻 meshProgress=0→1，后翻 meshProgress=1→0，首尾阴影 lift 均归零。
+        XCTAssertEqual(CurlGeometry.sheetProgress(userProgress: 0.2, forward: true, isBoundaryTug: false), 0.2, accuracy: 1e-4)
+        XCTAssertEqual(CurlGeometry.sheetProgress(userProgress: 0.2, forward: false, isBoundaryTug: false), 0.8, accuracy: 1e-4)
+        XCTAssertEqual(CurlGeometry.shadowLift(meshProgress: 0), 0, accuracy: 1e-4)
+        XCTAssertEqual(CurlGeometry.shadowLift(meshProgress: 1), 0, accuracy: 1e-4)
+        XCTAssertEqual(CurlGeometry.shadowLift(meshProgress: 0.5), 1, accuracy: 1e-4)
+
+        let pager = try XCTUnwrap(MetalCurlPager.make())
+        pager.canvasColor = .white
+        pager.setCurrent(view: solidView(.red))
+        pager.setPrevious(solidView(.blue))
+
+        let frame0 = try XCTUnwrap(pager.debugRenderFrame(progress: 0, forward: false))
+        let frameHalf = try XCTUnwrap(pager.debugRenderFrame(progress: 0.5, forward: false))
+        let frame1 = try XCTUnwrap(pager.debugRenderFrame(progress: 1, forward: false))
+        let c0 = colorRatios(frame0)
+        let cHalf = colorRatios(frameHalf)
+        let c1 = colorRatios(frame1)
+        if (c0.red + c0.blue + c0.paper == 0 && c1.red + c1.blue + c1.paper == 0) || (c0.paper > 0.99 && c1.paper > 0.99) {
+            throw XCTSkip("模拟器 Metal 未产出几何，跳过像素断言")
+        }
+        XCTAssertGreaterThan(c0.red, 0.9, "后翻起点应完整显示当前页（红）")
+        XCTAssertGreaterThan(cHalf.blue, 0.05, "后翻半程上一页（蓝）应从书脊侧盖回")
+        XCTAssertGreaterThan(cHalf.red, 0.2, "后翻半程右侧应继续露出底层当前页（红）")
+        XCTAssertGreaterThan(c1.blue, 0.9, "后翻终点应完整铺平上一页（蓝）")
+    }
+
+    func testNewDragSettlesInFlightCommittingSpringInsteadOfDroppingTurn() throws {
+        let pager = try XCTUnwrap(MetalCurlPager.make())
+        pager.setCurrent(view: solidView(.red))
+        pager.setNext(solidView(.blue))
+
+        var committed: [Bool] = []
+        pager.onCommitTurn = { forward in
+            committed.append(forward)
+            pager.rotate(forward: forward)
+        }
+
+        pager.debugSimulateCommittingSpring(forward: true, progress: 0.65)
+        pager.debugInterruptSpringWithNewDrag()
+
+        XCTAssertEqual(committed, [true], "甩页弹簧飞一半时被新手势打断，必须先结算提交而不是吞掉这次翻页")
+        XCTAssertTrue(pager.needsNext, "结算轮转后原下一页已升格为当前页，下一页槽位应清空")
+        XCTAssertFalse(pager.needsPrevious, "结算轮转后旧当前页应进入上一页槽位")
+    }
+
+    func testProgrammaticPeakTiltFollowsTapHeight() {
+        let topTilt = CurlGeometry.programmaticPeakTilt(originYRatio: 0.2)
+        let midTilt = CurlGeometry.programmaticPeakTilt(originYRatio: 0.5)
+        let bottomTilt = CurlGeometry.programmaticPeakTilt(originYRatio: 0.8)
+        XCTAssertLessThan(topTilt, -0.1, "点击上半屏应产生负倾角（右上起卷）")
+        XCTAssertEqual(midTilt, 0, accuracy: 1e-4, "点击垂直中线应水平起卷")
+        XCTAssertGreaterThan(bottomTilt, 0.1, "点击下半屏应产生正倾角（右下起卷）")
+        XCTAssertLessThanOrEqual(abs(CurlGeometry.programmaticPeakTilt(originYRatio: 1.0)), 0.26)
+        XCTAssertLessThanOrEqual(abs(CurlGeometry.programmaticPeakTilt(originYRatio: 0.0)), 0.26)
+    }
+
+    func testApplyPreferencesInvalidatesCurlSnapshotsAndSchedulesResync() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".epub")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try EPUBFixture.writeNovel(at: file)
+        let publication = try await ReadiumService.shared.open(fileURL: file)
+        let container = try ModelContainer(for: Book.self, ReadingRecord.self, BookFolder.self,
+                                           configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let book = Book(fileHash: "curl-pref-invalidation-test", title: "Novel")
+        book.readingPreferences = try JSONEncoder().encode(ReaderSettings())
+        container.mainContext.insert(book)
+        let settings = ReaderSettingsStore(book: book, shared: ReaderSettingsStore())
+        let reader = try ReaderViewModel(book: book, publication: publication, context: container.mainContext,
+                                         settingsStore: settings, systemIsDark: false)
+        reader.settingsStore.settings.pageTurnStyle = .curl
+
+        let pager = try XCTUnwrap(MetalCurlPager.make())
+        pager.setCurrent(view: solidView(.red))
+        pager.setNext(solidView(.blue))
+        pager.setPrevious(solidView(.green))
+        reader.debugInstallCurlPager(pager)
+
+        XCTAssertFalse(pager.needsCurrent)
+        XCTAssertFalse(pager.needsNext)
+        XCTAssertFalse(pager.needsPrevious)
+
+        reader.settingsStore.settings.theme = .dark
+        reader.applyPreferences()
+
+        XCTAssertTrue(pager.needsCurrent, "切换主题后必须立即撤下旧当前页快照以露出实时画面")
+        XCTAssertTrue(pager.needsNext, "切换主题后必须清空旧主题的下一页缓存")
+        XCTAssertTrue(pager.needsPrevious, "切换主题后必须清空旧主题的上一页缓存")
+        XCTAssertTrue(reader.debugHasCurlResyncTask, "切换主题后必须安排防抖重捕任务")
+    }
+
     // MARK: -  helpers
 
     private func solidView(_ color: UIColor) -> UIImageView {

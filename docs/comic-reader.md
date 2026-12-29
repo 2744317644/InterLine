@@ -2,7 +2,7 @@
 
 > **返回总文档**：[DEVELOPMENT.md](../DEVELOPMENT.md)
 
-本文档说明漫画多格式解析管道、双 UIKit 原生渲染控制器、0ms 零延迟手势机制以及缩略图胶片进度条的设计与维护规范。
+本文档说明漫画多格式解析管道、双 UIKit 原生渲染控制器、UIKit 网格目录与浮窗转场、0ms 零延迟手势机制以及缩略图胶片进度条的设计与维护规范。
 
 ---
 
@@ -23,28 +23,32 @@
 
 ## 2. 双 UIKit 原生渲染引擎
 
-为获得与苹果相册/原生应用一致的 120Hz 跟手物理、缩放焦点与内存控制，漫画核心阅读视口全部采用原生 UIKit 控制器桥接：
+为获得与苹果相册/图书一致的 120Hz 跟手物理、缩放焦点与内存控制，漫画核心阅读视口全部采用原生 UIKit 控制器桥接，并在 iOS 26+ 关闭 `topEdgeEffect` / `bottomEdgeEffect` 消除状态栏后的滚动边缘模糊带：
 
 ### 2.1 单页 / 双页对开引擎（`ComicPagedViewController.swift`）
 - 基于原生 `UIPageViewController(transitionStyle: .scroll, navigationOrientation: .horizontal, options: [.interPageSpacing: 16])`。
 - 每页承载独立的 `UIScrollView` 实现 1×–4× 焦点缩放与惯性平移；支持 LTR / RTL（日漫从右到左）、单页适配（完整显示/适宽/适高）、横屏自动双页与封面单页策略。
-- 支持翻页动画开关，拖动或点击边缘翻页时同步预取相邻页位图。
+- 支持翻页动画开关，手动滑动开始/完成及快照准备时自动清空 `queuedTurn` 防止旧排程覆盖手势翻页；提供精确单页/对页图像捕获（`captureHeroPage(at:afterUpdates:)`）供目录浮窗转场使用。
 
 ### 2.2 连续纵向 / 条漫引擎（`ComicVerticalViewController.swift`）
-- 基于原生 `UICollectionView` + 自定义 `ComicVerticalLayout`（采用 **O(log N) 二分查询**快速定位可见页与高度更新，支持动态页间距 0–24pt）。
+- 基于原生 `UICollectionView` + 自定义 `ComicVerticalLayout`（采用 **O(log N) 二分查询**快速定位可见页与高度更新，支持动态页间距 0–24pt，程序化间距变更同步保护 `isApplyingProgrammaticScroll` 标记）。
 - 接入 `UICollectionViewDataSourcePrefetching` 异步预热与取消离屏请求；通过原生 `UIScrollViewDelegate` 实现丝滑触底感知与当前页同步。
-- 支持双指捏合（1×–3×）及可选双击焦点缩放；`scrollToPage` 正确重置内部编程滚动标记并尊重 `accessibilityReduceMotion`。
+- 支持双指捏合（1×–3×）及可选双击焦点缩放；`scrollToPage` 正确重置内部编程滚动标记并尊重 `accessibilityReduceMotion`；提供单页可见切片捕获供目录浮窗转场使用。
 
 ---
 
-## 3. 零延迟交互、缩略图条与设置
+## 3. 零延迟交互、目录浮窗转场、胶片进度条与设置
 
 - **0ms 零延迟热区策略**：
   - 单页与条漫模式默认关闭双击放大（`comic.doubleTapZoom = false`），避免单击等待双击失败导致的 ~350ms 延迟，点击中央呼出工具栏与点击边缘翻页均为即时响应；双指捏合缩放全程可用。
   - 用户在漫画设置中主动开启「双击放大」后，才启用双击手势并允许在 1.5×–4× 之间调节放大倍数。
-- **底部缩略图胶片条（`ComicThumbnailScrubber.swift`）**：
-  - 均匀采样整部漫画缩略图形成胶片轨道，自动适配 RTL 镜像方向；拖动时在上方浮出高清晰预览卡（对开模式并排显示两页）并按页触发 `.appSensoryFeedback(.selection)`；点击当前滑块弹出精确跳页输入。
-- **其余组件**：
-  - `ComicReaderScreen.swift` & `ComicReaderViewModel.swift`：全屏漫画主界面、顶栏玻璃控件（返回 / 书签列表 / 书签切换 / `ComicQuickMenu`）、HUD、自动翻页与进度防抖落盘。
-  - `ComicReaderSettings.swift` & `ComicSettingsFlow.swift`：漫画偏好模型（支持本书独立覆盖）与二级分类设置面板（画面 / 页面 / 手势）。
-  - `ComicBookmarksView.swift`：漫画书签列表弹窗（复用 `ReadingSettingsPanel`）。
+- **顶部工具栏与悬浮进度胶囊（`ComicReaderScreen.swift`）**：
+  - 顶栏 1:1 对齐 Apple Books 布局（左侧返回、右侧统一液态玻璃胶囊承载目录 / 书签 / `ellipsis` 设置入口，高度 `44pt`）。
+  - 右上方悬浮进度胶囊（`GlassToolbar`、`36pt` 高度）：在非沉浸态或滑动阅读中显示，沉浸且静止时自动隐藏；条漫模式下不展示底部横轨，点击右侧进度胶囊可展开竖向胶片快速跳页。
+- **缩略图胶片条（`ComicThumbnailScrubber.swift`）**：
+  - 分页模式底部展示均匀采样胶片轨道（自动适配 RTL），拖动时浮出高清晰预览卡（对开模式并排显示两页）并按页触发 `.appSensoryFeedback(.selection)`；条漫模式支持右侧可展开竖向胶片条。
+- **原生 UIKit 网格目录与双向浮窗转场（`ComicBookmarksView.swift`）**：
+  - 基于原生 `UICollectionView`（`ComicBookmarksGridController` + `ComicSpreadGridCell`）构建双列对开缩略图网格，保留 SwiftUI Liquid Glass 顶栏、LTR/RTL 排列、全部页面 / 仅书签筛选与长按 `UIContextMenuInteraction` 切换书签。
+  - 进入目录前同步定位至当前页对应网格槽位（`ComicHeroGeometry.centeredOffsetY` + `layoutIfNeeded()`）并精确读取窗口坐标，将当前阅读页缩成浮窗平滑飞入目标页位；选页或返回时反向飞回阅读视口（若目标页已滑出视口则优雅淡出）。
+- **漫画阅读设置（`ComicReaderSettings.swift` & `ComicSettingsFlow.swift`）**：
+  - 偏好模型支持本书独立覆盖；二级设置面板对齐电子书 Apple Books 风格（使用原生从下往上 `.sheet`，手势设置归入全局「设置 → 手势与操作」）。

@@ -1,0 +1,314 @@
+import UIKit
+import simd
+
+/// 传给 Metal 卷页着色器的统一参数块（与 Metal `CurlUniforms` 内存布局 1:1 对齐，总长 64 字节）。
+struct CurlUniforms {
+    var viewport: SIMD2<Float>
+    var progress: Float
+    var radius: Float
+    var origin: SIMD2<Float>
+    var nDir: SIMD2<Float>
+    var paper: SIMD4<Float>
+    /// 真实卷曲抬升系数（0...1）：底层页与卷曲页共用，保证三层阴影在起卷与收尾都平滑渐入渐出。
+    var lift: Float
+    /// 0 = 正在卷曲的纸页，1 = 静止平铺的底层页。
+    var isUnderlying: Float
+    /// 沿折痕轴向的轻微锥化系数（±0.12 内），让被捏起一角更紧凑、远端略宽，增强立体纸感。
+    var taper: Float
+    var padding: Float = 0
+}
+
+/// 卷页引擎的纯几何、坐标换算与 Metal Shader 定义（无状态，便于单测直接验证）。
+enum CurlGeometry {
+    /// 将 MetalView 逻辑点坐标（pt）换算为 Drawable 物理像素坐标（px）。
+    static func pixelPoint(_ point: CGPoint, bounds: CGSize, drawableSize: SIMD2<Float>) -> SIMD2<Float> {
+        let scaleX = bounds.width > 0 ? drawableSize.x / Float(bounds.width) : 1
+        let scaleY = bounds.height > 0 ? drawableSize.y / Float(bounds.height) : 1
+        return SIMD2(Float(point.x) * scaleX, Float(point.y) * scaleY)
+    }
+
+    /// 计算沿卷曲法向的归一化甩页速度（屏宽/秒），在 1x/2x/3x 屏下保持一致。
+    static func normalizedSwipeVelocity(
+        _ velocity: CGPoint,
+        normal: SIMD2<Float>,
+        bounds: CGSize,
+        drawableSize: SIMD2<Float>
+    ) -> Float {
+        guard drawableSize.x > 1 else { return 0 }
+        let scaleX = bounds.width > 0 ? drawableSize.x / Float(bounds.width) : 1
+        let scaleY = bounds.height > 0 ? drawableSize.y / Float(bounds.height) : 1
+        let vxPx = Float(velocity.x) * scaleX
+        let vyPx = Float(velocity.y) * scaleY
+        return -(vxPx * normal.x + vyPx * normal.y) / drawableSize.x
+    }
+
+    /// 统一提取 sRGB RGBA，兼容灰度色（UIColor.white/black）与 Display P3。
+    static func rgbaComponents(of color: UIColor) -> SIMD4<Float> {
+        var r: CGFloat = 1, g: CGFloat = 1, b: CGFloat = 1, a: CGFloat = 1
+        if color.getRed(&r, green: &g, blue: &b, alpha: &a) {
+            return SIMD4(Float(r), Float(g), Float(b), Float(a))
+        }
+        var white: CGFloat = 1
+        if color.getWhite(&white, alpha: &a) {
+            let w = Float(white)
+            return SIMD4(w, w, w, Float(a))
+        }
+        return SIMD4(1, 1, 1, 1)
+    }
+
+    /// 平滑纸张卷筒半径：起手与收尾略微收紧，中段保持稳定自然曲率，避免忽大忽小。
+    static func curlRadius(progress: Float, width: Float) -> Float {
+        let p = min(max(progress, 0), 1)
+        let base = max(width * 0.085, 1)
+        return base * (0.45 + 0.55 * sin(p * .pi * 0.85))
+    }
+
+    /// 根据自由页边侧与折痕倾角计算指向卷起侧的单位法向（倾角限制在 ±22°，杜绝从底边往上掀）。
+    static func creaseNormal(rightSide: Bool, tilt: Float) -> SIMD2<Float> {
+        let clamped = min(max(tilt, -0.38), 0.38)
+        return rightSide
+            ? SIMD2(cos(clamped), sin(clamped))
+            : SIMD2(-cos(clamped), sin(clamped))
+    }
+
+    /// 计算折痕基准点：progress=0 紧贴起手边，progress=1 超程移出对侧边缘 1.35r，
+    /// 即使叠加轻微锥化也彻底清除对侧残留卷边。
+    static func creaseOrigin(progress: Float, rightSide: Bool, anchorY: Float, size: SIMD2<Float>, radius: Float) -> SIMD2<Float> {
+        let p = min(max(progress, 0), 1)
+        let overshoot = radius * 1.35
+        let startX: Float = rightSide ? size.x : 0
+        let endX: Float = rightSide ? -overshoot : (size.x + overshoot)
+        let x = startX + (endX - startX) * p
+        return SIMD2(x, anchorY)
+    }
+
+    /// 按水平有效位移与微倾角更新拖拽几何：无论从屏幕上/中/下部起手，progress 均从 0 平滑线性增长。
+    static func dragMetrics(
+        from start: SIMD2<Float>,
+        to current: SIMD2<Float>,
+        rightSide: Bool,
+        anchorY: Float,
+        size: SIMD2<Float>
+    ) -> (progress: Float, tilt: Float) {
+        let dx = rightSide ? (start.x - current.x) : (current.x - start.x)
+        let progress = min(max(dx / max(size.x * 0.85, 1), 0), 1)
+        let posBias = (anchorY / max(size.y, 1) - 0.5) * 0.32
+        let dyBias = ((current.y - start.y) / max(size.y, 1)) * 0.55
+        let tilt = min(max(posBias + dyBias, -0.38), 0.38)
+        return (progress, tilt)
+    }
+
+    /// 根据点击高度估算程序化翻页中段的自然峰值倾角：点上半屏右上起卷，点下半屏右下起卷。
+    static func programmaticPeakTilt(originYRatio: Float) -> Float {
+        let clamped = min(max(originYRatio, 0.15), 0.85)
+        return min(max((clamped - 0.5) * 0.65, -0.26), 0.26)
+    }
+
+    /// 阴影与透视抬升系数：在 meshProgress 接近 0 或 1 时平滑归零，消除首尾硬跳变。
+    static func shadowLift(meshProgress: Float) -> Float {
+        let p = min(max(meshProgress, 0), 1)
+        let rise = smoothstep(0.0, 0.18, p)
+        let fall = smoothstep(0.0, 0.12, 1.0 - p)
+        return min(rise, fall)
+    }
+
+    /// 沿折痕轴向的轻微锥化系数：被捏起一侧卷筒略紧凑，另一侧略展开。
+    static func coneTaper(anchorY: Float, height: Float, rightSide: Bool) -> Float {
+        let normY = min(max(anchorY / max(height, 1), 0), 1) - 0.5
+        let sign: Float = rightSide ? -1 : 1
+        return min(max(normY * 0.24 * sign, -0.12), 0.12)
+    }
+
+    /// 实体书脊映射：
+    /// - 前翻（forward=true）：卷起当前页从自由边（LTR 右侧 / RTL 左侧）掀走，露出底层下一页，`meshProgress = progress`；
+    /// - 后翻（forward=false）：从书脊边把上一页拉回盖在当前页上，底层静止为当前页，`meshProgress = 1 - progress`。
+    static func sheetProgress(userProgress: Float, forward: Bool, isBoundaryTug: Bool) -> Float {
+        let p = min(max(userProgress, 0), 1)
+        if isBoundaryTug || forward { return p }
+        return 1 - p
+    }
+
+    private static func smoothstep(_ edge0: Float, _ edge1: Float, _ x: Float) -> Float {
+        let t = min(max((x - edge0) / max(edge1 - edge0, 1e-5), 0), 1)
+        return t * t * (3 - 2 * t)
+    }
+
+    // MARK: - Metal Shader 源码
+
+    static let shaderSource = """
+    #include <metal_stdlib>
+    using namespace metal;
+
+    // 实体书脊锥形卷页着色器：
+    // - 0 <= phi <= pi 段绕沿折痕轻微锥化的圆柱卷起，带轻量透视抬升；
+    // - phi > pi 段沿圆柱顶部切线平铺为纸背，直接采样 in.uv 呈现物理精确的镜像透墨；
+    // - 三层独立软阴影：底层页投影、纸背前缘落在正面平铺区的悬空软阴影、深色模式加性脊线高光。
+
+    struct CurlUniforms {
+        float2 viewport;
+        float progress;
+        float radius;
+        float2 origin;
+        float2 nDir;
+        float4 paper;
+        float lift;
+        float isUnderlying;
+        float taper;
+        float padding;
+    };
+
+    struct VertexIn {
+        float2 position [[attribute(0)]];
+    };
+
+    struct VertexOut {
+        float4 position [[position]];
+        float2 uv;
+        float3 normal;
+        float shade;
+        float spec;
+        float localR;
+    };
+
+    static float2 curlPoint(
+        float2 p,
+        constant CurlUniforms &u,
+        thread float3 &normal,
+        thread float &shade,
+        thread float &spec,
+        thread float &z,
+        thread float &localR
+    ) {
+        float2 dDir = float2(-u.nDir.y, u.nDir.x);
+        float2 rel = p - u.origin;
+        float b = dot(rel, u.nDir);
+        float a = dot(rel, dDir);
+        float aNorm = clamp(a / max(u.viewport.y, 1.0), -1.0, 1.0);
+        localR = max(u.radius * (1.0 + u.taper * aNorm), 1.0);
+        normal = float3(0.0, 0.0, 1.0);
+        shade = 1.0;
+        spec = 0.0;
+        z = 0.0;
+        if (b <= 0.0 || u.progress <= 0.0001) {
+            return p;
+        }
+        float r = localR;
+        float phi = b / r;
+        if (phi <= 3.14159265) {
+            z = r * (1.0 - cos(phi));
+            normal = float3(u.nDir * sin(phi), cos(phi));
+            // 卷曲表面漫反射压暗 + 圆柱脊线加性高光（深色主题下也能看出曲率）
+            float grazing = 1.0 - abs(normal.z);
+            shade = 1.0 - 0.28 * grazing;
+            spec = 0.085 * exp(-pow((phi - 1.48) / 0.50, 2.0));
+            return u.origin + dDir * a + u.nDir * (r * sin(phi));
+        } else {
+            // 超过半圆后沿圆柱顶部切线平铺展开，保持 C1 连续并杜绝多圈自穿模与法向翻转
+            float extra = b - 3.14159265 * r;
+            z = 2.0 * r;
+            normal = float3(0.0, 0.0, -1.0);
+            shade = 1.0;
+            spec = 0.0;
+            return u.origin + dDir * a - u.nDir * extra;
+        }
+    }
+
+    vertex VertexOut curlVertex(VertexIn in [[stage_in]],
+                                constant CurlUniforms &u [[buffer(1)]]) {
+        VertexOut out;
+        // 网格顶点存的是归一化坐标，卷曲模型在像素空间计算。
+        float2 pixel = in.position * u.viewport;
+        float3 normal;
+        float shade;
+        float spec;
+        float z;
+        float localR;
+        float2 wp = curlPoint(pixel, u, normal, shade, spec, z, localR);
+        // 轻量透视抬升：z=0 时缩放恒为 1（与原生 WebView 像素级一致），抬起时略微向镜头靠近。
+        if (z > 0.001) {
+            float2 center = u.viewport * 0.5;
+            float persp = 1.0 + clamp(z / max(u.viewport.x, 1.0), 0.0, 0.35) * 0.08;
+            wp = center + (wp - center) * persp;
+        }
+        // Metal NDC z：0 近 1 远；卷起（z 越大）越靠近观察者
+        float zNdc = 1.0 - clamp(z / (u.viewport.x * 0.5), 0.0, 0.999);
+        out.position = float4(wp.x / u.viewport.x * 2.0 - 1.0,
+                              1.0 - wp.y / u.viewport.y * 2.0,
+                              zNdc, 1.0);
+        out.uv = in.position;
+        out.normal = normal;
+        out.shade = shade;
+        out.spec = spec;
+        out.localR = localR;
+        return out;
+    }
+
+    fragment float4 curlFragment(VertexOut in [[stage_in]],
+                                 texture2d<float> frontTex [[texture(0)]],
+                                 constant CurlUniforms &u [[buffer(1)]]) {
+        constexpr sampler s(filter::linear, address::clamp_to_edge);
+        float2 pixel = in.uv * u.viewport;
+        float2 rel = pixel - u.origin;
+        float b = dot(rel, u.nDir);
+        float r = max(in.localR, 1.0);
+
+        // 第一层：静止底层页（仅在卷筒外侧露出区投射宽软阴影，随 lift 平滑渐入渐出）
+        if (u.isUnderlying > 0.5) {
+            float4 color = frontTex.sample(s, in.uv);
+            if (b > 0.0 && u.lift > 0.0001) {
+                float d = max(b - r * 0.85, 0.0);
+                float wideShadow = exp(-d / (r * 1.2)) * 0.30 * u.lift;
+                float tightShadow = exp(-d / max(r * 0.32, 6.0)) * 0.14 * u.lift;
+                color.rgb *= max(1.0 - wideShadow - tightShadow, 0.0);
+            }
+            return color;
+        }
+
+        // 第二层：纸张背面（空白纸底 + 淡镜像透字 + 圆柱脊线加性高光 + 深色模式纸背微提亮 + 纸边微光）
+        if (in.normal.z < 0.0) {
+            float phi = max(b, 0.0) / r;
+            float grad = 0.88 + 0.10 * cos(min(phi, 3.14159265));
+            float3 through = frontTex.sample(s, in.uv).rgb;
+            float3 paper = u.paper.rgb;
+            float paperLum = dot(paper, float3(0.299, 0.587, 0.114));
+            float darkFactor = smoothstep(0.16, 0.0, paperLum);
+            // 纯黑 / 极暗主题下把纸背底色微微抬至炭灰，让翻起的纸页层次清晰可见
+            float3 backPaper = mix(paper, max(paper, float3(0.085, 0.085, 0.095)), darkFactor);
+            float3 base = mix(backPaper, through, 0.20) * grad * in.shade;
+            // 加性脊线高光：浅色柔和、深色略增强以勾勒卷筒曲面
+            float specBoost = 1.0 + 0.85 * darkFactor;
+            base += float3(in.spec * specBoost);
+            // 纸张自由边 1.5px 极淡纸边反光，模拟物理纸张厚度
+            float edgeDist = min(in.uv.x, 1.0 - in.uv.x) * u.viewport.x;
+            float rim = smoothstep(3.0, 0.0, edgeDist) * (0.04 + 0.06 * darkFactor);
+            base += float3(rim);
+            return float4(clamp(base, 0.0, 1.0), 1.0);
+        }
+
+        // 第三层：卷曲页正面（平铺区接收翻起纸背前缘的悬空软投影；卷曲段叠加漫反射与轻高光）
+        float4 color = frontTex.sample(s, in.uv);
+        if (u.progress <= 0.0001) {
+            return color;
+        }
+        if (b <= 0.0) {
+            // 沿 +nDir 求当前扫描线到视口边界的精确距离，计算纸背前缘实际投影位置
+            float tMax = 1e6;
+            if (u.nDir.x > 1e-4) tMax = min(tMax, (u.viewport.x - pixel.x) / u.nDir.x);
+            else if (u.nDir.x < -1e-4) tMax = min(tMax, -pixel.x / u.nDir.x);
+            if (u.nDir.y > 1e-4) tMax = min(tMax, (u.viewport.y - pixel.y) / u.nDir.y);
+            else if (u.nDir.y < -1e-4) tMax = min(tMax, -pixel.y / u.nDir.y);
+            float maxB = max(b + max(tMax, 0.0), 0.0);
+            float flapExtent = max(maxB - 3.14159265 * r, 0.0);
+            float distPastFlap = max(-(b + flapExtent), 0.0);
+            float flapShadow = exp(-distPastFlap / (r * 1.1)) * 0.24 * u.lift;
+            float contactShadow = exp(-distPastFlap / max(r * 0.25, 8.0)) * 0.10 * u.lift;
+            color.rgb *= max(1.0 - flapShadow - contactShadow, 0.0);
+        } else {
+            color.rgb *= in.shade;
+            color.rgb *= 1.0 - 0.16 * exp(-b / (r * 0.5));
+            color.rgb += float3(in.spec * 0.45);
+        }
+        return float4(clamp(color.rgb, 0.0, 1.0), color.a);
+    }
+    """
+}

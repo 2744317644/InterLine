@@ -26,7 +26,8 @@
 
 | 测试文件 | 覆盖范围 |
 | --- | --- |
-| `SettingsAndBackupTests.swift` | 阅读/漫画偏好编解码、`LibraryBackup` 整库备份恢复、`SettingsSearchIndex` 搜索索引、Bangumi 书名清洗与 infobox 解析。 |
+| `SettingsAndBackupTests.swift` | 阅读/漫画偏好编解码、全局 ProMotion 刷新率锁、漫画目录网格几何、`applyCanvasColor` 浮层保护、`LibraryBackup` 整库备份恢复、`SettingsSearchIndex` 搜索索引、Bangumi 书名清洗与 infobox 解析。 |
+| `CurlEngineTests.swift` | Metal 卷页 shader 运行时编译、64×64 纯白检测、前/后翻实体书脊离屏帧渲染、坐标与速度缩放不变性、RTL 轮转、拖拽中断与弹簧提交交接、点击高度倾角映射、`applyPreferences` 视觉变更快照失效与 WebView 加载时序门。 |
 | `BookMetadataTests.swift` | 书籍元数据草稿与原子化修改回滚。 |
 | `ShelfTests.swift` / `ShelfCardLayoutTests.swift` / `CoverColorTests.swift` | 书架排序/筛选/搜索、卡片排版与封面取色算法。 |
 | `ComicFolderAndContentsTests.swift` | 漫画多格式解包、目录页序、分页/条漫布局与系列管理。 |
@@ -42,7 +43,7 @@
 
 ### 3.1 持续集成（`build.yml`）
 - **触发条件**：推送至 `main`、发起 PR 或手动触发（`xcode-27` runner，Xcode 27.3）。
-- **执行步骤**：`xcodegen generate` → 无签名 iOS Simulator 编译 → 全量 `xcodebuild test` → 导出 `reader-panels` 测试截图制品。
+- **执行步骤**：`xcodegen generate` → 选取可用 iPhone 模拟器 → `xcodebuild build-for-testing`（无签名）→ `xcodebuild test-without-building` 全量单测 → `xcresulttool` 导出 `reader-panels`（含阅读面板与卷页离屏帧截图）制品。
 - **队列超时处理**：若 macOS runner 队列拥挤触发约 15 分钟超时（表现为 job `steps == 0` 且结论为 `failure`），属平台调度排队超时而非代码故障，直接 `gh run rerun <id>` 重跑即可。
 - **纯文档提交**：仅修改 `.md` 或 `docs/` 资源时，可在推送后取消冗余的 `Build` 队列以免占用代码构建/发版 runner。
 

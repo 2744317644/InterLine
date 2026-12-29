@@ -1,0 +1,837 @@
+import UIKit
+import Metal
+import QuartzCore
+import simd
+
+/// 自研 Metal 卷页交互控制器：实体书脊锥形卷曲——前翻从自由边掀走当前页，后翻从书脊边把上一页盖回；
+/// 负责手势状态机、弹簧/定时动画与三页纹理槽位管理，底层 GPU 管线与光栅化委托给 `CurlMetalRenderer`。
+@MainActor
+final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
+    let controller: UIViewController
+    var onCommitTurn: ((Bool) -> Void)?
+    var onTurnInterrupted: (() -> Void)?
+    var onTap: ((CGPoint) -> Void)?
+    var onFallbackSwipe: ((Bool) -> Void)?
+    var isRTL = false {
+        didSet { if isRTL != oldValue { render() } }
+    }
+    var canvasColor: UIColor = .white {
+        didSet {
+            guard canvasColor != oldValue else { return }
+            metalView.canvasColor = canvasColor
+            render()
+        }
+    }
+    var needsNext: Bool { nextTexture == nil }
+    var needsPrevious: Bool { previousTexture == nil }
+    var needsCurrent: Bool { currentTexture == nil }
+
+    private let renderer: CurlMetalRenderer
+    private let metalView: CurlMetalView
+    private let boundaryHaptic = UIImpactFeedbackGenerator(style: .soft)
+
+    private var currentTexture: MTLTexture?
+    private var nextTexture: MTLTexture?
+    private var previousTexture: MTLTexture?
+    /// 保留原始快照视图：suspendNeighbors 需要原样归还给 ViewModel 复用。
+    private var currentView: UIView?
+    private var nextView: UIView?
+    private var previousView: UIView?
+    /// suspendNeighbors 期间收起的邻居（视图 + 纹理）：归还同一批视图时直接复用纹理。
+    private var stashedNext: (view: UIView?, texture: MTLTexture?)?
+    private var stashedPrevious: (view: UIView?, texture: MTLTexture?)?
+
+    /// 逻辑翻页进度：0 = 未翻，1 = 完全翻过。前翻对应 meshProgress 0→1，后翻对应 1→0。
+    private var progress: Float = 0
+    /// 手势锁定时记录的起手像素点、折痕纵向锚点与折痕倾角（弧度，钳制在 ±22° 内）。
+    private var dragStartPoint = SIMD2<Float>(0, 0)
+    private var curlAnchorY: Float = 0
+    private var curlTilt: Float = 0
+    private var curlForward: Bool?
+    /// 渲染用的翻页方向：几何与底层页纹理共用，避免 curlForward 为空时两侧各取一个方向。
+    private var renderForward = true
+    /// 是否处于无邻页时的边界橡皮筋微掀态（松手走软弹簧回弹而非硬归零）。
+    private var isBoundaryTug = false
+    private var dragLocked = false
+
+    private enum Animation {
+        case spring(target: Float, velocity: Float, commit: Bool?)
+        case timed(from: Float, to: Float, start: CFTimeInterval, duration: CFTimeInterval, peakTilt: Float, commitDirection: Bool)
+    }
+    private var animation: Animation?
+    private var lastFrameTime: CFTimeInterval = 0
+    private var displayLink: CADisplayLink?
+    private var programmaticTurnID = 0
+    private var activeProgrammaticID: Int?
+    private var suppressCommit = false
+    private var lastRenderBlock: String?
+    /// 拖拽或手势回弹期间延迟应用的当前页快照，避免异步捕获把正在拖动的页面打回平铺态。
+    private var pendingCurrentView: UIView?
+    private var hasPendingCurrent = false
+
+    private init(renderer: CurlMetalRenderer) {
+        self.renderer = renderer
+        self.metalView = CurlMetalView(device: renderer.device)
+        self.controller = UIViewController()
+        super.init()
+        metalView.onDrawableSizeChanged = { [weak self] in self?.render() }
+        controller.view = metalView
+
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
+        metalView.addGestureRecognizer(tap)
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
+        pan.delegate = self
+        metalView.addGestureRecognizer(pan)
+    }
+
+    static func make() -> MetalCurlPager? {
+        guard let renderer = CurlMetalRenderer.make() else { return nil }
+        return MetalCurlPager(renderer: renderer)
+    }
+
+    deinit {
+        displayLink?.invalidate()
+    }
+
+    // MARK: - 快照纹理槽位
+
+    func setCurrent(view: UIView?) {
+        // 用户正在手动拖拽或手势弹簧回弹期间，暂存新快照，避免把页面强行闪回平铺态。
+        if dragLocked || (animation != nil && activeProgrammaticID == nil) {
+            pendingCurrentView = view
+            hasPendingCurrent = true
+            CurlLog.log("setCurrent: deferred during active gesture")
+            return
+        }
+        applyCurrent(view: view)
+    }
+
+    private func applyCurrent(view: UIView?) {
+        hasPendingCurrent = false
+        pendingCurrentView = nil
+        cancelProgrammaticTurnIfNeeded()
+        currentView = view
+        currentTexture = renderer.makeTexture(from: view)
+        // 栅格化失败时露出真实阅读视图，翻页走 ViewModel 的无快照兜底，避免白屏盖住内容。
+        metalView.isHidden = currentTexture == nil
+        CurlLog.log("setCurrent: texture=\(currentTexture != nil) hidden=\(metalView.isHidden)")
+        progress = 0
+        curlTilt = 0
+        curlForward = nil
+        isBoundaryTug = false
+        animation = nil
+        stopDisplayLink()
+        render()
+    }
+
+    private func applyPendingCurrentIfNeeded() {
+        guard hasPendingCurrent else { return }
+        let view = pendingCurrentView
+        applyCurrent(view: view)
+    }
+
+    func setNext(_ view: UIView?) {
+        nextView = view
+        nextTexture = restoredTexture(stashedNext, for: view) ?? renderer.makeTexture(from: view)
+        stashedNext = nil
+        CurlLog.log("setNext: texture=\(nextTexture != nil)")
+        render()
+    }
+
+    func setPrevious(_ view: UIView?) {
+        previousView = view
+        previousTexture = restoredTexture(stashedPrevious, for: view) ?? renderer.makeTexture(from: view)
+        stashedPrevious = nil
+        CurlLog.log("setPrevious: texture=\(previousTexture != nil)")
+        render()
+    }
+
+    func clearNeighbors() {
+        nextView = nil
+        previousView = nil
+        nextTexture = nil
+        previousTexture = nil
+        stashedNext = nil
+        stashedPrevious = nil
+        render()
+    }
+
+    func suspendNeighbors() -> (next: UIView?, previous: UIView?) {
+        let retained = (nextView, previousView)
+        // 纹理一并收进暂存：ViewModel 之后把同一批视图还回来时直接复用，
+        // 不必再走一遍整页 CPU 光栅化。
+        stashedNext = (view: nextView, texture: nextTexture)
+        stashedPrevious = (view: previousView, texture: previousTexture)
+        nextView = nil
+        previousView = nil
+        nextTexture = nil
+        previousTexture = nil
+        render()
+        return retained
+    }
+
+    private func restoredTexture(_ stash: (view: UIView?, texture: MTLTexture?)?, for view: UIView?) -> MTLTexture? {
+        guard let stash, stash.view === view else { return nil }
+        return stash.texture
+    }
+
+    /// 重同步撞上程序化翻页：丢弃这次转场并通知宿主，避免 continuation 悬挂、
+    /// 之后 1.5s 内的 animateTurn 全被看门狗次号拒绝。
+    private func cancelProgrammaticTurnIfNeeded() {
+        guard activeProgrammaticID != nil else { return }
+        activeProgrammaticID = nil
+        animation = nil
+        stopDisplayLink()
+        suppressCommit = false
+        onTurnInterrupted?()
+    }
+
+    func rotate(forward: Bool) {
+        hasPendingCurrent = false
+        pendingCurrentView = nil
+        cancelProgrammaticTurnIfNeeded()
+        stashedNext = nil
+        stashedPrevious = nil
+        // next / previous 始终按逻辑阅读顺序存储，isRTL 只负责物理手势与书脊方向映射。
+        let sourceView = forward ? nextView : previousView
+        let sourceTexture = forward ? nextTexture : previousTexture
+        let oldCurrentView = currentView
+        let oldCurrentTexture = currentTexture
+        currentView = sourceView
+        currentTexture = sourceTexture
+        if forward {
+            previousView = oldCurrentView
+            previousTexture = oldCurrentTexture
+            nextView = nil
+            nextTexture = nil
+        } else {
+            nextView = oldCurrentView
+            nextTexture = oldCurrentTexture
+            previousView = nil
+            previousTexture = nil
+        }
+        progress = 0
+        curlTilt = 0
+        curlForward = nil
+        isBoundaryTug = false
+        animation = nil
+        stopDisplayLink()
+        metalView.isHidden = currentTexture == nil
+        render()
+    }
+
+    // MARK: - 静态工具转发（保持测试与调用点兼容）
+
+    static func isBlank(_ cgImage: CGImage) -> Bool {
+        CurlMetalRenderer.isBlank(cgImage)
+    }
+
+    static func pixelPoint(_ point: CGPoint, bounds: CGSize, drawableSize: SIMD2<Float>) -> SIMD2<Float> {
+        CurlGeometry.pixelPoint(point, bounds: bounds, drawableSize: drawableSize)
+    }
+
+    static func normalizedSwipeVelocity(
+        _ velocity: CGPoint,
+        normal: SIMD2<Float>,
+        bounds: CGSize,
+        drawableSize: SIMD2<Float>
+    ) -> Float {
+        CurlGeometry.normalizedSwipeVelocity(velocity, normal: normal, bounds: bounds, drawableSize: drawableSize)
+    }
+
+    static func rgbaComponents(of color: UIColor) -> SIMD4<Float> {
+        CurlGeometry.rgbaComponents(of: color)
+    }
+
+    static func curlRadius(progress: Float, width: Float) -> Float {
+        CurlGeometry.curlRadius(progress: progress, width: width)
+    }
+
+    static func creaseNormal(rightSide: Bool, tilt: Float) -> SIMD2<Float> {
+        CurlGeometry.creaseNormal(rightSide: rightSide, tilt: tilt)
+    }
+
+    static func creaseOrigin(progress: Float, rightSide: Bool, anchorY: Float, size: SIMD2<Float>, radius: Float) -> SIMD2<Float> {
+        CurlGeometry.creaseOrigin(progress: progress, rightSide: rightSide, anchorY: anchorY, size: size, radius: radius)
+    }
+
+    static func dragMetrics(
+        from start: SIMD2<Float>,
+        to current: SIMD2<Float>,
+        rightSide: Bool,
+        anchorY: Float,
+        size: SIMD2<Float>
+    ) -> (progress: Float, tilt: Float) {
+        CurlGeometry.dragMetrics(from: start, to: current, rightSide: rightSide, anchorY: anchorY, size: size)
+    }
+
+    // MARK: - 拖拽几何映射
+
+    private var drawableSize: SIMD2<Float> {
+        let size = metalView.metalLayer.drawableSize
+        return SIMD2(Float(size.width), Float(size.height))
+    }
+
+    /// 拖拽方向映射到水平坐标符号：LTR 前翻向右起手左拉（true），后翻向左起手右拉（false）；RTL 相反。
+    private func dragOriginatesRight(forward: Bool) -> Bool {
+        forward ? !isRTL : isRTL
+    }
+
+    private func updateDragGeometry(finger: SIMD2<Float>, forward: Bool) {
+        let size = drawableSize
+        let dragRight = dragOriginatesRight(forward: forward)
+        let metrics = CurlGeometry.dragMetrics(
+            from: dragStartPoint,
+            to: finger,
+            rightSide: dragRight,
+            anchorY: curlAnchorY,
+            size: size
+        )
+        progress = metrics.progress
+        curlTilt = metrics.tilt
+    }
+
+    // MARK: - 程序化卷页
+
+    func canAnimateTurn(forward: Bool) -> Bool {
+        targetTexture(forward: forward) != nil
+    }
+
+    @discardableResult
+    func animateTurn(forward: Bool, duration: Double, originYRatio: Float?) -> Bool {
+        guard targetTexture(forward: forward) != nil,
+              animation == nil, activeProgrammaticID == nil, progress < 0.001 else {
+            CurlLog.log("animateTurn: refused forward=\(forward) target=\(targetTexture(forward: forward) != nil) anim=\(animation != nil) prog=\(progress)")
+            return false
+        }
+        CurlLog.log("animateTurn: start forward=\(forward) duration=\(duration)")
+        programmaticTurnID += 1
+        let id = programmaticTurnID
+        activeProgrammaticID = id
+        suppressCommit = false
+        isBoundaryTug = false
+        let size = drawableSize
+        let yRatio = min(max(originYRatio ?? 0.68, 0.15), 0.85)
+        let peakTilt = CurlGeometry.programmaticPeakTilt(originYRatio: yRatio)
+        curlAnchorY = size.y * yRatio
+        curlForward = forward
+        renderForward = forward
+        curlTilt = 0
+        progress = 0
+        animation = .timed(
+            from: 0,
+            to: 1,
+            start: CACurrentMediaTime(),
+            duration: duration,
+            peakTilt: peakTilt,
+            commitDirection: forward
+        )
+        startDisplayLink()
+        // 看门狗：按动画时长动态放宽，避免长时长动画被 1500ms 写死超时误中断。
+        let watchdogMs = Int(max(1.5, duration + 0.5) * 1000)
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(watchdogMs))
+            guard let self, self.activeProgrammaticID == id else { return }
+            CurlLog.log("animateTurn: watchdog fired id=\(id)")
+            self.finishProgrammaticTurn(finished: false, id: id)
+        }
+        return true
+    }
+
+    func accelerateActiveTurn() {
+        guard case .timed(_, let to, let start, let duration, let peakTilt, let commitDirection) = animation else { return }
+        let now = CACurrentMediaTime()
+        // 剩余时间已不足 70ms 时不再重置计时器，避免高频连点反复推迟收尾。
+        guard (start + duration) - now > 0.07 else { return }
+        animation = .timed(from: progress, to: to, start: now, duration: 0.06, peakTilt: peakTilt, commitDirection: commitDirection)
+    }
+
+    private func finishProgrammaticTurn(finished: Bool, id: Int) {
+        guard activeProgrammaticID == id else { return }
+        CurlLog.log("finishProgrammatic: finished=\(finished) suppress=\(suppressCommit)")
+        // 方向取自定时动画自身：动画期间的手指事件会把 curlForward 清空，
+        // 用它提交会把「向后翻」变成「向前翻」，收尾那帧也会露出错误的下层页。
+        let direction: Bool
+        if case .timed(_, _, _, _, _, let commitDirection) = animation {
+            direction = commitDirection
+        } else {
+            direction = renderForward
+        }
+        activeProgrammaticID = nil
+        animation = nil
+        stopDisplayLink()
+        if suppressCommit {
+            suppressCommit = false
+            progress = 0
+            curlForward = nil
+            isBoundaryTug = false
+            render()
+            return
+        }
+        if finished {
+            progress = 1
+            curlForward = direction
+            renderForward = direction
+            render()
+            onCommitTurn?(direction)
+        } else {
+            progress = 0
+            curlForward = nil
+            isBoundaryTug = false
+            render()
+            onTurnInterrupted?()
+        }
+    }
+
+    /// 新手势到来时若上一页正在飞向提交态（target=1），先立即结算并轮转到下一页，
+    /// 避免被直接清零导致闪回原页且吞掉这次翻页；若在取消/边界回弹态则平滑终止并应用延迟快照。
+    private func settleInFlightSpringForNewGesture() {
+        guard case .spring(let target, _, let commit) = animation else { return }
+        animation = nil
+        stopDisplayLink()
+        curlTilt = 0
+        isBoundaryTug = false
+        if target == 1, let commit {
+            progress = 1
+            renderForward = commit
+            render()
+            curlForward = nil
+            hasPendingCurrent = false
+            pendingCurrentView = nil
+            onCommitTurn?(commit)
+        } else {
+            progress = 0
+            curlForward = nil
+            render()
+            applyPendingCurrentIfNeeded()
+        }
+    }
+
+    func reset() {
+        hasPendingCurrent = false
+        pendingCurrentView = nil
+        suppressCommit = activeProgrammaticID != nil
+        activeProgrammaticID = nil
+        animation = nil
+        curlForward = nil
+        isBoundaryTug = false
+        dragLocked = false
+        progress = 0
+        curlTilt = 0
+        stopDisplayLink()
+        render()
+    }
+
+    private static var isHapticsEnabled: Bool {
+        UserDefaults.standard.object(forKey: "app.haptics") as? Bool ?? true
+    }
+
+    private func targetTexture(forward: Bool) -> MTLTexture? {
+        forward ? nextTexture : previousTexture
+    }
+
+    // MARK: - 手势
+
+    @objc private func handleTap(_ recognizer: UITapGestureRecognizer) {
+        onTap?(recognizer.location(in: metalView))
+    }
+
+    @objc private func handlePan(_ recognizer: UIPanGestureRecognizer) {
+        let size = drawableSize
+        guard size.x > 1 else { return }
+        let location = CurlGeometry.pixelPoint(
+            recognizer.location(in: metalView),
+            bounds: metalView.bounds.size,
+            drawableSize: size
+        )
+        switch recognizer.state {
+        case .began:
+            if case .timed = animation { return }
+            settleInFlightSpringForNewGesture()
+            // 方向等位移过阈值再锁定：.began 时的 velocity 常接近 0，
+            // 慢拖会把「向后翻」判成「向前翻」，折痕出现在错误一侧并按错方向提交。
+            curlForward = nil
+            isBoundaryTug = false
+            dragLocked = false
+            dragStartPoint = location
+            curlAnchorY = min(max(location.y, size.y * 0.15), size.y * 0.85)
+            curlTilt = 0
+            progress = 0
+            lastFrameTime = CACurrentMediaTime()
+        case .changed:
+            // 程序化卷页播放期间忽略早先手势的后续事件：既不能覆盖定时动画，
+            // 也不能清空 curlForward——render 靠它选下层页，清空会露出错误的一页。
+            if case .timed = animation {
+                dragLocked = false
+                return
+            }
+            if !dragLocked {
+                let translation = recognizer.translation(in: metalView)
+                guard abs(translation.x) > 6 || abs(translation.y) > 6 else { return }
+                dragLocked = true
+                // 以位移方向为准；纯纵向起手时退化到速度方向。
+                let velocity = recognizer.velocity(in: metalView)
+                let towardLeft = abs(translation.x) >= abs(translation.y) ? translation.x < 0 : velocity.x < 0
+                let forward = towardLeft ? !isRTL : isRTL
+                dragStartPoint = location
+                curlAnchorY = min(max(location.y, size.y * 0.15), size.y * 0.85)
+                renderForward = forward
+                if targetTexture(forward: forward) != nil {
+                    curlForward = forward
+                    isBoundaryTug = false
+                } else {
+                    curlForward = nil
+                    isBoundaryTug = true
+                    if Self.isHapticsEnabled { boundaryHaptic.prepare() }
+                }
+            }
+            if let forward = curlForward {
+                renderForward = forward
+                isBoundaryTug = false
+                updateDragGeometry(finger: location, forward: forward)
+            } else {
+                let translation = recognizer.translation(in: metalView)
+                let towardLeft = translation.x < 0
+                let fallbackForward = towardLeft ? !isRTL : isRTL
+                renderForward = fallbackForward
+                isBoundaryTug = true
+                updateDragGeometry(finger: location, forward: fallbackForward)
+                progress = min(progress, 0.06)
+            }
+            render()
+        case .ended:
+            if case .timed = animation {
+                dragLocked = false
+                return
+            }
+            let translation = recognizer.translation(in: metalView)
+            let velocity = recognizer.velocity(in: metalView)
+            guard let forward = curlForward else {
+                dragLocked = false
+                if abs(translation.x) > 36 || abs(velocity.x) > 300 {
+                    progress = 0
+                    curlTilt = 0
+                    isBoundaryTug = false
+                    render()
+                    stopDisplayLink()
+                    applyPendingCurrentIfNeeded()
+                    let towardLeft = abs(translation.x) > 8 ? translation.x < 0 : velocity.x < 0
+                    let logicalForward = isRTL ? !towardLeft : towardLeft
+                    CurlLog.log("pan: fallback swipe forward=\(logicalForward)")
+                    onFallbackSwipe?(logicalForward)
+                } else if progress > 0.005 {
+                    // 边界橡皮筋轻拉松手：软弹簧回弹 + 轻触觉反馈（遵循全局 app.haptics 开关），不再硬切归零。
+                    if Self.isHapticsEnabled { boundaryHaptic.impactOccurred(intensity: 0.55) }
+                    animation = .spring(target: 0, velocity: 0, commit: nil)
+                    lastFrameTime = CACurrentMediaTime()
+                    startDisplayLink()
+                } else {
+                    progress = 0
+                    curlTilt = 0
+                    isBoundaryTug = false
+                    render()
+                    stopDisplayLink()
+                    applyPendingCurrentIfNeeded()
+                }
+                return
+            }
+            dragLocked = false
+            let dragNormal = CurlGeometry.creaseNormal(rightSide: dragOriginatesRight(forward: forward), tilt: curlTilt)
+            let vx = CurlGeometry.normalizedSwipeVelocity(
+                velocity,
+                normal: dragNormal,
+                bounds: metalView.bounds.size,
+                drawableSize: size
+            )
+            let complete = progress > 0.35 || vx > 0.9
+            CurlLog.log("pan: ended progress=\(progress) vx=\(vx) complete=\(complete)")
+            if complete {
+                animation = .spring(target: 1, velocity: max(vx, 0.5), commit: forward)
+            } else {
+                animation = .spring(target: 0, velocity: vx, commit: nil)
+            }
+            lastFrameTime = CACurrentMediaTime()
+            startDisplayLink()
+        case .cancelled, .failed:
+            if case .timed = animation {
+                dragLocked = false
+                return
+            }
+            // 保留 curlForward 直到回弹动画收敛，避免回弹期间底层闪现成反方向页面。
+            dragLocked = false
+            animation = .spring(target: 0, velocity: 0, commit: nil)
+            lastFrameTime = CACurrentMediaTime()
+            startDisplayLink()
+        default:
+            break
+        }
+    }
+
+    // MARK: - UIGestureRecognizerDelegate
+
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return true }
+        if case .timed = animation { return false }
+        let velocity = pan.velocity(in: metalView)
+        return abs(velocity.x) > abs(velocity.y)
+    }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        // 避免与系统边缘侧滑返回冲突；保留与 NavigatorHostController 收起工具栏 pan 的并发。
+        if otherGestureRecognizer is UIScreenEdgePanGestureRecognizer {
+            return false
+        }
+        return true
+    }
+
+    // MARK: - 动画驱动
+
+    /// CADisplayLink 会强引用 target：直接挂 self 会形成循环，deinit 永远跑不到
+    /// （表现为退出卷页模式后 pager 连同三张纹理一起泄漏）。
+    @MainActor
+    private final class DisplayLinkProxy: NSObject {
+        weak var owner: MetalCurlPager?
+        init(owner: MetalCurlPager) { self.owner = owner }
+        @objc func step(_ link: CADisplayLink) { owner?.stepFrame(link) }
+    }
+
+    private func startDisplayLink() {
+        guard displayLink == nil else { return }
+        let link = CADisplayLink(target: DisplayLinkProxy(owner: self), selector: #selector(DisplayLinkProxy.step(_:)))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        link.add(to: .main, forMode: .common)
+        displayLink = link
+    }
+
+    private func stopDisplayLink() {
+        displayLink?.invalidate()
+        displayLink = nil
+    }
+
+    @objc private func stepFrame(_ link: CADisplayLink) {
+        let now = link.timestamp
+        let dt = Float(min(max(now - lastFrameTime, 0), 1.0 / 30.0))
+        lastFrameTime = now
+        guard let animation else {
+            stopDisplayLink()
+            return
+        }
+        switch animation {
+        case .spring(let target, var velocity, let commit):
+            // 临界阻尼弹簧：跟手甩页后自然收尾
+            let stiffness: Float = isBoundaryTug ? 320 : 220
+            let damping: Float = 2 * sqrt(stiffness)
+            let acceleration = stiffness * (target - progress) - damping * velocity
+            velocity += acceleration * dt
+            progress += velocity * dt
+            // 防止较大初速度超调出 [0, 1]，把虚拟手指推出屏幕边界引发异常卷角。
+            if progress < 0 {
+                progress = 0
+                if velocity < 0 { velocity = 0 }
+            } else if progress > 1 {
+                progress = 1
+                if velocity > 0 { velocity = 0 }
+            }
+            if abs(target - progress) < 0.002 && abs(velocity) < 0.02 {
+                progress = target
+                self.animation = nil
+                stopDisplayLink()
+                curlTilt = 0
+                isBoundaryTug = false
+                if target == 1, let commit {
+                    render()
+                    curlForward = nil
+                    hasPendingCurrent = false
+                    pendingCurrentView = nil
+                    onCommitTurn?(commit)
+                } else {
+                    curlForward = nil
+                    render()
+                    applyPendingCurrentIfNeeded()
+                }
+                return
+            }
+            // 松手后保留当前折痕倾角并平滑回正，彻底消除松手第 1 帧折痕甩跳。
+            curlTilt *= exp(-6.0 * dt)
+            self.animation = .spring(target: target, velocity: velocity, commit: commit)
+        case .timed(let from, let to, let start, let duration, let peakTilt, let commitDirection):
+            let t = Float(min(max((now - start) / max(duration, 0.001), 0), 1))
+            let eased = t < 0.5 ? 4 * t * t * t : 1 - pow(-2 * t + 2, 3) / 2
+            progress = from + (to - from) * eased
+            // 程序化翻页中段按点击高度产生自然倾角，起止归零平滑贴边。
+            curlTilt = sin(progress * .pi) * peakTilt
+            if t >= 1 {
+                if let id = activeProgrammaticID {
+                    finishProgrammaticTurn(finished: true, id: id)
+                } else {
+                    self.animation = nil
+                    stopDisplayLink()
+                    render()
+                    curlForward = nil
+                    onCommitTurn?(commitDirection)
+                }
+                return
+            }
+        }
+        render()
+    }
+
+    // MARK: - 渲染调度
+
+    /// 解析当前帧的卷曲层、底层页与网格进度：
+    /// - 空闲或边界轻拉：卷曲层为当前页；
+    /// - 前翻：掀走当前页（meshProgress 0→1），露出底层下一页；
+    /// - 后翻：从书脊边把上一页盖回当前页上（meshProgress 1→0），底层静止为当前页。
+    private func resolveRenderLayers(
+        size: SIMD2<Float>,
+        userProgress: Float,
+        forward: Bool,
+        anchorY: Float,
+        tilt: Float,
+        boundaryTug: Bool
+    ) -> (uniforms: CurlUniforms, curling: MTLTexture, underlying: MTLTexture?)? {
+        guard let currentTexture else { return nil }
+        let clampedProgress = min(max(userProgress, 0), 1)
+        let curling: MTLTexture
+        let underlying: MTLTexture?
+        let meshProgress: Float
+        let rightSide: Bool
+
+        if clampedProgress <= 0.0001 {
+            curling = currentTexture
+            underlying = nil
+            meshProgress = 0
+            rightSide = !isRTL
+        } else if boundaryTug {
+            curling = currentTexture
+            underlying = nil
+            meshProgress = clampedProgress
+            rightSide = dragOriginatesRight(forward: forward)
+        } else if forward {
+            curling = currentTexture
+            underlying = nextTexture
+            meshProgress = clampedProgress
+            rightSide = !isRTL
+        } else if let previousTexture {
+            // 实体书脊后翻：上一页从书脊侧展开盖在当前页上
+            curling = previousTexture
+            underlying = currentTexture
+            meshProgress = CurlGeometry.sheetProgress(userProgress: clampedProgress, forward: false, isBoundaryTug: false)
+            rightSide = !isRTL
+        } else {
+            curling = currentTexture
+            underlying = nil
+            meshProgress = clampedProgress
+            rightSide = dragOriginatesRight(forward: false)
+        }
+
+        let radius = CurlGeometry.curlRadius(progress: meshProgress, width: size.x)
+        let origin = CurlGeometry.creaseOrigin(progress: meshProgress, rightSide: rightSide, anchorY: anchorY, size: size, radius: radius)
+        let n = CurlGeometry.creaseNormal(rightSide: rightSide, tilt: tilt)
+        let lift = CurlGeometry.shadowLift(meshProgress: meshProgress)
+        let taper = CurlGeometry.coneTaper(anchorY: anchorY, height: size.y, rightSide: rightSide) * lift
+        let uniforms = CurlUniforms(
+            viewport: size,
+            progress: meshProgress,
+            radius: radius,
+            origin: origin,
+            nDir: n,
+            paper: CurlGeometry.rgbaComponents(of: canvasColor),
+            lift: lift,
+            isUnderlying: 0,
+            taper: taper
+        )
+        return (uniforms, curling, underlying)
+    }
+
+    private func render() {
+        var block: String?
+        defer {
+            if block != lastRenderBlock {
+                lastRenderBlock = block
+                if let block { CurlLog.log("render: blocked \(block)") }
+            }
+        }
+        guard !metalView.isHidden else { block = "hidden"; return }
+        guard currentTexture != nil else { block = "no current texture"; return }
+        let size = drawableSize
+        guard size.x > 1, size.y > 1 else { block = "drawable size \(size)"; return }
+        let anchorY = curlAnchorY > 1 ? curlAnchorY : size.y * 0.5
+        guard let layers = resolveRenderLayers(
+            size: size,
+            userProgress: progress,
+            forward: renderForward,
+            anchorY: anchorY,
+            tilt: curlTilt,
+            boundaryTug: isBoundaryTug
+        ) else { block = "no render layers"; return }
+        block = renderer.render(
+            to: metalView,
+            uniforms: layers.uniforms,
+            curling: layers.curling,
+            underlying: layers.underlying,
+            clearColor: canvasColor
+        )
+    }
+
+    // MARK: - 测试钩子
+
+    #if DEBUG
+    /// 离屏渲染单帧卷页画面（固定 400×800），供 CI 单测断言与截图导出。
+    func debugRenderFrame(progress: Float, forward: Bool = true) -> UIImage? {
+        let width = 400, height = 800
+        let size = SIMD2(Float(width), Float(height))
+        guard let layers = resolveRenderLayers(
+            size: size,
+            userProgress: progress,
+            forward: forward,
+            anchorY: size.y * 0.5,
+            tilt: 0,
+            boundaryTug: false
+        ) else { return nil }
+        return renderer.renderOffscreen(
+            width: width,
+            height: height,
+            uniforms: layers.uniforms,
+            curling: layers.curling,
+            underlying: layers.underlying,
+            clearColor: canvasColor
+        )
+    }
+
+    func debugSimulateDragStart(forward: Bool) {
+        dragLocked = true
+        curlForward = forward
+        renderForward = forward
+        progress = 0.25
+    }
+
+    func debugSimulateDragCancel() {
+        dragLocked = false
+        animation = .spring(target: 0, velocity: 0, commit: nil)
+    }
+
+    func debugSimulateCommittingSpring(forward: Bool, progress: Float = 0.6) {
+        dragLocked = false
+        curlForward = forward
+        renderForward = forward
+        self.progress = progress
+        animation = .spring(target: 1, velocity: 1.2, commit: forward)
+    }
+
+    func debugInterruptSpringWithNewDrag() {
+        settleInFlightSpringForNewGesture()
+    }
+
+    var debugCurlForward: Bool? { curlForward }
+    var debugHasPendingCurrent: Bool { hasPendingCurrent }
+    var debugAnchorY: Float { curlAnchorY }
+    var debugTimedRemainingDuration: Double? {
+        guard case .timed(_, _, let start, let duration, _, _) = animation else { return nil }
+        return max(0, (start + duration) - CACurrentMediaTime())
+    }
+    #endif
+}
