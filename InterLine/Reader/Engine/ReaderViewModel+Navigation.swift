@@ -49,18 +49,28 @@ extension ReaderViewModel {
         return true
     }
 
-    /// 连续点击翻页保留逐页无级调速动画的最大队列深度；仅超过此阈值（极端高频狂点）时合并中间页快进。
+    /// 连续点击翻页保留的最大待执行槽位数：
+    /// 始终至多保留「最新 1 次」待翻页，连点时即时加速当前在飞动画并用最新点击覆盖未起播的旧排队，
+    /// 彻底杜绝「手已经停了还在连续自动翻好几页」的拖尾积压，同时保证每一次翻页都有跟手动画不降级。
+    static let maxPendingTurns = 1
+    /// 兼容既有单测命名：正常连续点击全程保留逐页动画。
     static let animatedContinuousTurnLimit = 5
 
     @discardableResult
     func turnPage(forward: Bool, animated: Bool? = nil, originYRatio: Float? = nil) async -> Bool {
         let pace = pageTurnPace.recordTap()
-        // 串行化：翻页动画进行中把点击逐个排队，每次点击都计数并依次翻页，不丢请求。
-        // 动画时长随连续点击节奏无级连续缩放（卷页 0.38s→0.10s / 滑动 0.32s→0.10s），同时无级加速在飞的上一页。
+        // 串行化 + 单槽覆盖：
+        // - 动画时长严格短于点击间隔（卷页 0.36s→0.085s / 滑动 0.30s→0.085s），正常至快速连点几乎零积压；
+        // - 若恰逢前一次尚未落定（或跨章加载），立刻把在飞动画无级加速到 45–100ms 收尾，
+        //   且待播槽位只保留最新 1 击，确保「最后按下的那一刻就是最后一次翻页」。
         if let active = turnTask {
-            pendingTurns.append((forward: forward, animated: animated, originYRatio: originYRatio, pace: pace))
+            let replaced = !pendingTurns.isEmpty
+            pendingTurns = [(forward: forward, animated: animated, originYRatio: originYRatio, pace: pace)]
             let style = settingsStore.settings.resolvedPageTurnStyle
-            DiagnosticsLog.log(.turn, "queue: forward=\(forward) pending=\(pendingTurns.count) style=\(style) pace=\(String(format: "%.2f", pace.factor))")
+            DiagnosticsLog.log(
+                .turn,
+                "queue: forward=\(forward) pending=\(pendingTurns.count) replaced=\(replaced) style=\(style) pace=\(String(format: "%.2f", pace.factor))"
+            )
             if !settingsStore.settings.scroll {
                 if style == .curl {
                     curlPager?.accelerateActiveTurn(targetDuration: pace.accelerateDuration)
@@ -79,76 +89,17 @@ extension ReaderViewModel {
                 originYRatio: originYRatio,
                 pace: pace
             )
-            var needsCurlResync = false
             while !Task.isCancelled, !self.pendingTurns.isEmpty {
-                let style = self.settingsStore.settings.resolvedPageTurnStyle
-                if style == .curl, !self.settingsStore.settings.scroll {
-                    // 积压不超过阈值时按最新点击节奏逐页播放无级卷页动画；仅极端高频积压时合并快进中间页。
-                    if self.pendingTurns.count <= Self.animatedContinuousTurnLimit {
-                        let next = self.pendingTurns.removeFirst()
-                        moved = await self.performTurn(
-                            forward: next.forward,
-                            animated: next.animated,
-                            originYRatio: next.originYRatio,
-                            pace: self.pageTurnPace.currentPace
-                        )
-                    } else {
-                        let batch = self.pendingTurns
-                        self.pendingTurns.removeAll()
-                        var i = 0
-                        while i < batch.count, !Task.isCancelled {
-                            let direction = batch[i].forward
-                            var j = i
-                            while j < batch.count, batch[j].forward == direction { j += 1 }
-                            if await self.performCurlBurstTurn(forward: direction, count: j - i) {
-                                moved = true
-                                needsCurlResync = true
-                            }
-                            i = j
-                        }
-                    }
-                } else if self.pendingTurns.count <= Self.animatedContinuousTurnLimit {
-                    // 滑动 / 淡入淡出模式：按最新点击节奏无级缩放时长，逐页保留平滑动画。
-                    let next = self.pendingTurns.removeFirst()
-                    moved = await self.performTurn(
-                        forward: next.forward,
-                        animated: next.animated,
-                        originYRatio: next.originYRatio,
-                        pace: self.pageTurnPace.currentPace
-                    )
-                } else {
-                    let batch = self.pendingTurns
-                    self.pendingTurns.removeAll()
-                    let trailing = batch.last
-                    let fastForward = batch.dropLast()
-                    var i = 0
-                    while i < fastForward.count, !Task.isCancelled {
-                        let direction = fastForward[i].forward
-                        var j = i
-                        while j < fastForward.count, fastForward[j].forward == direction { j += 1 }
-                        moved = await self.performBurstTurn(forward: direction, count: j - i)
-                        i = j
-                    }
-                    if let trailing, !Task.isCancelled {
-                        moved = await self.performTurn(
-                            forward: trailing.forward,
-                            animated: trailing.animated,
-                            originYRatio: trailing.originYRatio,
-                            pace: self.pageTurnPace.currentPace
-                        )
-                    }
-                }
+                let next = self.pendingTurns.removeFirst()
+                // 直接使用该次点击记录的 pace，避免跨章稍慢时平滑节奏超时回退到 0.36s 导致最后一页突然变慢。
+                moved = await self.performTurn(
+                    forward: next.forward,
+                    animated: next.animated,
+                    originYRatio: next.originYRatio,
+                    pace: next.pace
+                )
             }
             self.turnTask = nil
-            if needsCurlResync, !Task.isCancelled {
-                // 连点快进不经过 onCommitTurn：方向不匹配时残留的 curlPrefetch 会让 refreshCurlSnapshots
-                // 的 guard 挡掉重同步，卷页层会一直隐藏。先等残留预捕获收尾，再重同步最终页快照。
-                let stale = self.curlPrefetch
-                self.curlPrefetch = nil
-                await stale?.task?.value
-                if self.curlPrefetch == nil { self.isCurlCapturing = false }
-                self.refreshCurlSnapshots(resyncCurrent: true)
-            }
             return moved
         }
         turnTask = task
@@ -169,6 +120,7 @@ extension ReaderViewModel {
         curlResyncTask?.cancel()
         curlResyncTask = nil
         curlSnapshotLocator = nil
+        curlSettlingTurnUntil = 0
         isCurlCapturing = false
         curlPrefetch = nil
         curlCommitNeedsResync = false
@@ -248,8 +200,8 @@ extension ReaderViewModel {
     }
 
     /// 滑动模式无级调速点击翻页：
-    /// 用 120Hz `UIViewPropertyAnimator` 驱动旧页快照按当前点击节奏（0.10s–0.32s）平滑滑出，
-    /// 露出底层已提交的新页；连点中途到来时平滑压缩剩余时长，手势拖页仍完全由 Readium 原生惯性接管。
+    /// 用 120Hz `UIViewPropertyAnimator` 驱动旧页快照按当前点击节奏（0.085s–0.30s）平滑滑出，
+    /// 露出底层已提交的新页；连点中途到来时从真实 presentation 坐标单调接管加速，杜绝换曲线倒退回跳。
     private func turnPageWithSteplessSlide(forward: Bool, duration: TimeInterval) async -> Bool {
         let options = NavigatorGoOptions(animated: false)
         guard let view = navigator.view,
@@ -288,6 +240,12 @@ extension ReaderViewModel {
         }
 
         view.layoutIfNeeded()
+        if hasLoadingVisibleWebView() {
+            let deadline = ContinuousClock.now + .milliseconds(120)
+            while ContinuousClock.now < deadline, !Task.isCancelled, hasLoadingVisibleWebView() {
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+        }
         try? await Task.sleep(for: .milliseconds(18))
         guard pageTurnOverlay === overlay, overlay.superview === view else { return true }
         guard !Task.isCancelled else {
@@ -299,26 +257,23 @@ extension ReaderViewModel {
         let isRTL = navigator.presentation.readingProgression == .rtl
         let slideLeft = isRTL ? !forward : forward
         let shiftX = slideLeft ? -view.bounds.width : view.bounds.width
+        activeSlideTargetX = shiftX
+
         let timing = UICubicTimingParameters(
-            controlPoint1: CGPoint(x: 0.22, y: 1.0),
-            controlPoint2: CGPoint(x: 0.36, y: 1.0)
+            controlPoint1: CGPoint(x: 0.25, y: 0.90),
+            controlPoint2: CGPoint(x: 0.35, y: 1.00)
         )
         let animator = UIViewPropertyAnimator(duration: duration, timingParameters: timing)
         animator.addAnimations {
             overlay.transform = CGAffineTransform(translationX: shiftX, y: 0)
         }
         slideAnimator = animator
-        CurlLog.log("turn: slide stepless forward=\(forward) dur=\(String(format: "%.3f", duration))")
+        CurlLog.log("turn: slide stepless forward=\(forward) rtl=\(isRTL) shiftX=\(Int(shiftX)) dur=\(String(format: "%.3f", duration))")
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             slideTransitionContinuation = continuation
             animator.addCompletion { [weak self] _ in
-                Task { @MainActor in
-                    overlay.removeFromSuperview()
-                    if self?.pageTurnOverlay === overlay { self?.pageTurnOverlay = nil }
-                    if self?.slideAnimator === animator { self?.slideAnimator = nil }
-                    let cont = self?.slideTransitionContinuation
-                    self?.slideTransitionContinuation = nil
-                    cont?.resume()
+                MainActor.assumeIsolated {
+                    self?.finishSlideOverlay(overlay, animator: animator)
                 }
             }
             animator.startAnimation()
@@ -326,17 +281,56 @@ extension ReaderViewModel {
         return true
     }
 
+    private func finishSlideOverlay(_ overlay: UIView, animator: UIViewPropertyAnimator?) {
+        overlay.removeFromSuperview()
+        if pageTurnOverlay === overlay { pageTurnOverlay = nil }
+        if animator == nil || slideAnimator === animator {
+            slideAnimator = nil
+            activeSlideTargetX = 0
+        }
+        let cont = slideTransitionContinuation
+        slideTransitionContinuation = nil
+        cont?.resume()
+    }
+
+    /// 单调加速在飞滑页：读取当前屏幕真实 `presentation()` 位置并沿原目标方向收尾，
+    /// 绝不调用 `continueAnimation(withTimingParameters:)` 换曲线，彻底杜绝连点时页面倒退闪出反向动画。
     private func accelerateActiveSlideTransition(targetDuration: Double) {
-        guard let animator = slideAnimator, animator.isRunning else { return }
-        let clamped = min(max(targetDuration, 0.06), 0.20)
+        guard let animator = slideAnimator, animator.isRunning, let overlay = pageTurnOverlay else { return }
+        let clamped = min(max(targetDuration, 0.045), 0.16)
         let remaining = animator.duration * Double(1.0 - animator.fractionComplete)
-        guard remaining > clamped + 0.015 else { return }
-        animator.pauseAnimation()
-        let factor = CGFloat(min(max(clamped / max(animator.duration, 0.01), 0.15), 1.0))
-        animator.continueAnimation(
-            withTimingParameters: UICubicTimingParameters(animationCurve: .easeOut),
-            durationFactor: factor
+        guard remaining > clamped + 0.01 else { return }
+
+        let targetX = activeSlideTargetX
+        let rawTx = overlay.layer.presentation()?.affineTransform().tx ?? overlay.transform.tx
+        // 严格钳制在 [0, targetX] 单调区间内，保证视觉位移只进不退。
+        let currentTx: CGFloat = targetX < 0
+            ? min(0, max(targetX, rawTx))
+            : max(0, min(targetX, rawTx))
+
+        animator.stopAnimation(true)
+        slideAnimator = nil
+        overlay.transform = CGAffineTransform(translationX: currentTx, y: 0)
+
+        guard abs(targetX - currentTx) > 4 else {
+            finishSlideOverlay(overlay, animator: nil)
+            return
+        }
+
+        let fastAnimator = UIViewPropertyAnimator(
+            duration: clamped,
+            timingParameters: UICubicTimingParameters(animationCurve: .easeOut)
         )
+        fastAnimator.addAnimations {
+            overlay.transform = CGAffineTransform(translationX: targetX, y: 0)
+        }
+        fastAnimator.addCompletion { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.finishSlideOverlay(overlay, animator: fastAnimator)
+            }
+        }
+        slideAnimator = fastAnimator
+        fastAnimator.startAnimation()
     }
 
     private func stopActiveSlideTransition() {
@@ -344,6 +338,7 @@ extension ReaderViewModel {
             animator.stopAnimation(true)
             slideAnimator = nil
         }
+        activeSlideTargetX = 0
         let cont = slideTransitionContinuation
         slideTransitionContinuation = nil
         cont?.resume()

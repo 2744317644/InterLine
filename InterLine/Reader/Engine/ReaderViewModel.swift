@@ -86,6 +86,8 @@ final class ReaderViewModel: ObservableObject {
     var lastCurlCaptureTask: Task<Void, Never>?
     /// 当前快照对应的阅读位置；位置在卷页引擎之外变化（跳转 / 重排）时据此重新同步快照。
     var curlSnapshotLocator: Locator?
+    /// 卷页提交后短窗口内吸收 Readium 异步回报的新位置，避免误判为外部跳转并触发 500ms 三页全量重捕。
+    var curlSettlingTurnUntil: CFTimeInterval = 0
     var curlResyncTask: Task<Void, Never>?
     /// 降级自愈重捕计数：成功截到当前页或用户翻页 / 回前台时清零。
     var curlHealAttempts = 0
@@ -123,9 +125,10 @@ final class ReaderViewModel: ObservableObject {
     var pendingTurns: [(forward: Bool, animated: Bool?, originYRatio: Float?, pace: PageTurnPaceTracker.Pace)] = []
     /// 连续点击翻页节奏跟踪器：无级映射卷页/滑动/淡入动画时长。
     var pageTurnPace = PageTurnPaceTracker()
-    /// 可控时长滑动翻页动画器（支持连点中途无级加速）。
+    /// 可控时长滑动翻页动画器（支持连点中途无级单调加速，避免 UIViewPropertyAnimator 换曲线倒退回跳）。
     var slideAnimator: UIViewPropertyAnimator?
     var slideTransitionContinuation: CheckedContinuation<Void, Never>?
+    var activeSlideTargetX: CGFloat = 0
     /// 大幅跳转后短暂提供的「返回原位置」目标。
     @Published var jumpBackLocator: Locator?
     var jumpBackTask: Task<Void, Never>?
@@ -613,6 +616,17 @@ extension ReaderViewModel: EPUBNavigatorDelegate {
         guard (navigator as? EPUBNavigatorViewController) === self.navigator else { return }
         // 卷页预捕获的往返导航不产生真实阅读位置，跳过保存与 HUD 刷新。
         guard !isCurlCapturing else { return }
+        if CACurrentMediaTime() < curlSettlingTurnUntil, turnTask == nil, curlCommitTask == nil {
+            // 程序化卷页刚提交后 Readium 异步 JS 回报的最终页位置：
+            // 同步阅读位置与基准快照 locator，不再误触发整轮 500ms 三页重捕。
+            curlSettlingTurnUntil = 0
+            curlSnapshotLocator = locator
+            applyLocationChange(locator, allowCurlResync: false)
+            if let pager = curlPager, pager.needsNext || pager.needsPrevious {
+                refreshCurlSnapshots(resyncCurrent: false)
+            }
+            return
+        }
         applyLocationChange(locator, allowCurlResync: true)
     }
 

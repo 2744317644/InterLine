@@ -92,10 +92,19 @@ enum DiagnosticLogAnalyzer {
             {
                 record("CURL_ENGINE_STALL", line: line)
             }
+            // 5. 卷页动画掉帧（单次动画丢帧 ≥ 3 或最大帧间隔 ≥ 30ms）
+            if line.contains("curlStats:") {
+                let dropped = Self.extractInt(after: "dropped=", in: line) ?? 0
+                let maxMs = Self.extractInt(after: "maxMs=", in: line) ?? 0
+                if dropped >= 3 || maxMs >= 30 {
+                    record("FRAME_DROPPED", line: line)
+                }
+            }
         }
 
         let orderedCodes = [
             "ANIMATION_DROPPED",
+            "FRAME_DROPPED",
             "CANVAS_MISMATCH",
             "BLANK_PAGE_OR_FRAME",
             "CURL_ENGINE_STALL"
@@ -105,6 +114,13 @@ enum DiagnosticLogAnalyzer {
             return DiagnosticFinding(code: code, count: item.count, sample: item.sample)
         }
         return Summary(totalLines: rawLines.count, turnCount: turnCount, findings: findings)
+    }
+
+    private static func extractInt(after prefix: String, in line: String) -> Int? {
+        guard let range = line.range(of: prefix) else { return nil }
+        let suffix = line[range.upperBound...]
+        let digits = suffix.prefix { $0.isNumber }
+        return Int(digits)
     }
 }
 

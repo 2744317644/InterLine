@@ -27,6 +27,8 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
     var needsNext: Bool { nextTexture == nil }
     var needsPrevious: Bool { previousTexture == nil }
     var needsCurrent: Bool { currentTexture == nil }
+    /// 供宿主在后台线程预上传 `MTLTexture`（避免在 120Hz 卷页动画期间阻塞主线程）。
+    var metalDevice: MTLDevice { renderer.device }
 
     private let renderer: CurlMetalRenderer
     private let metalView: CurlMetalView
@@ -75,6 +77,13 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
     private var activeProgrammaticID: Int?
     private var suppressCommit = false
     private var lastRenderBlock: String?
+    /// 每次成功提交一帧 Metal 绘制后自增，用于避免同帧 `finishProgrammatic` + `rotate` 连续抢占两次 `nextDrawable`。
+    private var renderGeneration = 0
+    /// 单次卷页动画的轻量帧率遥测（仅在动画收尾时记录 1 条摘要，渲染热路径零分配）。
+    private var animFrames = 0
+    private var animDroppedFrames = 0
+    private var animMaxFrameMs: Double = 0
+    private var animStartWall: CFTimeInterval = 0
     /// 拖拽或手势回弹期间延迟应用的当前页快照，避免异步捕获把正在拖动的页面打回平铺态。
     private var pendingCurrentView: UIView?
     private var hasPendingCurrent = false
@@ -180,7 +189,8 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
         nextTexture = restoredTexture(stashedNext, for: view) ?? renderer.makeTexture(from: view)
         stashedNext = nil
         CurlLog.log("setNext: texture=\(nextTexture != nil)")
-        render()
+        // 平铺静止态（progress == 0）只采样 currentTexture，无需额外抢占 drawable 重绘。
+        if progress > 0.0001 { render() }
     }
 
     func setPrevious(_ view: UIView?) {
@@ -188,7 +198,7 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
         previousTexture = restoredTexture(stashedPrevious, for: view) ?? renderer.makeTexture(from: view)
         stashedPrevious = nil
         CurlLog.log("setPrevious: texture=\(previousTexture != nil)")
-        render()
+        if progress > 0.0001 { render() }
     }
 
     func clearNeighbors() {
@@ -198,7 +208,7 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
         previousTexture = nil
         stashedNext = nil
         stashedPrevious = nil
-        render()
+        if progress > 0.0001 { render() }
     }
 
     func suspendNeighbors() -> (next: UIView?, previous: UIView?) {
@@ -211,7 +221,7 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
         previousView = nil
         nextTexture = nil
         previousTexture = nil
-        render()
+        if progress > 0.0001 { render() }
         return retained
     }
 
@@ -370,6 +380,7 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
             peakTilt: peakTilt,
             commitDirection: forward
         )
+        resetAnimationStats()
         syncVisibility(renderIfRevealed: true)
         startDisplayLink()
         // 看门狗：按动画时长动态放宽，避免长时长动画被 1500ms 写死超时误中断。
@@ -385,11 +396,11 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
 
     func accelerateActiveTurn(targetDuration: Double) {
         guard case .timed(_, let to, let start, let duration, let peakTilt, let commitDirection) = animation else { return }
-        let clampedTarget = min(max(targetDuration, 0.07), 0.24)
+        let clampedTarget = min(max(targetDuration, 0.045), 0.24)
         let now = CACurrentMediaTime()
         let remaining = (start + duration) - now
         // 剩余时间已短于目标压缩时长时不再重置计时器，避免高频连点反复推迟收尾。
-        guard remaining > clampedTarget + 0.015 else { return }
+        guard remaining > clampedTarget + 0.01 else { return }
         animation = .timed(from: progress, to: to, start: now, duration: clampedTarget, peakTilt: peakTilt, commitDirection: commitDirection)
     }
 
@@ -407,6 +418,7 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
         activeProgrammaticID = nil
         animation = nil
         stopDisplayLink()
+        logAnimationStats(kind: "timed")
         if suppressCommit {
             suppressCommit = false
             progress = 0
@@ -419,8 +431,12 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
             progress = 1
             curlForward = direction
             renderForward = direction
-            render()
+            let beforeGen = renderGeneration
             onCommitTurn?(direction)
+            // 若宿主回调里已调用 rotate() 完成新页绘制，则跳过同帧多余的第二次 nextDrawable 抢占。
+            if renderGeneration == beforeGen {
+                render()
+            }
         } else {
             progress = 0
             curlForward = nil
@@ -441,11 +457,14 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
         if target == 1, let commit {
             progress = 1
             renderForward = commit
-            render()
             curlForward = nil
             hasPendingCurrent = false
             pendingCurrentView = nil
+            let beforeGen = renderGeneration
             onCommitTurn?(commit)
+            if renderGeneration == beforeGen {
+                render()
+            }
         } else {
             progress = 0
             curlForward = nil
@@ -571,7 +590,8 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
                     // 边界橡皮筋轻拉松手：软弹簧回弹 + 轻触觉反馈（遵循全局 app.haptics 开关），不再硬切归零。
                     if Self.isHapticsEnabled { boundaryHaptic.impactOccurred(intensity: 0.55) }
                     animation = .spring(target: 0, velocity: 0, stiffness: 320, commit: nil)
-                    lastFrameTime = CACurrentMediaTime()
+                    lastFrameTime = 0
+                    resetAnimationStats()
                     startDisplayLink()
                 } else {
                     progress = 0
@@ -600,7 +620,8 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
             } else {
                 animation = .spring(target: 0, velocity: vx, stiffness: adaptiveStiffness, commit: nil)
             }
-            lastFrameTime = CACurrentMediaTime()
+            lastFrameTime = 0
+            resetAnimationStats()
             startDisplayLink()
         case .cancelled, .failed:
             if case .timed = animation {
@@ -610,7 +631,8 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
             // 保留 curlForward 直到回弹动画收敛，避免回弹期间底层闪现成反方向页面。
             dragLocked = false
             animation = .spring(target: 0, velocity: 0, stiffness: 240, commit: nil)
-            lastFrameTime = CACurrentMediaTime()
+            lastFrameTime = 0
+            resetAnimationStats()
             startDisplayLink()
         default:
             break
@@ -661,8 +683,27 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
         @objc func step(_ link: CADisplayLink) { owner?.stepFrame(link) }
     }
 
+    private func resetAnimationStats() {
+        animFrames = 0
+        animDroppedFrames = 0
+        animMaxFrameMs = 0
+        animStartWall = CACurrentMediaTime()
+    }
+
+    private func logAnimationStats(kind: String) {
+        guard animFrames > 0 else { return }
+        let actual = max(0, CACurrentMediaTime() - animStartWall)
+        CurlLog.log(
+            "curlStats: kind=\(kind) frames=\(animFrames) dropped=\(animDroppedFrames) maxMs=\(Int(round(animMaxFrameMs))) dur=\(String(format: "%.3f", actual))"
+        )
+        animFrames = 0
+        animDroppedFrames = 0
+        animMaxFrameMs = 0
+    }
+
     private func startDisplayLink() {
         guard displayLink == nil else { return }
+        lastFrameTime = 0
         let link = CADisplayLink(target: DisplayLinkProxy(owner: self), selector: #selector(DisplayLinkProxy.step(_:)))
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
         link.add(to: .main, forMode: .common)
@@ -672,12 +713,27 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
     private func stopDisplayLink() {
         displayLink?.invalidate()
         displayLink = nil
+        lastFrameTime = 0
     }
 
     @objc private func stepFrame(_ link: CADisplayLink) {
-        let now = link.timestamp
-        let dt = Float(min(max(now - lastFrameTime, 0), 1.0 / 30.0))
-        lastFrameTime = now
+        // 使用 targetTimestamp 对齐屏幕真实呈现时刻：避免第 1 帧 timestamp 早于 start 而白画重复的 progress=0。
+        let presentNow = link.targetTimestamp > 0 ? link.targetTimestamp : link.timestamp
+        let nominalFrame = max(1.0 / 120.0, min(link.targetTimestamp - link.timestamp, 1.0 / 60.0))
+        let rawDelta: Double
+        if lastFrameTime > 0 {
+            rawDelta = max(0, presentNow - lastFrameTime)
+            let frameMs = rawDelta * 1000.0
+            if frameMs > animMaxFrameMs { animMaxFrameMs = frameMs }
+            if rawDelta > max(nominalFrame * 1.85, 0.018) {
+                animDroppedFrames += 1
+            }
+        } else {
+            rawDelta = nominalFrame
+        }
+        animFrames += 1
+        let dt = Float(min(max(rawDelta, 1.0 / 240.0), 1.0 / 30.0))
+        lastFrameTime = presentNow
         guard let animation else {
             stopDisplayLink()
             return
@@ -701,14 +757,18 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
                 progress = target
                 self.animation = nil
                 stopDisplayLink()
+                logAnimationStats(kind: "spring")
                 curlTilt = 0
                 isBoundaryTug = false
                 if target == 1, let commit {
-                    render()
                     curlForward = nil
                     hasPendingCurrent = false
                     pendingCurrentView = nil
+                    let beforeGen = renderGeneration
                     onCommitTurn?(commit)
+                    if renderGeneration == beforeGen {
+                        render()
+                    }
                 } else {
                     curlForward = nil
                     syncVisibility(renderIfRevealed: true)
@@ -720,7 +780,7 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
             curlTilt *= exp(-6.0 * dt)
             self.animation = .spring(target: target, velocity: velocity, stiffness: stiffness, commit: commit)
         case .timed(let from, let to, let start, let duration, let peakTilt, let commitDirection):
-            let t = Float(min(max((now - start) / max(duration, 0.001), 0), 1))
+            let t = Float(min(max((presentNow - start) / max(duration, 0.001), 0), 1))
             let eased = t < 0.5 ? 4 * t * t * t : 1 - pow(-2 * t + 2, 3) / 2
             progress = from + (to - from) * eased
             // 程序化翻页中段按点击高度产生自然倾角，起止归零平滑贴边。
@@ -731,9 +791,13 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
                 } else {
                     self.animation = nil
                     stopDisplayLink()
-                    render()
+                    logAnimationStats(kind: "timed")
                     curlForward = nil
+                    let beforeGen = renderGeneration
                     onCommitTurn?(commitDirection)
+                    if renderGeneration == beforeGen {
+                        render()
+                    }
                 }
                 return
             }
@@ -837,6 +901,9 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
             underlying: layers.underlying,
             clearColor: canvasColor
         )
+        if block == nil {
+            renderGeneration &+= 1
+        }
     }
 
     // MARK: - 测试钩子

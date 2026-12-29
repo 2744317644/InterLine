@@ -15,6 +15,7 @@ from pathlib import Path
 
 RULES = [
     ("ANIMATION_DROPPED", re.compile(r"curl no-snapshot direct|curlBurst:|burst:|comicTurn: fallback-no-anim|animated=false(?!.*(style=none|expectedNoAnim=true))")),
+    ("FRAME_DROPPED", re.compile(r"curlStats:.*(?:dropped=(?:[3-9]|\d{2,})|maxMs=(?:[3-9]\d|\d{3,}))")),
     ("CANVAS_MISMATCH", re.compile(r"canvasMismatch=true|ANOMALY:canvas")),
     ("BLANK_PAGE_OR_FRAME", re.compile(r"blank image rejected|trailingGuard: trimmed=|ANOMALY:blank")),
     ("CURL_ENGINE_STALL", re.compile(r"animateTurn: refused|animateTurn: watchdog fired|refresh: heal gave up|shader compile FAILED")),

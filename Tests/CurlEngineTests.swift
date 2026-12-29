@@ -457,8 +457,10 @@ final class CurlEngineTests: XCTestCase {
     }
 
     func testContinuousTurnLimitAndRapidAccelerationPreserveAnimation() throws {
+        XCTAssertEqual(ReaderViewModel.maxPendingTurns, 1,
+                       "连点待播槽位必须封顶为 1（最新点击覆盖旧排队），杜绝松手后继续拖尾翻页")
         XCTAssertGreaterThanOrEqual(ReaderViewModel.animatedContinuousTurnLimit, 3,
-                                    "连续点击 2–4 页应保持逐页翻页动画而非第 2 击即降级为无动画")
+                                    "连续点击应保持逐页翻页动画而非降级为无动画")
         guard let pager = MetalCurlPager.make() else {
             throw XCTSkip("模拟器无 Metal 设备")
         }
@@ -467,12 +469,69 @@ final class CurlEngineTests: XCTestCase {
         pager.setCurrent(view: solidView(.red))
         pager.setNext(solidView(.blue))
 
-        XCTAssertTrue(pager.animateTurn(forward: true, duration: 0.38, originYRatio: 0.6))
+        XCTAssertTrue(pager.animateTurn(forward: true, duration: 0.36, originYRatio: 0.6))
         XCTAssertFalse(pager.hostController.view.isHidden, "卷页动画期间 Metal 层应保持可见")
-        pager.accelerateActiveTurn(targetDuration: 0.11)
+        pager.accelerateActiveTurn(targetDuration: 0.05)
         XCTAssertFalse(pager.hostController.view.isHidden, "连点加速时不得中断或隐藏当前卷页动画")
-        XCTAssertLessThanOrEqual(pager.debugTimedRemainingDuration ?? 1.0, 0.15,
-                                 "无级加速应将在飞卷页剩余时长压缩到目标区间")
+        XCTAssertLessThanOrEqual(pager.debugTimedRemainingDuration ?? 1.0, 0.075,
+                                 "极速连点无级加速应将在飞卷页剩余时长压缩至 ~50ms 快速收尾")
+        pager.reset()
+    }
+
+    func testOffMainCompositeSnapshotAndPrebuiltTexturePath() async throws {
+        guard let pager = MetalCurlPager.make() else {
+            throw XCTSkip("模拟器无 Metal 设备")
+        }
+        let bounds = CGRect(x: 0, y: 0, width: 200, height: 400)
+        let redImage = try XCTUnwrap(solidView(.red).image?.cgImage)
+        let whiteImage = try XCTUnwrap(solidView(.white).image?.cgImage)
+        let device = pager.metalDevice
+
+        // 有效内容：离主线程单缓冲合成并直接产出 prebuilt MTLTexture，setCurrent 零开销接管。
+        let built = try XCTUnwrap(CurlMetalRenderer.buildCompositeSnapshot(
+            device: device,
+            bounds: bounds,
+            scale: 1,
+            primaryBG: SIMD4(1, 1, 1, 1),
+            items: [CurlCompositeItem(frame: bounds, cgImage: redImage, bgColor: SIMD4(1, 0, 0, 1))],
+            fillBandsForMultiple: false
+        ))
+        XCTAssertFalse(built.isBlank)
+        XCTAssertNotNil(built.texture)
+        let snapshotView = CurlSnapshotView(
+            image: UIImage(cgImage: built.cgImage),
+            frame: bounds,
+            prebuiltTexture: built.texture,
+            isBlankRejected: built.isBlank
+        )
+        pager.setCurrent(view: snapshotView)
+        XCTAssertFalse(pager.needsCurrent, "prebuiltTexture 应零拷贝直通 MetalCurlPager")
+
+        // 纯白空白帧：后台即标记 isBlankRejected，pager.setCurrent 应拒绝并保持 needsCurrent == true。
+        let blankBuilt = try XCTUnwrap(CurlMetalRenderer.buildCompositeSnapshot(
+            device: device,
+            bounds: bounds,
+            scale: 1,
+            primaryBG: SIMD4(1, 1, 1, 1),
+            items: [CurlCompositeItem(frame: bounds, cgImage: whiteImage, bgColor: SIMD4(1, 1, 1, 1))],
+            fillBandsForMultiple: false
+        ))
+        XCTAssertTrue(blankBuilt.isBlank)
+        XCTAssertNil(blankBuilt.texture)
+        let blankView = CurlSnapshotView(
+            image: UIImage(cgImage: blankBuilt.cgImage),
+            frame: bounds,
+            prebuiltTexture: blankBuilt.texture,
+            isBlankRejected: blankBuilt.isBlank
+        )
+        pager.setCurrent(view: blankView)
+        XCTAssertTrue(pager.needsCurrent, "纯白预合成快照必须被拒绝")
+
+        // 验证诊断分析器可识别 curlStats 掉帧异常，同时放行流畅帧率。
+        let smoothSummary = DiagnosticLogAnalyzer.analyze("[12:00:00.000] [CURL] curlStats: kind=timed frames=42 dropped=0 maxMs=11 dur=0.355\n")
+        XCTAssertTrue(smoothSummary.findings.isEmpty)
+        let droppedSummary = DiagnosticLogAnalyzer.analyze("[12:00:00.000] [CURL] curlStats: kind=timed frames=18 dropped=5 maxMs=42 dur=0.380\n")
+        XCTAssertEqual(droppedSummary.findings.map(\.code), ["FRAME_DROPPED"])
     }
 
     // MARK: -  helpers

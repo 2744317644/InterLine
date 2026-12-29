@@ -2,10 +2,10 @@ import Foundation
 import QuartzCore
 
 /// 翻页速度无级自适应跟踪器（电子书与漫画共用）：
-/// 通过对连续点击间隔做指数平滑（EMA）与 smoothstep 映射，将翻页动画时长无级连续调节：
-/// - 正常阅读单点（间隔 ≥ 0.75s）：全时长舒展动画（卷页 0.38s / 滑动 0.32s / 淡入 0.18s）；
-/// - 中速至极速连续翻页（间隔 0.75s → 0.14s）：时长无级收紧至 0.10s（淡入 0.08s），
-///   同时为在飞动画提供平滑压缩目标时长，保证任何翻页节奏下动画都跟手且不丢失。
+/// 通过对连续点击间隔做指数平滑（EMA）与 smoothstep 映射，将翻页动画时长严格匹配在点击节奏以内：
+/// - 正常阅读单点（间隔 ≥ 0.72s）：全时长舒展动画（卷页 0.36s / 滑动 0.30s / 淡入 0.16s）；
+/// - 中速至极速连续翻页（间隔 0.72s → 0.12s）：时长无级收紧至 0.085s（淡入 0.07s），
+///   且始终短于实际点击间隔，同时把在飞动画无级压缩至 0.045s–0.10s，保证「跟手不积压、最后按的一刻即最后一次翻页」。
 struct PageTurnPaceTracker: Equatable, Sendable {
     struct Pace: Equatable, Sendable {
         /// 归一化节奏因子：1.0 = 慢速舒展，0.0 = 极速连点。
@@ -17,9 +17,9 @@ struct PageTurnPaceTracker: Equatable, Sendable {
         let accelerateDuration: Double
     }
 
-    static let slowInterval: TimeInterval = 0.75
-    static let fastInterval: TimeInterval = 0.14
-    private static let smoothingAlpha: Double = 0.55
+    static let slowInterval: TimeInterval = 0.72
+    static let fastInterval: TimeInterval = 0.12
+    private static let smoothingAlpha: Double = 0.62
 
     private(set) var lastTapTime: CFTimeInterval?
     private(set) var smoothedInterval: TimeInterval?
@@ -67,10 +67,10 @@ struct PageTurnPaceTracker: Equatable, Sendable {
         let f = min(max(rawFactor, 0.0), 1.0)
         return Pace(
             factor: f,
-            curlDuration: lerp(0.10, 0.38, f),
-            slideDuration: lerp(0.10, 0.32, f),
-            fastFadeDuration: lerp(0.08, 0.18, f),
-            accelerateDuration: lerp(0.075, 0.16, f)
+            curlDuration: lerp(0.085, 0.36, f),
+            slideDuration: lerp(0.085, 0.30, f),
+            fastFadeDuration: lerp(0.07, 0.16, f),
+            accelerateDuration: lerp(0.045, 0.10, f)
         )
     }
 

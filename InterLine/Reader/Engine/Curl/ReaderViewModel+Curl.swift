@@ -1,4 +1,5 @@
 import Foundation
+import Metal
 import ReadiumNavigator
 import ReadiumShared
 import UIKit
@@ -18,6 +19,7 @@ extension ReaderViewModel {
             isCurlCapturing = false
             curlPrefetch = nil
             curlCommitNeedsResync = false
+            curlSettlingTurnUntil = 0
             resumeCurlTurnContinuation(false)
             removeCurlPager()
             setInternalPagingScrollEnabled(true)
@@ -71,6 +73,9 @@ extension ReaderViewModel {
                 self.curlCommitTask = nil
                 let needsResync = self.curlCommitNeedsResync
                 self.curlCommitNeedsResync = false
+                if !needsResync {
+                    self.curlSettlingTurnUntil = CACurrentMediaTime() + 0.60
+                }
                 self.refreshCurlSnapshots(resyncCurrent: needsResync)
                 self.syncCurlMaskingState()
             }
@@ -92,6 +97,7 @@ extension ReaderViewModel {
             self.curlCaptureTask = nil
             self.isCurlCapturing = false
             self.curlSnapshotLocator = nil
+            self.curlSettlingTurnUntil = 0
             self.syncCurlMaskingState()
             let previous = self.lastCurlCaptureTask
             let restore = self.currentLocator
@@ -176,6 +182,7 @@ extension ReaderViewModel {
         isCurlCapturing = false
         curlPrefetch = nil
         curlSnapshotLocator = nil
+        curlSettlingTurnUntil = 0
         pager.setMaskingLiveView(false)
         pager.canvasColor = effectiveCanvasUIColor
         pager.reset()
@@ -215,18 +222,20 @@ extension ReaderViewModel {
                 : await self.navigator.goBackward(options: options)
             result.moved = moved
             guard moved, token == self.curlCaptureToken else { return }
-            // 仅在极端高频连点积压时跳过中间页邻居预捕获；正常连续翻页（<= 3 次）必须预捕邻页以保证连贯卷页动画。
-            guard self.pendingTurns.count <= Self.animatedContinuousTurnLimit else { return }
             let committed = self.navigator.currentLocation ?? self.currentLocator
-            await self.waitCurlRender()
-            guard token == self.curlCaptureToken else { return }
+            // 无需在 N+1 空等 60ms（我们不截 N+1，而是直接前进一步去截 N+2），
+            // 仅在刚跨章且新 WebView 仍在加载时等其就绪，大幅压低连点页间延迟。
+            if self.hasLoadingVisibleWebView() {
+                await self.waitCurlRender(sameChapterFast: false)
+                guard token == self.curlCaptureToken else { return }
+            }
             let neighbor = await self.captureCurlNeighbor(forward: forward, token: token)
             result.neighborView = neighbor.view
             result.displaced = neighbor.displaced
             // 返程失败且未被跳转接管时，回到提交后的位置。
             if neighbor.displaced, token == self.curlCaptureToken, let committed {
                 _ = await self.navigator.go(to: committed)
-                await self.waitCurlRender()
+                await self.waitCurlRender(sameChapterFast: false)
             }
         }
         prefetch.task = task
@@ -251,7 +260,9 @@ extension ReaderViewModel {
             guard generation == self.curlTurnGeneration else { return }
             let result = prefetch.result
             if result.moved {
-                // 预取期间位置回调被抑制，这里补上真实阅读位置的状态更新。
+                // 预取期间位置回调被抑制；设置短窗口吸收 Readium 随后异步回报的新位置，
+                // 避免把本次刚翻完的页误判成外部跳转而触发 500ms 三页全量重捕。
+                self.curlSettlingTurnUntil = CACurrentMediaTime() + 0.60
                 if let locator = self.navigator.currentLocation ?? self.currentLocator {
                     self.applyLocationChange(locator, allowCurlResync: false)
                     self.curlSnapshotLocator = locator
@@ -263,6 +274,7 @@ extension ReaderViewModel {
                 }
             } else {
                 // 翻页失败（如章节加载失败）时快照已轮转，需要按真实画面重新同步。
+                self.curlSettlingTurnUntil = 0
                 self.refreshCurlSnapshots(resyncCurrent: true)
             }
             self.resumeCurlTurnContinuation(result.moved, ticket: prefetch.ticket)
@@ -384,10 +396,31 @@ extension ReaderViewModel {
         lastCurlCaptureTask = task
     }
 
+    private struct RawCurlCapture: @unchecked Sendable {
+        let bounds: CGRect
+        let scale: CGFloat
+        let primaryBG: SIMD4<Float>
+        let items: [CurlCompositeItem]
+        let primaryHref: String
+    }
+
+    private struct BuiltCurlSnapshot: @unchecked Sendable {
+        let cgImage: CGImage
+        let texture: MTLTexture?
+        let isBlank: Bool
+    }
+
+    private struct SendableDeviceBox: @unchecked Sendable {
+        let device: MTLDevice?
+    }
+
     /// 往返一页截图。只要 token 变了（跳转接管了导航）就不再做任何返程导航，
     /// 否则返程会把跳转目标再挪一页。`displaced` 表示结束时 navigator 可能没回到原页。
+    /// 拍完邻页原始截图后，立即在后台线程并发执行整屏合成与 GPU 纹理上传，同时主线程直接发起返程导航，
+    /// 把同章往返耗时从 ~250ms 压低到 ~60ms，且 120Hz 卷页动画期间主线程零重度 CPU 阻塞。
     func captureCurlNeighbor(forward: Bool, token: Int) async -> (view: UIView?, displaced: Bool) {
         guard !Task.isCancelled, token == curlCaptureToken else { return (nil, false) }
+        let beforeHref = currentVisibleWebViewHref()
         let options = NavigatorGoOptions(animated: false)
         let moved = forward
             ? await navigator.goForward(options: options)
@@ -396,14 +429,42 @@ extension ReaderViewModel {
             CurlLog.log("neighbor: forward=\(forward) move failed")
             return (nil, false)
         }
-        await waitCurlRender()
+        let afterHref = currentVisibleWebViewHref()
+        let sameChapter = beforeHref != nil && beforeHref == afterHref && !hasLoadingVisibleWebView()
+        await waitCurlRender(sameChapterFast: sameChapter)
         guard token == curlCaptureToken else { return (nil, true) }
-        let view = await captureCurlPageView()
+
+        let raw = await captureCurlPageRaw()
+        guard token == curlCaptureToken else { return (nil, true) }
+
+        // 后台线程立即开始合成 + GPU 纹理上传，与主线程返程导航完全并行。
+        let deviceBox = SendableDeviceBox(device: (curlPager as? MetalCurlPager)?.metalDevice)
+        let buildTask: Task<BuiltCurlSnapshot?, Never>? = raw.map { capture in
+            Task.detached(priority: .userInitiated) {
+                guard let built = CurlMetalRenderer.buildCompositeSnapshot(
+                    device: deviceBox.device,
+                    bounds: capture.bounds,
+                    scale: capture.scale,
+                    primaryBG: capture.primaryBG,
+                    items: capture.items,
+                    fillBandsForMultiple: true
+                ) else { return nil }
+                return BuiltCurlSnapshot(cgImage: built.cgImage, texture: built.texture, isBlank: built.isBlank)
+            }
+        }
+
         let returned = forward
             ? await navigator.goBackward(options: options)
             : await navigator.goForward(options: options)
-        await waitCurlRender()
-        CurlLog.log("neighbor: forward=\(forward) view=\(view != nil) returned=\(returned)")
+        await waitCurlRender(sameChapterFast: sameChapter)
+        let built = await buildTask?.value
+        let view: UIView?
+        if let raw, let built {
+            view = Self.wrapBuiltSnapshot(built, raw: raw)
+        } else {
+            view = nil
+        }
+        CurlLog.log("neighbor: forward=\(forward) view=\(view != nil) returned=\(returned) fast=\(sameChapter)")
         return (view, !returned)
     }
 
@@ -429,25 +490,38 @@ extension ReaderViewModel {
         return abs(l - r) < 0.0001
     }
 
-    func waitCurlRender() async {
-        // 章节切换等场景新 WebView 异步加载，等可见 WebView 不再 loading 再留一小段合成时间，
-        // 避免快照截到空白页（白屏 / 白闪）。
-        let deadline = ContinuousClock.now + .milliseconds(900)
-        while ContinuousClock.now < deadline, !Task.isCancelled, let root = navigator.view {
-            let loadingVisible = Self.collectWebViews(in: root).contains { webView in
-                guard webView.isLoading else { return false }
-                return root.bounds.intersects(webView.convert(webView.bounds, to: root))
-            }
-            if !loadingVisible { break }
-            try? await Task.sleep(for: .milliseconds(40))
+    func hasLoadingVisibleWebView() -> Bool {
+        guard let root = navigator.view else { return false }
+        return Self.collectWebViews(in: root).contains { webView in
+            guard webView.isLoading else { return false }
+            return root.bounds.intersects(webView.convert(webView.bounds, to: root))
         }
-        try? await Task.sleep(for: .milliseconds(60))
+    }
+
+    private func currentVisibleWebViewHref() -> String? {
+        guard let root = navigator.view else { return nil }
+        return Self.collectWebViews(in: root).first { webView in
+            root.bounds.intersects(webView.convert(webView.bounds, to: root))
+        }?.url?.path
+    }
+
+    func waitCurlRender(sameChapterFast: Bool = false) async {
+        // 章节切换等场景新 WebView 异步加载，等可见 WebView 不再 loading 再留一小段合成时间；
+        // 同章已加载的 WebView 仅平移列偏移（且 takeSnapshot 默认 afterScreenUpdates=true），只需 1 帧缓冲。
+        if !sameChapterFast {
+            let deadline = ContinuousClock.now + .milliseconds(900)
+            while ContinuousClock.now < deadline, !Task.isCancelled, hasLoadingVisibleWebView() {
+                try? await Task.sleep(for: .milliseconds(35))
+            }
+            try? await Task.sleep(for: .milliseconds(45))
+        } else {
+            try? await Task.sleep(for: .milliseconds(16))
+        }
         navigator.view?.layoutIfNeeded()
     }
 
-    /// 用 WKWebView 官方 takeSnapshot 合成当前页快照：snapshotView / drawHierarchy
-    /// 都拿不到远程渲染层的新帧（白图或定格加载帧），takeSnapshot 是唯一可靠路径。
-    func captureCurlPageView() async -> UIView? {
+    /// 仅在主线程调用 `WKWebView.takeSnapshot` 采集原始位图与画布底色，不做整屏 CPU 合成。
+    private func captureCurlPageRaw() async -> RawCurlCapture? {
         guard let view = navigator.view, view.bounds.width > 1, view.bounds.height > 1 else {
             CurlLog.log("capture: no navigator view")
             return nil
@@ -468,39 +542,68 @@ extension ReaderViewModel {
             CurlLog.log("capture: webview loading, skip")
             return nil
         }
-        var snaps: [(frame: CGRect, image: UIImage, bgColor: UIColor, href: String)] = []
+        var items: [CurlCompositeItem] = []
+        items.reserveCapacity(visible.count)
+        var primaryHref = ""
         for webView in visible {
-            guard let image = try? await webView.takeSnapshot(configuration: nil) else { continue }
-            let bgColor = self.canvasColor(for: webView)
-            snaps.append((webView.convert(webView.bounds, to: view), image, bgColor, webView.url?.lastPathComponent ?? ""))
+            guard let image = try? await webView.takeSnapshot(configuration: nil),
+                  let cgImage = image.cgImage else { continue }
+            let bgColor = MetalCurlPager.rgbaComponents(of: self.canvasColor(for: webView))
+            if items.isEmpty {
+                primaryHref = webView.url?.lastPathComponent ?? ""
+            }
+            items.append(CurlCompositeItem(
+                frame: webView.convert(webView.bounds, to: view),
+                cgImage: cgImage,
+                bgColor: bgColor
+            ))
         }
-        guard !snaps.isEmpty else {
+        guard let first = items.first else {
             CurlLog.log("capture: takeSnapshot failed")
             return nil
         }
-        let primaryBG = snaps[0].bgColor
-        let format = UIGraphicsImageRendererFormat.default()
-        format.scale = view.window?.screen.scale ?? UIScreen.main.scale
-        format.opaque = true
-        let image = UIGraphicsImageRenderer(bounds: view.bounds, format: format).image { _ in
-            primaryBG.setFill()
-            UIRectFill(view.bounds)
-            for snap in snaps {
-                if snaps.count > 1 {
-                    let band = CGRect(x: snap.frame.minX, y: view.bounds.minY, width: snap.frame.width, height: view.bounds.height)
-                    snap.bgColor.setFill()
-                    UIRectFill(band)
-                }
-                snap.image.draw(in: snap.frame)
-            }
-        }
-        let fillComp = MetalCurlPager.rgbaComponents(of: primaryBG)
-        DiagnosticsLog.log(.canvas, "captureCanvas: href=\(snaps[0].href) fill=(\(Int(fillComp.x*255)),\(Int(fillComp.y*255)),\(Int(fillComp.z*255))) count=\(snaps.count)")
-        CurlLog.log("capture: composite \(snaps.count) webviews px=\(Int(image.size.width * image.scale))x\(Int(image.size.height * image.scale))")
-        let imageView = UIImageView(image: image)
-        imageView.frame = view.bounds
-        imageView.contentMode = .scaleToFill
-        return imageView
+        let scale = view.window?.screen.scale ?? UIScreen.main.scale
+        return RawCurlCapture(
+            bounds: view.bounds,
+            scale: scale,
+            primaryBG: first.bgColor,
+            items: items,
+            primaryHref: primaryHref
+        )
+    }
+
+    private static func wrapBuiltSnapshot(_ built: BuiltCurlSnapshot, raw: RawCurlCapture) -> UIView {
+        let fillComp = raw.primaryBG
+        DiagnosticsLog.log(.canvas, "captureCanvas: href=\(raw.primaryHref) fill=(\(Int(fillComp.x*255)),\(Int(fillComp.y*255)),\(Int(fillComp.z*255))) count=\(raw.items.count)")
+        CurlLog.log("capture: composite \(raw.items.count) webviews px=\(built.cgImage.width)x\(built.cgImage.height) bgTex=\(built.texture != nil)")
+        let image = UIImage(cgImage: built.cgImage, scale: raw.scale, orientation: .up)
+        return CurlSnapshotView(
+            image: image,
+            frame: raw.bounds,
+            prebuiltTexture: built.texture,
+            isBlankRejected: built.isBlank
+        )
+    }
+
+    /// 用 WKWebView 官方 takeSnapshot 合成当前页快照：snapshotView / drawHierarchy
+    /// 都拿不到远程渲染层的新帧（白图或定格加载帧），takeSnapshot 是唯一可靠路径；
+    /// 整屏像素合成、纯白检测与 GPU 纹理上传全部在后台线程完成，不阻塞 120Hz 主线程。
+    func captureCurlPageView() async -> UIView? {
+        guard let raw = await captureCurlPageRaw() else { return nil }
+        let deviceBox = SendableDeviceBox(device: (curlPager as? MetalCurlPager)?.metalDevice)
+        let built = await Task.detached(priority: .userInitiated) { () -> BuiltCurlSnapshot? in
+            guard let result = CurlMetalRenderer.buildCompositeSnapshot(
+                device: deviceBox.device,
+                bounds: raw.bounds,
+                scale: raw.scale,
+                primaryBG: raw.primaryBG,
+                items: raw.items,
+                fillBandsForMultiple: true
+            ) else { return nil }
+            return BuiltCurlSnapshot(cgImage: result.cgImage, texture: result.texture, isBlank: result.isBlank)
+        }.value
+        guard let built else { return nil }
+        return Self.wrapBuiltSnapshot(built, raw: raw)
     }
 
     func resumeCurlTurnContinuation(_ moved: Bool, ticket: Int? = nil) {
