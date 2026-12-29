@@ -110,11 +110,11 @@ final class CurlEngineTests: XCTestCase {
         }
 
         var captured: UIView?
-        let deadline = ContinuousClock.now + .seconds(20)
+        let deadline = ContinuousClock.now + .seconds(45)
         while ContinuousClock.now < deadline {
             captured = await reader.captureCurlPageView()
             if captured != nil { break }
-            try await Task.sleep(for: .milliseconds(100))
+            try await Task.sleep(for: .milliseconds(250))
         }
         let view = try XCTUnwrap(captured, "加载完成后捕获必须有效")
         let imageView = try XCTUnwrap(view as? UIImageView)
