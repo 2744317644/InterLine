@@ -51,15 +51,18 @@ struct ComicPagerConfig: Equatable {
     let doubleZoom: CGFloat
     let renderOptions: ComicPageRenderOptions
     let background: ComicBackground
-    let animatePageTurn: Bool
+    let pageTurnStyle: ComicPageTurnStyle
     let edgeRatio: Double
     let tapZones: ReaderTapZoneLayout
 
+    var animatePageTurn: Bool { pageTurnStyle != .none }
+    var usesCurl: Bool { pageTurnStyle == .curl }
     var canZoom: Bool { !layout.double }
 }
 
 /// 原生 UIKit `UIPageViewController(.scroll)` 漫画分页视图：
-/// 与小说阅读器及系统「照片」共享同一套硬件加速分页物理引擎、跟手惯性与原生 `UIScrollView` 缩放手感。
+/// 与小说阅读器及系统「照片」共享同一套硬件加速分页物理引擎、跟手惯性与原生 `UIScrollView` 缩放手感；
+/// 翻页效果选「卷页」时无缝叠加自研 `MetalCurlPager`（空闲透传保留原生 1×–4× 缩放）。
 struct ComicPagedRepresentable: UIViewControllerRepresentable {
     let source: ComicPageSource
     let pageIndex: Int
@@ -112,7 +115,7 @@ struct ComicPagedRepresentable: UIViewControllerRepresentable {
     }
 }
 
-/// 托管 `UIPageViewController(transitionStyle: .scroll)` 的宿主控制器：
+/// 托管 `UIPageViewController(transitionStyle: .scroll)` 与可选 `MetalCurlPager` 的宿主控制器：
 /// 处理 LTR/RTL 数据源、0ms 翻页热区点击、中心区/放大态双击缩放、滑页自动收起工具栏与邻居预取。
 final class ComicPagerHostController: UIViewController,
     UIPageViewControllerDataSource,
@@ -127,6 +130,10 @@ final class ComicPagerHostController: UIViewController,
     private var onHideChrome: () -> Void
 
     private let pageViewController: UIPageViewController
+    private weak var internalScrollView: UIScrollView?
+    private var curlPager: MetalCurlPager?
+    private var curlSnapshotTask: Task<Void, Never>?
+    private var curlSyncToken = 0
     private var singleTapGesture: UITapGestureRecognizer!
     private var doubleTapGesture: UITapGestureRecognizer!
     private var isProgrammaticTransition = false
@@ -162,6 +169,10 @@ final class ComicPagerHostController: UIViewController,
         fatalError("init(coder:) has not been implemented")
     }
 
+    deinit {
+        curlSnapshotTask?.cancel()
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = config.background.uiColor
@@ -178,6 +189,7 @@ final class ComicPagerHostController: UIViewController,
 
         // 被动监听 UIPageViewController 内部 UIScrollView 的拖动手势，用户刚开始滑页立刻收起悬浮工具栏。
         if let internalScroll = pageViewController.view.subviews.compactMap({ $0 as? UIScrollView }).first {
+            internalScrollView = internalScroll
             internalScroll.panGestureRecognizer.addTarget(self, action: #selector(handleInternalPan(_:)))
             if #available(iOS 26.0, *) {
                 internalScroll.topEdgeEffect.isHidden = true
@@ -203,6 +215,7 @@ final class ComicPagerHostController: UIViewController,
             pageViewController.setViewControllers([initialVC], direction: .forward, animated: false)
             prefetchNeighbors(around: currentAnchor)
         }
+        syncCurlPager()
     }
 
     override func viewDidLayoutSubviews() {
@@ -211,6 +224,9 @@ final class ComicPagerHostController: UIViewController,
         guard currentSize.width > 0, currentSize.height > 0, currentSize != lastViewportSize else { return }
         lastViewportSize = currentSize
         prefetchNeighbors(around: currentAnchor)
+        if curlPager != nil {
+            refreshCurlSnapshots(resyncCurrent: true)
+        }
     }
 
     // MARK: - 来自 SwiftUI 的同步更新
@@ -237,16 +253,27 @@ final class ComicPagerHostController: UIViewController,
         let visualChanged = oldConfig.fit != newConfig.fit
             || oldConfig.renderOptions != newConfig.renderOptions
             || oldConfig.background != newConfig.background
+        let curlModeChanged = oldConfig.pageTurnStyle != newConfig.pageTurnStyle
 
         guard newConfig.layout.count > 0 else { return }
+
+        if curlModeChanged {
+            syncCurlPager()
+        } else if let pager = curlPager {
+            pager.isRTL = newConfig.rtl
+            pager.canvasColor = newConfig.background.uiColor.resolvedColor(with: traitCollection)
+        }
 
         if structuralChanged {
             currentAnchor = desiredAnchor
             isProgrammaticTransition = false
             queuedTurn = nil
+            curlPager?.reset()
+            curlPager?.clearNeighbors()
             let vc = makeSpreadController(anchor: desiredAnchor)
             pageViewController.setViewControllers([vc], direction: .forward, animated: false)
             prefetchNeighbors(around: desiredAnchor)
+            if curlPager != nil { refreshCurlSnapshots(resyncCurrent: true) }
             return
         }
 
@@ -256,6 +283,10 @@ final class ComicPagerHostController: UIViewController,
             pageViewController.dataSource = nil
             pageViewController.dataSource = self
             prefetchNeighbors(around: currentAnchor)
+            if curlPager != nil {
+                curlPager?.clearNeighbors()
+                refreshCurlSnapshots(resyncCurrent: true)
+            }
         }
 
         if desiredAnchor != currentAnchor {
@@ -266,11 +297,19 @@ final class ComicPagerHostController: UIViewController,
             let isAdjacent = desiredAnchor == right || desiredAnchor == left
             let direction: UIPageViewController.NavigationDirection = desiredAnchor == left ? .reverse : .forward
             let shouldAnimate = lastChangeAnimated && newConfig.animatePageTurn && isAdjacent
+            if shouldAnimate, let pager = curlPager {
+                let forward = desiredAnchor == next
+                if pager.canAnimateTurn(forward: forward),
+                   pager.animateTurn(forward: forward, duration: 0.36, originYRatio: nil) {
+                    return
+                }
+            }
             if isProgrammaticTransition {
                 // 动画进行中：排队等它结束，避免非动画替换截断进行中的翻页。
                 queuedTurn = (target: desiredAnchor, animated: shouldAnimate, notifySwiftUI: false)
             } else {
-                transition(to: desiredAnchor, direction: direction, animated: shouldAnimate, notifySwiftUI: false)
+                transition(to: desiredAnchor, direction: direction, animated: shouldAnimate && curlPager == nil, notifySwiftUI: false)
+                if curlPager != nil { refreshCurlSnapshots(resyncCurrent: true) }
             }
         }
     }
@@ -279,9 +318,12 @@ final class ComicPagerHostController: UIViewController,
     func prepareForSnapshot(at page: Int) {
         guard config.layout.count > 0 else { return }
         queuedTurn = nil
+        curlPager?.setMaskingLiveView(false)
+        curlPager?.reset()
         let desiredAnchor = config.layout.pages(at: page).first ?? 0
         if desiredAnchor != currentAnchor {
             transition(to: desiredAnchor, direction: .forward, animated: false, notifySwiftUI: false)
+            if curlPager != nil { refreshCurlSnapshots(resyncCurrent: true) }
         }
         view.layoutIfNeeded()
     }
@@ -382,10 +424,20 @@ final class ComicPagerHostController: UIViewController,
         transition(to: queued.target, direction: direction, animated: animated, notifySwiftUI: queued.notifySwiftUI)
     }
 
-    private func turnPage(forward: Bool) {
+    private func turnPage(forward: Bool, originYRatio: Float? = nil) {
         onHideChrome()
         let target = config.layout.target(from: currentAnchor, forward: forward)
         guard target != currentAnchor else { return }
+        if let pager = curlPager {
+            if pager.canAnimateTurn(forward: forward),
+               pager.animateTurn(forward: forward, duration: 0.36, originYRatio: originYRatio) {
+                return
+            }
+            pager.reset()
+            transition(to: target, direction: .forward, animated: false, notifySwiftUI: true)
+            refreshCurlSnapshots(resyncCurrent: true)
+            return
+        }
         let direction: UIPageViewController.NavigationDirection
         if config.rtl {
             direction = forward ? .reverse : .forward
@@ -398,6 +450,154 @@ final class ComicPagerHostController: UIViewController,
             return
         }
         transition(to: target, direction: direction, animated: config.animatePageTurn, notifySwiftUI: true)
+    }
+
+    // MARK: - 漫画 Metal 卷页引擎协同
+
+    private func syncCurlPager() {
+        let shouldEnable = config.usesCurl && !UIAccessibility.isReduceMotionEnabled
+        internalScrollView?.isScrollEnabled = !shouldEnable
+        if !shouldEnable {
+            guard let pager = curlPager else { return }
+            curlSyncToken += 1
+            curlSnapshotTask?.cancel()
+            curlSnapshotTask = nil
+            pager.setMaskingLiveView(false)
+            pager.attachGestureHost(nil)
+            pager.reset()
+            pager.hostController.willMove(toParent: nil)
+            pager.hostController.view.removeFromSuperview()
+            pager.hostController.removeFromParent()
+            curlPager = nil
+            return
+        }
+        if let pager = curlPager {
+            pager.isRTL = config.rtl
+            pager.canvasColor = config.background.uiColor.resolvedColor(with: traitCollection)
+            return
+        }
+        guard let pager = MetalCurlPager.make() else {
+            internalScrollView?.isScrollEnabled = true
+            return
+        }
+        pager.isRTL = config.rtl
+        pager.canvasColor = config.background.uiColor.resolvedColor(with: traitCollection)
+        pager.canBeginDrag = { [weak self] in
+            self?.currentSpreadController?.isZoomed != true
+        }
+        pager.onCommitTurn = { [weak self] forward in
+            guard let self, let activePager = self.curlPager else { return }
+            self.onHideChrome()
+            let target = self.config.layout.target(from: self.currentAnchor, forward: forward)
+            guard target != self.currentAnchor else {
+                activePager.setMaskingLiveView(false)
+                activePager.reset()
+                return
+            }
+            activePager.setMaskingLiveView(true)
+            activePager.rotate(forward: forward)
+            self.transition(to: target, direction: .forward, animated: false, notifySwiftUI: true)
+            self.refreshCurlSnapshots(resyncCurrent: false, releaseMaskWhenReady: true)
+        }
+        pager.onTap = { [weak self] point in
+            self?.handleTapLocation(point)
+        }
+        pager.onFallbackSwipe = { [weak self] forward in
+            self?.turnPage(forward: forward)
+        }
+        addChild(pager.hostController)
+        pager.hostController.view.frame = view.bounds
+        pager.hostController.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(pager.hostController.view)
+        pager.hostController.didMove(toParent: self)
+        pager.attachGestureHost(view)
+        curlPager = pager
+        refreshCurlSnapshots(resyncCurrent: true)
+    }
+
+    private func refreshCurlSnapshots(resyncCurrent: Bool, releaseMaskWhenReady: Bool = false) {
+        guard let pager = curlPager, config.layout.count > 0 else { return }
+        let viewport = view.bounds.size
+        guard viewport.width > 1, viewport.height > 1 else {
+            if releaseMaskWhenReady { pager.setMaskingLiveView(false) }
+            return
+        }
+        let needCurrent = resyncCurrent || pager.needsCurrent
+        let needNext = resyncCurrent || pager.needsNext
+        let needPrev = resyncCurrent || pager.needsPrevious
+        guard needCurrent || needNext || needPrev else {
+            if releaseMaskWhenReady { pager.setMaskingLiveView(false) }
+            return
+        }
+
+        curlSyncToken += 1
+        let token = curlSyncToken
+        curlSnapshotTask?.cancel()
+        let anchor = currentAnchor
+        let next = nextAnchor(from: anchor)
+        let prev = prevAnchor(from: anchor)
+        let snapshotConfig = config
+        let scale = view.window?.screen.scale ?? UIScreen.main.scale
+        let traits = traitCollection
+
+        curlSnapshotTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if releaseMaskWhenReady, self.curlSyncToken == token {
+                    self.curlPager?.setMaskingLiveView(false)
+                }
+            }
+            if needCurrent {
+                let currentView = await ComicCurlSnapshotComposer.composeView(
+                    forAnchor: anchor,
+                    source: self.source,
+                    config: snapshotConfig,
+                    viewport: viewport,
+                    displayScale: scale,
+                    traitCollection: traits
+                )
+                guard self.curlSyncToken == token, let activePager = self.curlPager else { return }
+                activePager.setCurrent(view: currentView)
+            }
+            if releaseMaskWhenReady, self.curlSyncToken == token {
+                // 目标页底层 VC 已就位，先释放遮罩还原原生缩放交互，再在后台补齐相邻页纹理。
+                self.curlPager?.setMaskingLiveView(false)
+            }
+            if needNext {
+                let nextView: UIView?
+                if let next {
+                    nextView = await ComicCurlSnapshotComposer.composeView(
+                        forAnchor: next,
+                        source: self.source,
+                        config: snapshotConfig,
+                        viewport: viewport,
+                        displayScale: scale,
+                        traitCollection: traits
+                    )
+                } else {
+                    nextView = nil
+                }
+                guard self.curlSyncToken == token, let activePager = self.curlPager else { return }
+                activePager.setNext(nextView)
+            }
+            if needPrev {
+                let prevView: UIView?
+                if let prev {
+                    prevView = await ComicCurlSnapshotComposer.composeView(
+                        forAnchor: prev,
+                        source: self.source,
+                        config: snapshotConfig,
+                        viewport: viewport,
+                        displayScale: scale,
+                        traitCollection: traits
+                    )
+                } else {
+                    prevView = nil
+                }
+                guard self.curlSyncToken == token, let activePager = self.curlPager else { return }
+                activePager.setPrevious(prevView)
+            }
+        }
     }
 
     // MARK: - UIPageViewControllerDataSource
@@ -469,16 +669,22 @@ final class ComicPagerHostController: UIViewController,
 
     @objc private func handleSingleTap(_ recognizer: UITapGestureRecognizer) {
         guard recognizer.state == .ended else { return }
+        handleTapLocation(recognizer.location(in: view))
+    }
+
+    private func handleTapLocation(_ location: CGPoint) {
         if currentSpreadController?.isZoomed == true {
             onToggleChrome()
             return
         }
-        let location = recognizer.location(in: view)
+        let originYRatio: Float? = view.bounds.height > 0
+            ? Float(min(max(location.y / view.bounds.height, 0.15), 0.85))
+            : nil
         switch resolvedTapAction(at: location) {
         case .previousPage:
-            turnPage(forward: false)
+            turnPage(forward: false, originYRatio: originYRatio)
         case .nextPage:
-            turnPage(forward: true)
+            turnPage(forward: true, originYRatio: originYRatio)
         case .toggleMenu:
             onToggleChrome()
         case .none:

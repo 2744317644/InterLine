@@ -138,6 +138,7 @@ extension ReaderViewModel {
         isCurlCapturing = false
         curlPrefetch = nil
         curlCommitNeedsResync = false
+        syncCurlMaskingState()
         curlPager?.reset()
         curlPager?.clearNeighbors()
         resumeCurlTurnContinuation(false)

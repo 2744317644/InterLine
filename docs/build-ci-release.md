@@ -20,22 +20,21 @@
 
 ---
 
-## 2. 测试体系（`Tests/`）
+## 2. 测试体系（`Tests/`，按模块一对一对应）
 
-凡涉及纯业务逻辑、解析器、布局几何或状态持久化改动，必须补充或更新对应 `XCTest` 用例：
+`Tests/` 按业务模块一一对应拆分为 8 个核心测试套件与 1 个公共固件（`EPUBFixture.swift`）。凡涉及业务逻辑、解析器、几何、持久化或交互状态机改动，必须补充或更新对应模块的 `XCTest` 用例：
 
-| 测试文件 | 覆盖范围 |
-| --- | --- |
-| `SettingsAndBackupTests.swift` | 阅读/漫画偏好编解码、全局 ProMotion 刷新率锁、漫画目录网格几何、`applyCanvasColor` 浮层保护、`LibraryBackup` 整库备份恢复、`SettingsSearchIndex` 搜索索引、Bangumi 书名清洗与 infobox 解析。 |
-| `CurlEngineTests.swift` | Metal 卷页 shader 运行时编译、64×64 纯白检测、前/后翻实体书脊离屏帧渲染、坐标与速度缩放不变性、RTL 轮转、拖拽中断与弹簧提交交接、点击高度倾角映射、`applyPreferences` 视觉变更快照失效与 WebView 加载时序门。 |
-| `BookMetadataTests.swift` | 书籍元数据草稿与原子化修改回滚。 |
-| `ShelfTests.swift` / `ShelfCardLayoutTests.swift` / `CoverColorTests.swift` | 书架排序/筛选/搜索、卡片排版与封面取色算法。 |
-| `ComicFolderAndContentsTests.swift` | 漫画多格式解包、目录页序、分页/条漫布局与系列管理。 |
-| `EPUBCoverNavigationTests.swift` / `EPUBImportDiagnosticsTests.swift` / `PublisherPanelTests.swift` / `ReaderBackendReviewTests.swift` | EPUB 解析、导入诊断、封面导航、彩底延伸与 Readium 后端逻辑。 |
-| `ReaderTapZonesTests.swift` | 3×3 点击热区与自定义行高/列宽比例映射。 |
-| `CloudDriveTests.swift` | 百度网盘 / 阿里云盘协议解码、内置与自定义凭证切换逻辑。 |
-| `ReaderPanelTests.swift` | 真实模拟器加载 `ReaderSettingsFlow`（浅色/深色 × 半屏/展开两档高度），验证 sheet 高度比例并导出 `reader-panels` 截图制品。 |
-| `ReviewRegressionTests.swift` / `UIReviewP1Tests.swift`–`UIReviewRemainingTests.swift` | 历史审查修复与 UI 回归保护用例。 |
+| 测试文件 | 对应代码模块 | 覆盖范围 |
+| --- | --- | --- |
+| `LibraryAndShelfTests.swift` | `InterLine/App/` & `InterLine/Library/` | 书架排序/筛选/搜索/卡片布局、封面取色、书籍元数据编辑、系列管理、Bangumi 刮削与原子入库/删除/批量重试。 |
+| `EpubReaderTests.swift` | `InterLine/Reader/Engine/` | EPUB 封面导航与繁中阅读方向、出版商彩底与装帧保护、章节分页测算、目录折叠与索引、`applyCanvasColor` iOS 26 浮层防遮挡。 |
+| `CurlEngineTests.swift` | `InterLine/Reader/Engine/Curl/` | Metal shader 运行时编译、64×64 纯白检测、实体书脊前/后翻离屏渲染、缩放不变性、RTL 轮转、弹簧交接、点击高度倾角、`applyPreferences` 视觉失效、空闲透传显隐、漫画缩放拖拽门槛与漫画快照合成。 |
+| `ReaderControlsTests.swift` | `InterLine/Reader/Controls/` | 真实模拟器加载 `ReaderSettingsFlow` 导出 `reader-panels` 截图、阅读主题/排版/字距/进度单位/自动翻页/单书覆盖与 HUD 留白模型。 |
+| `ComicReaderTests.swift` | `InterLine/Comic/` | PDF/MOBI/EPUB 多格式解包与诊断、自动裁白边、分页/条漫/对开/胶片条/UIKit 目录网格几何、漫画阅读状态与翻页效果（滑动/卷页/无动画）编解码。 |
+| `UIToolkitTests.swift` | `InterLine/UI/` | 九宫格点击热区、自定义行高/列宽比例条、漫画独立热区覆盖与全局 ProMotion 刷新率锁。 |
+| `SettingsAndStatsTests.swift` | `InterLine/Settings/` & `InterLine/Stats/` | `LibraryBackup` 整库备份与恢复、EPUB 带元数据导出、`SettingsSearchIndex` 全文搜索、阅读会话跨零点拆分与月历图表统计。 |
+| `CloudDriveTests.swift` | `InterLine/Cloud/` | 百度网盘 / 阿里云盘 OAuth 协议、令牌刷新、内置与自定义凭证优先级、文件大小汇总与下载测速。 |
+| `EPUBFixture.swift` | 公共固件 | 内存合成流式/图片/繁中 EPUB 测试样本，供多个测试套件共用。 |
 
 ---
 

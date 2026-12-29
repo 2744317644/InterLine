@@ -252,8 +252,10 @@ struct ComicSettingsFlow: View {
                         Toggle(isOn: $settingsStore.settings.rightToLeft) {
                             Label("从右到左（日漫）", systemImage: "arrow.left.to.line")
                         }
-                        Toggle(isOn: animatePageTurnBinding) {
-                            Label("翻页动画", systemImage: "rectangle.on.rectangle")
+                        Picker("翻页效果", selection: pageTurnStyleBinding) {
+                            ForEach(ComicPageTurnStyle.allCases) { style in
+                                Label(style.displayName, systemImage: style.symbolName).tag(style)
+                            }
                         }
                     }
                 } label: {
@@ -435,10 +437,10 @@ struct ComicSettingsFlow: View {
         )
     }
 
-    private var animatePageTurnBinding: Binding<Bool> {
+    private var pageTurnStyleBinding: Binding<ComicPageTurnStyle> {
         Binding(
-            get: { settingsStore.settings.isPageTurnAnimated },
-            set: { settingsStore.settings.animatePageTurn = $0 }
+            get: { settingsStore.settings.resolvedPageTurnStyle },
+            set: { settingsStore.settings.resolvedPageTurnStyle = $0 }
         )
     }
 
@@ -593,10 +595,14 @@ private struct ComicCustomizeSettingsView: View {
                         .tint(.green)
                     }
 
-                    Toggle(isOn: animatePageTurnBinding) {
-                        Label("翻页动画", systemImage: "rectangle.on.rectangle")
+                    Picker(selection: pageTurnStyleBinding) {
+                        ForEach(ComicPageTurnStyle.allCases) { style in
+                            Text(style.displayName).tag(style)
+                        }
+                    } label: {
+                        Label("翻页效果", systemImage: settings.resolvedPageTurnStyle.symbolName)
                     }
-                    .tint(.green)
+                    .appSensoryFeedback(.selection, trigger: settings.resolvedPageTurnStyle)
                 } else {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
@@ -775,10 +781,10 @@ private struct ComicCustomizeSettingsView: View {
         )
     }
 
-    private var animatePageTurnBinding: Binding<Bool> {
+    private var pageTurnStyleBinding: Binding<ComicPageTurnStyle> {
         Binding(
-            get: { settingsStore.settings.isPageTurnAnimated },
-            set: { settingsStore.settings.animatePageTurn = $0 }
+            get: { settingsStore.settings.resolvedPageTurnStyle },
+            set: { settingsStore.settings.resolvedPageTurnStyle = $0 }
         )
     }
 }

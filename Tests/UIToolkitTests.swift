@@ -1,8 +1,11 @@
-import CoreGraphics
+import UIKit
 import XCTest
 @testable import InterLine
 
-final class ReaderTapZonesTests: XCTestCase {
+/// 通用交互基础设施测试：点击热区九宫格与比例条、全局 ProMotion 刷新率锁（对应 InterLine/UI/）。
+@MainActor
+final class UIToolkitTests: XCTestCase {
+    // MARK: - 点击热区与自定义比例
     func testDefaultCustomLayoutMapsRowsAndColumns() {
         let layout = ReaderTapZoneLayout(preset: .custom)
         let size = CGSize(width: 300, height: 900)
@@ -10,26 +13,22 @@ final class ReaderTapZonesTests: XCTestCase {
         XCTAssertEqual(layout.action(at: CGPoint(x: 150, y: 450), in: size), .toggleMenu)
         XCTAssertEqual(layout.action(at: CGPoint(x: 290, y: 890), in: size), .nextPage)
     }
-
     func testCustomGridUsesEditedCell() {
         var layout = ReaderTapZoneLayout(preset: .custom)
         layout.cells[8] = .none
         let action = layout.action(at: CGPoint(x: 299, y: 899), in: CGSize(width: 300, height: 900))
         XCTAssertEqual(action, .none)
     }
-
     func testStandardPresetKeepsScreenCenterMenu() {
         let layout = ReaderTapZoneLayout()
         XCTAssertEqual(layout.action(at: CGPoint(x: 10, y: 10), in: CGSize(width: 300, height: 900)), .toggleMenu)
     }
-
     func testNormalizationPadsShortGrid() {
         let normalized = ReaderTapZoneLayout.normalized([.none])
         XCTAssertEqual(normalized.count, 9)
         XCTAssertEqual(normalized[0], .none)
         XCTAssertEqual(Array(normalized[1...]), Array(ReaderTapZoneLayout.defaultCells[1...]))
     }
-
     func testCustomRowAndColumnSplitRatiosMapHitTargets() {
         var layout = ReaderTapZoneLayout(
             preset: .custom,
@@ -57,7 +56,6 @@ final class ReaderTapZonesTests: XCTestCase {
         layout.cells = ReaderTapZoneLayout.defaultCells
         XCTAssertTrue(layout.isDefaultCustom)
     }
-
     func testSplitNormalizationClampsOutOfRangeAndOverlap() {
         let clamped = ReaderTapZoneLayout.normalizedSplits([-0.2, 0.01])
         XCTAssertEqual(clamped[0], ReaderTapZoneLayout.minBandRatio, accuracy: 0.0001)
@@ -66,7 +64,6 @@ final class ReaderTapZonesTests: XCTestCase {
         let invalid = ReaderTapZoneLayout.normalizedSplits([0.5])
         XCTAssertEqual(invalid, ReaderTapZoneLayout.defaultSplits)
     }
-
     func testCodableRoundTripAndLegacyDefaultsForSplits() throws {
         let original = ReaderTapZoneLayout(
             preset: .custom,
@@ -83,5 +80,64 @@ final class ReaderTapZonesTests: XCTestCase {
         XCTAssertEqual(legacy.rowSplits, ReaderTapZoneLayout.defaultSplits)
         XCTAssertEqual(legacy.columnSplits, ReaderTapZoneLayout.defaultSplits)
         XCTAssertTrue(legacy.isDefaultCustom)
+    }
+    func testLegacyAllNoneGridRestoresMenuEntry() throws {
+        let json = #"{"preset":"custom","cells":["none","none","none","none","none","none","none","none","none"]}"#
+        let layout = try JSONDecoder().decode(ReaderTapZoneLayout.self, from: Data(json.utf8))
+        XCTAssertTrue(layout.cells.contains(.toggleMenu))
+        let center = layout.action(at: CGPoint(x: 150, y: 450), in: CGSize(width: 300, height: 900))
+        XCTAssertEqual(center, .toggleMenu)
+    }
+    func testNormalizationKeepsExistingMenuUntouched() {
+        let cells: [ReaderTapAction] = [.nextPage, .none, .none, .none, .none, .none, .none, .none, .toggleMenu]
+        XCTAssertEqual(ReaderTapZoneLayout.normalized(cells), cells)
+    }
+    func testComicGridCopiesAndMergesWithoutOverwritingReader() throws {
+        let name = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let interaction = ReaderInteractionStore(defaults: defaults)
+        interaction.layout.preset = .custom
+        XCTAssertFalse(interaction.hasComicOverride)
+        interaction.setComicOverride(true)
+        XCTAssertEqual(interaction.comicLayout, interaction.layout)
+        interaction.comicLayout.cells[0] = .nextPage
+        let reloaded = ReaderInteractionStore(defaults: defaults)
+        XCTAssertEqual(reloaded.layout.cells[0], .previousPage)
+        XCTAssertEqual(reloaded.comicLayout.cells[0], .nextPage)
+        reloaded.setComicOverride(false)
+        XCTAssertEqual(reloaded.comicLayout, reloaded.layout)
+        XCTAssertFalse(ReaderInteractionStore(defaults: defaults).hasComicOverride)
+    }
+    // MARK: - 全局 ProMotion 高刷锁
+    func testHighRefreshManagerGlobalToggleAndPowerState() {
+        let suiteName = "com.interline.tests.highrefresh.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let manager = HighRefreshManager(defaults: defaults)
+        manager.setForegroundForTesting(true)
+        manager.setLowPowerModeForTesting(false)
+
+        XCTAssertTrue(manager.isEnabled)
+        XCTAssertTrue(manager.shouldRunDisplayLink)
+
+        manager.isEnabled = false
+        XCTAssertEqual(defaults.object(forKey: HighRefreshManager.defaultsKey) as? Bool, false)
+        XCTAssertFalse(manager.shouldRunDisplayLink)
+
+        defaults.set(true, forKey: HighRefreshManager.defaultsKey)
+        manager.reloadFromDefaults()
+        XCTAssertTrue(manager.isEnabled)
+        XCTAssertTrue(manager.shouldRunDisplayLink)
+
+        manager.setLowPowerModeForTesting(true)
+        XCTAssertFalse(manager.shouldRunDisplayLink)
+
+        manager.setLowPowerModeForTesting(false)
+        XCTAssertTrue(manager.shouldRunDisplayLink)
+
+        manager.setForegroundForTesting(false)
+        XCTAssertFalse(manager.shouldRunDisplayLink)
     }
 }

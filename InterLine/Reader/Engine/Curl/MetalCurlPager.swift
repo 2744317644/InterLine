@@ -12,6 +12,8 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
     var onTurnInterrupted: (() -> Void)?
     var onTap: ((CGPoint) -> Void)?
     var onFallbackSwipe: ((Bool) -> Void)?
+    /// 可选拖拽前置条件（例如漫画放大态返回 false，让缩放平移优先于卷页）。
+    var canBeginDrag: (() -> Bool)?
     var isRTL = false {
         didSet { if isRTL != oldValue { render() } }
     }
@@ -29,6 +31,14 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
     private let renderer: CurlMetalRenderer
     private let metalView: CurlMetalView
     private let boundaryHaptic = UIImpactFeedbackGenerator(style: .soft)
+    private lazy var panGesture: UIPanGestureRecognizer = {
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
+        pan.delegate = self
+        return pan
+    }()
+    private weak var gestureHostView: UIView?
+    /// 宿主是否要求持续覆盖真实页面（如预捕获往返导航或翻页提交落定期间）。
+    private var isMaskingLiveView = false
 
     private var currentTexture: MTLTexture?
     private var nextTexture: MTLTexture?
@@ -75,13 +85,13 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
         self.controller = UIViewController()
         super.init()
         metalView.onDrawableSizeChanged = { [weak self] in self?.render() }
+        metalView.isHidden = true
+        metalView.isUserInteractionEnabled = false
         controller.view = metalView
 
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
         metalView.addGestureRecognizer(tap)
-        let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
-        pan.delegate = self
-        metalView.addGestureRecognizer(pan)
+        metalView.addGestureRecognizer(panGesture)
     }
 
     static func make() -> MetalCurlPager? {
@@ -91,6 +101,43 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
 
     deinit {
         displayLink?.invalidate()
+    }
+
+    func attachGestureHost(_ hostView: UIView?) {
+        if let oldHost = gestureHostView, oldHost !== hostView {
+            oldHost.removeGestureRecognizer(panGesture)
+        }
+        gestureHostView = hostView
+        if let hostView {
+            metalView.removeGestureRecognizer(panGesture)
+            hostView.addGestureRecognizer(panGesture)
+        } else if panGesture.view !== metalView {
+            metalView.addGestureRecognizer(panGesture)
+        }
+    }
+
+    func setMaskingLiveView(_ masking: Bool) {
+        guard isMaskingLiveView != masking else { return }
+        isMaskingLiveView = masking
+        syncVisibility(renderIfRevealed: true)
+    }
+
+    /// 静止阅读（无拖拽、无动画、非预捕获/提交遮罩）时隐藏 Metal 层透传触摸，
+    /// 保留三张 GPU 纹理温热驻留，恢复原生 WKWebView 清晰度、选字/查词与实时排版预览。
+    private var shouldShowMetalView: Bool {
+        guard currentTexture != nil else { return false }
+        return isMaskingLiveView || dragLocked || animation != nil || progress > 0.0001
+    }
+
+    private func syncVisibility(renderIfRevealed: Bool) {
+        let visible = shouldShowMetalView
+        let wasHidden = metalView.isHidden
+        metalView.isHidden = !visible
+        metalView.isUserInteractionEnabled = visible
+        if visible && (wasHidden || renderIfRevealed) {
+            if wasHidden { metalView.layoutIfNeeded() }
+            render()
+        }
     }
 
     // MARK: - 快照纹理槽位
@@ -112,16 +159,14 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
         cancelProgrammaticTurnIfNeeded()
         currentView = view
         currentTexture = renderer.makeTexture(from: view)
-        // 栅格化失败时露出真实阅读视图，翻页走 ViewModel 的无快照兜底，避免白屏盖住内容。
-        metalView.isHidden = currentTexture == nil
-        CurlLog.log("setCurrent: texture=\(currentTexture != nil) hidden=\(metalView.isHidden)")
         progress = 0
         curlTilt = 0
         curlForward = nil
         isBoundaryTug = false
         animation = nil
         stopDisplayLink()
-        render()
+        syncVisibility(renderIfRevealed: true)
+        CurlLog.log("setCurrent: texture=\(currentTexture != nil) hidden=\(metalView.isHidden)")
     }
 
     private func applyPendingCurrentIfNeeded() {
@@ -216,8 +261,7 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
         isBoundaryTug = false
         animation = nil
         stopDisplayLink()
-        metalView.isHidden = currentTexture == nil
-        render()
+        syncVisibility(renderIfRevealed: true)
     }
 
     // MARK: - 静态工具转发（保持测试与调用点兼容）
@@ -326,6 +370,7 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
             peakTilt: peakTilt,
             commitDirection: forward
         )
+        syncVisibility(renderIfRevealed: true)
         startDisplayLink()
         // 看门狗：按动画时长动态放宽，避免长时长动画被 1500ms 写死超时误中断。
         let watchdogMs = Int(max(1.5, duration + 0.5) * 1000)
@@ -365,7 +410,7 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
             progress = 0
             curlForward = nil
             isBoundaryTug = false
-            render()
+            syncVisibility(renderIfRevealed: true)
             return
         }
         if finished {
@@ -378,7 +423,7 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
             progress = 0
             curlForward = nil
             isBoundaryTug = false
-            render()
+            syncVisibility(renderIfRevealed: true)
             onTurnInterrupted?()
         }
     }
@@ -402,7 +447,7 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
         } else {
             progress = 0
             curlForward = nil
-            render()
+            syncVisibility(renderIfRevealed: true)
             applyPendingCurrentIfNeeded()
         }
     }
@@ -419,7 +464,7 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
         progress = 0
         curlTilt = 0
         stopDisplayLink()
-        render()
+        syncVisibility(renderIfRevealed: true)
     }
 
     private static var isHapticsEnabled: Bool {
@@ -484,6 +529,7 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
                     isBoundaryTug = true
                     if Self.isHapticsEnabled { boundaryHaptic.prepare() }
                 }
+                syncVisibility(renderIfRevealed: false)
             }
             if let forward = curlForward {
                 renderForward = forward
@@ -512,8 +558,8 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
                     progress = 0
                     curlTilt = 0
                     isBoundaryTug = false
-                    render()
                     stopDisplayLink()
+                    syncVisibility(renderIfRevealed: true)
                     applyPendingCurrentIfNeeded()
                     let towardLeft = abs(translation.x) > 8 ? translation.x < 0 : velocity.x < 0
                     let logicalForward = isRTL ? !towardLeft : towardLeft
@@ -529,8 +575,8 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
                     progress = 0
                     curlTilt = 0
                     isBoundaryTug = false
-                    render()
                     stopDisplayLink()
+                    syncVisibility(renderIfRevealed: true)
                     applyPendingCurrentIfNeeded()
                 }
                 return
@@ -569,9 +615,21 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
 
     // MARK: - UIGestureRecognizerDelegate
 
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard gestureRecognizer === panGesture, let touched = touch.view else { return true }
+        // 放行原生文本选区手柄与控件，避免空闲透传下拖拽选字蓝点被卷页手势抢走。
+        if touched is UIControl { return false }
+        let name = String(describing: type(of: touched))
+        if name.contains("Selection") || name.contains("Grabber") || name.contains("RangeView") {
+            return false
+        }
+        return true
+    }
+
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return true }
         if case .timed = animation { return false }
+        if let canBeginDrag, !canBeginDrag() { return false }
         let velocity = pan.velocity(in: metalView)
         return abs(velocity.x) > abs(velocity.y)
     }
@@ -580,11 +638,12 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
         _ gestureRecognizer: UIGestureRecognizer,
         shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
     ) -> Bool {
-        // 避免与系统边缘侧滑返回冲突；保留与 NavigatorHostController 收起工具栏 pan 的并发。
+        // 避免与系统边缘侧滑返回及 WKWebView 内部选字/长按手势冲突；
+        // 仅允许与同一宿主容器上的 NavigatorHostController 工具栏收起手势并发。
         if otherGestureRecognizer is UIScreenEdgePanGestureRecognizer {
             return false
         }
-        return true
+        return otherGestureRecognizer.view === gestureRecognizer.view
     }
 
     // MARK: - 动画驱动
@@ -649,7 +708,7 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
                     onCommitTurn?(commit)
                 } else {
                     curlForward = nil
-                    render()
+                    syncVisibility(renderIfRevealed: true)
                     applyPendingCurrentIfNeeded()
                 }
                 return
@@ -807,11 +866,13 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
         curlForward = forward
         renderForward = forward
         progress = 0.25
+        syncVisibility(renderIfRevealed: false)
     }
 
     func debugSimulateDragCancel() {
         dragLocked = false
         animation = .spring(target: 0, velocity: 0, commit: nil)
+        syncVisibility(renderIfRevealed: false)
     }
 
     func debugSimulateCommittingSpring(forward: Bool, progress: Float = 0.6) {
@@ -820,6 +881,7 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
         renderForward = forward
         self.progress = progress
         animation = .spring(target: 1, velocity: 1.2, commit: forward)
+        syncVisibility(renderIfRevealed: false)
     }
 
     func debugInterruptSpringWithNewDrag() {
@@ -829,6 +891,7 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
     var debugCurlForward: Bool? { curlForward }
     var debugHasPendingCurrent: Bool { hasPendingCurrent }
     var debugAnchorY: Float { curlAnchorY }
+    var debugIsMetalHidden: Bool { metalView.isHidden }
     var debugTimedRemainingDuration: Double? {
         guard case .timed(_, _, let start, let duration, _, _) = animation else { return nil }
         return max(0, (start + duration) - CACurrentMediaTime())

@@ -1013,4 +1013,10 @@ final class CloudDriveTests: XCTestCase {
         XCTAssertEqual(DownloadSpeedTracker.format(3.84 * 1024 * 1024), "3.8 MB/s")
         XCTAssertEqual(DownloadSpeedTracker.format(1.25 * 1024 * 1024 * 1024), "1.25 GB/s")
     }
+
+    func testCloudSizeSeparatesUnknownFiles() {
+        let size = CloudSelectionSize(sizes: [0, 24, -1, 100])
+        XCTAssertEqual(size.known, 124)
+        XCTAssertEqual(size.unknown, 2)
+    }
 }

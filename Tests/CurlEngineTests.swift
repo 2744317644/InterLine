@@ -367,6 +367,89 @@ final class CurlEngineTests: XCTestCase {
         XCTAssertTrue(reader.debugHasCurlResyncTask, "切换主题后必须安排防抖重捕任务")
     }
 
+    func testIdlePassthroughHidesMetalViewAndRevealsOnDragOrMask() throws {
+        let pager = try XCTUnwrap(MetalCurlPager.make())
+        pager.setCurrent(view: solidView(.red))
+        pager.setNext(solidView(.blue))
+
+        // 静止阅读（非遮罩、无拖拽、无动画）时 Metal 层自动隐藏透传原生 WebView，同时纹理保持温热。
+        XCTAssertFalse(pager.needsCurrent)
+        XCTAssertTrue(pager.debugIsMetalHidden, "静止阅读时卷页层必须隐藏透传原生视图与选字")
+
+        // 预捕获/提交遮罩开启时立即显现覆盖底层导航；释放遮罩后自动回到透传态。
+        pager.setMaskingLiveView(true)
+        XCTAssertFalse(pager.debugIsMetalHidden, "遮罩态期间卷页层必须显示覆盖往返导航")
+        pager.setMaskingLiveView(false)
+        XCTAssertTrue(pager.debugIsMetalHidden, "释放遮罩且静止时必须恢复透传隐藏")
+
+        // 拖拽起步第 0 帧立即显现；reset 后回到隐藏透传。
+        pager.debugSimulateDragStart(forward: true)
+        XCTAssertFalse(pager.debugIsMetalHidden, "拖拽起手瞬间卷页层必须显现")
+        pager.reset()
+        XCTAssertTrue(pager.debugIsMetalHidden, "reset 回到平铺态后必须恢复隐藏透传")
+    }
+
+    func testCanBeginDragBlocksCurlWhenZoomed() throws {
+        let pager = try XCTUnwrap(MetalCurlPager.make())
+        var zoomed = true
+        pager.canBeginDrag = { !zoomed }
+        let pan = UIPanGestureRecognizer()
+        XCTAssertFalse(pager.gestureRecognizerShouldBegin(pan), "放大态必须阻止卷页抢夺平移手势")
+        zoomed = false
+        XCTAssertFalse(pager.gestureRecognizerShouldBegin(pan), "速度为 0 时横向门槛仍拦截")
+    }
+
+    func testComicCurlSnapshotComposerRendersSingleAndDoubleRTLSpreads() async throws {
+        let source = CurlTestComicSource(colors: [.red, .blue, .green])
+        let singleConfig = ComicPagerConfig(
+            layout: ComicSpread(count: 3, double: false, coverAlone: true),
+            rtl: false,
+            fit: "完整显示",
+            doubleTapZoomEnabled: false,
+            doubleZoom: 2.0,
+            renderOptions: ComicPageRenderOptions(),
+            background: .white,
+            pageTurnStyle: .curl,
+            edgeRatio: 0.3,
+            tapZones: ReaderTapZoneLayout()
+        )
+        let singleView = try XCTUnwrap(await ComicCurlSnapshotComposer.composeView(
+            forAnchor: 0,
+            source: source,
+            config: singleConfig,
+            viewport: CGSize(width: 300, height: 600),
+            displayScale: 1,
+            traitCollection: UITraitCollection(userInterfaceStyle: .light)
+        ) as? UIImageView)
+        let singleCG = try XCTUnwrap(singleView.image?.cgImage)
+        XCTAssertFalse(MetalCurlPager.isBlank(singleCG), "单页漫画快照合成不得为空白")
+
+        let doubleRTLConfig = ComicPagerConfig(
+            layout: ComicSpread(count: 3, double: true, coverAlone: true),
+            rtl: true,
+            fit: "完整显示",
+            doubleTapZoomEnabled: false,
+            doubleZoom: 2.0,
+            renderOptions: ComicPageRenderOptions(),
+            background: .black,
+            pageTurnStyle: .curl,
+            edgeRatio: 0.3,
+            tapZones: ReaderTapZoneLayout()
+        )
+        let doubleView = try XCTUnwrap(await ComicCurlSnapshotComposer.composeView(
+            forAnchor: 1,
+            source: source,
+            config: doubleRTLConfig,
+            viewport: CGSize(width: 600, height: 400),
+            displayScale: 1,
+            traitCollection: UITraitCollection(userInterfaceStyle: .dark)
+        ) as? UIImageView)
+        let doubleCG = try XCTUnwrap(doubleView.image?.cgImage)
+        let ratios = colorRatios(try XCTUnwrap(doubleView.image))
+        XCTAssertGreaterThan(ratios.blue, 0.1, "双页对开 RTL 快照应包含靠前页（蓝）")
+        XCTAssertFalse(MetalCurlPager.isBlank(doubleCG))
+    }
+
     // MARK: -  helpers
 
     private func solidView(_ color: UIColor) -> UIImageView {
@@ -405,5 +488,21 @@ final class CurlEngineTests: XCTestCase {
         }
         let total = Double(n * n)
         return (Double(red) / total, Double(blue) / total, Double(paper) / total)
+    }
+}
+
+private final class CurlTestComicSource: ComicPageSource {
+    let colors: [UIColor]
+    var pageCount: Int { colors.count }
+    init(colors: [UIColor]) { self.colors = colors }
+    func pageSize(at index: Int) -> CGSize { CGSize(width: 200, height: 300) }
+    func image(at index: Int, targetSize: CGSize, options: ComicPageRenderOptions) async -> UIImage? {
+        guard colors.indices.contains(index) else { return nil }
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: CGSize(width: 200, height: 300), format: format).image { ctx in
+            colors[index].setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 200, height: 300))
+        }
     }
 }

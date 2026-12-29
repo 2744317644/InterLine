@@ -491,7 +491,12 @@ struct GlobalComicSettingsView: View {
 
             Section {
                 if settings.layout != .vertical {
-                    Toggle("翻页动画", isOn: animatePageTurnBinding)
+                    Picker("翻页效果", selection: pageTurnStyleBinding) {
+                        ForEach(ComicPageTurnStyle.allCases) { style in
+                            Text(style.displayName).tag(style)
+                        }
+                    }
+                    .appSensoryFeedback(.selection, trigger: settings.resolvedPageTurnStyle)
                 }
                 Toggle("自动翻页", isOn: autoTurnBinding)
                 if settings.isAutoTurnEnabled {
@@ -547,8 +552,8 @@ struct GlobalComicSettingsView: View {
         Binding(get: { Double(settingsStore.settings.verticalSpacingPoints) }, set: { settingsStore.settings.verticalSpacing = $0 })
     }
 
-    private var animatePageTurnBinding: Binding<Bool> {
-        Binding(get: { settingsStore.settings.isPageTurnAnimated }, set: { settingsStore.settings.animatePageTurn = $0 })
+    private var pageTurnStyleBinding: Binding<ComicPageTurnStyle> {
+        Binding(get: { settingsStore.settings.resolvedPageTurnStyle }, set: { settingsStore.settings.resolvedPageTurnStyle = $0 })
     }
 
     private var autoTurnBinding: Binding<Bool> {

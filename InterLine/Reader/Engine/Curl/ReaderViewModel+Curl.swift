@@ -42,6 +42,8 @@ extension ReaderViewModel {
             CurlLog.log("commit: forward=\(forward) prefetch=\(self.curlPrefetch != nil)")
             self.hideChrome()
             self.curlTurnGeneration += 1
+            // 轮转前先锁定遮罩态，防止 rotate 把 progress 归零瞬间 Metal 层隐藏而闪出尚未翻页的旧 WKWebView。
+            pager.setMaskingLiveView(true)
             self.curlPager?.rotate(forward: forward)
             if let prefetch = self.curlPrefetch, prefetch.forward == forward {
                 self.curlPrefetch = nil
@@ -70,11 +72,14 @@ extension ReaderViewModel {
                 let needsResync = self.curlCommitNeedsResync
                 self.curlCommitNeedsResync = false
                 self.refreshCurlSnapshots(resyncCurrent: needsResync)
+                self.syncCurlMaskingState()
             }
+            self.syncCurlMaskingState()
         }
         pager.onTurnInterrupted = { [weak self] in
             guard let self else { return }
             guard self.curlPrefetch != nil else {
+                self.syncCurlMaskingState()
                 self.resumeCurlTurnContinuation(false)
                 return
             }
@@ -87,6 +92,7 @@ extension ReaderViewModel {
             self.curlCaptureTask = nil
             self.isCurlCapturing = false
             self.curlSnapshotLocator = nil
+            self.syncCurlMaskingState()
             let previous = self.lastCurlCaptureTask
             let restore = self.currentLocator
             Task { @MainActor [weak self] in
@@ -106,8 +112,7 @@ extension ReaderViewModel {
             guard let self, let bounds = self.navigator.view?.bounds else { return }
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                // 卷页层盖住了 WKWebView，正文里的链接 / 脚注引用收不到触摸：
-                // 非翻页热区的点击先探一次可交互元素，命中就交给网页自己处理。
+                // 遮罩期间（如预捕获途中）卷页层收到点击时，非翻页热区仍先探测可交互元素。
                 if await self.activateInteractiveElementIfNeeded(at: point, in: bounds) { return }
                 _ = await self.handleTap(at: point, in: bounds)
             }
@@ -125,6 +130,7 @@ extension ReaderViewModel {
         pager.hostController.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         host.view.addSubview(pager.hostController.view)
         pager.hostController.didMove(toParent: host)
+        pager.attachGestureHost(host.view)
         curlPager = pager
         CurlLog.log("pager: installed \(type(of: pager)) metal=\(useMetal)")
         refreshCurlSnapshots()
@@ -140,11 +146,20 @@ extension ReaderViewModel {
         guard let pager = curlPager else { return }
         // 先收尾再摘除：Metal 引擎的显示链接与在飞的提交弹簧只认 pager 自己，
         // 不 reset 会让迟到的 onCommitTurn 对 navigator 发一次无动画的真实翻页。
+        pager.setMaskingLiveView(false)
+        pager.attachGestureHost(nil)
         pager.reset()
         pager.hostController.willMove(toParent: nil)
         pager.hostController.view.removeFromSuperview()
         pager.hostController.removeFromParent()
         curlPager = nil
+    }
+
+    /// 统一同步卷页遮罩态：仅在后台往返预捕获、手势提交翻页或程序化预取进行中持续遮罩真实页面，
+    /// 静止阅读时自动释放遮罩进入「空闲透传」态，把清晰矢量渲染与原生选字交还给 WKWebView。
+    func syncCurlMaskingState() {
+        let masking = isCurlCapturing || curlCommitTask != nil || curlPrefetch != nil
+        curlPager?.setMaskingLiveView(masking)
     }
 
     /// 主题色、字号、排版、上下边距或单页装帧底色变化时调用：
@@ -161,6 +176,7 @@ extension ReaderViewModel {
         isCurlCapturing = false
         curlPrefetch = nil
         curlSnapshotLocator = nil
+        pager.setMaskingLiveView(false)
         pager.canvasColor = effectiveCanvasUIColor
         pager.reset()
         pager.clearNeighbors()
@@ -188,6 +204,7 @@ extension ReaderViewModel {
                 if let self, token == self.curlCaptureToken {
                     self.isCurlCapturing = false
                     self.curlCaptureTask = nil
+                    self.syncCurlMaskingState()
                     self.refreshPagination()
                 }
             }
@@ -216,6 +233,7 @@ extension ReaderViewModel {
         curlCaptureTask = task
         lastCurlCaptureTask = task
         curlPrefetch = prefetch
+        syncCurlMaskingState()
     }
 
     /// 动画结束（onCommitTurn 已触发并轮转）后应用预取结果：补位置状态并挂上下一侧邻居快照，
@@ -224,6 +242,7 @@ extension ReaderViewModel {
         Task { @MainActor [weak self] in
             await prefetch.task?.value
             guard let self else { return }
+            defer { self.syncCurlMaskingState() }
             guard prefetch.token == self.curlCaptureToken, self.curlPager === pager else {
                 self.resumeCurlTurnContinuation(false, ticket: prefetch.ticket)
                 return
@@ -284,6 +303,7 @@ extension ReaderViewModel {
         let token = curlCaptureToken
         let previousCapture = lastCurlCaptureTask
         isCurlCapturing = true
+        syncCurlMaskingState()
         let retained = pager.suspendNeighbors()
         let task = Task { @MainActor [weak self] in
             // 被跳转取消的上一轮可能还卡在 await 导航上，等它退出再开始往返，避免两轮导航交错。
@@ -294,6 +314,7 @@ extension ReaderViewModel {
                 if token == self.curlCaptureToken {
                     self.isCurlCapturing = false
                     self.curlCaptureTask = nil
+                    self.syncCurlMaskingState()
                     // 切后台中断的预捕获：回前台时的刷新会因仍在捕获而被跳过，这里补一次，
                     // 否则邻居快照一直为空。
                     if Task.isCancelled, self.isSceneActive, self.curlPager === pager {

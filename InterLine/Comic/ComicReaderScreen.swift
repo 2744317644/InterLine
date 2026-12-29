@@ -979,7 +979,7 @@ private struct ComicPagedView: View {
             doubleZoom: CGFloat(doubleZoom),
             renderOptions: settings.renderOptions,
             background: settings.resolvedBackground,
-            animatePageTurn: settings.isPageTurnAnimated && !reduceMotion,
+            pageTurnStyle: reduceMotion ? .none : settings.resolvedPageTurnStyle,
             edgeRatio: edge,
             tapZones: interaction.comicLayout
         )

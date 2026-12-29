@@ -25,10 +25,11 @@
 
 为获得与苹果相册/图书一致的 120Hz 跟手物理、缩放焦点与内存控制，漫画核心阅读视口全部采用原生 UIKit 控制器桥接，并在 iOS 26+ 关闭 `topEdgeEffect` / `bottomEdgeEffect` 消除状态栏后的滚动边缘模糊带：
 
-### 2.1 单页 / 双页对开引擎（`ComicPagedViewController.swift`）
+### 2.1 单页 / 双页对开引擎（`ComicPagedViewController.swift` & `ComicCurlSupport.swift`）
 - 基于原生 `UIPageViewController(transitionStyle: .scroll, navigationOrientation: .horizontal, options: [.interPageSpacing: 16])`。
 - 每页承载独立的 `UIScrollView` 实现 1×–4× 焦点缩放与惯性平移；支持 LTR / RTL（日漫从右到左）、单页适配（完整显示/适宽/适高）、横屏自动双页与封面单页策略。
-- 支持翻页动画开关，手动滑动开始/完成及快照准备时自动清空 `queuedTurn` 防止旧排程覆盖手势翻页；提供精确单页/对页图像捕获（`captureHeroPage(at:afterUpdates:)`）供目录浮窗转场使用。
+- 支持翻页效果三选一（`ComicPageTurnStyle`：**滑动 / 卷页 / 无动画**）：选「卷页」时复用自研 `MetalCurlPager` 并由 `ComicCurlSnapshotComposer` 直接异步合成单/双页位图（零 WebView 开销、原生支持日漫 RTL 实体书脊）；静止态自动空闲透传，放大浏览时通过 `canBeginDrag` 优先放行缩放平移。
+- 手动滑动开始/完成及快照准备时自动清空 `queuedTurn` 并收起卷页遮罩；提供精确单页/对页图像捕获（`captureHeroPage(at:afterUpdates:)`）供目录浮窗转场使用。
 
 ### 2.2 连续纵向 / 条漫引擎（`ComicVerticalViewController.swift`）
 - 基于原生 `UICollectionView` + 自定义 `ComicVerticalLayout`（采用 **O(log N) 二分查询**快速定位可见页与高度更新，支持动态页间距 0–24pt，程序化间距变更同步保护 `isApplyingProgrammaticScroll` 标记）。
@@ -51,4 +52,4 @@
   - 基于原生 `UICollectionView`（`ComicBookmarksGridController` + `ComicSpreadGridCell`）构建双列对开缩略图网格，保留 SwiftUI Liquid Glass 顶栏、LTR/RTL 排列、全部页面 / 仅书签筛选与长按 `UIContextMenuInteraction` 切换书签。
   - 进入目录前同步定位至当前页对应网格槽位（`ComicHeroGeometry.centeredOffsetY` + `layoutIfNeeded()`）并精确读取窗口坐标，将当前阅读页缩成浮窗平滑飞入目标页位；选页或返回时反向飞回阅读视口（若目标页已滑出视口则优雅淡出）。
 - **漫画阅读设置（`ComicReaderSettings.swift` & `ComicSettingsFlow.swift`）**：
-  - 偏好模型支持本书独立覆盖；二级设置面板对齐电子书 Apple Books 风格（使用原生从下往上 `.sheet`，手势设置归入全局「设置 → 手势与操作」）。
+  - 偏好模型支持本书独立覆盖与翻页效果（滑动 / 卷页 / 无动画，向下兼容旧版 `animatePageTurn`）；二级设置面板对齐电子书 Apple Books 风格（使用原生从下往上 `.sheet`，手势设置归入全局「设置 → 手势与操作」）。

@@ -1,0 +1,342 @@
+import Foundation
+import SwiftData
+import UIKit
+import XCTest
+@testable import InterLine
+
+/// 全局设置搜索、整库备份恢复、EPUB 元数据导出与阅读时长统计测试（对应 InterLine/Settings/ & InterLine/Stats/）。
+@MainActor
+final class SettingsAndStatsTests: XCTestCase {
+    private func container() throws -> ModelContainer {
+        try ModelContainer(for: Book.self, ReadingRecord.self, BookFolder.self,
+                           configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+    }
+    private func isolated(_ work: @MainActor (URL) async throws -> Void) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try await BookStorage.$testRoot.withValue(root) { try await work(root) }
+    }
+    // MARK: - 整库备份、恢复与元数据导出
+    func testBackupRoundTripPreservesDataAndSkipsExisting() async throws {
+        let source = try container()
+        let context = ModelContext(source)
+        let data = Data(UUID().uuidString.utf8)
+        let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try data.write(to: temporary)
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        let hash = try await BookStorage.sha256(of: temporary)
+        try BookStorage.ensureDirectories()
+        let file = BookStorage.fileURL(forHash: hash)
+        try data.write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let folder = BookFolder(name: "Test")
+        context.insert(folder)
+        let book = Book(fileHash: hash, title: "Example", totalProgression: 0.4, folderID: folder.id)
+        book.bookmarkData = Data("bookmark".utf8)
+        book.readingPreferences = try JSONEncoder().encode(ReaderSettings())
+        context.insert(book)
+        context.insert(ReadingRecord(bookID: book.id, bookTitle: book.title, day: .now, duration: 90))
+        try context.save()
+        let backup = try LibraryBackup(context: context)
+        let directory = try await backup.export()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let target = try container()
+        _ = try await LibraryBackup.restore(from: directory, container: target)
+        let restoredContext = ModelContext(target)
+        let restored = try XCTUnwrap(restoredContext.fetch(FetchDescriptor<Book>()).first)
+        XCTAssertEqual(restored.title, book.title)
+        XCTAssertEqual(restored.bookmarkData, book.bookmarkData)
+        XCTAssertEqual(restored.readingPreferences, book.readingPreferences)
+        XCTAssertEqual(restored.folderID, folder.id)
+        XCTAssertEqual(try restoredContext.fetch(FetchDescriptor<ReadingRecord>()).count, 1)
+        restored.totalProgression = 0.8
+        try restoredContext.save()
+        _ = try await LibraryBackup.restore(from: directory, container: target)
+        let check = ModelContext(target)
+        XCTAssertEqual(try check.fetch(FetchDescriptor<Book>()).count, 1)
+        XCTAssertEqual(try check.fetch(FetchDescriptor<Book>()).first?.totalProgression, 0.8)
+        XCTAssertEqual(try check.fetch(FetchDescriptor<ReadingRecord>()).count, 1)
+    }
+    func testUnsupportedBackupRejectedBeforeWritingRecords() async throws {
+        let source = try container()
+        let json = try JSONEncoder().encode(LibraryBackup(context: ModelContext(source)))
+        var obj = try XCTUnwrap(JSONSerialization.jsonObject(with: json) as? [String: Any])
+        obj["version"] = 900
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try JSONSerialization.data(withJSONObject: obj).write(to: root.appendingPathComponent("InterLine.json"))
+        let target = try container()
+        do {
+            _ = try await LibraryBackup.restore(from: root, container: target)
+            XCTFail("Should reject unsupported backup")
+        } catch {
+            XCTAssertEqual(try ModelContext(target).fetch(FetchDescriptor<Book>()).count, 0)
+        }
+    }
+    func testBackupRoundTripPreservesGlobalPreferencesAndFonts() async throws {
+        let sourceSuite = "test.backup.source.\(UUID().uuidString)"
+        let targetSuite = "test.backup.target.\(UUID().uuidString)"
+        let sourceDefaults = try XCTUnwrap(UserDefaults(suiteName: sourceSuite))
+        let targetDefaults = try XCTUnwrap(UserDefaults(suiteName: targetSuite))
+        defer {
+            sourceDefaults.removePersistentDomain(forName: sourceSuite)
+            targetDefaults.removePersistentDomain(forName: targetSuite)
+        }
+
+        sourceDefaults.set("dark", forKey: "app.theme")
+        sourceDefaults.set("松绿", forKey: "app.tint")
+        sourceDefaults.set(false, forKey: "app.haptics")
+        sourceDefaults.set(false, forKey: "shelf.rotateFolderCover")
+        sourceDefaults.set(45, forKey: "stats.dailyGoalMinutes")
+        sourceDefaults.set(true, forKey: "reading.lockPortrait")
+        sourceDefaults.set(true, forKey: "comic.doubleTapZoom")
+        sourceDefaults.set(false, forKey: "display.highRefreshLock")
+
+        try FileManager.default.createDirectory(at: ImportedFont.directory, withIntermediateDirectories: true)
+        let fontFilename = "test-\(UUID().uuidString).ttf"
+        let fontURL = ImportedFont.directory.appendingPathComponent(fontFilename)
+        let fontData = Data("mock-font-payload-\(UUID().uuidString)".utf8)
+        try fontData.write(to: fontURL)
+        defer { try? FileManager.default.removeItem(at: fontURL) }
+
+        let source = try container()
+        let backup = try LibraryBackup(context: ModelContext(source), defaults: sourceDefaults)
+        let exported = try await backup.export()
+        defer { try? FileManager.default.removeItem(at: exported) }
+
+        try FileManager.default.removeItem(at: fontURL)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fontURL.path))
+
+        let target = try container()
+        let report = try await LibraryBackup.restore(from: exported, container: target, defaults: targetDefaults)
+        XCTAssertTrue(report.contains("恢复 1 个字体"))
+        XCTAssertTrue(report.contains("已还原全局设置"))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fontURL.path))
+        XCTAssertEqual(try Data(contentsOf: fontURL), fontData)
+        XCTAssertEqual(targetDefaults.string(forKey: "app.theme"), "dark")
+        XCTAssertEqual(targetDefaults.string(forKey: "app.tint"), "松绿")
+        XCTAssertEqual(targetDefaults.object(forKey: "app.haptics") as? Bool, false)
+        XCTAssertEqual(targetDefaults.object(forKey: "shelf.rotateFolderCover") as? Bool, false)
+        XCTAssertEqual(targetDefaults.object(forKey: "stats.dailyGoalMinutes") as? Int, 45)
+        XCTAssertEqual(targetDefaults.object(forKey: "reading.lockPortrait") as? Bool, true)
+        XCTAssertEqual(targetDefaults.object(forKey: "comic.doubleTapZoom") as? Bool, true)
+        XCTAssertEqual(targetDefaults.object(forKey: "display.highRefreshLock") as? Bool, false)
+    }
+    func testBackupPreservesComicFolderKindAndDecodesLegacyFolders() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try await BookStorage.$testRoot.withValue(root) {
+            let storage = try container()
+            let context = ModelContext(storage)
+            let source = root.appendingPathComponent("source.epub")
+            try EPUBFixture.write(at: source, deflate: false)
+            let hash = try await BookStorage.sha256(of: source)
+            try BookStorage.ensureDirectories()
+            try FileManager.default.copyItem(at: source, to: BookStorage.fileURL(forHash: hash))
+            let folder = BookFolder(name: "漫画系列", contentKind: "comic")
+            let comic = Book(fileHash: hash, title: "漫画", folderID: folder.id, contentKind: "comic")
+            context.insert(folder)
+            context.insert(comic)
+            try context.save()
+            let backup = try LibraryBackup(context: context)
+            let directory = try await backup.export()
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let target = try container()
+            _ = try await LibraryBackup.restore(from: directory, container: target)
+            let check = ModelContext(target)
+            XCTAssertEqual(try check.fetch(FetchDescriptor<BookFolder>()).first?.contentKind, "comic")
+            XCTAssertEqual(try check.fetch(FetchDescriptor<Book>()).first?.folderID, folder.id)
+            let legacy = Data("{\"id\":\"\(UUID().uuidString)\",\"name\":\"旧书夹\",\"created\":0}".utf8)
+            XCTAssertNil(try JSONDecoder().decode(LibraryBackup.Folder.self, from: legacy).kind)
+        }
+    }
+    func testRestoreToCleanRootAndRepairMissingBookPreservesProgress() async throws {
+        try await isolated { root in
+            let file = root.appendingPathComponent("source.epub")
+            try EPUBFixture.write(at: file, deflate: false)
+            let hash = try await BookStorage.sha256(of: file)
+            let files = LibraryFiles()
+            _ = try await files.installBook(file, hash: hash, format: "epub", copy: true)
+            files.commit()
+            let storage = try container()
+            let context = ModelContext(storage)
+            let book = Book(fileHash: hash, title: "Text", totalProgression: 0.8)
+            context.insert(book)
+            try context.save()
+            let backup = try LibraryBackup(context: context)
+            let folder = try await backup.export()
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let clean = root.appendingPathComponent("clean")
+            let target = try container()
+            try await BookStorage.$testRoot.withValue(clean) {
+                do {
+                    _ = try await LibraryBackup.restore(from: folder, container: target, commit: { _ in throw Failure.injected })
+                    XCTFail("Expected failure")
+                } catch {}
+                XCTAssertFalse(FileManager.default.fileExists(atPath: BookStorage.fileURL(forHash: hash).path))
+                _ = try await LibraryBackup.restore(from: folder, container: target)
+                let url = BookStorage.fileURL(forHash: hash)
+                XCTAssertEqual(try Data(contentsOf: url), try Data(contentsOf: file))
+                try FileManager.default.removeItem(at: url)
+                _ = try await LibraryBackup.restore(from: folder, container: target)
+                XCTAssertEqual(try ModelContext(target).fetch(FetchDescriptor<Book>()).first?.totalProgression, 0.8)
+                XCTAssertEqual(try Data(contentsOf: url), try Data(contentsOf: file))
+            }
+            try FileManager.default.removeItem(at: BookStorage.fileURL(forHash: hash))
+            let copy = root.appendingPathComponent("again.epub")
+            try FileManager.default.copyItem(at: file, to: copy)
+            let result = try await BookImporter(context: context).importBook(from: copy)
+            guard case .repaired = result else { return XCTFail("Expected repair") }
+            XCTAssertEqual(try ModelContext(storage).fetch(FetchDescriptor<Book>()).first?.totalProgression, 0.8)
+        }
+    }
+    func testEPUBMetadataExportAndBangumiTagsRoundTrip() async throws {
+        // 1) Bangumi 标签与卷号解析
+        let detailJSON = Data(#"""
+        {
+          "id": 353000,
+          "name": "負けヒロインが多すぎる! (2)",
+          "name_cn": "败犬女主太多了！ 2",
+          "summary": "第二卷剧情简介 & 青春喜剧。",
+          "date": "2021-11-18",
+          "platform": "轻小说",
+          "series": false,
+          "meta_tags": ["轻小说", "校园"],
+          "tags": [
+            { "name": "恋爱", "count": 180 },
+            { "name": "青春", "count": 120 },
+            { "name": "校园", "count": 90 }
+          ],
+          "infobox": [
+            { "key": "作者", "value": "雨森焚火" },
+            { "key": "出版社", "value": "小学馆" },
+            { "key": "ISBN", "value": "978-4-09-453041-4" }
+          ]
+        }
+        """#.utf8)
+        let detail = try BangumiClient.decodeDetailResponse(detailJSON)
+        XCTAssertEqual(detail.volumeIndexText, "2")
+        XCTAssertEqual(detail.tags, ["轻小说", "校园", "恋爱", "青春"])
+
+        // 2) EPUB 导出写入全部元数据并用 Readium 回读验证
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("epub-export-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let sourceURL = dir.appendingPathComponent("source.epub")
+        let exportedURL = dir.appendingPathComponent("exported.epub")
+        try EPUBFixture.writeNovel(at: sourceURL, language: "ja", rtl: true)
+
+        let exportMeta = EPUBExportMetadata(
+            title: "败犬女主太多了！ 2",
+            author: "雨森焚火",
+            series: "败犬女主太多了！",
+            seriesIndex: "2",
+            publisher: "小学馆",
+            publishDate: "2021-11-18",
+            language: "zh-CN",
+            isbn: "978-4-09-453041-4",
+            subjects: ["轻小说", "校园", "恋爱"],
+            summary: "第二卷剧情简介 & <青春>喜剧。",
+            coverJPEGData: EPUBFixture.pngA
+        )
+        try EPUBMetadataExporter.exportEPUB(from: sourceURL, to: exportedURL, metadata: exportMeta)
+
+        // 验证 EPUB 规范：第一个 ZIP 条目必须是无压缩的 mimetype
+        let exportedBytes = try Data(contentsOf: exportedURL)
+        XCTAssertTrue(exportedBytes.count > 60)
+        XCTAssertEqual(String(data: exportedBytes.subdata(in: 30..<38), encoding: .utf8), "mimetype")
+        XCTAssertEqual(String(data: exportedBytes.subdata(in: 38..<58), encoding: .utf8), "application/epub+zip")
+
+        // 用 Readium 重新打开导出的 EPUB，验证所有写入字段均可被标准阅读器正确解析
+        let publication = try await ReadiumService.shared.open(fileURL: exportedURL)
+        XCTAssertEqual(publication.metadata.title, "败犬女主太多了！ 2")
+        XCTAssertEqual(publication.metadata.authors.map(\.name), ["雨森焚火"])
+        XCTAssertEqual(publication.metadata.publishers.map(\.name), ["小学馆"])
+        XCTAssertEqual(publication.metadata.description, "第二卷剧情简介 & <青春>喜剧。")
+        XCTAssertEqual(publication.metadata.subjects.map(\.name), ["轻小说", "校园", "恋爱"])
+        XCTAssertEqual(publication.metadata.belongsToSeries.first?.name, "败犬女主太多了！")
+        XCTAssertEqual(publication.metadata.belongsToSeries.first?.position, 2)
+
+        // 设置内搜索可直达书本导出
+        XCTAssertEqual(SettingsSearchIndex.search("书本导出").first?.destination, .storage)
+    }
+    // MARK: - 全局设置全文搜索
+    func testSettingsSearchIndexMatchesKeywordsAndAliases() {
+        XCTAssertTrue(SettingsSearchIndex.search("").isEmpty)
+        XCTAssertTrue(SettingsSearchIndex.search("   ").isEmpty)
+
+        XCTAssertEqual(SettingsSearchIndex.search("120hz").first?.destination, .display)
+        XCTAssertEqual(SettingsSearchIndex.search("日漫").first?.destination, .comic)
+        XCTAssertEqual(SettingsSearchIndex.search("白边").first?.destination, .comic)
+        XCTAssertEqual(SettingsSearchIndex.search("九宫格").first?.destination, .gestures)
+        XCTAssertEqual(SettingsSearchIndex.search("备份").first?.destination, .storage)
+        XCTAssertEqual(SettingsSearchIndex.search("百度").first?.destination, .cloud)
+
+        let multiTerm = SettingsSearchIndex.search("电子书 字体")
+        XCTAssertFalse(multiTerm.isEmpty)
+        XCTAssertTrue(multiTerm.allSatisfy { $0.destination == .ebook })
+            XCTAssertTrue(SettingsSearchIndex.search("漫画卷页").contains { $0.destination == .comic })
+    }
+    // MARK: - 阅读会话统计与月历图表
+    func testReadingSessionCheckpointAndDurationCap() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let start = calendar.date(from: DateComponents(year: 2026, month: 12, day: 22, hour: 10, minute: 0))!
+        let session = ReadingSession()
+        session.resume(at: start)
+        session.checkpoint(at: start.addingTimeInterval(120))
+        session.pause(at: start.addingTimeInterval(180))
+        let total = session.durations(calendar: calendar).values.reduce(0, +)
+        XCTAssertEqual(total, 180, accuracy: 0.01)
+
+        // 时钟前跳 10 小时应被截断到 maxSegmentDuration。
+        let jumpSession = ReadingSession()
+        jumpSession.resume(at: start)
+        jumpSession.pause(at: start.addingTimeInterval(10 * 3600))
+        let capped = jumpSession.durations(calendar: calendar).values.reduce(0, +)
+        XCTAssertEqual(capped, ReadingSession.maxSegmentDuration, accuracy: 0.01)
+    }
+    func testSessionSplitsAtMidnightAndRetryDoesNotDoubleCount() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let start = calendar.date(from: DateComponents(year: 2026, month: 12, day: 19, hour: 23, minute: 55))!
+        let session = ReadingSession()
+        session.resume(at: start)
+        session.pause(at: start.addingTimeInterval(900))
+        XCTAssertEqual(session.durations(calendar: calendar).values.sorted(), [300, 600])
+        session.pause(at: start.addingTimeInterval(1200))
+        let storage = try container()
+        let context = ModelContext(storage)
+        let book = Book(fileHash: "test", title: "Comic", locatorJSON: Data("old".utf8), contentKind: "comic")
+        context.insert(book)
+        try context.save()
+        XCTAssertThrowsError(try session.save(book: book, context: context, locator: Data("new".utf8),
+                                              commit: { _ in throw Failure.injected }))
+        XCTAssertEqual(book.locatorJSON, Data("old".utf8))
+        try session.save(book: book, context: context)
+        try session.save(book: book, context: context)
+        let records = try ModelContext(storage).fetch(FetchDescriptor<ReadingRecord>())
+        XCTAssertEqual(records.reduce(0) { $0 + $1.duration }, 900)
+    }
+    func testMonthlyChartsExcludeOtherMonthsAndInactiveDaysFromAverage() throws {
+        let calendar = Calendar(identifier: .gregorian)
+        let month = try XCTUnwrap(calendar.date(from: DateComponents(year: 2020, month: 2, day: 1)))
+        let records = try [-1, 0, 0, 2, 29].map { offset in
+            ReadingRecord(bookID: UUID(), bookTitle: "测试",
+                          day: try XCTUnwrap(calendar.date(byAdding: .day, value: offset, to: month)),
+                          duration: 120)
+        }
+        let data = ReadingChartData(records: records, month: month, calendar: calendar)
+        XCTAssertEqual(data.daily.count, 29)
+        XCTAssertEqual(data.daily.first?.minutes, 4)
+        XCTAssertEqual(data.cumulative.last?.minutes, 6)
+        XCTAssertEqual(data.average, 3)
+        let summary = ReadingSummary(records: records, month: month, calendar: calendar)
+        XCTAssertEqual(summary.monthTotal, 360)
+        XCTAssertEqual(summary.total, 600)
+    }
+}

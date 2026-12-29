@@ -280,8 +280,8 @@ enum SettingsSearchIndex {
               keywords: ["单页", "双页", "对开", "连续纵向", "条漫", "日漫", "从右到左", "rtl", "封面单独一页", "横屏自动双页", "页间距"], destination: .comic),
         .init(id: "comic.image", title: "漫画画质与裁白边", path: "漫画 · 画面与缩放", icon: "sparkles",
               keywords: ["清晰度", "高清", "流畅", "白边", "裁白边", "自动裁白边", "漫画背景", "单页适配", "适宽", "适高"], destination: .comic),
-        .init(id: "comic.zoom", title: "漫画双击放大", path: "漫画 · 画面与缩放", icon: "plus.magnifyingglass",
-              keywords: ["双击", "放大", "缩放", "倍数", "漫画翻页动画", "自动翻页"], destination: .comic),
+        .init(id: "comic.zoom", title: "漫画翻页效果与双击放大", path: "漫画 · 翻页与缩放", icon: "plus.magnifyingglass",
+              keywords: ["双击", "放大", "缩放", "倍数", "漫画翻页动画", "漫画卷页", "卷页", "翻页效果", "自动翻页"], destination: .comic),
 
         // 手势与操作
         .init(id: "gestures.tapZones", title: "点击区域与九宫格", path: "手势与操作", icon: "hand.point.up.left.fill",

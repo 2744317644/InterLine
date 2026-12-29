@@ -85,6 +85,30 @@ enum ComicImageQuality: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+enum ComicPageTurnStyle: String, Codable, CaseIterable, Identifiable {
+    case slide
+    case curl
+    case none
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .slide: return "滑动"
+        case .curl: return "卷页"
+        case .none: return "无动画"
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .slide: return "rectangle.on.rectangle"
+        case .curl: return "book.pages"
+        case .none: return "bolt.slash"
+        }
+    }
+}
+
 struct ComicReaderSettings: Codable, Equatable {
     var layout: ComicLayoutMode = .vertical
     /// true = RTL（日漫从右到左）。
@@ -103,8 +127,10 @@ struct ComicReaderSettings: Codable, Equatable {
     var autoTurnInterval: Double?
     /// 自动翻页开关；nil = 旧数据，按 autoTurnInterval 是否存在推断。关闭时保留间隔。
     var autoTurnEnabled: Bool?
-    /// 单页/双页翻页动画；nil = 开启。
+    /// 单页/双页翻页动画（兼容旧数据）；nil = 开启。
     var animatePageTurn: Bool?
+    /// 单页/双页翻页效果（滑动 / 卷页 / 无动画）；nil = 按 animatePageTurn 推断。
+    var pageTurnStyle: ComicPageTurnStyle?
 
     var verticalSpacingPoints: CGFloat {
         CGFloat(min(24, max(0, verticalSpacing ?? 0)))
@@ -135,7 +161,19 @@ struct ComicReaderSettings: Codable, Equatable {
     }
 
     var isPageTurnAnimated: Bool {
-        animatePageTurn ?? true
+        if let pageTurnStyle { return pageTurnStyle != .none }
+        return animatePageTurn ?? true
+    }
+
+    var resolvedPageTurnStyle: ComicPageTurnStyle {
+        get {
+            if let pageTurnStyle { return pageTurnStyle }
+            return (animatePageTurn ?? true) ? .slide : .none
+        }
+        set {
+            pageTurnStyle = newValue
+            animatePageTurn = newValue != .none
+        }
     }
 }
 
