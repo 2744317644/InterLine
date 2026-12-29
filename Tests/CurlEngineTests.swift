@@ -413,14 +413,15 @@ final class CurlEngineTests: XCTestCase {
             edgeRatio: 0.3,
             tapZones: ReaderTapZoneLayout()
         )
-        let singleView = try XCTUnwrap(await ComicCurlSnapshotComposer.composeView(
+        let rawSingle = await ComicCurlSnapshotComposer.composeView(
             forAnchor: 0,
             source: source,
             config: singleConfig,
             viewport: CGSize(width: 300, height: 600),
             displayScale: 1,
             traitCollection: UITraitCollection(userInterfaceStyle: .light)
-        ) as? UIImageView)
+        )
+        let singleView = try XCTUnwrap(rawSingle as? UIImageView)
         let singleCG = try XCTUnwrap(singleView.image?.cgImage)
         XCTAssertFalse(MetalCurlPager.isBlank(singleCG), "单页漫画快照合成不得为空白")
 
@@ -436,14 +437,15 @@ final class CurlEngineTests: XCTestCase {
             edgeRatio: 0.3,
             tapZones: ReaderTapZoneLayout()
         )
-        let doubleView = try XCTUnwrap(await ComicCurlSnapshotComposer.composeView(
+        let rawDouble = await ComicCurlSnapshotComposer.composeView(
             forAnchor: 1,
             source: source,
             config: doubleRTLConfig,
             viewport: CGSize(width: 600, height: 400),
             displayScale: 1,
             traitCollection: UITraitCollection(userInterfaceStyle: .dark)
-        ) as? UIImageView)
+        )
+        let doubleView = try XCTUnwrap(rawDouble as? UIImageView)
         let doubleCG = try XCTUnwrap(doubleView.image?.cgImage)
         let ratios = colorRatios(try XCTUnwrap(doubleView.image))
         XCTAssertGreaterThan(ratios.blue, 0.1, "双页对开 RTL 快照应包含靠前页（蓝）")

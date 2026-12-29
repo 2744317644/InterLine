@@ -11,6 +11,12 @@ final class ComicReaderTests: XCTestCase {
         try ModelContainer(for: Book.self, ReadingRecord.self, BookFolder.self,
                            configurations: ModelConfiguration(isStoredInMemoryOnly: true))
     }
+    private func isolated(_ work: @MainActor (URL) async throws -> Void) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try await BookStorage.$testRoot.withValue(root) { try await work(root) }
+    }
     private func makeRoot() throws -> URL {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
