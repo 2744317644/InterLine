@@ -551,4 +551,96 @@ final class EpubReaderTests: XCTestCase, WKNavigationDelegate {
         XCTAssertNil(overlaySiblingInsideScroll.backgroundColor)
         XCTAssertEqual(overlaySiblingInsideSpread.backgroundColor, .clear)
     }
+
+    func testApplyCanvasColorRespectsPerWebViewBackgroundWithoutCrossPageBleed() {
+        let root = UIView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let paginationScroll = UIScrollView(frame: root.bounds)
+        let whiteSpread = UIView(frame: root.bounds)
+        let whiteWeb = WKWebView(frame: root.bounds)
+        let blackSpread = UIView(frame: root.bounds)
+        let blackWeb = WKWebView(frame: root.bounds)
+
+        whiteSpread.addSubview(whiteWeb)
+        blackSpread.addSubview(blackWeb)
+        paginationScroll.addSubview(whiteSpread)
+        paginationScroll.addSubview(blackSpread)
+        root.addSubview(paginationScroll)
+
+        let whiteColor = UIColor.white
+        let blackColor = UIColor.black
+        let found = ReaderViewModel.applyCanvasColor(
+            blackColor,
+            in: root,
+            preservesPublisherCanvas: true,
+            webViewColor: { $0 === blackWeb ? blackColor : whiteColor }
+        )
+
+        XCTAssertTrue(found)
+        XCTAssertEqual(paginationScroll.backgroundColor, blackColor)
+        XCTAssertEqual(blackSpread.backgroundColor, blackColor)
+        XCTAssertEqual(blackWeb.scrollView.backgroundColor, blackColor)
+        // 相邻白页必须保留自身主题底色而非透明，防止从黑页切白页时上下露黑边。
+        XCTAssertEqual(whiteSpread.backgroundColor, whiteColor)
+        XCTAssertEqual(whiteWeb.scrollView.backgroundColor, whiteColor)
+    }
+
+    func testDarkFullBleedChapterTitlePanelDetectedWithoutSpecialFilename() async throws {
+        var reported: PageCanvasBackground?
+        let web = try await render(
+            """
+            <div style="background-color:#000000; color:#ffffff; margin:0; padding:24px">
+                <p>烟火大会四糸乃</p>
+                <p>Fireworks YOSHINO</p>
+                <p>DATE A LIVE ENCORE 1</p>
+            </div>
+            """,
+            theme: "day",
+            title: "Chapter 1",
+            onCanvas: { reported = $0 }
+        )
+        XCTAssertEqual(reported, PageCanvasBackground(red: 0, green: 0, blue: 0))
+        let bodyBG = try await web.evaluateJavaScript("getComputedStyle(document.body).backgroundColor") as? String
+        XCTAssertEqual(bodyBG, "rgb(0, 0, 0)")
+    }
+
+    func testTrailingBlankPageGuardTrimsEmptyTrailingNodesAndLastBlockSpacing() async throws {
+        let configuration = WKWebViewConfiguration()
+        configuration.userContentController.addUserScript(TrailingBlankPageGuard.userScript())
+        let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 680), configuration: configuration)
+        web.navigationDelegate = self
+        let ready = expectation(description: "WKWebView finished loading trailing blank guard page")
+        loaded = ready
+        web.loadHTMLString("""
+        <!doctype html>
+        <html lang="zh">
+        <head><style>
+        p { margin-bottom: 24px; }
+        #last-real { break-after: page; margin-bottom: 40px; padding-bottom: 30px; }
+        </style></head>
+        <body>
+            <p id="p1">第一段正文。</p>
+            <p id="mid-blank"><br/></p>
+            <p id="last-real">章末最后一句。</p>
+            <p id="trail-br"><br/></p>
+            <p id="trail-nbsp">&nbsp;</p>
+            <p id="trail-ideographic">　</p>
+        </body>
+        </html>
+        """, baseURL: nil)
+        await fulfillment(of: [ready], timeout: 10)
+
+        let midDisplay = try await web.evaluateJavaScript("getComputedStyle(document.getElementById('mid-blank')).display") as? String
+        let trailBrDisplay = try await web.evaluateJavaScript("getComputedStyle(document.getElementById('trail-br')).display") as? String
+        let trailNbspDisplay = try await web.evaluateJavaScript("getComputedStyle(document.getElementById('trail-nbsp')).display") as? String
+        let trailIdeographicDisplay = try await web.evaluateJavaScript("getComputedStyle(document.getElementById('trail-ideographic')).display") as? String
+        let lastMarginEnd = try await web.evaluateJavaScript("getComputedStyle(document.getElementById('last-real')).marginBlockEnd") as? String
+        let lastBreakAfter = try await web.evaluateJavaScript("getComputedStyle(document.getElementById('last-real')).breakAfter") as? String
+
+        XCTAssertNotEqual(midDisplay, "none", "正文段间空行不可被误删")
+        XCTAssertEqual(trailBrDisplay, "none", "章尾空 <br> 段落应被隐藏")
+        XCTAssertEqual(trailNbspDisplay, "none", "章尾 &nbsp; 空段落应被隐藏")
+        XCTAssertEqual(trailIdeographicDisplay, "none", "章尾全角空格段落应被隐藏")
+        XCTAssertEqual(lastMarginEnd, "0px", "章末最后可见块的逻辑尾距应归零，避免顶出空白页")
+        XCTAssertEqual(lastBreakAfter, "auto", "章末最后可见块的强制换页应重置为 auto")
+    }
 }

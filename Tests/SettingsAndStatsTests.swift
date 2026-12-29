@@ -280,7 +280,44 @@ final class SettingsAndStatsTests: XCTestCase {
         let multiTerm = SettingsSearchIndex.search("电子书 字体")
         XCTAssertFalse(multiTerm.isEmpty)
         XCTAssertTrue(multiTerm.allSatisfy { $0.destination == .ebook })
-            XCTAssertTrue(SettingsSearchIndex.search("漫画卷页").contains { $0.destination == .comic })
+        XCTAssertTrue(SettingsSearchIndex.search("漫画卷页").contains { $0.destination == .comic })
+        XCTAssertTrue(SettingsSearchIndex.search("诊断日志").contains { $0.destination == .about })
+    }
+
+    func testDiagnosticsLogRingBufferExportAndAnalyzer() throws {
+        let prevEnabled = DiagnosticsLog.isFileLoggingEnabled
+        DiagnosticsLog.isFileLoggingEnabled = false
+        DiagnosticsLog.clear()
+        defer {
+            DiagnosticsLog.clear()
+            DiagnosticsLog.isFileLoggingEnabled = prevEnabled
+        }
+
+        DiagnosticsLog.log(.turn, "turn: navigator direct forward=true animated=false style=none expectedNoAnim=true")
+        DiagnosticsLog.log(.turn, "turn: curl no-snapshot direct forward=true moved=true")
+        DiagnosticsLog.log(.canvas, "captureCanvas: href=ch1.xhtml canvasMismatch=true")
+        DiagnosticsLog.log(.layout, "trailingGuard: trimmed=2 href=ch1.xhtml")
+        DiagnosticsLog.log(.curl, "animateTurn: refused forward=true")
+
+        let report = DiagnosticsLog.buildReportText(extraContext: ["TestRun": "1"])
+        XCTAssertTrue(report.contains("# InterLine Diagnostic Log"))
+        XCTAssertTrue(report.contains("# TestRun: 1"))
+        XCTAssertTrue(report.contains("[ANIMATION_DROPPED] x1"))
+        XCTAssertTrue(report.contains("[CANVAS_MISMATCH] x1"))
+        XCTAssertTrue(report.contains("[BLANK_PAGE_OR_FRAME] x1"))
+        XCTAssertTrue(report.contains("[CURL_ENGINE_STALL] x1"))
+
+        let summary = DiagnosticLogAnalyzer.analyze(report)
+        XCTAssertEqual(summary.findings.map(\.code), [
+            "ANIMATION_DROPPED",
+            "CANVAS_MISMATCH",
+            "BLANK_PAGE_OR_FRAME",
+            "CURL_ENGINE_STALL"
+        ])
+
+        let exportedURL = DiagnosticsLog.exportReportURL()
+        defer { try? FileManager.default.removeItem(at: exportedURL) }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: exportedURL.path))
     }
     // MARK: - 阅读会话统计与月历图表
     func testReadingSessionCheckpointAndDurationCap() throws {

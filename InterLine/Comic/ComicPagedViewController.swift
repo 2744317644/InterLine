@@ -372,7 +372,8 @@ final class ComicPagerHostController: UIViewController,
         to target: Int,
         direction: UIPageViewController.NavigationDirection,
         animated: Bool,
-        notifySwiftUI: Bool
+        notifySwiftUI: Bool,
+        clearQueuedTurn: Bool = true
     ) {
         guard config.layout.count > 0 else { return }
         currentAnchor = target
@@ -395,7 +396,7 @@ final class ComicPagerHostController: UIViewController,
             }
         } else {
             isProgrammaticTransition = false
-            queuedTurn = nil
+            if clearQueuedTurn { queuedTurn = nil }
             pageViewController.setViewControllers([targetVC], direction: direction, animated: false)
         }
     }
@@ -407,32 +408,56 @@ final class ComicPagerHostController: UIViewController,
         guard config.layout.count > 0, queued.target != currentAnchor else { return }
         let prev = prevAnchor(from: currentAnchor)
         let next = nextAnchor(from: currentAnchor)
+        if let pager = curlPager, queued.animated {
+            let forward = queued.target > currentAnchor
+            let stepTarget = forward ? next : prev
+            if let stepTarget,
+               pager.canAnimateTurn(forward: forward),
+               pager.animateTurn(forward: forward, duration: 0.22, originYRatio: nil) {
+                if queued.target != stepTarget {
+                    queuedTurn = queued
+                }
+                return
+            }
+        }
         let left = config.rtl ? next : prev
         let right = config.rtl ? prev : next
         let direction: UIPageViewController.NavigationDirection
         let animated: Bool
         if queued.target == right {
             direction = .forward
-            animated = queued.animated
+            animated = queued.animated && curlPager == nil
         } else if queued.target == left {
             direction = .reverse
-            animated = queued.animated
+            animated = queued.animated && curlPager == nil
         } else {
             direction = .forward
             animated = false
         }
         transition(to: queued.target, direction: direction, animated: animated, notifySwiftUI: queued.notifySwiftUI)
+        if curlPager != nil { refreshCurlSnapshots(resyncCurrent: true) }
     }
 
     private func turnPage(forward: Bool, originYRatio: Float? = nil) {
         onHideChrome()
-        let target = config.layout.target(from: currentAnchor, forward: forward)
-        guard target != currentAnchor else { return }
+        let baseAnchor = queuedTurn?.target ?? currentAnchor
+        let target = config.layout.target(from: baseAnchor, forward: forward)
+        guard target != baseAnchor else { return }
         if let pager = curlPager {
-            if pager.canAnimateTurn(forward: forward),
+            if queuedTurn == nil,
+               pager.canAnimateTurn(forward: forward),
                pager.animateTurn(forward: forward, duration: 0.36, originYRatio: originYRatio) {
+                DiagnosticsLog.log(.comic, "comicTurn: curl animate forward=\(forward) target=\(target)")
                 return
             }
+            // 上一次卷页动画仍在播放：加速当前卷页并排队下一目标，避免直接重置丢失动画。
+            if pager.canAnimateTurn(forward: forward) || queuedTurn != nil {
+                pager.accelerateActiveTurn()
+                queuedTurn = (target: target, animated: true, notifySwiftUI: true)
+                DiagnosticsLog.log(.comic, "comicTurn: curl queued forward=\(forward) target=\(target)")
+                return
+            }
+            DiagnosticsLog.log(.comic, "comicTurn: fallback-no-anim forward=\(forward) target=\(target)")
             pager.reset()
             transition(to: target, direction: .forward, animated: false, notifySwiftUI: true)
             refreshCurlSnapshots(resyncCurrent: true)
@@ -447,8 +472,10 @@ final class ComicPagerHostController: UIViewController,
         if isProgrammaticTransition {
             // 动画进行中：排队等它结束，不再用非动画替换把动画截断。
             queuedTurn = (target: target, animated: config.animatePageTurn, notifySwiftUI: true)
+            DiagnosticsLog.log(.comic, "comicTurn: slide queued forward=\(forward) target=\(target)")
             return
         }
+        DiagnosticsLog.log(.comic, "comicTurn: slide forward=\(forward) animated=\(config.animatePageTurn) target=\(target)")
         transition(to: target, direction: direction, animated: config.animatePageTurn, notifySwiftUI: true)
     }
 
@@ -496,7 +523,7 @@ final class ComicPagerHostController: UIViewController,
             }
             activePager.setMaskingLiveView(true)
             activePager.rotate(forward: forward)
-            self.transition(to: target, direction: .forward, animated: false, notifySwiftUI: true)
+            self.transition(to: target, direction: .forward, animated: false, notifySwiftUI: true, clearQueuedTurn: false)
             self.refreshCurlSnapshots(resyncCurrent: false, releaseMaskWhenReady: true)
         }
         pager.onTap = { [weak self] point in
@@ -527,6 +554,7 @@ final class ComicPagerHostController: UIViewController,
         let needPrev = resyncCurrent || pager.needsPrevious
         guard needCurrent || needNext || needPrev else {
             if releaseMaskWhenReady { pager.setMaskingLiveView(false) }
+            if queuedTurn != nil { drainQueuedTurn() }
             return
         }
 
@@ -596,6 +624,9 @@ final class ComicPagerHostController: UIViewController,
                 }
                 guard self.curlSyncToken == token, let activePager = self.curlPager else { return }
                 activePager.setPrevious(prevView)
+            }
+            if self.curlSyncToken == token, self.queuedTurn != nil {
+                self.drainQueuedTurn()
             }
         }
     }

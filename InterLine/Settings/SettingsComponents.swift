@@ -317,7 +317,9 @@ enum SettingsSearchIndex {
 
         // 关于
         .init(id: "about.info", title: "版本与使用帮助", path: "关于行间", icon: "info.circle.fill",
-              keywords: ["关于", "版本", "帮助", "readium", "书签", "批量导入"], destination: .about)
+              keywords: ["关于", "版本", "帮助", "readium", "书签", "批量导入"], destination: .about),
+        .init(id: "about.diagnostics", title: "诊断日志与导出", path: "关于行间 · 诊断", icon: "doc.text.magnifyingglass",
+              keywords: ["日志", "诊断", "诊断日志", "导出日志", "卷页日志", "排查", "反馈"], destination: .about)
     ]
 
     static func search(_ rawQuery: String) -> [SettingsSearchItem] {

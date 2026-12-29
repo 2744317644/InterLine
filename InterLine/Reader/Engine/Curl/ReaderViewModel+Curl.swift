@@ -215,8 +215,8 @@ extension ReaderViewModel {
                 : await self.navigator.goBackward(options: options)
             result.moved = moved
             guard moved, token == self.curlCaptureToken else { return }
-            // 连点积压时跳过中间页的邻居往返预捕获，立即释放串行队列进入快进，避免松手后拖尾。
-            guard self.pendingTurns.isEmpty else { return }
+            // 仅在极端高频连点积压时跳过中间页邻居预捕获；正常连续翻页（<= 3 次）必须预捕邻页以保证连贯卷页动画。
+            guard self.pendingTurns.count <= Self.animatedContinuousTurnLimit else { return }
             let committed = self.navigator.currentLocation ?? self.currentLocator
             await self.waitCurlRender()
             guard token == self.curlCaptureToken else { return }
@@ -468,25 +468,34 @@ extension ReaderViewModel {
             CurlLog.log("capture: webview loading, skip")
             return nil
         }
-        var snaps: [(frame: CGRect, image: UIImage)] = []
+        var snaps: [(frame: CGRect, image: UIImage, bgColor: UIColor, href: String)] = []
         for webView in visible {
             guard let image = try? await webView.takeSnapshot(configuration: nil) else { continue }
-            snaps.append((webView.convert(webView.bounds, to: view), image))
+            let bgColor = self.canvasColor(for: webView)
+            snaps.append((webView.convert(webView.bounds, to: view), image, bgColor, webView.url?.lastPathComponent ?? ""))
         }
         guard !snaps.isEmpty else {
             CurlLog.log("capture: takeSnapshot failed")
             return nil
         }
+        let primaryBG = snaps[0].bgColor
         let format = UIGraphicsImageRendererFormat.default()
         format.scale = view.window?.screen.scale ?? UIScreen.main.scale
         format.opaque = true
         let image = UIGraphicsImageRenderer(bounds: view.bounds, format: format).image { _ in
-            self.effectiveCanvasUIColor.setFill()
+            primaryBG.setFill()
             UIRectFill(view.bounds)
             for snap in snaps {
+                if snaps.count > 1 {
+                    let band = CGRect(x: snap.frame.minX, y: view.bounds.minY, width: snap.frame.width, height: view.bounds.height)
+                    snap.bgColor.setFill()
+                    UIRectFill(band)
+                }
                 snap.image.draw(in: snap.frame)
             }
         }
+        let fillComp = MetalCurlPager.rgbaComponents(of: primaryBG)
+        DiagnosticsLog.log(.canvas, "captureCanvas: href=\(snaps[0].href) fill=(\(Int(fillComp.x*255)),\(Int(fillComp.y*255)),\(Int(fillComp.z*255))) count=\(snaps.count)")
         CurlLog.log("capture: composite \(snaps.count) webviews px=\(Int(image.size.width * image.scale))x\(Int(image.size.height * image.scale))")
         let imageView = UIImageView(image: image)
         imageView.frame = view.bounds

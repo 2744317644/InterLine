@@ -386,9 +386,9 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
     func accelerateActiveTurn() {
         guard case .timed(_, let to, let start, let duration, let peakTilt, let commitDirection) = animation else { return }
         let now = CACurrentMediaTime()
-        // 剩余时间已不足 70ms 时不再重置计时器，避免高频连点反复推迟收尾。
-        guard (start + duration) - now > 0.07 else { return }
-        animation = .timed(from: progress, to: to, start: now, duration: 0.06, peakTilt: peakTilt, commitDirection: commitDirection)
+        // 剩余时间已不足 140ms 时不再重置计时器，避免高频连点反复推迟收尾或过急截断动画。
+        guard (start + duration) - now > 0.14 else { return }
+        animation = .timed(from: progress, to: to, start: now, duration: 0.12, peakTilt: peakTilt, commitDirection: commitDirection)
     }
 
     private func finishProgrammaticTurn(finished: Bool, id: Int) {

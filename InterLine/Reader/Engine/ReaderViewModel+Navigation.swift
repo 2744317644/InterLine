@@ -49,13 +49,18 @@ extension ReaderViewModel {
         return true
     }
 
+    /// 连续点击翻页保留逐页动画的最大队列深度；仅超过此阈值（高频狂点）时合并中间页快进。
+    static let animatedContinuousTurnLimit = 3
+
     @discardableResult
     func turnPage(forward: Bool, animated: Bool? = nil, originYRatio: Float? = nil) async -> Bool {
         // 串行化：翻页动画进行中把点击逐个排队，每次点击都计数并依次翻页，不丢请求。
-        // 卷页连点每击播短卷曲动画（节奏对齐 Books）；非卷页连点批量快闪、速率随请求数。
+        // 正常连续翻页（积压 <= 3 次）无论卷页还是滑动均保留完整动画；仅极端高频连点才快进中间页。
         if let active = turnTask {
             pendingTurns.append((forward: forward, animated: animated, rapid: true, originYRatio: originYRatio))
-            if settingsStore.settings.resolvedPageTurnStyle == .curl, !settingsStore.settings.scroll {
+            let style = settingsStore.settings.resolvedPageTurnStyle
+            DiagnosticsLog.log(.turn, "queue: forward=\(forward) pending=\(pendingTurns.count) style=\(style)")
+            if style == .curl, !settingsStore.settings.scroll {
                 curlPager?.accelerateActiveTurn()
             }
             return await active.value
@@ -68,10 +73,9 @@ extension ReaderViewModel {
             while !Task.isCancelled, !self.pendingTurns.isEmpty {
                 let style = self.settingsStore.settings.resolvedPageTurnStyle
                 if style == .curl, !self.settingsStore.settings.scroll {
-                    // 仅积压 1 次点击且邻页就绪时播一次紧凑卷页；多击积压直接快进合并，松手即停在目标页。
-                    if self.pendingTurns.count == 1,
-                       let pager = self.curlPager,
-                       pager.canAnimateTurn(forward: self.pendingTurns[0].forward) {
+                    // 积压不超过阈值时逐页播放紧凑卷页动画（performTurn 会等待并行预捕获落定）；
+                    // 仅极端高频积压时合并快进中间页。
+                    if self.pendingTurns.count <= Self.animatedContinuousTurnLimit {
                         let next = self.pendingTurns.removeFirst()
                         moved = await self.performTurn(
                             forward: next.forward,
@@ -94,16 +98,35 @@ extension ReaderViewModel {
                             i = j
                         }
                     }
+                } else if self.pendingTurns.count <= Self.animatedContinuousTurnLimit {
+                    // 滑动 / 淡入淡出模式：正常连续翻页逐页保留平滑动画，不再把第 2 击直接降级为无动画。
+                    let next = self.pendingTurns.removeFirst()
+                    moved = await self.performTurn(
+                        forward: next.forward,
+                        animated: next.animated,
+                        rapid: true,
+                        originYRatio: next.originYRatio
+                    )
                 } else {
                     let batch = self.pendingTurns
                     self.pendingTurns.removeAll()
+                    let trailing = batch.last
+                    let fastForward = batch.dropLast()
                     var i = 0
-                    while i < batch.count, !Task.isCancelled {
-                        let direction = batch[i].forward
+                    while i < fastForward.count, !Task.isCancelled {
+                        let direction = fastForward[i].forward
                         var j = i
-                        while j < batch.count, batch[j].forward == direction { j += 1 }
+                        while j < fastForward.count, fastForward[j].forward == direction { j += 1 }
                         moved = await self.performBurstTurn(forward: direction, count: j - i)
                         i = j
+                    }
+                    if let trailing, !Task.isCancelled {
+                        moved = await self.performTurn(
+                            forward: trailing.forward,
+                            animated: trailing.animated,
+                            rapid: true,
+                            originYRatio: trailing.originYRatio
+                        )
                     }
                 }
             }
@@ -163,7 +186,7 @@ extension ReaderViewModel {
                 var animatedTurn = false
                 let moved = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
                     curlTurnContinuation = continuation
-                    if pager.animateTurn(forward: forward, duration: rapid ? 0.14 : 0.38, originYRatio: originYRatio) {
+                    if pager.animateTurn(forward: forward, duration: rapid ? 0.22 : 0.38, originYRatio: originYRatio) {
                         animatedTurn = true
                         beginCurlProgrammaticPrefetch(forward: forward, ticket: ticket)
                     } else {
@@ -171,7 +194,7 @@ extension ReaderViewModel {
                     }
                 }
                 if animatedTurn {
-                    CurlLog.log("turn: curl animate forward=\(forward) moved=\(moved)")
+                    CurlLog.log("turn: curl animate forward=\(forward) rapid=\(rapid) moved=\(moved)")
                     return moved
                 }
                 // 卷页层暂不可动（系统仍在收尾上一次转场等）：清掉残留动画状态，退回直接翻页并重同步，
@@ -197,7 +220,7 @@ extension ReaderViewModel {
         }
 
         let options = NavigatorGoOptions(animated: shouldAnimate)
-        CurlLog.log("turn: navigator direct forward=\(forward) animated=\(shouldAnimate) style=\(style)")
+        CurlLog.log("turn: navigator direct forward=\(forward) animated=\(shouldAnimate) rapid=\(rapid) style=\(style) expectedNoAnim=\(!shouldAnimate)")
         return forward
             ? await navigator.goForward(options: options)
             : await navigator.goBackward(options: options)

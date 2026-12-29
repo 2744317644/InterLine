@@ -519,12 +519,23 @@ private struct AboutView: View {
             }
 
             Section {
-                Toggle("卷页诊断日志", isOn: Binding(get: { CurlLog.isEnabled }, set: { CurlLog.isEnabled = $0 }))
-                ShareLink("导出卷页日志", item: CurlLog.exportURL())
+                Toggle("持久记录详细日志", isOn: Binding(
+                    get: { DiagnosticsLog.isFileLoggingEnabled },
+                    set: { DiagnosticsLog.isFileLoggingEnabled = $0 }
+                ))
+                ShareLink(
+                    item: DiagnosticReportFile(),
+                    preview: SharePreview("行间诊断日志", icon: Image(systemName: "doc.text"))
+                ) {
+                    Label("导出诊断日志", systemImage: "square.and.arrow.up")
+                }
+                Button("清除诊断日志", role: .destructive) {
+                    DiagnosticsLog.clear()
+                }
             } header: {
                 Text("诊断")
             } footer: {
-                Text("开启后记录卷页引擎初始化、快照捕获与翻页决策，用于排查翻页手感问题；导出后通过分享把日志文件发给我即可。")
+                Text("系统始终会在内存中保留最近翻页与排版轨迹，无需提前开启开关即可直接导出发给开发者定位问题；开启持久记录后会同步写入本地文件。")
             }
 
             Section("使用帮助") {

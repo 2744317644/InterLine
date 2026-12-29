@@ -80,7 +80,7 @@ enum PublisherPanel {
         const imageOnly = root.classList.contains('epub-reader-image-only');
         const heading = 'h1,h2,h3,h4,h5,h6,[role="heading"],p.chapter,p.subtitle,p.pius1,p.pius2,p.cut,p.ph4,p.biaoti1,p.biaoti2';
         const note = 'note aside p, .duokan-footnote-item p, aside[role="doc-footnote"] p, p.postil-od';
-        const blocks = Array.from(body.children).filter(e => !e.matches('script,style,link,[hidden]'));
+        const blocks = Array.from(body.children).filter(e => !e.matches('script,style,link,[hidden]') && getComputedStyle(e).display !== 'none');
         const panel = blocks.length === 1 && blocks[0].matches('div,section,article,aside,main') &&
             !Array.from(body.childNodes).some(n => n.nodeType === 3 && n.data.trim()) ? blocks[0] : null;
 
@@ -143,7 +143,11 @@ enum PublisherPanel {
             return (parseFloat(s.marginLeft) || 0) <= 2 && (parseFloat(s.marginRight) || 0) <= 2;
         }
 
+        let lastNotifiedKey = undefined;
         function notifyCanvas(canvas) {
+            const key = canvas ? canvas.rgb.join(',') : 'none';
+            if (key === lastNotifiedKey) return;
+            lastNotifiedKey = key;
             const handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.\(backgroundMessageName);
             if (!handler) return;
             handler.postMessage(canvas
@@ -269,17 +273,19 @@ enum PublisherPanel {
                     : null;
                 const bodyPainted = !!bodyCanvas;
                 framed = !imageOnly && composed && nodes.length <= 180 && painted(panel) && nodes.some(e => e !== panel && painted(e));
-                const panelCanvas = !imageOnly && !bodyCanvas && panel && (front || framed) && isBorderlessFullBleed(panel)
-                    ? distinctCanvas(panel, true) : null;
+                const titlePanel = !imageOnly && !bodyCanvas && panel && shortPage &&
+                    panel.childElementCount <= 40 && panel.textContent.length <= 1200 && isBorderlessFullBleed(panel);
+                const panelCanvas = !imageOnly && !bodyCanvas && panel && (front || framed || titlePanel) && isBorderlessFullBleed(panel)
+                    ? distinctCanvas(panel, front || framed) : null;
                 canvas = bodyCanvas || panelCanvas;
                 if (canvas) bodyColor = getComputedStyle(body).color;
                 if (!imageOnly) {
-                    const selected = framed || front || bodyPainted
+                    const selected = framed || front || bodyPainted || !!panelCanvas
                         ? Array.from(body.querySelectorAll('*'))
                         : [...new Set([...titles.flatMap(e => [e, ...e.querySelectorAll('*')]), ...notes, ...emphasis])];
                     if (selected.length) {
                         styles = capture(selected.filter(e => e instanceof HTMLElement && !e.matches('script,style,link,br')),
-                            framed, bodyPainted, preserveFontSet);
+                            framed, bodyPainted || !!panelCanvas, preserveFontSet);
                     }
                 }
             } finally {
@@ -298,9 +304,34 @@ enum PublisherPanel {
             }
             notifyCanvas(canvas);
         }
+        // 在 documentEnd 先行探测并上报一次整页底色（避免卷页预捕获早于 window.load 拿到旧底色），
+        // @import 字体和样式晚到时再在 load 完成最终样式保护。
+        function detectCanvasEarly() {
+            const shortPage = body.getElementsByTagName('*').length <= 450 && body.textContent.length <= 4500;
+            const original = root.getAttribute('style');
+            let earlyCanvas = null;
+            try {
+                for (const key of ['appearance','textColor','backgroundColor','fontOverride','advancedSettings','fontSize']) {
+                    root.style.removeProperty('--USER__' + key);
+                }
+                const bodyCanvas = shortPage ? (distinctCanvas(body, front) || distinctCanvas(root, false)) : null;
+                const titlePanel = !imageOnly && !bodyCanvas && panel && shortPage &&
+                    panel.childElementCount <= 40 && panel.textContent.length <= 1200 && isBorderlessFullBleed(panel);
+                const panelCanvas = !imageOnly && !bodyCanvas && panel && (front || titlePanel) && isBorderlessFullBleed(panel)
+                    ? distinctCanvas(panel, front) : null;
+                earlyCanvas = bodyCanvas || panelCanvas;
+            } finally {
+                if (original === null) root.removeAttribute('style');
+                else root.setAttribute('style', original);
+            }
+            notifyCanvas(earlyCanvas);
+        }
         // @import 的字体和样式可能晚于 HTML 解析完成。
         if (document.readyState === 'complete') protect();
-        else window.addEventListener('load', protect, { once: true });
+        else {
+            detectCanvasEarly();
+            window.addEventListener('load', protect, { once: true });
+        }
     })();
     """
 

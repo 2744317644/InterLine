@@ -269,16 +269,36 @@ final class ReaderViewModel: ObservableObject {
         )
     }
 
+    /// 纯阅读主题画布底色（不含单页装帧覆写），用于普通页面的上下留白填充，避免透明露底。
+    var themeCanvasUIColor: UIColor {
+        settingsStore.settings.effectiveCanvasUIColor(
+            systemIsDark: systemIsDark,
+            screenBrightness: Double(UIScreen.main.brightness),
+            at: .now
+        )
+    }
+
     /// 当前页面的有效整页底色：单页装帧底色优先，否则与当前阅读主题背景色一致。
     var effectiveCanvasUIColor: UIColor {
         if let pageBackground {
             return pageBackground.uiColor
         }
-        return settingsStore.settings.effectiveCanvasUIColor(
-            systemIsDark: systemIsDark,
-            screenBrightness: Double(UIScreen.main.brightness),
-            at: .now
-        )
+        return themeCanvasUIColor
+    }
+
+    /// 查询某个具体 WKWebView 所属章节声明的整页装帧底色。
+    func pageBackground(for webView: WKWebView) -> PageCanvasBackground? {
+        guard let rawPath = webView.url?.path, !rawPath.isEmpty else { return nil }
+        let orderHrefs = publication.readingOrder.map { $0.url().string }
+        guard let key = PublisherPanel.matchedHref(forWebViewPath: rawPath, readingOrderHrefs: orderHrefs) else {
+            return nil
+        }
+        return pageBackgrounds[key]
+    }
+
+    /// 解析某个具体 WKWebView 自身应使用的画布底色：有单页装帧底色用其自身底色，否则用主题底色，绝不串用相邻页底色。
+    func canvasColor(for webView: WKWebView) -> UIColor {
+        pageBackground(for: webView)?.uiColor ?? themeCanvasUIColor
     }
 
     /// 同步更新 navigator 与 WKWebView 祖先容器背景色，消除切换主题时正文与上下留白不同步变色的延迟。
@@ -292,12 +312,24 @@ final class ReaderViewModel: ObservableObject {
             defer { CATransaction.commit() }
             navigator.view.backgroundColor = canvasColor
             navigator.view.superview?.backgroundColor = canvasColor
-            _ = Self.applyCanvasColor(canvasColor, in: navigator.view, preservesPublisherCanvas: preservesPublisherCanvas)
+            _ = Self.applyCanvasColor(
+                canvasColor,
+                in: navigator.view,
+                preservesPublisherCanvas: preservesPublisherCanvas,
+                webViewColor: { [weak self] webView in
+                    self?.canvasColor(for: webView) ?? canvasColor
+                }
+            )
         }
     }
 
     @discardableResult
-    static func applyCanvasColor(_ color: UIColor, in root: UIView, preservesPublisherCanvas: Bool) -> Bool {
+    static func applyCanvasColor(
+        _ color: UIColor,
+        in root: UIView,
+        preservesPublisherCanvas: Bool,
+        webViewColor: ((WKWebView) -> UIColor)? = nil
+    ) -> Bool {
         var containsWebView = false
         for child in root.subviews {
             if let webView = child as? WKWebView {
@@ -306,13 +338,22 @@ final class ReaderViewModel: ObservableObject {
                     webView.scrollView.topEdgeEffect.isHidden = true
                     webView.scrollView.bottomEdgeEffect.isHidden = true
                 }
-                if !preservesPublisherCanvas {
+                if let resolved = webViewColor?(webView) {
+                    webView.superview?.backgroundColor = resolved
+                    webView.scrollView.backgroundColor = resolved
+                    webView.underPageBackgroundColor = resolved
+                } else if !preservesPublisherCanvas {
                     webView.superview?.backgroundColor = color
                     webView.scrollView.backgroundColor = color
                     webView.underPageBackgroundColor = color
                 }
             } else {
-                let childHasWebView = applyCanvasColor(color, in: child, preservesPublisherCanvas: preservesPublisherCanvas)
+                let childHasWebView = applyCanvasColor(
+                    color,
+                    in: child,
+                    preservesPublisherCanvas: preservesPublisherCanvas,
+                    webViewColor: webViewColor
+                )
                 if childHasWebView {
                     containsWebView = true
                     if let scrollView = child as? UIScrollView {
@@ -321,7 +362,7 @@ final class ReaderViewModel: ObservableObject {
                             scrollView.bottomEdgeEffect.isHidden = true
                         }
                         scrollView.backgroundColor = color
-                    } else if !preservesPublisherCanvas {
+                    } else if webViewColor == nil, !preservesPublisherCanvas {
                         child.backgroundColor = color
                     }
                 }
@@ -585,27 +626,34 @@ extension ReaderViewModel: EPUBNavigatorDelegate {
 
     private func handlePageBackgroundMessage(_ message: WKScriptMessage) {
         let background = PageCanvasBackground(messageBody: message.body)
-        let color = background?.uiColor
+        let resolvedColor = background?.uiColor ?? themeCanvasUIColor
         if let webView = message.webView {
             // EPUBReflowableSpreadView 会用上下 contentInset 缩进 webView；
-            // 把整页底色同步到 spreadView（webView.superview）与 scrollView，
-            // 使底色自然延伸到顶部章节栏与底部状态栏区域，且随翻页平滑滑入滑出。
-            webView.superview?.backgroundColor = color ?? .clear
-            webView.scrollView.backgroundColor = color ?? .clear
-            webView.underPageBackgroundColor = color
+            // 把每个页面自身的整页底色（或主题底色，绝不留 .clear）涂在其 spreadView 与 scrollView 上，
+            // 使黑底/彩底自然延伸到安全区，同时防止翻向普通白底页时底层深色背景从上下留白透出。
+            webView.superview?.backgroundColor = resolvedColor
+            webView.scrollView.backgroundColor = resolvedColor
+            webView.underPageBackgroundColor = resolvedColor
         }
         let bodyHref = (message.body as? [String: Any])?["href"] as? String
         let rawPath = message.webView?.url?.path ?? bodyHref ?? ""
         let orderHrefs = publication.readingOrder.map { $0.url().string }
-        if let key = PublisherPanel.matchedHref(forWebViewPath: rawPath, readingOrderHrefs: orderHrefs) {
+        let matchedKey = PublisherPanel.matchedHref(forWebViewPath: rawPath, readingOrderHrefs: orderHrefs)
+        if let key = matchedKey {
             pageBackgrounds[key] = background
         }
+        let rgbDesc = background.map { "(\($0.red),\($0.green),\($0.blue))" } ?? "none"
+        DiagnosticsLog.log(.canvas, "bgMsg: href=\(matchedKey ?? rawPath) rgb=\(rgbDesc)")
         syncCurrentPageBackground()
     }
 
     func syncCurrentPageBackground() {
-        let next = currentLocator.flatMap { pageBackgrounds[PublisherPanel.normalizedHref($0.href.string)] }
+        let href = currentLocator.map { PublisherPanel.normalizedHref($0.href.string) }
+        let next = href.flatMap { pageBackgrounds[$0] }
         if pageBackground != next {
+            let prevDesc = pageBackground.map { "(\($0.red),\($0.green),\($0.blue))" } ?? "none"
+            let nextDesc = next.map { "(\($0.red),\($0.green),\($0.blue))" } ?? "none"
+            DiagnosticsLog.log(.canvas, "syncPageBg: href=\(href ?? "nil") prev=\(prevDesc) next=\(nextDesc)")
             pageBackground = next
             syncCanvasBackgroundColor()
             curlPager?.canvasColor = effectiveCanvasUIColor
@@ -656,6 +704,20 @@ extension ReaderViewModel: EPUBNavigatorDelegate {
         let isReflowable = publication.metadata.layout != .fixed
         if isReflowable {
             userContentController.addUserScript(ImageCentering.userScript())
+            userContentController.removeScriptMessageHandler(forName: TrailingBlankPageGuard.messageName)
+            userContentController.add(
+                PublisherPanelMessageBridge { [weak self, weak navigator] message in
+                    guard let self, let navigator, self.navigator === navigator else { return }
+                    if let dict = message.body as? [String: Any],
+                       let trimmed = (dict["trimmed"] as? NSNumber)?.intValue,
+                       trimmed > 0 {
+                        let href = (dict["href"] as? String) ?? message.webView?.url?.lastPathComponent ?? ""
+                        DiagnosticsLog.log(.layout, "trailingGuard: trimmed=\(trimmed) href=\(href)")
+                    }
+                },
+                name: TrailingBlankPageGuard.messageName
+            )
+            userContentController.addUserScript(TrailingBlankPageGuard.userScript())
         }
         if settingsStore.settings.isCJKStyleEnabled {
             userContentController.addUserScript(EastAsianCSS.userScript())

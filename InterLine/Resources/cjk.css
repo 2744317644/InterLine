@@ -32,6 +32,10 @@ p:where(:lang(zh), :lang(ja)) {
     margin-block-end: 0.35em;
 }
 
+body > p:last-child:where(:lang(zh), :lang(ja)) {
+    margin-block-end: 0;
+}
+
 /* 排除：标题、图注、figure 内段落、居中/署名类段落 */
 :is(:lang(zh), :lang(zh-Hans), :lang(zh-Hant), :lang(ja))
     :is(h1, h2, h3, h4, h5, h6, figcaption, figure p, li p),

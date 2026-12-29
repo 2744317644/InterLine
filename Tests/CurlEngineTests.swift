@@ -452,6 +452,23 @@ final class CurlEngineTests: XCTestCase {
         XCTAssertFalse(MetalCurlPager.isBlank(doubleCG))
     }
 
+    func testContinuousTurnLimitAndRapidAccelerationPreserveAnimation() throws {
+        XCTAssertGreaterThanOrEqual(ReaderViewModel.animatedContinuousTurnLimit, 3,
+                                    "连续点击 2–4 页应保持逐页翻页动画而非第 2 击即降级为无动画")
+        guard let pager = MetalCurlPager.make() else {
+            throw XCTSkip("模拟器无 Metal 设备")
+        }
+        pager.hostController.view.frame = CGRect(x: 0, y: 0, width: 400, height: 800)
+        pager.hostController.view.layoutIfNeeded()
+        pager.setCurrent(view: solidView(.red))
+        pager.setNext(solidView(.blue))
+
+        XCTAssertTrue(pager.animateTurn(forward: true, duration: 0.38, originYRatio: 0.6))
+        XCTAssertFalse(pager.hostController.view.isHidden, "卷页动画期间 Metal 层应保持可见")
+        pager.accelerateActiveTurn()
+        XCTAssertFalse(pager.hostController.view.isHidden, "连点加速时不得中断或隐藏当前卷页动画")
+    }
+
     // MARK: -  helpers
 
     private func solidView(_ color: UIColor) -> UIImageView {
