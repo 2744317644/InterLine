@@ -65,7 +65,7 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
     private var dragLocked = false
 
     private enum Animation {
-        case spring(target: Float, velocity: Float, commit: Bool?)
+        case spring(target: Float, velocity: Float, stiffness: Float, commit: Bool?)
         case timed(from: Float, to: Float, start: CFTimeInterval, duration: CFTimeInterval, peakTilt: Float, commitDirection: Bool)
     }
     private var animation: Animation?
@@ -383,12 +383,14 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
         return true
     }
 
-    func accelerateActiveTurn() {
+    func accelerateActiveTurn(targetDuration: Double) {
         guard case .timed(_, let to, let start, let duration, let peakTilt, let commitDirection) = animation else { return }
+        let clampedTarget = min(max(targetDuration, 0.07), 0.24)
         let now = CACurrentMediaTime()
-        // 剩余时间已不足 140ms 时不再重置计时器，避免高频连点反复推迟收尾或过急截断动画。
-        guard (start + duration) - now > 0.14 else { return }
-        animation = .timed(from: progress, to: to, start: now, duration: 0.12, peakTilt: peakTilt, commitDirection: commitDirection)
+        let remaining = (start + duration) - now
+        // 剩余时间已短于目标压缩时长时不再重置计时器，避免高频连点反复推迟收尾。
+        guard remaining > clampedTarget + 0.015 else { return }
+        animation = .timed(from: progress, to: to, start: now, duration: clampedTarget, peakTilt: peakTilt, commitDirection: commitDirection)
     }
 
     private func finishProgrammaticTurn(finished: Bool, id: Int) {
@@ -431,7 +433,7 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
     /// 新手势到来时若上一页正在飞向提交态（target=1），先立即结算并轮转到下一页，
     /// 避免被直接清零导致闪回原页且吞掉这次翻页；若在取消/边界回弹态则平滑终止并应用延迟快照。
     private func settleInFlightSpringForNewGesture() {
-        guard case .spring(let target, _, let commit) = animation else { return }
+        guard case .spring(let target, _, _, let commit) = animation else { return }
         animation = nil
         stopDisplayLink()
         curlTilt = 0
@@ -568,7 +570,7 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
                 } else if progress > 0.005 {
                     // 边界橡皮筋轻拉松手：软弹簧回弹 + 轻触觉反馈（遵循全局 app.haptics 开关），不再硬切归零。
                     if Self.isHapticsEnabled { boundaryHaptic.impactOccurred(intensity: 0.55) }
-                    animation = .spring(target: 0, velocity: 0, commit: nil)
+                    animation = .spring(target: 0, velocity: 0, stiffness: 320, commit: nil)
                     lastFrameTime = CACurrentMediaTime()
                     startDisplayLink()
                 } else {
@@ -590,11 +592,13 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
                 drawableSize: size
             )
             let complete = progress > 0.35 || vx > 0.9
-            CurlLog.log("pan: ended progress=\(progress) vx=\(vx) complete=\(complete)")
+            // 弹簧刚度随甩手速度无级增强：轻拉柔和舒展（~210），快甩干脆利落（~520）。
+            let adaptiveStiffness: Float = min(520, max(200, 210 + max(0, abs(vx) - 0.5) * 90))
+            CurlLog.log("pan: ended progress=\(progress) vx=\(vx) stiffness=\(Int(adaptiveStiffness)) complete=\(complete)")
             if complete {
-                animation = .spring(target: 1, velocity: max(vx, 0.5), commit: forward)
+                animation = .spring(target: 1, velocity: max(vx, 0.5), stiffness: adaptiveStiffness, commit: forward)
             } else {
-                animation = .spring(target: 0, velocity: vx, commit: nil)
+                animation = .spring(target: 0, velocity: vx, stiffness: adaptiveStiffness, commit: nil)
             }
             lastFrameTime = CACurrentMediaTime()
             startDisplayLink()
@@ -605,7 +609,7 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
             }
             // 保留 curlForward 直到回弹动画收敛，避免回弹期间底层闪现成反方向页面。
             dragLocked = false
-            animation = .spring(target: 0, velocity: 0, commit: nil)
+            animation = .spring(target: 0, velocity: 0, stiffness: 240, commit: nil)
             lastFrameTime = CACurrentMediaTime()
             startDisplayLink()
         default:
@@ -679,9 +683,8 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
             return
         }
         switch animation {
-        case .spring(let target, var velocity, let commit):
-            // 临界阻尼弹簧：跟手甩页后自然收尾
-            let stiffness: Float = isBoundaryTug ? 320 : 220
+        case .spring(let target, var velocity, let stiffness, let commit):
+            // 临界阻尼弹簧：刚度随甩手速度无级自适应
             let damping: Float = 2 * sqrt(stiffness)
             let acceleration = stiffness * (target - progress) - damping * velocity
             velocity += acceleration * dt
@@ -715,7 +718,7 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
             }
             // 松手后保留当前折痕倾角并平滑回正，彻底消除松手第 1 帧折痕甩跳。
             curlTilt *= exp(-6.0 * dt)
-            self.animation = .spring(target: target, velocity: velocity, commit: commit)
+            self.animation = .spring(target: target, velocity: velocity, stiffness: stiffness, commit: commit)
         case .timed(let from, let to, let start, let duration, let peakTilt, let commitDirection):
             let t = Float(min(max((now - start) / max(duration, 0.001), 0), 1))
             let eased = t < 0.5 ? 4 * t * t * t : 1 - pow(-2 * t + 2, 3) / 2
@@ -871,7 +874,7 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
 
     func debugSimulateDragCancel() {
         dragLocked = false
-        animation = .spring(target: 0, velocity: 0, commit: nil)
+        animation = .spring(target: 0, velocity: 0, stiffness: 220, commit: nil)
         syncVisibility(renderIfRevealed: false)
     }
 
@@ -880,7 +883,7 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
         curlForward = forward
         renderForward = forward
         self.progress = progress
-        animation = .spring(target: 1, velocity: 1.2, commit: forward)
+        animation = .spring(target: 1, velocity: 1.2, stiffness: 280, commit: forward)
         syncVisibility(renderIfRevealed: false)
     }
 

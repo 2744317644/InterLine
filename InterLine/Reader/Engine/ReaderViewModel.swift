@@ -118,9 +118,14 @@ final class ReaderViewModel: ObservableObject {
 
     // MARK: - 翻页与书签索引状态（由 ReaderViewModel+Navigation 维护）
 
-    /// 当前进行中的翻页任务与连点队列（每次点击都计数；排队中的后续点击按「连点快翻」瞬时执行，跳转时整体清空取消）。
+    /// 当前进行中的翻页任务与连点队列（按点击节奏无级调整动画时长，跳转时整体清空取消）。
     var turnTask: Task<Bool, Never>?
-    var pendingTurns: [(forward: Bool, animated: Bool?, rapid: Bool, originYRatio: Float?)] = []
+    var pendingTurns: [(forward: Bool, animated: Bool?, originYRatio: Float?, pace: PageTurnPaceTracker.Pace)] = []
+    /// 连续点击翻页节奏跟踪器：无级映射卷页/滑动/淡入动画时长。
+    var pageTurnPace = PageTurnPaceTracker()
+    /// 可控时长滑动翻页动画器（支持连点中途无级加速）。
+    var slideAnimator: UIViewPropertyAnimator?
+    var slideTransitionContinuation: CheckedContinuation<Void, Never>?
     /// 大幅跳转后短暂提供的「返回原位置」目标。
     @Published var jumpBackLocator: Locator?
     var jumpBackTask: Task<Void, Never>?
@@ -220,6 +225,7 @@ final class ReaderViewModel: ObservableObject {
         curlCommitTask?.cancel()
         curlResyncTask?.cancel()
         curlTurnContinuation?.resume(returning: false)
+        slideTransitionContinuation?.resume()
     }
 
     /// 挂 delegate、翻页适配器与自定义点击手势。

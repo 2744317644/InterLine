@@ -140,4 +140,35 @@ final class UIToolkitTests: XCTestCase {
         manager.setForegroundForTesting(false)
         XCTAssertFalse(manager.shouldRunDisplayLink)
     }
+
+    // MARK: - 翻页速度无级自适应节奏
+    func testPageTurnPaceTrackerScalesSteplesslyWithTapCadence() {
+        var tracker = PageTurnPaceTracker()
+        // 首次点击或停顿超过 slowInterval 后均应恢复最舒展的满时长。
+        let first = tracker.recordTap(at: 10.0)
+        XCTAssertEqual(first.factor, 1.0, accuracy: 0.001)
+        XCTAssertEqual(first.curlDuration, 0.38, accuracy: 0.001)
+        XCTAssertEqual(first.slideDuration, 0.32, accuracy: 0.001)
+
+        // 中速连点（0.40s 间隔）：时长应严格介于极速与慢速之间，且非阶跃分档。
+        let medium = tracker.recordTap(at: 10.40)
+        XCTAssertGreaterThan(medium.curlDuration, 0.12)
+        XCTAssertLessThan(medium.curlDuration, 0.36)
+        XCTAssertGreaterThan(medium.slideDuration, 0.12)
+        XCTAssertLessThan(medium.slideDuration, 0.30)
+
+        // 继续加速连点（0.14s 间隔）：时长进一步平滑收紧。
+        let faster1 = tracker.recordTap(at: 10.54)
+        let faster2 = tracker.recordTap(at: 10.68)
+        XCTAssertLessThan(faster1.curlDuration, medium.curlDuration)
+        XCTAssertLessThan(faster2.curlDuration, faster1.curlDuration)
+        XCTAssertLessThan(faster2.slideDuration, medium.slideDuration)
+        XCTAssertGreaterThanOrEqual(faster2.curlDuration, 0.10)
+        XCTAssertGreaterThanOrEqual(faster2.slideDuration, 0.10)
+
+        // 停顿 1.0s 后再次点击：自动平滑复位到满时长。
+        let resumed = tracker.recordTap(at: 11.70)
+        XCTAssertEqual(resumed.factor, 1.0, accuracy: 0.001)
+        XCTAssertEqual(resumed.curlDuration, 0.38, accuracy: 0.001)
+    }
 }

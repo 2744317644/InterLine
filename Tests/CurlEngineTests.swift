@@ -465,8 +465,10 @@ final class CurlEngineTests: XCTestCase {
 
         XCTAssertTrue(pager.animateTurn(forward: true, duration: 0.38, originYRatio: 0.6))
         XCTAssertFalse(pager.hostController.view.isHidden, "卷页动画期间 Metal 层应保持可见")
-        pager.accelerateActiveTurn()
+        pager.accelerateActiveTurn(targetDuration: 0.11)
         XCTAssertFalse(pager.hostController.view.isHidden, "连点加速时不得中断或隐藏当前卷页动画")
+        XCTAssertLessThanOrEqual(pager.debugTimedRemainingDuration ?? 1.0, 0.15,
+                                 "无级加速应将在飞卷页剩余时长压缩到目标区间")
     }
 
     // MARK: -  helpers

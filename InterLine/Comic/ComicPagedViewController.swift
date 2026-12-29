@@ -140,6 +140,9 @@ final class ComicPagerHostController: UIViewController,
     /// 动画翻页进行中收到的下一个目标：等当前动画结束再执行，
     /// 避免用非动画替换把进行中的翻页动画截断（多次连点合并成一次）。
     private var queuedTurn: (target: Int, animated: Bool, notifySwiftUI: Bool)?
+    private var paceTracker = PageTurnPaceTracker()
+    private var slideAnimator: UIViewPropertyAnimator?
+    private weak var slideOverlay: UIView?
     private var lastViewportSize: CGSize = .zero
 
     init(
@@ -318,6 +321,8 @@ final class ComicPagerHostController: UIViewController,
     func prepareForSnapshot(at page: Int) {
         guard config.layout.count > 0 else { return }
         queuedTurn = nil
+        paceTracker.reset()
+        stopActiveSlideTransition()
         curlPager?.setMaskingLiveView(false)
         curlPager?.reset()
         let desiredAnchor = config.layout.pages(at: page).first ?? 0
@@ -383,6 +388,52 @@ final class ComicPagerHostController: UIViewController,
         }
         let targetVC = makeSpreadController(anchor: target)
         if animated {
+            // 点击滑动模式使用可控时长的 120Hz UIViewPropertyAnimator 覆盖层，支持随连点速度无级缩放（0.10s–0.32s）与中途加速。
+            if curlPager == nil,
+               view.window != nil,
+               pageViewController.view.bounds.width > 1,
+               let overlay = pageViewController.view.snapshotView(afterScreenUpdates: false) {
+                stopActiveSlideTransition()
+                overlay.frame = pageViewController.view.bounds
+                overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                overlay.isUserInteractionEnabled = false
+                overlay.layer.shadowColor = UIColor.black.cgColor
+                overlay.layer.shadowOpacity = 0.14
+                overlay.layer.shadowRadius = 10
+                overlay.layer.shadowOffset = .zero
+                pageViewController.view.addSubview(overlay)
+                slideOverlay = overlay
+                pageViewController.setViewControllers([targetVC], direction: direction, animated: false)
+                pageViewController.view.bringSubviewToFront(overlay)
+
+                let duration = paceTracker.currentPace.slideDuration
+                let shiftX = direction == .forward ? -pageViewController.view.bounds.width : pageViewController.view.bounds.width
+                let timing = UICubicTimingParameters(
+                    controlPoint1: CGPoint(x: 0.22, y: 1.0),
+                    controlPoint2: CGPoint(x: 0.36, y: 1.0)
+                )
+                let animator = UIViewPropertyAnimator(duration: duration, timingParameters: timing)
+                animator.addAnimations {
+                    overlay.transform = CGAffineTransform(translationX: shiftX, y: 0)
+                }
+                animator.addCompletion { [weak self] _ in
+                    overlay.removeFromSuperview()
+                    guard let self else { return }
+                    if self.slideOverlay === overlay { self.slideOverlay = nil }
+                    if self.slideAnimator === animator { self.slideAnimator = nil }
+                    self.isProgrammaticTransition = false
+                    if self.queuedTurn != nil {
+                        DispatchQueue.main.async { [weak self] in
+                            self?.drainQueuedTurn()
+                        }
+                    }
+                }
+                isProgrammaticTransition = true
+                slideAnimator = animator
+                animator.startAnimation()
+                return
+            }
+
             isProgrammaticTransition = true
             pageViewController.setViewControllers([targetVC], direction: direction, animated: true) { [weak self] _ in
                 guard let self else { return }
@@ -395,10 +446,31 @@ final class ComicPagerHostController: UIViewController,
                 }
             }
         } else {
+            stopActiveSlideTransition()
             isProgrammaticTransition = false
             if clearQueuedTurn { queuedTurn = nil }
             pageViewController.setViewControllers([targetVC], direction: direction, animated: false)
         }
+    }
+
+    private func accelerateActiveSlideTransition(targetDuration: Double) {
+        guard let animator = slideAnimator, animator.isRunning else { return }
+        let clamped = min(max(targetDuration, 0.06), 0.20)
+        let remaining = animator.duration * Double(1.0 - animator.fractionComplete)
+        guard remaining > clamped + 0.015 else { return }
+        animator.pauseAnimation()
+        let factor = CGFloat(min(max(clamped / max(animator.duration, 0.01), 0.15), 1.0))
+        animator.continueAnimation(
+            withTimingParameters: UICubicTimingParameters(animationCurve: .easeOut),
+            durationFactor: factor
+        )
+    }
+
+    private func stopActiveSlideTransition() {
+        slideAnimator?.stopAnimation(true)
+        slideAnimator = nil
+        slideOverlay?.removeFromSuperview()
+        slideOverlay = nil
     }
 
     /// 动画结束后执行排队的那一次翻页；目标已不再相邻时不做动画。
@@ -408,12 +480,13 @@ final class ComicPagerHostController: UIViewController,
         guard config.layout.count > 0, queued.target != currentAnchor else { return }
         let prev = prevAnchor(from: currentAnchor)
         let next = nextAnchor(from: currentAnchor)
+        let pace = paceTracker.currentPace
         if let pager = curlPager, queued.animated {
             let forward = queued.target > currentAnchor
             let stepTarget = forward ? next : prev
             if let stepTarget,
                pager.canAnimateTurn(forward: forward),
-               pager.animateTurn(forward: forward, duration: 0.22, originYRatio: nil) {
+               pager.animateTurn(forward: forward, duration: pace.curlDuration, originYRatio: nil) {
                 if queued.target != stepTarget {
                     queuedTurn = queued
                 }
@@ -440,21 +513,22 @@ final class ComicPagerHostController: UIViewController,
 
     private func turnPage(forward: Bool, originYRatio: Float? = nil) {
         onHideChrome()
+        let pace = paceTracker.recordTap()
         let baseAnchor = queuedTurn?.target ?? currentAnchor
         let target = config.layout.target(from: baseAnchor, forward: forward)
         guard target != baseAnchor else { return }
         if let pager = curlPager {
             if queuedTurn == nil,
                pager.canAnimateTurn(forward: forward),
-               pager.animateTurn(forward: forward, duration: 0.36, originYRatio: originYRatio) {
-                DiagnosticsLog.log(.comic, "comicTurn: curl animate forward=\(forward) target=\(target)")
+               pager.animateTurn(forward: forward, duration: pace.curlDuration, originYRatio: originYRatio) {
+                DiagnosticsLog.log(.comic, "comicTurn: curl animate forward=\(forward) dur=\(String(format: "%.3f", pace.curlDuration)) target=\(target)")
                 return
             }
-            // 上一次卷页动画仍在播放：加速当前卷页并排队下一目标，避免直接重置丢失动画。
+            // 上一次卷页动画仍在播放：按当前点击节奏无级加速当前卷页并排队下一目标，避免丢失动画。
             if pager.canAnimateTurn(forward: forward) || queuedTurn != nil {
-                pager.accelerateActiveTurn()
+                pager.accelerateActiveTurn(targetDuration: pace.accelerateDuration)
                 queuedTurn = (target: target, animated: true, notifySwiftUI: true)
-                DiagnosticsLog.log(.comic, "comicTurn: curl queued forward=\(forward) target=\(target)")
+                DiagnosticsLog.log(.comic, "comicTurn: curl queued forward=\(forward) pace=\(String(format: "%.2f", pace.factor)) target=\(target)")
                 return
             }
             DiagnosticsLog.log(.comic, "comicTurn: fallback-no-anim forward=\(forward) target=\(target)")
@@ -470,12 +544,13 @@ final class ComicPagerHostController: UIViewController,
             direction = forward ? .forward : .reverse
         }
         if isProgrammaticTransition {
-            // 动画进行中：排队等它结束，不再用非动画替换把动画截断。
+            // 动画进行中：无级加速在飞滑页并排队目标，不再用非动画替换截断动画。
+            accelerateActiveSlideTransition(targetDuration: pace.accelerateDuration)
             queuedTurn = (target: target, animated: config.animatePageTurn, notifySwiftUI: true)
-            DiagnosticsLog.log(.comic, "comicTurn: slide queued forward=\(forward) target=\(target)")
+            DiagnosticsLog.log(.comic, "comicTurn: slide queued forward=\(forward) pace=\(String(format: "%.2f", pace.factor)) target=\(target)")
             return
         }
-        DiagnosticsLog.log(.comic, "comicTurn: slide forward=\(forward) animated=\(config.animatePageTurn) target=\(target)")
+        DiagnosticsLog.log(.comic, "comicTurn: slide forward=\(forward) animated=\(config.animatePageTurn) dur=\(String(format: "%.3f", pace.slideDuration)) target=\(target)")
         transition(to: target, direction: direction, animated: config.animatePageTurn, notifySwiftUI: true)
     }
 
