@@ -503,6 +503,9 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
     }
 
     @objc private func handlePan(_ recognizer: UIPanGestureRecognizer) {
+        if drawableSize.x <= 1 {
+            metalView.layoutIfNeeded()
+        }
         let size = drawableSize
         guard size.x > 1 else { return }
         let location = CurlGeometry.pixelPoint(
@@ -656,8 +659,30 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
         guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return true }
         if case .timed = animation { return false }
         if let canBeginDrag, !canBeginDrag() { return false }
-        let velocity = pan.velocity(in: metalView)
+        let velocity = pan.velocity(in: pan.view ?? metalView)
         return abs(velocity.x) > abs(velocity.y)
+    }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        guard gestureRecognizer === panGesture else { return false }
+        // 放行系统边缘侧滑返回手势。
+        if otherGestureRecognizer is UIScreenEdgePanGestureRecognizer {
+            return false
+        }
+        // 空闲透传态下触摸会直达子视图 WKWebView.scrollView / UICollectionView：
+        // 令未放大的内部滚动视图平移手势必须等待卷页手势失败后再响应，防止横滑被 WebView 抢走变成滑动动画。
+        guard let otherPan = otherGestureRecognizer as? UIPanGestureRecognizer,
+              let scrollView = otherPan.view as? UIScrollView else {
+            return false
+        }
+        // 漫画等放大状态下允许 UIScrollView 优先平移查看局部画面。
+        if scrollView.zoomScale > 1.01 {
+            return false
+        }
+        return true
     }
 
     func gestureRecognizer(
@@ -962,6 +987,7 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
     var debugHasPendingCurrent: Bool { hasPendingCurrent }
     var debugAnchorY: Float { curlAnchorY }
     var debugIsMetalHidden: Bool { metalView.isHidden }
+    var debugPanGesture: UIPanGestureRecognizer { panGesture }
     var debugTimedRemainingDuration: Double? {
         guard case .timed(_, _, let start, let duration, _, _) = animation else { return nil }
         return max(0, (start + duration) - CACurrentMediaTime())

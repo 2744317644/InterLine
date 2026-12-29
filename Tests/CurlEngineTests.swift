@@ -534,6 +534,31 @@ final class CurlEngineTests: XCTestCase {
         XCTAssertEqual(droppedSummary.findings.map(\.code), ["FRAME_DROPPED"])
     }
 
+    func testCurlPanPreemptsUnzoomedScrollViewsButAllowsZoomedAndEdgeBack() throws {
+        let pager = try XCTUnwrap(MetalCurlPager.make())
+        let curlPan = pager.debugPanGesture
+
+        let scrollView = UIScrollView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        XCTAssertTrue(
+            pager.gestureRecognizer(curlPan, shouldBeRequiredToFailBy: scrollView.panGestureRecognizer),
+            "空闲透传下未放大的内部滚动视图（WKWebView.scrollView / UICollectionView）必须让位给卷页手势"
+        )
+
+        let zoomedScroll = UIScrollView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        zoomedScroll.maximumZoomScale = 4.0
+        zoomedScroll.zoomScale = 2.0
+        XCTAssertFalse(
+            pager.gestureRecognizer(curlPan, shouldBeRequiredToFailBy: zoomedScroll.panGestureRecognizer),
+            "放大态滚动视图（如漫画放大平移）不得被卷页手势抢占"
+        )
+
+        let edgePan = UIScreenEdgePanGestureRecognizer()
+        XCTAssertFalse(
+            pager.gestureRecognizer(curlPan, shouldBeRequiredToFailBy: edgePan),
+            "系统边缘侧滑返回不得被卷页手势拦截"
+        )
+    }
+
     // MARK: -  helpers
 
     private func solidView(_ color: UIColor) -> UIImageView {

@@ -74,6 +74,8 @@ final class ReaderViewModel: ObservableObject {
     var curlPager: (any CurlPaging)?
     var curlCaptureTask: Task<Void, Never>?
     var isCurlCapturing = false
+    /// resyncCurrent 重捕当前页期间暂不亮起旧快照遮罩，待新当前页纹理就位后再遮罩邻页往返，避免闪出旧页文字。
+    var isDeferringCurlMaskForResync = false
     /// 跳转 / 重建 / 视觉变更会递增它：被这类取消打断的预捕获不再抢回导航。
     var curlCaptureToken = 0
     var curlTurnContinuation: CheckedContinuation<Bool, Never>?
@@ -654,6 +656,10 @@ extension ReaderViewModel: EPUBNavigatorDelegate {
             webView.superview?.backgroundColor = resolvedColor
             webView.scrollView.backgroundColor = resolvedColor
             webView.underPageBackgroundColor = resolvedColor
+            // 卷页模式下 Readium 懒加载新章节 WKWebView 时立刻锁住其水平滚动，防止横滑手势被 WebView 抢走。
+            if curlPager != nil {
+                webView.scrollView.isScrollEnabled = false
+            }
         }
         let bodyHref = (message.body as? [String: Any])?["href"] as? String
         let rawPath = message.webView?.url?.path ?? bodyHref ?? ""

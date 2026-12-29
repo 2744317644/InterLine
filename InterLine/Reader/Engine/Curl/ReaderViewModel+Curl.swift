@@ -17,6 +17,7 @@ extension ReaderViewModel {
             curlResyncTask?.cancel()
             curlResyncTask = nil
             isCurlCapturing = false
+            isDeferringCurlMaskForResync = false
             curlPrefetch = nil
             curlCommitNeedsResync = false
             curlSettlingTurnUntil = 0
@@ -96,6 +97,7 @@ extension ReaderViewModel {
             self.curlCaptureTask?.cancel()
             self.curlCaptureTask = nil
             self.isCurlCapturing = false
+            self.isDeferringCurlMaskForResync = false
             self.curlSnapshotLocator = nil
             self.curlSettlingTurnUntil = 0
             self.syncCurlMaskingState()
@@ -162,9 +164,9 @@ extension ReaderViewModel {
     }
 
     /// 统一同步卷页遮罩态：仅在后台往返预捕获、手势提交翻页或程序化预取进行中持续遮罩真实页面，
-    /// 静止阅读时自动释放遮罩进入「空闲透传」态，把清晰矢量渲染与原生选字交还给 WKWebView。
+    /// 静止阅读及 `resyncCurrent` 重捕当前页前保持透传，避免把旧页快照闪现到新页面上。
     func syncCurlMaskingState() {
-        let masking = isCurlCapturing || curlCommitTask != nil || curlPrefetch != nil
+        let masking = (isCurlCapturing && !isDeferringCurlMaskForResync) || curlCommitTask != nil || curlPrefetch != nil
         curlPager?.setMaskingLiveView(masking)
     }
 
@@ -180,6 +182,7 @@ extension ReaderViewModel {
         curlResyncTask?.cancel()
         curlResyncTask = nil
         isCurlCapturing = false
+        isDeferringCurlMaskForResync = false
         curlPrefetch = nil
         curlSnapshotLocator = nil
         curlSettlingTurnUntil = 0
@@ -203,6 +206,7 @@ extension ReaderViewModel {
     func beginCurlProgrammaticPrefetch(forward: Bool, ticket: Int) {
         let token = curlCaptureToken
         isCurlCapturing = true
+        isDeferringCurlMaskForResync = false
         let prefetch = CurlPrefetch(forward: forward, token: token, ticket: ticket)
         let task = Task { @MainActor [weak self, weak prefetch] in
             var result = CurlPrefetchResult()
@@ -210,6 +214,7 @@ extension ReaderViewModel {
                 prefetch?.result = result
                 if let self, token == self.curlCaptureToken {
                     self.isCurlCapturing = false
+                    self.isDeferringCurlMaskForResync = false
                     self.curlCaptureTask = nil
                     self.syncCurlMaskingState()
                     self.refreshPagination()
@@ -281,12 +286,15 @@ extension ReaderViewModel {
         }
     }
 
-    /// 卷页模式下禁用 Readium 内部分页滚动，横向手势交给卷页引擎；程序化翻页不受影响。
+    /// 卷页模式下同时禁用 Readium 跨章 UICollectionView 与同章 WKWebView.scrollView 的手势分页滚动，
+    /// 让横向拖动手势完全归 MetalCurlPager 接管；程序化翻页（JS scrollTo）与选字交互不受影响。
     func setInternalPagingScrollEnabled(_ enabled: Bool) {
         guard let root = navigator.view else { return }
         func walk(_ view: UIView) {
             if let collectionView = view as? UICollectionView {
                 collectionView.isScrollEnabled = enabled
+            } else if let webView = view as? WKWebView {
+                webView.scrollView.isScrollEnabled = enabled
             }
             for child in view.subviews { walk(child) }
         }
@@ -297,7 +305,7 @@ extension ReaderViewModel {
     /// 全程抑制位置保存，结束后回到原页并刷新邻居。翻页轮转后仍有效的一侧直接复用，
     /// 两侧都有效时完全跳过，避免每次翻页都做整轮往返导航。
     /// `resyncCurrent`：位置或视觉样式在卷页引擎之外变化过（跳转 / 调主题字号 / 兜底翻页 / 重排 / 视口变化），
-    /// 先按真实画面重截当前页并重捕两侧，否则卷页层会一直盖着旧页。
+    /// 先在不亮起旧快照遮罩的情况下重截当前页，再亮起新当前页遮罩去重捕两侧，彻底杜绝旧页闪现。
     func refreshCurlSnapshots(resyncCurrent: Bool = false) {
         // curlPrefetch != nil 表示程序化卷页动画仍在进行：此时不能动 pager / 往返导航，
         // 否则会清掉正在卷曲动画里的快照页或与预取导航交错。
@@ -305,6 +313,7 @@ extension ReaderViewModel {
             CurlLog.log("refresh: skip pager=\(curlPager != nil) capturing=\(isCurlCapturing) prefetch=\(curlPrefetch != nil) scene=\(isSceneActive)")
             return
         }
+        setInternalPagingScrollEnabled(false)
         let needNext = resyncCurrent || pager.needsNext
         let needPrevious = resyncCurrent || pager.needsPrevious
         guard needNext || needPrevious else { return }
@@ -315,6 +324,8 @@ extension ReaderViewModel {
         let token = curlCaptureToken
         let previousCapture = lastCurlCaptureTask
         isCurlCapturing = true
+        // resyncCurrent 时旧 currentTexture 已过期，先保持透传露出真实新页，等截完新当前页再开启遮罩做邻页往返。
+        isDeferringCurlMaskForResync = resyncCurrent
         syncCurlMaskingState()
         let retained = pager.suspendNeighbors()
         let task = Task { @MainActor [weak self] in
@@ -325,6 +336,7 @@ extension ReaderViewModel {
                 // 被跳转取消时状态已由 cancelPendingTurns 接管，避免清掉新任务。
                 if token == self.curlCaptureToken {
                     self.isCurlCapturing = false
+                    self.isDeferringCurlMaskForResync = false
                     self.curlCaptureTask = nil
                     self.syncCurlMaskingState()
                     // 切后台中断的预捕获：回前台时的刷新会因仍在捕获而被跳过，这里补一次，
@@ -354,6 +366,9 @@ extension ReaderViewModel {
                 await self.waitCurlRender()
                 guard token == self.curlCaptureToken, self.curlPager === pager else { return }
                 pager.setCurrent(view: await self.captureCurlPageView())
+                // 新当前页纹理已与屏幕像素对齐，此时再开启遮罩盖住即将进行的邻页往返导航，全程零旧页闪现。
+                self.isDeferringCurlMaskForResync = false
+                self.syncCurlMaskingState()
             }
             var displaced = false
             var nextView: UIView?
