@@ -545,18 +545,33 @@ final class CurlEngineTests: XCTestCase {
         )
 
         let zoomedScroll = UIScrollView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let zoomContent = UIView(frame: zoomedScroll.bounds)
+        zoomedScroll.addSubview(zoomContent)
+        zoomedScroll.contentSize = zoomContent.bounds.size
+        let zoomDelegate = ZoomScrollDelegate(target: zoomContent)
+        zoomedScroll.delegate = zoomDelegate
+        zoomedScroll.minimumZoomScale = 1.0
         zoomedScroll.maximumZoomScale = 4.0
-        zoomedScroll.zoomScale = 2.0
-        XCTAssertFalse(
-            pager.gestureRecognizer(curlPan, shouldBeRequiredToFailBy: zoomedScroll.panGestureRecognizer),
-            "放大态滚动视图（如漫画放大平移）不得被卷页手势抢占"
-        )
+        zoomedScroll.setZoomScale(2.0, animated: false)
+        XCTAssertEqual(zoomedScroll.zoomScale, 2.0, accuracy: 0.01, "前置断言：带 viewForZooming 代理时 zoomScale 应生效")
+        withExtendedLifetime(zoomDelegate) {
+            XCTAssertFalse(
+                pager.gestureRecognizer(curlPan, shouldBeRequiredToFailBy: zoomedScroll.panGestureRecognizer),
+                "放大态滚动视图（如漫画放大平移）不得被卷页手势抢占"
+            )
+        }
 
         let edgePan = UIScreenEdgePanGestureRecognizer()
         XCTAssertFalse(
             pager.gestureRecognizer(curlPan, shouldBeRequiredToFailBy: edgePan),
             "系统边缘侧滑返回不得被卷页手势拦截"
         )
+    }
+
+    private final class ZoomScrollDelegate: NSObject, UIScrollViewDelegate {
+        let target: UIView
+        init(target: UIView) { self.target = target }
+        func viewForZooming(in scrollView: UIScrollView) -> UIView? { target }
     }
 
     // MARK: -  helpers
