@@ -1,3 +1,4 @@
+import ReadiumNavigator
 import ReadiumShared
 import SwiftData
 import UIKit
