@@ -101,6 +101,8 @@ struct ReaderSettingsFlow: View {
     @State private var brightnessValue: Double = 0.5
     @State private var isDraggingBrightness = false
     @State private var fontSizeTick = 0
+    @State private var showFontSizeDots = false
+    @State private var fontDotsHideTask: Task<Void, Never>?
     @State private var themeTapTick = 0
     @State private var showingCustomize = false
     @State private var previewText: String?
@@ -178,6 +180,10 @@ struct ReaderSettingsFlow: View {
         }
         .onAppear {
             syncBrightness()
+        }
+        .onDisappear {
+            fontDotsHideTask?.cancel()
+            fontDotsHideTask = nil
         }
         .onChange(of: storedBrightness) { _, newValue in
             if newValue >= 0 {
@@ -436,16 +442,19 @@ struct ReaderSettingsFlow: View {
         let ratio = (store.settings.fontSize - fontRange.lowerBound)
             / (fontRange.upperBound - fontRange.lowerBound)
         let activeIndex = Int((min(1, max(0, ratio)) * Double(dotCount - 1)).rounded())
+        let activeFill: Color = colorScheme == .dark ? .white : .black
 
         return HStack(spacing: 6) {
             ForEach(0..<dotCount, id: \.self) { index in
                 Circle()
-                    .fill(index == activeIndex ? Color.primary : Color.primary.opacity(0.24))
-                    .frame(width: index == activeIndex ? 7 : 4, height: index == activeIndex ? 7 : 4)
+                    .fill(index == activeIndex ? activeFill : Color.primary.opacity(0.24))
+                    .frame(width: index == activeIndex ? 7.5 : 4, height: index == activeIndex ? 7.5 : 4)
             }
         }
-        .frame(height: 7)
+        .frame(height: 8)
+        .opacity(showFontSizeDots ? 1 : 0)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: activeIndex)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: showFontSizeDots)
         .accessibilityHidden(true)
     }
 
@@ -455,6 +464,20 @@ struct ReaderSettingsFlow: View {
         if next != store.settings.fontSize {
             store.settings.fontSize = next
             fontSizeTick += 1
+        }
+        revealFontSizeDotsTemporarily()
+    }
+
+    private func revealFontSizeDotsTemporarily() {
+        fontDotsHideTask?.cancel()
+        if !showFontSizeDots {
+            showFontSizeDots = true
+        }
+        fontDotsHideTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(1400))
+            guard !Task.isCancelled else { return }
+            showFontSizeDots = false
+            fontDotsHideTask = nil
         }
     }
 
