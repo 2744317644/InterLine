@@ -336,9 +336,19 @@ final class CurlEngineTests: XCTestCase {
         let settings = ReaderSettingsStore(book: book, shared: ReaderSettingsStore())
         let reader = try ReaderViewModel(book: book, publication: publication, context: container.mainContext,
                                          settingsStore: settings, systemIsDark: false)
-        reader.settingsStore.settings.pageTurnStyle = .curl
+        reader.settingsStore.settings.resolvedPageTurnStyle = .curl
+
+        let host = UIViewController()
+        host.addChild(reader.navigator)
+        reader.navigator.view.frame = host.view.bounds
+        host.view.addSubview(reader.navigator.view)
+        reader.navigator.didMove(toParent: host)
 
         let pager = try XCTUnwrap(MetalCurlPager.make())
+        host.addChild(pager.hostController)
+        pager.hostController.view.frame = host.view.bounds
+        host.view.addSubview(pager.hostController.view)
+        pager.hostController.didMove(toParent: host)
         pager.setCurrent(view: solidView(.red))
         pager.setNext(solidView(.blue))
         pager.setPrevious(solidView(.green))
