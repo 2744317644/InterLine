@@ -643,4 +643,43 @@ final class EpubReaderTests: XCTestCase, WKNavigationDelegate {
         XCTAssertEqual(lastMarginEnd, "0px", "章末最后可见块的逻辑尾距应归零，避免顶出空白页")
         XCTAssertEqual(lastBreakAfter, "auto", "章末最后可见块的强制换页应重置为 auto")
     }
+
+    func testScrollBoundaryMetricsDetectsBottomAndTopOverscrollForLongAndShortChapters() {
+        // 1. 长章节（content=2400, bounds=800, insets top=40 bottom=30 -> minY=-40, maxY=1630）
+        let middle = ScrollBoundaryMetrics.measure(
+            contentOffsetY: 500, contentHeight: 2400, boundsHeight: 800, topInset: 40, bottomInset: 30
+        )
+        XCTAssertEqual(middle.bottomOverscroll, 0, accuracy: 0.01)
+        XCTAssertEqual(middle.topOverscroll, 0, accuracy: 0.01)
+
+        let bottomPulled = ScrollBoundaryMetrics.measure(
+            contentOffsetY: 1700, contentHeight: 2400, boundsHeight: 800, topInset: 40, bottomInset: 30
+        )
+        XCTAssertEqual(bottomPulled.bottomOverscroll, 70, accuracy: 0.01)
+        XCTAssertEqual(bottomPulled.topOverscroll, 0, accuracy: 0.01)
+
+        let topPulled = ScrollBoundaryMetrics.measure(
+            contentOffsetY: -110, contentHeight: 2400, boundsHeight: 800, topInset: 40, bottomInset: 30
+        )
+        XCTAssertEqual(topPulled.topOverscroll, 70, accuracy: 0.01)
+        XCTAssertEqual(topPulled.bottomOverscroll, 0, accuracy: 0.01)
+
+        // 2. 不足一屏的短章节（如扉页/插图页 content=400 <= bounds=800 -> maxY == minY == -40）
+        let shortPulledUp = ScrollBoundaryMetrics.measure(
+            contentOffsetY: 30, contentHeight: 400, boundsHeight: 800, topInset: 40, bottomInset: 30
+        )
+        XCTAssertEqual(shortPulledUp.bottomOverscroll, 70, accuracy: 0.01, "不足一屏的短章继续上拉必须正常计入底部越界")
+
+        // 3. 越界状态机：低于显示门槛返回 nil、中段未武装、超过阈值武装、无目标章返回 nil
+        XCTAssertNil(ScrollBoundaryMetrics.pullState(overscroll: 8, forward: true, hasTarget: true, targetTitle: "第二章"))
+        XCTAssertNil(ScrollBoundaryMetrics.pullState(overscroll: 80, forward: true, hasTarget: false, targetTitle: nil))
+        let midState = ScrollBoundaryMetrics.pullState(overscroll: 37, forward: true, hasTarget: true, targetTitle: "第二章")
+        XCTAssertEqual(midState?.armed, false)
+        XCTAssertEqual(midState?.progress ?? 0, 0.5, accuracy: 0.01)
+        XCTAssertEqual(midState?.targetTitle, "第二章")
+        let armedState = ScrollBoundaryMetrics.pullState(overscroll: 68, forward: false, hasTarget: true, targetTitle: "第一章")
+        XCTAssertEqual(armedState?.armed, true)
+        XCTAssertEqual(armedState?.progress ?? 0, 1.0, accuracy: 0.01)
+        XCTAssertEqual(armedState?.forward, false)
+    }
 }

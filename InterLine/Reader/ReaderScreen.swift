@@ -110,12 +110,20 @@ private struct ReaderContent: View {
 
             NavigatorContainer(navigator: viewModel.navigator) {
                 viewModel.hideChrome()
+            } onUserPan: { recognizer in
+                viewModel.handleScrollChapterPan(recognizer)
             } onNavigatorInstalled: {
                 viewModel.applyInteractionSettings()
             } onNavigatorDidAppear: {
                 viewModel.curlPagerDidAppear()
             }
             .ignoresSafeArea()
+
+            if let pull = viewModel.scrollChapterPull {
+                ScrollChapterPullBanner(state: pull)
+                    .environment(\.colorScheme, pageScheme)
+                    .transition(.opacity)
+            }
 
             ReaderHUD(viewModel: viewModel)
                 .environment(\.colorScheme, pageScheme)
@@ -415,5 +423,53 @@ private struct ReadingBar: View {
             }
         }
         .animation(.easeInOut(duration: 0.2), value: viewModel.jumpBackLocator != nil)
+    }
+}
+
+/// 下滑阅读模式触底/触顶继续拉动时的原生切章提示胶囊：
+/// 随越界距离柔和浮现，达松手阈值时箭头翻转并触发轻触觉反馈。
+private struct ScrollChapterPullBanner: View {
+    let state: ScrollChapterPullState
+
+    private var label: String {
+        let action: String
+        if state.forward {
+            action = state.armed ? "松手进入下一章" : "上拉进入下一章"
+        } else {
+            action = state.armed ? "松手返回上一章" : "下拉返回上一章"
+        }
+        if let title = state.targetTitle, !title.isEmpty {
+            return "\(action) · \(title)"
+        }
+        return action
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if state.forward { Spacer(minLength: 0) }
+            HStack(spacing: 6) {
+                Image(systemName: state.forward ? "arrow.up" : "arrow.down")
+                    .font(.caption.weight(.semibold))
+                    .rotationEffect(.degrees(state.armed ? 180 : 0))
+                    .animation(.spring(response: 0.24, dampingFraction: 0.78), value: state.armed)
+                Text(label)
+                    .font(.footnote.weight(.medium))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .toolbarGlass(in: Capsule())
+            .opacity(0.35 + 0.65 * state.progress)
+            .scaleEffect(0.92 + 0.08 * state.progress)
+            .offset(y: (state.forward ? -1 : 1) * CGFloat(state.progress * 6))
+            .padding(.horizontal, 24)
+            .padding(.top, state.forward ? 0 : 18)
+            .padding(.bottom, state.forward ? 44 : 0)
+            if !state.forward { Spacer(minLength: 0) }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }

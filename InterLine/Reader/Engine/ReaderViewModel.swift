@@ -59,6 +59,11 @@ final class ReaderViewModel: ObservableObject {
     @Published var chapterStarts: [Double] = []
     @Published var chapterRemainingPages = 0
     @Published var pagination: ChapterPagination?
+    /// 下滑阅读模式下触底/触顶继续拉动时的切章提示状态。
+    @Published var scrollChapterPull: ScrollChapterPullState?
+    var isScrollChapterTransitioning = false
+    var scrollPullBoundaryOriginY: CGFloat?
+    let scrollChapterHaptic = UIImpactFeedbackGenerator(style: .light)
     /// 当前页面若声明了整页底色（如简介红底、扉页黑底），用于让 HUD 与工具栏自适应明暗对比度。
     @Published private(set) var pageBackground: PageCanvasBackground?
     private var pageBackgrounds: [String: PageCanvasBackground] = [:]
@@ -275,6 +280,12 @@ final class ReaderViewModel: ObservableObject {
         // 卷页 / 推叠滑页激活时每次都重放一遍禁用：Readium 重建内部 UICollectionView / WKWebView 后，
         // 只在安装时遍历一次是不够的，重新可滚会与 Metal 翻页 pan 同时生效。
         if pagerActive { setInternalPagingScrollEnabled(false) }
+        if settingsStore.settings.scroll {
+            syncVerticalScrollBounceIfNeeded()
+        } else if scrollChapterPull != nil {
+            scrollChapterPull = nil
+            scrollPullBoundaryOriginY = nil
+        }
     }
 
     func hideChrome() {
@@ -594,6 +605,9 @@ final class ReaderViewModel: ObservableObject {
         navigationTask?.cancel()
         scrollNavigationTask?.cancel()
         cancelPendingTurns()
+        scrollChapterPull = nil
+        scrollPullBoundaryOriginY = nil
+        isScrollChapterTransitioning = false
         navigator.delegate = nil
         tapToken = nil
         paginationTask?.cancel()
@@ -694,9 +708,12 @@ extension ReaderViewModel: EPUBNavigatorDelegate {
             webView.superview?.backgroundColor = resolvedColor
             webView.scrollView.backgroundColor = resolvedColor
             webView.underPageBackgroundColor = resolvedColor
-            // 卷页模式下 Readium 懒加载新章节 WKWebView 时立刻锁住其水平滚动，防止横滑手势被 WebView 抢走。
+            // 卷页模式下 Readium 懒加载新章节 WKWebView 时立刻锁住其水平滚动，防止横滑手势被 WebView 抢走；
+            // 下滑阅读模式下确保新章始终允许纵向橡皮筋回弹，支持短章触底上拉切章。
             if curlPager != nil {
                 webView.scrollView.isScrollEnabled = false
+            } else if settingsStore.settings.scroll {
+                webView.scrollView.alwaysBounceVertical = true
             }
         }
         let bodyHref = (message.body as? [String: Any])?["href"] as? String
