@@ -75,7 +75,7 @@ flowchart LR
     Idle["静止阅读（Metal 隐藏透传原生 WebView，三张纹理温热驻留）"] --> Drag["宿主容器横向 Pan 第 0 帧唤醒"]
     Idle --> Tap["原生点击 / 音量键 / 自动翻页"]
     Tap --> Turn["performTurn → animateTurn + beginCurlProgrammaticPrefetch"]
-    Drag --> Pan["handlePan → 弹簧（支持无缝续滑） → onCommitTurn"]
+    Drag --> Pan["handlePan → onWillCommitTurn 并行预取 + 弹簧（支持无缝续滑）→ onCommitTurn"]
     Turn --> Commit["onCommitTurn（锁定遮罩）→ rotate 轮转快照"]
     Pan --> Commit
     Commit --> Finish["真实翻页与邻页补齐完成 → 释放遮罩回到 Idle"]
@@ -89,17 +89,17 @@ flowchart LR
 2. **实体书脊卷页 & Apple Books 卡片推叠双模式**：
    - **卷页模式（`.curl`）**：前翻从自由边（LTR 右侧 / RTL 左侧）掀走当前页露出下一页（`meshProgress: 0 → 1`）；后翻从书脊边把上一页拉回盖在当前页上（`meshProgress: 1 → 0`，底层静止为当前页）。卷筒半径收紧至纤薄纸张比例（`0.058 × 屏宽`），点击曲线采用 `cubic-bezier(0.28, 0.48, 0.32, 1.00)` 起步干脆零粘滞；平铺纸背保持洁净高亮度并叠加淡雅镜像透墨与三层干净软阴影。
    - **滑动模式（`.slide`）**：采用 Apple Books 书页纸叠模型（页码小在上、页码大在下），全帧仅绘制 2 个平面四边形（4 三角形）。前翻时当前页在上层向左划走，底层下一页从 `+14%` 微视差柔和浮现提亮（浅色 `11%` / 深色 `20%` 渐散暗幕）并在上层右缘外侧接收紧致接触影与宽软投影（深色模式额外为上层切边补充 1.5px 极淡微光纸边）；后翻对称将上一页从左侧拉回盖住当前页（RTL 自动镜像）。手势拖拽 1:1 严格跟手，点击采用归一化临界阻尼曲线（`ω = 7.2`），手势与点击体验完全统一。
-   - 手势提交弹簧在到达离屏边缘（`progress >= 0.992`）立即落定，消除 250ms 无谓拖尾。
+   - 手势提交弹簧刚度随甩手速度无级增强（最高 980）并在提交态采用更利落的 1.65×√k 阻尼，在到达离屏边缘（`progress >= 0.992`）立即落定，消除高速连滑后半段拖尾。
 3. **快照管线与样式变更联动**：
    - `WKWebView.takeSnapshot` 采集原始位图后，在后台线程单缓冲合成、判空并零拷贝直传非 sRGB `bgra8Unorm` 纹理（与 `CAMetalLayer` 一致，防止中间调偏暗与主线程掉帧）。
    - 主题、字号、排版、上下边距或单页装帧底色变化时，调用 `invalidateCurlSnapshotsForVisualChange()` 立即撤下旧快照露出实时页面，防抖 220ms 后重捕三页纹理。
 4. **预捕获防回退锚点校验、提交串行与遮罩闭环**：
    - 往返捕获前后同步采集主可见 `WKWebView` 的原生滚动锚点 `CurlScrollAnchor`（章节路径 + `contentOffset` + 定位键）：真实翻页落稳后再发起邻页往返；若邻页前进后锚点未变则禁止执行返程导航，返程后核对锚点归位，彻底杜绝「翻页显示一瞬下一页又退回原页」。
    - 预取转交 `finishCurlPrefetch` 期间由 `isFinishingCurlPrefetch` 接力保持 Metal 遮罩并屏蔽 `locationDidChange`，防止提前揭开未回正的底层 WebView 或误同步邻章底色。
-   - 手势连续提交按 `curlCommitID` 排队，仅最新一笔提交完成后才触发 `refreshCurlSnapshots`；弹簧飞向提交态途中若再次起手拖拽，`settleInFlightSpringForNewGesture()` 先结算并轮转上一页再锁定新拖拽，不断档也不丢页。
-5. **`suspendNeighbors` 暂存纹理、边界手感与降级自愈**：
-   - 预捕获期间收起邻居时连同纹理暂存，原视图归还时直接复用；`render()` 所有前置校验排在 `nextDrawable()` 之前，避免耗尽 drawable 池。
-   - 边界轻拉采用软弹簧回弹 + 轻触觉反馈（受 `app.haptics` 开关控制）；纹理缺失时自动隐藏 Metal 层露出真实页面并退避重捕（最多 8 次）；翻页热区 0ms 直出并带入点击高度 `originYRatio`（单点默认时长 `0.34s`，连点无级压缩至 `0.085s`）。
+   - 手势松手进入提交弹簧瞬间通过 `onWillCommitTurn` 并行启动真实翻页与下一侧邻页预捕获（同时计入 `PageTurnPaceTracker` 节奏），将跨章加载与快照耗时藏进弹簧飞行窗口，消除松手后的邻页空窗；连续手势提交按 `curlCommitID` 排队并等待在途预捕获退出，弹簧飞向提交态途中若再次起手拖拽，`settleInFlightSpringForNewGesture()` 先结算并轮转上一页再锁定新拖拽，不断档也不丢页。
+5. **`suspendNeighbors` 选择性挂起、在途接管与降级自愈**：
+   - `refreshCurlSnapshots` 仅挂起缺失待重捕的一侧（`suspendNeighbors(next:previous:)`），已有效的反方向纹理全程保持温热可用，并通过 `curlTurnGeneration` 防止过期异步捕获覆写新页槽位；跨章返程优先按原生视口锚点归位，过滤 offscreen 预加载邻章误判。
+   - 后台捕获在途时若邻页纹理尚未到达，拖拽阶段不做 6% 边界橡皮筋拉扯（彻底消除松手归零产生的「被拉回一下」），且纹理中途就绪即刻无缝接管为跟手拖拽；真正到达书首/书尾边界轻拉仍保留软弹簧回弹 + 轻触觉反馈（受 `app.haptics` 开关控制）。纹理缺失时自动隐藏 Metal 层露出真实页面并退避重捕（最多 8 次）；翻页热区 0ms 直出并带入点击高度 `originYRatio`（单点默认时长 `0.34s`，连点无级压缩至 `0.085s`）。
 
 ### 调试开关
 

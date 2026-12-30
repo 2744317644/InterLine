@@ -694,6 +694,71 @@ final class CurlEngineTests: XCTestCase {
         XCTAssertGreaterThan(cb1.blue, 0.9, "推叠后翻终点应完整铺平上一页（蓝）")
     }
 
+    func testSelectiveSuspendNeighborsKeepsOppositeSideAvailable() throws {
+        let pager = try XCTUnwrap(MetalCurlPager.make())
+        pager.setCurrent(view: solidView(.red))
+        pager.setNext(solidView(.blue))
+        pager.setPrevious(solidView(.green))
+
+        // 仅挂起 next 侧时，已有效的 previous 侧必须保持温热可用，反向滑页不撞空。
+        let retainedNext = pager.suspendNeighbors(next: true, previous: false)
+        XCTAssertTrue(pager.needsNext, "被挂起的 next 侧应置空等待重捕")
+        XCTAssertFalse(pager.needsPrevious, "未挂起的 previous 侧必须保持可用")
+        XCTAssertTrue(pager.canAnimateTurn(forward: false), "仅挂起 next 时反向翻页必须可直接动画")
+        XCTAssertNotNil(retainedNext.next)
+        XCTAssertNil(retainedNext.previous)
+
+        pager.setNext(retainedNext.next)
+        XCTAssertFalse(pager.needsNext, "归还暂存视图后 next 纹理应无损恢复")
+
+        // 对称验证仅挂起 previous 侧
+        let retainedPrev = pager.suspendNeighbors(next: false, previous: true)
+        XCTAssertFalse(pager.needsNext, "未挂起的 next 侧必须保持可用")
+        XCTAssertTrue(pager.needsPrevious, "被挂起的 previous 侧应置空")
+        XCTAssertTrue(pager.canAnimateTurn(forward: true))
+        XCTAssertNil(retainedPrev.next)
+        XCTAssertNotNil(retainedPrev.previous)
+    }
+
+    func testCommittingSpringFiresWillCommitAndSettlesBriskly() throws {
+        let pager = try XCTUnwrap(MetalCurlPager.make())
+        pager.transitionMode = .slide
+        pager.setCurrent(view: solidView(.red))
+        pager.setNext(solidView(.blue))
+
+        var willCommitted: [Bool] = []
+        var committed: [Bool] = []
+        pager.onWillCommitTurn = { willCommitted.append($0) }
+        pager.onCommitTurn = { forward in
+            committed.append(forward)
+            pager.rotate(forward: forward)
+        }
+
+        pager.debugSimulateCommittingSpring(forward: true, progress: 0.25, vx: 6.0)
+        XCTAssertEqual(willCommitted, [true], "手势松手进入提交弹簧瞬间必须立即触发 onWillCommitTurn 启动并行预取")
+        XCTAssertTrue(committed.isEmpty, "弹簧未落定前不应提前提交轮转")
+
+        var frames = 0
+        var settled = false
+        while frames < 40 {
+            frames += 1
+            settled = pager.debugStepSpring(dt: 1.0 / 120.0)
+            XCTAssertGreaterThanOrEqual(pager.debugProgress, 0)
+            XCTAssertLessThanOrEqual(pager.debugProgress, 1)
+            if settled { break }
+        }
+        XCTAssertTrue(settled, "高速甩页提交弹簧应在短时间内收敛")
+        XCTAssertLessThanOrEqual(frames, 24, "高速甩页（vx=6.0）提交弹簧应在 200ms（24 帧@120Hz）内干脆落定，避免后半段拖尾")
+        XCTAssertEqual(committed, [true], "提交弹簧落定后必须触发 onCommitTurn")
+        XCTAssertLessThan(
+            MetalCurlPager.springDamping(stiffness: 900, target: 1),
+            MetalCurlPager.springDamping(stiffness: 900, target: 0),
+            "提交态弹簧阻尼应低于取消回弹态以消除过度刹车拖尾"
+        )
+        XCTAssertGreaterThanOrEqual(MetalCurlPager.springStiffness(forVelocity: 6.0), 900)
+        XCTAssertLessThanOrEqual(MetalCurlPager.springStiffness(forVelocity: 12.0), 980)
+    }
+
     private func horizontalHalfColorRatios(_ image: UIImage, leftHalf: Bool) -> (red: Double, blue: Double, paper: Double) {
         guard let cgImage = image.cgImage else { return (0, 0, 0) }
         let n = 64

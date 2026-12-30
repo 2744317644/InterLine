@@ -45,6 +45,18 @@ extension ReaderViewModel {
         // 安装阶段处于 SwiftUI makeUIViewController 期间、视图尚未上窗，不能用强制提交截图
         // （会走临时窗口路径触发 UIKit 控制器层级检查异常导致闪退）；初始快照稍后由刷新任务重截。
         pager.setCurrent(view: nil)
+        pager.onWillCommitTurn = { [weak self] forward in
+            guard let self else { return }
+            self.hideChrome()
+            _ = self.pageTurnPace.recordTap()
+            // 手势松手进入提交弹簧瞬间立即并行执行真实翻页与邻页预捕获，
+            // 将 150–350ms 跨章加载与快照耗时藏进弹簧飞行窗口，消除松手后的邻页空窗。
+            guard self.curlPrefetch == nil,
+                  !self.isCurlCapturing,
+                  !self.isFinishingCurlPrefetch,
+                  self.curlCommitTask == nil else { return }
+            self.beginCurlProgrammaticPrefetch(forward: forward, ticket: -1)
+        }
         pager.onCommitTurn = { [weak self] forward in
             guard let self else { return }
             CurlLog.log("commit: forward=\(forward) prefetch=\(self.curlPrefetch != nil)")
@@ -59,14 +71,18 @@ extension ReaderViewModel {
                 self.finishCurlPrefetch(prefetch, pager: pager, generation: self.curlTurnGeneration)
                 return
             }
-            // 手势卷页的提交：真实翻页与下一轮预捕获在动画结束后串行进行。
-            // 记录提交任务：真实翻页落定前到来的点击 / 音量键要等它，
-            // 否则会在邻居快照为空时走无卷页兜底并与这次导航并发。
+            // 新提交绕过旧预取收尾（例如连滑中途反向切入）：清掉旧预取的收尾标记，
+            // 避免旧 finishCurlPrefetch 因 generation 过期跳过 defer 而永久锁死遮罩。
+            self.isFinishingCurlPrefetch = false
+            // 手势卷页兜底串行提交（例如前一笔预捕获尚未结束时立刻反向滑页）：
+            // 同时等待前一笔提交任务与在途预捕获退出后再操作 navigator，杜绝并发抢占。
             let previousCommit = self.curlCommitTask
+            let previousCapture = self.lastCurlCaptureTask
             self.curlCommitID += 1
             let commitID = self.curlCommitID
             self.curlCommitTask = Task { @MainActor [weak self] in
                 await previousCommit?.value
+                await previousCapture?.value
                 guard let self else { return }
                 let beforeAnchor = self.currentCurlScrollAnchor()
                 let options = NavigatorGoOptions(animated: false)
@@ -372,12 +388,14 @@ extension ReaderViewModel {
         curlResyncTask?.cancel()
         curlResyncTask = nil
         let token = curlCaptureToken
+        let startGeneration = curlTurnGeneration
         let previousCapture = lastCurlCaptureTask
         isCurlCapturing = true
         // resyncCurrent 时旧 currentTexture 已过期，先保持透传露出真实新页，等截完新当前页再开启遮罩做邻页往返。
         isDeferringCurlMaskForResync = resyncCurrent
         syncCurlMaskingState()
-        let retained = pager.suspendNeighbors()
+        // 仅挂起本次需要重捕的一侧：已有效的反方向纹理保持温热可用，避免后台跨章捕获期间反向滑页撞空。
+        let retained = pager.suspendNeighbors(next: needNext, previous: needPrevious)
         let task = Task { @MainActor [weak self] in
             // 被跳转取消的上一轮可能还卡在 await 导航上，等它退出再开始往返，避免两轮导航交错。
             await previousCapture?.value
@@ -414,8 +432,11 @@ extension ReaderViewModel {
             let origin = self.navigator.currentLocation ?? self.currentLocator
             if resyncCurrent {
                 await self.waitCurlRender()
-                guard token == self.curlCaptureToken, self.curlPager === pager else { return }
-                pager.setCurrent(view: await self.captureCurlPageView())
+                let currentView = await self.captureCurlPageView()
+                guard token == self.curlCaptureToken,
+                      startGeneration == self.curlTurnGeneration,
+                      self.curlPager === pager else { return }
+                pager.setCurrent(view: currentView)
                 // 新当前页纹理已与屏幕像素对齐，此时再开启遮罩盖住即将进行的邻页往返导航，全程零旧页闪现。
                 self.isDeferringCurlMaskForResync = false
                 self.syncCurlMaskingState()
@@ -439,22 +460,33 @@ extension ReaderViewModel {
                     displaced = previous.displaced
                     previousView = previous.view
                 }
-                // 被跳转取消时导航归跳转所有；其余取消（切后台 / 退出模式）仍回到原页。
+                // 被跳转取消时导航归跳转所有；其余取消或期间被新一轮手势翻页接管仍先回到原页，
+                // 确保排队等待 previousCapture 的下一笔导航从准确位置起步。
                 if displaced, token == self.curlCaptureToken, let origin {
                     _ = await self.navigator.go(to: origin)
                     await self.waitCurlRender()
                 }
             }
-            guard token == self.curlCaptureToken, self.curlPager === pager else { return }
+            // 若捕获期间已有新一轮翻页提交（curlTurnGeneration 递增），绝不拿过期快照覆盖新页的槽位。
+            guard token == self.curlCaptureToken,
+                  startGeneration == self.curlTurnGeneration,
+                  self.curlPager === pager else { return }
             if !resyncCurrent && (pager.needsCurrent || displaced) {
                 await self.waitCurlRender()
-                guard token == self.curlCaptureToken, self.curlPager === pager else { return }
-                pager.setCurrent(view: await self.captureCurlPageView())
+                let currentView = await self.captureCurlPageView()
+                guard token == self.curlCaptureToken,
+                      startGeneration == self.curlTurnGeneration,
+                      self.curlPager === pager else { return }
+                pager.setCurrent(view: currentView)
             }
             if !pager.needsCurrent { self.curlHealAttempts = 0 }
-            // 未重捕的一侧恢复轮转保留的旧快照，下一轮翻页才能继续复用。
-            pager.setNext(needNext && !degraded ? nextView : retained.next)
-            pager.setPrevious(needPrevious && !degraded ? previousView : retained.previous)
+            // 仅写回本次挂起并重捕的一侧；未重捕的一侧全程保持温热可用，不再覆写。
+            if needNext {
+                pager.setNext(!degraded ? nextView : retained.next)
+            }
+            if needPrevious {
+                pager.setPrevious(!degraded ? previousView : retained.previous)
+            }
             self.curlSnapshotLocator = origin
         }
         curlCaptureTask = task
@@ -564,14 +596,25 @@ extension ReaderViewModel {
             : await navigator.goForward(options: options)
         var anchorRestored = true
         if returned {
-            if sameChapter, let baseAnchor {
-                anchorRestored = await waitUntilCurlAnchorMatches(baseAnchor, timeoutMs: 120)
-                await waitCurlRender(sameChapterFast: true)
-            } else {
-                await waitCurlRender(sameChapterFast: false)
-                if let baseAnchor, let afterReturn = currentCurlScrollAnchor() {
-                    anchorRestored = afterReturn.sameViewport(as: baseAnchor)
+            if let baseAnchor {
+                if sameChapter {
+                    anchorRestored = await waitUntilCurlAnchorMatches(baseAnchor, timeoutMs: 120)
+                    await waitCurlRender(sameChapterFast: true)
+                } else {
+                    // 跨章返程回到刚离开的原章 WebView（通常仍在集合视图内存中无需重载）：
+                    // 先轮询原生视口锚点归位，仅在目标仍在加载或未归位时才走完整加载等待。
+                    anchorRestored = await waitUntilCurlAnchorMatches(baseAnchor, timeoutMs: 180)
+                    if hasLoadingVisibleWebView() || !anchorRestored {
+                        await waitCurlRender(sameChapterFast: false)
+                        if let afterReturn = currentCurlScrollAnchor() {
+                            anchorRestored = afterReturn.sameViewport(as: baseAnchor)
+                        }
+                    } else {
+                        await waitCurlRender(sameChapterFast: true)
+                    }
                 }
+            } else {
+                await waitCurlRender(sameChapterFast: sameChapter)
             }
         } else {
             anchorRestored = false
@@ -674,14 +717,16 @@ extension ReaderViewModel {
         guard let root = navigator.view else { return false }
         return Self.collectWebViews(in: root).contains { webView in
             guard webView.isLoading else { return false }
-            return root.bounds.intersects(webView.convert(webView.bounds, to: root))
+            let intersection = root.bounds.intersection(webView.convert(webView.bounds, to: root))
+            return !intersection.isNull && intersection.width > 4 && intersection.height > 4
         }
     }
 
     private func currentVisibleWebViewHref() -> String? {
         guard let root = navigator.view else { return nil }
         return Self.collectWebViews(in: root).first { webView in
-            root.bounds.intersects(webView.convert(webView.bounds, to: root))
+            let intersection = root.bounds.intersection(webView.convert(webView.bounds, to: root))
+            return !intersection.isNull && intersection.width > 4 && intersection.height > 4
         }?.url?.path
     }
 
@@ -691,9 +736,9 @@ extension ReaderViewModel {
         if !sameChapterFast {
             let deadline = ContinuousClock.now + .milliseconds(900)
             while ContinuousClock.now < deadline, !Task.isCancelled, hasLoadingVisibleWebView() {
-                try? await Task.sleep(for: .milliseconds(35))
+                try? await Task.sleep(for: .milliseconds(20))
             }
-            try? await Task.sleep(for: .milliseconds(45))
+            try? await Task.sleep(for: .milliseconds(32))
         } else {
             try? await Task.sleep(for: .milliseconds(16))
         }

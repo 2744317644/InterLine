@@ -19,6 +19,8 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
     var transitionMode: TransitionMode = .curl {
         didSet { if transitionMode != oldValue { render() } }
     }
+    /// 手势松手进入提交弹簧瞬间触发（与动画并行启动真实翻页与邻页预捕获，消除松手后盲窗）。
+    var onWillCommitTurn: ((Bool) -> Void)?
     var onCommitTurn: ((Bool) -> Void)?
     var onTurnInterrupted: (() -> Void)?
     var onTap: ((CGPoint) -> Void)?
@@ -222,17 +224,21 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
         if progress > 0.0001 { render() }
     }
 
-    func suspendNeighbors() -> (next: UIView?, previous: UIView?) {
-        let retained = (nextView, previousView)
+    func suspendNeighbors(next: Bool = true, previous: Bool = true) -> (next: UIView?, previous: UIView?) {
+        let retained = (next ? nextView : nil, previous ? previousView : nil)
         // 纹理一并收进暂存：ViewModel 之后把同一批视图还回来时直接复用，
-        // 不必再走一遍整页 CPU 光栅化。
-        stashedNext = (view: nextView, texture: nextTexture)
-        stashedPrevious = (view: previousView, texture: previousTexture)
-        nextView = nil
-        previousView = nil
-        nextTexture = nil
-        previousTexture = nil
-        if progress > 0.0001 { render() }
+        // 不必再走一遍整页 CPU 光栅化；未挂起的一侧保持温热可用，避免反向滑页撞空。
+        if next {
+            stashedNext = (view: nextView, texture: nextTexture)
+            nextView = nil
+            nextTexture = nil
+        }
+        if previous {
+            stashedPrevious = (view: previousView, texture: previousTexture)
+            previousView = nil
+            previousTexture = nil
+        }
+        if (next || previous) && progress > 0.0001 { render() }
         return retained
     }
 
@@ -564,25 +570,42 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
                     isBoundaryTug = false
                 } else {
                     curlForward = nil
-                    isBoundaryTug = true
-                    if Self.isHapticsEnabled { boundaryHaptic.prepare() }
+                    // 后台提交/预捕获遮罩进行中时邻页纹理只是暂时在途，并非真正到达书首/书尾边界：
+                    // 不做 6% 橡皮筋微掀，避免松手走兜底翻页前把页面从 6% 硬拉回 0 产生「被拉回一下」的卡顿感。
+                    isBoundaryTug = !isMaskingLiveView
+                    if isBoundaryTug && Self.isHapticsEnabled { boundaryHaptic.prepare() }
                 }
                 syncVisibility(renderIfRevealed: false)
+            }
+            if curlForward == nil {
+                // 拖拽途中若目标侧纹理刚好捕获就绪，立刻无缝接管为跟手拖拽，不再等松手兜底。
+                let translation = recognizer.translation(in: metalView)
+                let towardLeft = translation.x < 0
+                let dragForward = towardLeft ? !isRTL : isRTL
+                renderForward = dragForward
+                if targetTexture(forward: dragForward) != nil {
+                    curlForward = dragForward
+                    isBoundaryTug = false
+                    dragStartPoint = location
+                    curlAnchorY = min(max(location.y, size.y * 0.15), size.y * 0.85)
+                }
             }
             if let forward = curlForward {
                 renderForward = forward
                 isBoundaryTug = false
                 updateDragGeometry(finger: location, forward: forward)
-            } else {
-                let translation = recognizer.translation(in: metalView)
-                let towardLeft = translation.x < 0
-                let fallbackForward = towardLeft ? !isRTL : isRTL
-                renderForward = fallbackForward
+                render()
+            } else if !isMaskingLiveView {
                 isBoundaryTug = true
-                updateDragGeometry(finger: location, forward: fallbackForward)
+                updateDragGeometry(finger: location, forward: renderForward)
                 progress = min(progress, 0.06)
+                render()
+            } else {
+                // 后台纹理在途：保持平铺静止态，避免 6% 拉扯与松手回拉。
+                isBoundaryTug = false
+                progress = 0
+                curlTilt = 0
             }
-            render()
         case .ended:
             if case .timed = animation {
                 dragLocked = false
@@ -629,17 +652,21 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
                 drawableSize: size
             )
             let complete = progress > 0.35 || vx > 0.9
-            // 弹簧刚度随甩手速度无级增强：轻拉舒展流畅（~260），快甩干脆利落（~620）。
-            let adaptiveStiffness: Float = min(620, max(250, 260 + max(0, abs(vx) - 0.4) * 110))
+            // 弹簧刚度随甩手速度无级增强：轻拉舒展流畅（~300），快甩干脆利落（最高 980）。
+            let adaptiveStiffness = Self.springStiffness(forVelocity: vx)
             CurlLog.log("pan: ended progress=\(progress) vx=\(vx) stiffness=\(Int(adaptiveStiffness)) complete=\(complete)")
             if complete {
-                animation = .spring(target: 1, velocity: max(vx, 0.8), stiffness: adaptiveStiffness, commit: forward)
+                animation = .spring(target: 1, velocity: max(vx, 1.0), stiffness: adaptiveStiffness, commit: forward)
+                lastFrameTime = 0
+                resetAnimationStats()
+                startDisplayLink()
+                onWillCommitTurn?(forward)
             } else {
                 animation = .spring(target: 0, velocity: vx, stiffness: adaptiveStiffness, commit: nil)
+                lastFrameTime = 0
+                resetAnimationStats()
+                startDisplayLink()
             }
-            lastFrameTime = 0
-            resetAnimationStats()
-            startDisplayLink()
         case .cancelled, .failed:
             if case .timed = animation {
                 dragLocked = false
@@ -755,6 +782,70 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
         lastFrameTime = 0
     }
 
+    static func springStiffness(forVelocity vx: Float) -> Float {
+        min(980, max(280, 300 + max(0, abs(vx) - 0.3) * 140))
+    }
+
+    /// 弹簧阻尼系数：提交态（target=1）收紧至 1.65×√k（配合 progress<=1 钳制与 0.992 收尾，
+    /// 零超调且消除高速甩页后半段 ~120ms 过度刹车拖尾）；取消回弹（target=0）维持临界阻尼 2.0×√k。
+    static func springDamping(stiffness: Float, target: Float) -> Float {
+        (target == 1 ? 1.65 : 2.0) * sqrt(stiffness)
+    }
+
+    private func advanceSpring(
+        dt: Float,
+        target: Float,
+        velocity initialVelocity: Float,
+        stiffness: Float,
+        commit: Bool?
+    ) -> Bool {
+        var velocity = initialVelocity
+        let damping = Self.springDamping(stiffness: stiffness, target: target)
+        let acceleration = stiffness * (target - progress) - damping * velocity
+        velocity += acceleration * dt
+        progress += velocity * dt
+        // 防止较大初速度超调出 [0, 1]，把虚拟手指推出屏幕边界引发异常卷角。
+        if progress < 0 {
+            progress = 0
+            if velocity < 0 { velocity = 0 }
+        } else if progress > 1 {
+            progress = 1
+            if velocity > 0 { velocity = 0 }
+        }
+        // 提交态（target == 1）：书页在 progress >= 0.992 时已完全离屏，
+        // 直接干脆收尾提交；取消回弹（target == 0）保持临界阻尼平滑贴合回原页。
+        let reachedTarget: Bool = (target == 1)
+            ? (progress >= 0.992)
+            : (abs(target - progress) < 0.004 && abs(velocity) < 0.06)
+        if reachedTarget {
+            progress = target
+            self.animation = nil
+            stopDisplayLink()
+            logAnimationStats(kind: "spring")
+            curlTilt = 0
+            isBoundaryTug = false
+            if target == 1, let commit {
+                curlForward = nil
+                hasPendingCurrent = false
+                pendingCurrentView = nil
+                let beforeGen = renderGeneration
+                onCommitTurn?(commit)
+                if renderGeneration == beforeGen {
+                    render()
+                }
+            } else {
+                curlForward = nil
+                syncVisibility(renderIfRevealed: true)
+                applyPendingCurrentIfNeeded()
+            }
+            return true
+        }
+        // 松手后保留当前折痕倾角并平滑回正，彻底消除松手第 1 帧折痕甩跳。
+        curlTilt *= exp(-7.5 * dt)
+        self.animation = .spring(target: target, velocity: velocity, stiffness: stiffness, commit: commit)
+        return false
+    }
+
     @objc private func stepFrame(_ link: CADisplayLink) {
         // 使用 targetTimestamp 对齐屏幕真实呈现时刻：避免第 1 帧 timestamp 早于 start 而白画重复的 progress=0。
         let presentNow = link.targetTimestamp > 0 ? link.targetTimestamp : link.timestamp
@@ -778,52 +869,10 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
             return
         }
         switch animation {
-        case .spring(let target, var velocity, let stiffness, let commit):
-            // 临界阻尼弹簧：刚度随甩手速度无级自适应
-            let damping: Float = 2 * sqrt(stiffness)
-            let acceleration = stiffness * (target - progress) - damping * velocity
-            velocity += acceleration * dt
-            progress += velocity * dt
-            // 防止较大初速度超调出 [0, 1]，把虚拟手指推出屏幕边界引发异常卷角。
-            if progress < 0 {
-                progress = 0
-                if velocity < 0 { velocity = 0 }
-            } else if progress > 1 {
-                progress = 1
-                if velocity > 0 { velocity = 0 }
-            }
-            // 提交态（target == 1）：书页卷筒在 progress >= 0.992 时已完全飞出屏幕边界，
-            // 无需等临界阻尼在可视区外干耗 ~250ms 减速到速度为 0，直接干脆收尾提交；
-            // 取消回弹（target == 0）保持临界阻尼平滑贴合回原页。
-            let reachedTarget: Bool = (target == 1)
-                ? (progress >= 0.992)
-                : (abs(target - progress) < 0.004 && abs(velocity) < 0.06)
-            if reachedTarget {
-                progress = target
-                self.animation = nil
-                stopDisplayLink()
-                logAnimationStats(kind: "spring")
-                curlTilt = 0
-                isBoundaryTug = false
-                if target == 1, let commit {
-                    curlForward = nil
-                    hasPendingCurrent = false
-                    pendingCurrentView = nil
-                    let beforeGen = renderGeneration
-                    onCommitTurn?(commit)
-                    if renderGeneration == beforeGen {
-                        render()
-                    }
-                } else {
-                    curlForward = nil
-                    syncVisibility(renderIfRevealed: true)
-                    applyPendingCurrentIfNeeded()
-                }
+        case .spring(let target, let velocity, let stiffness, let commit):
+            if advanceSpring(dt: dt, target: target, velocity: velocity, stiffness: stiffness, commit: commit) {
                 return
             }
-            // 松手后保留当前折痕倾角并平滑回正，彻底消除松手第 1 帧折痕甩跳。
-            curlTilt *= exp(-7.5 * dt)
-            self.animation = .spring(target: target, velocity: velocity, stiffness: stiffness, commit: commit)
         case .timed(let from, let to, let start, let duration, let peakTilt, let commitDirection):
             let t = Float(min(max((presentNow - start) / max(duration, 0.001), 0), 1))
             let eased = transitionMode == .slide
@@ -1100,13 +1149,22 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
         syncVisibility(renderIfRevealed: false)
     }
 
-    func debugSimulateCommittingSpring(forward: Bool, progress: Float = 0.6) {
+    func debugSimulateCommittingSpring(forward: Bool, progress: Float = 0.6, vx: Float = 1.2) {
         dragLocked = false
         curlForward = forward
         renderForward = forward
         self.progress = progress
-        animation = .spring(target: 1, velocity: 1.2, stiffness: 280, commit: forward)
+        let stiffness = Self.springStiffness(forVelocity: vx)
+        animation = .spring(target: 1, velocity: max(vx, 1.0), stiffness: stiffness, commit: forward)
         syncVisibility(renderIfRevealed: false)
+        onWillCommitTurn?(forward)
+    }
+
+    /// 按固定步长推进当前弹簧动画，返回是否在本次步进中落定（供单测验证收敛耗时与零超调）。
+    @discardableResult
+    func debugStepSpring(dt: Float = 1.0 / 120.0) -> Bool {
+        guard case .spring(let target, let velocity, let stiffness, let commit) = animation else { return true }
+        return advanceSpring(dt: dt, target: target, velocity: velocity, stiffness: stiffness, commit: commit)
     }
 
     func debugInterruptSpringWithNewDrag() {
@@ -1114,6 +1172,8 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
     }
 
     var debugCurlForward: Bool? { curlForward }
+    var debugProgress: Float { progress }
+    var debugIsBoundaryTug: Bool { isBoundaryTug }
     var debugHasPendingCurrent: Bool { hasPendingCurrent }
     var debugAnchorY: Float { curlAnchorY }
     var debugIsMetalHidden: Bool { metalView.isHidden }
