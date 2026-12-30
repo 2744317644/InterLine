@@ -1,3 +1,4 @@
+import ReadiumShared
 import SwiftData
 import UIKit
 import XCTest
@@ -894,6 +895,47 @@ final class CurlEngineTests: XCTestCase {
         XCTAssertLessThan(topRightCorner.r, 80, "右上圆角弧外不得残留直角红像素")
         XCTAssertGreaterThan(bottomRightCorner.b, 120, "右下圆角弧外像素必须透出底层蓝页")
         XCTAssertLessThan(bottomRightCorner.r, 80, "右下圆角弧外不得残留直角红像素")
+    }
+
+    func testSpecialPageBackgroundSyncDefersDuringActiveCurlAnimation() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".epub")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try EPUBFixture.writeNovel(at: file)
+        let publication = try await ReadiumService.shared.open(fileURL: file)
+        let container = try ModelContainer(for: Book.self, ReadingRecord.self, BookFolder.self,
+                                           configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let book = Book(fileHash: "curl-defer-bg-test", title: "Novel")
+        book.readingPreferences = try JSONEncoder().encode(ReaderSettings())
+        container.mainContext.insert(book)
+        let settings = ReaderSettingsStore(book: book, shared: ReaderSettingsStore())
+        let reader = try ReaderViewModel(book: book, publication: publication, context: container.mainContext,
+                                         settingsStore: settings, systemIsDark: false)
+        let pager = try XCTUnwrap(MetalCurlPager.make())
+        pager.setCurrent(view: solidView(.red))
+        pager.setNext(solidView(.blue))
+        reader.debugInstallCurlPager(pager)
+
+        let firstHref = try XCTUnwrap(publication.readingOrder.first?.url().string)
+        let locator = Locator(href: try XCTUnwrap(AnyURL(string: firstHref)), mediaType: .xhtml)
+        reader.currentLocator = locator
+
+        // 模拟 120Hz 翻页动画进行中收到特殊黑底页背景更新：
+        // 必须推迟 @Published pageBackground 切换，避免动画中途触发 SwiftUI 与 Liquid Glass 重建掉帧。
+        let blackBg = try XCTUnwrap(PageCanvasBackground(red: 0, green: 0, blue: 0))
+        reader.debugRegisterPageBackground(blackBg, forHref: firstHref)
+        pager.debugSimulateCommittingSpring(forward: true, progress: 0.4, vx: 3.0)
+        XCTAssertTrue(pager.isAnimatingOrDragging)
+
+        reader.syncCurrentPageBackground()
+        XCTAssertNil(reader.pageBackground, "翻页动画进行期间不得立即修改 @Published pageBackground 触发全屏重绘")
+        XCTAssertTrue(reader.debugHasDeferredPageBackgroundSync, "动画期间应记录待同步标记")
+
+        // 动画收敛回到静止态后，flush 必须立即应用该特殊底色。
+        pager.reset()
+        XCTAssertFalse(pager.isAnimatingOrDragging)
+        reader.flushDeferredPageBackgroundSyncIfIdle()
+        XCTAssertEqual(reader.pageBackground, blackBg, "动画落定回到静止态后必须补齐特殊背景色同步")
+        XCTAssertFalse(reader.debugHasDeferredPageBackgroundSync)
     }
 
     private func pixelRGB(_ image: UIImage, x: Int, y: Int) -> (r: Int, g: Int, b: Int) {

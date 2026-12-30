@@ -58,19 +58,26 @@ enum PublisherPanel {
     }
 
     /// 把本地服务路径（如 `/<id>/OEBPS/Text/introduction.xhtml`）匹配回阅读顺序里的资源路径。
-    static func matchedHref(forWebViewPath path: String, readingOrderHrefs: [String]) -> String? {
-        let normalizedPath = normalizedHref(path)
-        guard !normalizedPath.isEmpty else { return nil }
-        let candidates = readingOrderHrefs
+    static func sortedNormalizedHrefs(_ readingOrderHrefs: [String]) -> [String] {
+        readingOrderHrefs
             .map(normalizedHref)
             .filter { !$0.isEmpty }
             .sorted { $0.count > $1.count }
+    }
+
+    static func matchedHref(forWebViewPath path: String, sortedNormalizedHrefs candidates: [String]) -> String? {
+        let normalizedPath = normalizedHref(path)
+        guard !normalizedPath.isEmpty else { return nil }
         for candidate in candidates {
             if normalizedPath == candidate || normalizedPath.hasSuffix("/" + candidate) {
                 return candidate
             }
         }
         return nil
+    }
+
+    static func matchedHref(forWebViewPath path: String, readingOrderHrefs: [String]) -> String? {
+        matchedHref(forWebViewPath: path, sortedNormalizedHrefs: sortedNormalizedHrefs(readingOrderHrefs))
     }
 
     static let installScript = """
@@ -324,7 +331,9 @@ enum PublisherPanel {
                 if (original === null) root.removeAttribute('style');
                 else root.setAttribute('style', original);
             }
-            notifyCanvas(earlyCanvas);
+            // 仅在 documentEnd 已明确探测到特殊整页底色时提前上报；
+            // 尚未加载完或普通页面留待 load 统一上报一次，避免每章触发「先报 none、4ms 后再报 rgb」双连发。
+            if (earlyCanvas) notifyCanvas(earlyCanvas);
         }
         // @import 的字体和样式可能晚于 HTML 解析完成。
         if (document.readyState === 'complete') protect();

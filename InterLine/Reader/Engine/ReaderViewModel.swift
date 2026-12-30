@@ -62,6 +62,16 @@ final class ReaderViewModel: ObservableObject {
     /// 当前页面若声明了整页底色（如简介红底、扉页黑底），用于让 HUD 与工具栏自适应明暗对比度。
     @Published private(set) var pageBackground: PageCanvasBackground?
     private var pageBackgrounds: [String: PageCanvasBackground] = [:]
+    /// 预规范化并按长度降序排好的全书章节路径（初始化计算一次，避免每次底色消息/截图做 O(C log C) 排序）。
+    private lazy var sortedNormalizedOrderHrefs: [String] = PublisherPanel.sortedNormalizedHrefs(
+        publication.readingOrder.map { $0.url().string }
+    )
+    private var matchedHrefCache: [String: String] = [:]
+    /// 120Hz 翻页动画或拖拽期间推迟的整页底色同步标记，等动画收敛后再一次性应用以防掉帧。
+    private var hasDeferredPageBackgroundSync = false
+    /// 上次实际涂刷到 navigator.view 的底色与装帧状态，用于跳过同色重复子视图树遍历。
+    private var lastSyncedCanvasColor: UIColor?
+    private var lastSyncedPreservesPublisherCanvas = false
     var paginationTask: Task<Void, Never>?
     var paginationHref: String?
     var advancing = false
@@ -302,11 +312,23 @@ final class ReaderViewModel: ObservableObject {
         return themeCanvasUIColor
     }
 
+    private func matchedReadingOrderHref(forWebViewPath rawPath: String) -> String? {
+        guard !rawPath.isEmpty else { return nil }
+        if let cached = matchedHrefCache[rawPath] {
+            return cached.isEmpty ? nil : cached
+        }
+        let matched = PublisherPanel.matchedHref(
+            forWebViewPath: rawPath,
+            sortedNormalizedHrefs: sortedNormalizedOrderHrefs
+        )
+        matchedHrefCache[rawPath] = matched ?? ""
+        return matched
+    }
+
     /// 查询某个具体 WKWebView 所属章节声明的整页装帧底色。
     func pageBackground(for webView: WKWebView) -> PageCanvasBackground? {
         guard let rawPath = webView.url?.path, !rawPath.isEmpty else { return nil }
-        let orderHrefs = publication.readingOrder.map { $0.url().string }
-        guard let key = PublisherPanel.matchedHref(forWebViewPath: rawPath, readingOrderHrefs: orderHrefs) else {
+        guard let key = matchedReadingOrderHref(forWebViewPath: rawPath) else {
             return nil
         }
         return pageBackgrounds[key]
@@ -319,9 +341,16 @@ final class ReaderViewModel: ObservableObject {
 
     /// 同步更新 navigator 与 WKWebView 祖先容器背景色，消除切换主题时正文与上下留白不同步变色的延迟。
     /// 仅修改包含 WKWebView 的祖先层级，绝不给 iOS 26 UIScrollView 内部浮层/指示器等兄弟视图涂上不透明底色，防止切回前台后遮挡正文变空白。
-    func syncCanvasBackgroundColor() {
+    func syncCanvasBackgroundColor(force: Bool = false) {
         let canvasColor = effectiveCanvasUIColor
         let preservesPublisherCanvas = pageBackground != nil
+        if !force,
+           lastSyncedCanvasColor == canvasColor,
+           lastSyncedPreservesPublisherCanvas == preservesPublisherCanvas {
+            return
+        }
+        lastSyncedCanvasColor = canvasColor
+        lastSyncedPreservesPublisherCanvas = preservesPublisherCanvas
         UIView.performWithoutAnimation {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
@@ -392,7 +421,7 @@ final class ReaderViewModel: ObservableObject {
         navigationAdapter.animatedTransition = settingsStore.settings.isPageTurnAnimated
             && settingsStore.settings.resolvedPageTurnStyle == .slide
         lastAppliedSystemIsDark = systemIsDark
-        syncCanvasBackgroundColor()
+        syncCanvasBackgroundColor(force: true)
         navigator.submitPreferences(currentPreferences())
         refreshPagination()
         syncContentInsets()
@@ -572,11 +601,14 @@ final class ReaderViewModel: ObservableObject {
         paginationHref = nil
         pageBackgrounds.removeAll()
         pageBackground = nil
+        hasDeferredPageBackgroundSync = false
+        lastSyncedCanvasColor = nil
+        lastSyncedPreservesPublisherCanvas = false
         lastAppliedSystemIsDark = systemIsDark
         navigator = rebuilt
         bind(rebuilt)
         syncContentInsets()
-        syncCanvasBackgroundColor()
+        syncCanvasBackgroundColor(force: true)
     }
 
     // MARK: - 防抖进度持久化
@@ -669,8 +701,7 @@ extension ReaderViewModel: EPUBNavigatorDelegate {
         }
         let bodyHref = (message.body as? [String: Any])?["href"] as? String
         let rawPath = message.webView?.url?.path ?? bodyHref ?? ""
-        let orderHrefs = publication.readingOrder.map { $0.url().string }
-        let matchedKey = PublisherPanel.matchedHref(forWebViewPath: rawPath, readingOrderHrefs: orderHrefs)
+        let matchedKey = matchedReadingOrderHref(forWebViewPath: rawPath)
         if let key = matchedKey {
             pageBackgrounds[key] = background
         }
@@ -679,18 +710,42 @@ extension ReaderViewModel: EPUBNavigatorDelegate {
         syncCurrentPageBackground()
     }
 
-    func syncCurrentPageBackground() {
+    func syncCurrentPageBackground(forceImmediate: Bool = false) {
         let href = currentLocator.map { PublisherPanel.normalizedHref($0.href.string) }
         let next = href.flatMap { pageBackgrounds[$0] }
-        if pageBackground != next {
-            let prevDesc = pageBackground.map { "(\($0.red),\($0.green),\($0.blue))" } ?? "none"
-            let nextDesc = next.map { "(\($0.red),\($0.green),\($0.blue))" } ?? "none"
-            DiagnosticsLog.log(.canvas, "syncPageBg: href=\(href ?? "nil") prev=\(prevDesc) next=\(nextDesc)")
-            pageBackground = next
-            syncCanvasBackgroundColor()
-            curlPager?.canvasColor = effectiveCanvasUIColor
+        guard pageBackground != next else {
+            hasDeferredPageBackgroundSync = false
+            return
         }
+        // 120Hz 翻页动画或拖拽进行中：推迟 @Published pageBackground 触发的 SwiftUI 整树与
+        // Liquid Glass 深浅色重建，等动画收敛后再同步；翻页期间全屏由已烘焙各自底色的 Metal 快照覆盖，视觉完全无缝。
+        if !forceImmediate, let pager = curlPager, pager.isAnimatingOrDragging {
+            hasDeferredPageBackgroundSync = true
+            return
+        }
+        hasDeferredPageBackgroundSync = false
+        let prevDesc = pageBackground.map { "(\($0.red),\($0.green),\($0.blue))" } ?? "none"
+        let nextDesc = next.map { "(\($0.red),\($0.green),\($0.blue))" } ?? "none"
+        DiagnosticsLog.log(.canvas, "syncPageBg: href=\(href ?? "nil") prev=\(prevDesc) next=\(nextDesc)")
+        pageBackground = next
+        syncCanvasBackgroundColor()
+        curlPager?.canvasColor = effectiveCanvasUIColor
     }
+
+    /// 翻页动画收敛或退出遮罩态回到静止阅读后，补齐动画期间推迟的整页底色同步。
+    func flushDeferredPageBackgroundSyncIfIdle() {
+        guard hasDeferredPageBackgroundSync else { return }
+        guard curlPager?.isAnimatingOrDragging != true else { return }
+        syncCurrentPageBackground(forceImmediate: true)
+    }
+
+    #if DEBUG
+    func debugRegisterPageBackground(_ background: PageCanvasBackground?, forHref href: String) {
+        let key = PublisherPanel.normalizedHref(href)
+        pageBackgrounds[key] = background
+    }
+    var debugHasDeferredPageBackgroundSync: Bool { hasDeferredPageBackgroundSync }
+    #endif
 
     /// 弹窗式脚注骨架：拦截 noteref 点击，用弹窗展示注释内容而不是跳转。
     func navigator(

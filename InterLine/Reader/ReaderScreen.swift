@@ -122,7 +122,8 @@ private struct ReaderContent: View {
                 .opacity(viewModel.isChromeVisible ? 0 : 1)
                 .animation(.easeInOut(duration: 0.2), value: viewModel.isChromeVisible)
 
-            chrome.environment(\.colorScheme, pageScheme)
+            // 沉浸阅读期间工具栏完全隐藏，保持 controlsScheme 稳定，避免跨特殊背景页时触发隐藏的 Liquid Glass 浅/深色重建掉帧。
+            chrome.environment(\.colorScheme, viewModel.isChromeVisible ? pageScheme : controlsScheme)
 
             if volumeKeys {
                 VolumeKeyControl(enabled: scenePhase == .active) { forward in

@@ -25,6 +25,7 @@ extension ReaderViewModel {
             resumeCurlTurnContinuation(false)
             removeCurlPager()
             setInternalPagingScrollEnabled(true)
+            flushDeferredPageBackgroundSyncIfIdle()
             return
         }
         if let pager = curlPager {
@@ -169,6 +170,9 @@ extension ReaderViewModel {
                 _ = await self.turnPage(forward: forward)
             }
         }
+        pager.onAnimationSettled = { [weak self] in
+            self?.flushDeferredPageBackgroundSyncIfIdle()
+        }
         host.addChild(pager.hostController)
         pager.hostController.view.frame = view.frame
         pager.hostController.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -207,6 +211,9 @@ extension ReaderViewModel {
             || curlPrefetch != nil
             || isFinishingCurlPrefetch
         curlPager?.setMaskingLiveView(masking)
+        if !masking {
+            flushDeferredPageBackgroundSyncIfIdle()
+        }
     }
 
     /// 主题色、字号、排版、上下边距或单页装帧底色变化时调用：

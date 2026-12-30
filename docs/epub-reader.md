@@ -35,7 +35,7 @@ flowchart LR
    - `applyCanvasColor` 仅修改包含 `WKWebView` 的严格祖先容器底色，绝不给 iOS 26 `UIScrollView` 内部浮层/边缘效果兄弟视图涂不透明色，彻底防止后台返回后正文空白；同时记录 `lastAppliedSystemIsDark` 过滤 iOS 后台切屏快照触发的虚假深浅色翻转。
 3. **专项渲染增强（位于 `Engine/`）**：
    - **`EastAsianCSS.swift` & `InterLine/Resources/cjk.css`**：限定 `:lang(zh*)/:lang(ja)` 的东亚排版规则（避头尾、两端对齐、首行缩进排除标题/图注/居中段、着重号代替中文斜体同时保护西文斜体、防图片溢出与图文防跨页截断）。
-   - **`PublisherPanel.swift`**：识别出版商彩底/红底面板并在分页边界处自然延伸至整页背景，避免半截色块割裂。
+   - **`PublisherPanel.swift`**：识别出版商彩底/红底/黑底面板并在分页边界处自然延伸至整页背景，避免半截色块割裂；`documentEnd` 仅在明确探测到特殊底色时早报（避免普通页与延迟样式章双发消息），`ReaderViewModel` 预缓存排序后的全书路径并推迟 120Hz 翻页动画期间的 `@Published pageBackground` / 隐藏态工具栏深浅色重建，杜绝特殊背景页翻页掉帧。
    - **`ImageCentering.swift`**：流式 EPUB 的纯图片章节自动水平垂直居中；深色模式下智能检测并提亮大面积透明插画中的深色线条。
    - **`ImportedFont.swift`**：管理用户导入的 TTF/OTF 自定义字体（沙盒落盘、CoreText 预览注册与 Readium `fontFamily` 注入）。
 

@@ -39,9 +39,19 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
         didSet {
             guard canvasColor != oldValue else { return }
             metalView.canvasColor = canvasColor
-            render()
+            // CADisplayLink 运行期间不额外同步 render()，避免同帧二次抢占 nextDrawable() 导致主线程掉帧；
+            // 下一帧 stepFrame（≤8ms）会自动使用最新 canvasColor。
+            if displayLink == nil && !metalView.isHidden {
+                render()
+            }
         }
     }
+    /// 当前是否正处于 120Hz 交互拖拽、翻页动画或退场叠页飞行期间（用于推迟宿主非关键 UI 重建，防止掉帧）。
+    var isAnimatingOrDragging: Bool {
+        dragLocked || animation != nil || retiringSheet != nil
+    }
+    /// 动画与退场叠页全部收敛回到静止态时回调（宿主可趁空闲帧安全同步页底色与 HUD 明暗）。
+    var onAnimationSettled: (() -> Void)?
     var needsNext: Bool { nextTexture == nil }
     var needsPrevious: Bool { previousTexture == nil }
     var needsCurrent: Bool { currentTexture == nil }
@@ -738,6 +748,9 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
                     stopDisplayLinkIfIdle()
                     syncVisibility(renderIfRevealed: true)
                     applyPendingCurrentIfNeeded()
+                    if !isAnimatingOrDragging {
+                        onAnimationSettled?()
+                    }
                 }
                 return
             }
@@ -882,7 +895,11 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
 
     private func stopDisplayLinkIfIdle() {
         guard animation == nil, retiringSheet == nil else { return }
+        let wasRunning = displayLink != nil
         stopDisplayLink()
+        if wasRunning && !dragLocked {
+            onAnimationSettled?()
+        }
     }
 
     /// 优雅从容的手势提交弹簧刚度：配合退场叠页无需强行急刹，
