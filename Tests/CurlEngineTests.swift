@@ -2,6 +2,7 @@ import ReadiumShared
 import SwiftData
 import UIKit
 import XCTest
+import simd
 @testable import InterLine
 
 /// 卷页引擎标准回归测试（CI iOS 模拟器可跑 Metal 与 WKWebView）：
@@ -1080,7 +1081,16 @@ final class CurlEngineTests: XCTestCase {
             anchorY: size.y * 0.68, tilt: 0.08, radius: radius, size: size, lift: 1.0, dragConeFactor: 0.0
         )
         XCTAssertGreaterThan(dragCone.sinTheta, tapCone.sinTheta * 1.5, "手动抓角应产生明显强于常规点击的圆锥展开")
-        XCTAssertLessThan(dragCone.apex.y, 0, "抓底角向上斜拉时圆锥顶点应落在视口顶边之上（上尖下宽）")
+        XCTAssertLessThan(dragCone.apex.y, start.y, "抓底角向上斜拉时圆锥顶点应高于抓角起手位置（上尖下宽）")
+        let apexInsideViewport = dragCone.apex.x >= 0 && dragCone.apex.x <= size.x
+            && dragCone.apex.y >= 0 && dragCone.apex.y <= size.y
+        XCTAssertFalse(apexInsideViewport, "圆锥顶点必须严格落在视口矩形之外，避免任意大倾角下出现奇点")
+        // 验证视口四角沿折痕 uAxis 投影全部严格 > 0（任意斜角无奇点）
+        let rawD = SIMD2<Float>(-nCorner.y, nCorner.x)
+        let uAxis = rawD.y >= 0 ? rawD : -rawD
+        for corner in [SIMD2<Float>(0, 0), SIMD2(size.x, 0), SIMD2(0, size.y), SIMD2(size.x, size.y)] {
+            XCTAssertGreaterThan(simd_dot(corner - dragCone.apex, uAxis), 1, "视口四角到圆锥顶点沿锥轴距离必须严格为正")
+        }
 
         // 4. 快速连续翻页与退场叠页关闭纸背透墨（backBleed == 0），常规单页翻页保留柔和透墨
         let pager = try XCTUnwrap(MetalCurlPager.make())
