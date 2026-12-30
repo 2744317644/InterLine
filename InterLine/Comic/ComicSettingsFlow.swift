@@ -181,7 +181,7 @@ struct ComicSettingsFlow: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .appSensoryFeedback(.selection, trigger: settings.layout)
-        .appSensoryFeedback(.selection, trigger: settings.rightToLeft)
+        .appSensoryFeedback(.selection, trigger: settings.resolvedPageTurnStyle)
         .appSensoryFeedback(.selection, trigger: settings.resolvedImageQuality)
         .appSensoryFeedback(.selection, trigger: backgroundTapTick)
     }
@@ -238,7 +238,7 @@ struct ComicSettingsFlow: View {
             .frame(height: 48)
             .background(Color.primary.opacity(0.08), in: Capsule())
 
-            // 右胶囊：翻页方向/页间距 Menu + 画面清晰度/裁白边 Menu（与电子书右双图标胶囊等宽等高）
+            // 右胶囊：翻页动画/页间距 Menu + 画面清晰度/裁白边 Menu（与电子书右双图标胶囊等宽等高）
             HStack(spacing: 0) {
                 Menu {
                     if settings.layout == .vertical {
@@ -249,9 +249,6 @@ struct ComicSettingsFlow: View {
                             Text("宽松（16 pt）").tag(16.0)
                         }
                     } else {
-                        Toggle(isOn: $settingsStore.settings.rightToLeft) {
-                            Label("从右到左（日漫）", systemImage: "arrow.left.to.line")
-                        }
                         Picker("翻页效果", selection: pageTurnStyleBinding) {
                             ForEach(ComicPageTurnStyle.allCases) { style in
                                 Label(style.displayName, systemImage: style.symbolName).tag(style)
@@ -267,7 +264,11 @@ struct ComicSettingsFlow: View {
                 }
                 .menuOrder(.fixed)
                 .buttonStyle(.plain)
-                .accessibilityLabel(settings.layout == .vertical ? "页间距" : "翻页方向与动画")
+                .accessibilityLabel(
+                    settings.layout == .vertical
+                        ? "页间距"
+                        : "翻页动画，当前为\(settings.resolvedPageTurnStyle.displayName)"
+                )
 
                 Menu {
                     Picker("图片清晰度", selection: imageQualityBinding) {
@@ -403,7 +404,7 @@ struct ComicSettingsFlow: View {
         if settings.layout == .vertical {
             return "arrow.up.and.down"
         }
-        return settings.rightToLeft ? "arrow.left.to.line" : "arrow.right.to.line"
+        return settings.resolvedPageTurnStyle.symbolName
     }
 
     private func backgroundSymbol(_ background: ComicBackground) -> String {

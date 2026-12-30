@@ -52,4 +52,4 @@
   - 基于原生 `UICollectionView`（`ComicBookmarksGridController` + `ComicSpreadGridCell`）构建双列对开缩略图网格，保留 SwiftUI Liquid Glass 顶栏、LTR/RTL 排列、全部页面 / 仅书签筛选与长按 `UIContextMenuInteraction` 切换书签。
   - 进入目录前同步定位至当前页对应网格槽位（`ComicHeroGeometry.centeredOffsetY` + `layoutIfNeeded()`）并精确读取窗口坐标，将当前阅读页缩成浮窗平滑飞入目标页位；选页或返回时反向飞回阅读视口（若目标页已滑出视口则优雅淡出）。
 - **漫画阅读设置（`ComicReaderSettings.swift` & `ComicSettingsFlow.swift`）**：
-  - 偏好模型支持本书独立覆盖与翻页效果（滑动 / 卷页 / 无动画，向下兼容旧版 `animatePageTurn`）；二级设置面板对齐电子书 Apple Books 风格（使用原生从下往上 `.sheet`，手势设置归入全局「设置 → 手势与操作」）。
+  - 偏好模型支持本书独立覆盖与翻页效果（滑动 / 卷页 / 无动画，向下兼容旧版 `animatePageTurn`）；「漫画设置」面板右上胶囊菜单仅负责翻页效果（条漫下为页间距）与画质/裁白边，「从右到左（日漫）」阅读方向统一收纳在二级「自定义设置」的「翻页与对开」分组与全局漫画设置中，手势设置归入全局「设置 → 手势与操作」。
