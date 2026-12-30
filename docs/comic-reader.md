@@ -28,7 +28,7 @@
 ### 2.1 单页 / 双页对开引擎（`ComicPagedViewController.swift` & `ComicCurlSupport.swift`）
 - 基于原生 `UIPageViewController(transitionStyle: .scroll, navigationOrientation: .horizontal, options: [.interPageSpacing: 16])`。
 - 每页承载独立的 `UIScrollView` 实现 1×–4× 焦点缩放与惯性平移；支持 LTR / RTL（日漫从右到左）、单页适配（完整显示/适宽/适高）、横屏自动双页与封面单页策略。
-- 支持翻页效果三选一（`ComicPageTurnStyle`：**滑动 / 卷页 / 无动画**）：选「卷页」时复用自研 `MetalCurlPager` 并由 `ComicCurlSnapshotComposer` 直接异步合成单/双页位图（零 WebView 开销、原生支持日漫 RTL 实体书脊）；静止态自动空闲透传，放大浏览时通过 `canBeginDrag` 优先放行缩放平移。
+- 支持翻页效果三选一（`ComicPageTurnStyle`：**滑动 / 卷页 / 无动画**）：选「滑动」或「卷页」时统一复用自研 `MetalCurlPager`（`.slide` Apple Books 卡片推叠 / `.curl` 实体书脊 3D 卷页，支持无缝热切换），由 `ComicCurlSnapshotComposer` 离主线程合成单/双页位图并直传 GPU 纹理（零 WebView 开销、原生支持日漫 RTL 方向）；静止态自动空闲透传，放大浏览时通过 `canBeginDrag` 优先放行缩放平移。
 - 手动滑动开始/完成及快照准备时自动清空 `queuedTurn` 并收起卷页遮罩；提供精确单页/对页图像捕获（`captureHeroPage(at:afterUpdates:)`）供目录浮窗转场使用。
 
 ### 2.2 连续纵向 / 条漫引擎（`ComicVerticalViewController.swift`）

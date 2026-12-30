@@ -57,6 +57,7 @@ struct ComicPagerConfig: Equatable {
 
     var animatePageTurn: Bool { pageTurnStyle != .none }
     var usesCurl: Bool { pageTurnStyle == .curl }
+    var usesMetalPager: Bool { pageTurnStyle == .curl || pageTurnStyle == .slide }
     var canZoom: Bool { !layout.double }
 }
 
@@ -305,8 +306,9 @@ final class ComicPagerHostController: UIViewController,
             let shouldAnimate = lastChangeAnimated && newConfig.animatePageTurn && isAdjacent
             if shouldAnimate, let pager = curlPager {
                 let forward = desiredAnchor == next
+                let duration = metalTurnDuration(for: PageTurnPaceTracker.relaxedPace)
                 if pager.canAnimateTurn(forward: forward),
-                   pager.animateTurn(forward: forward, duration: 0.36, originYRatio: nil) {
+                   pager.animateTurn(forward: forward, duration: duration, originYRatio: nil) {
                     activeCurlTarget = desiredAnchor
                     return
                 }
@@ -523,9 +525,10 @@ final class ComicPagerHostController: UIViewController,
         if let pager = curlPager, queued.animated {
             let forward = queued.target > currentAnchor
             let stepTarget = forward ? next : prev
+            let duration = metalTurnDuration(for: queued.pace)
             if let stepTarget,
                pager.canAnimateTurn(forward: forward),
-               pager.animateTurn(forward: forward, duration: queued.pace.curlDuration, originYRatio: nil) {
+               pager.animateTurn(forward: forward, duration: duration, originYRatio: nil) {
                 activeCurlTarget = stepTarget
                 return
             }
@@ -556,19 +559,21 @@ final class ComicPagerHostController: UIViewController,
         let target = config.layout.target(from: baseAnchor, forward: forward)
         guard target != baseAnchor else { return }
         if let pager = curlPager {
+            let duration = metalTurnDuration(for: pace)
+            let styleName = config.pageTurnStyle == .slide ? "slide" : "curl"
             if activeCurlTarget == nil,
                queuedTurn == nil,
                pager.canAnimateTurn(forward: forward),
-               pager.animateTurn(forward: forward, duration: pace.curlDuration, originYRatio: originYRatio) {
+               pager.animateTurn(forward: forward, duration: duration, originYRatio: originYRatio) {
                 activeCurlTarget = target
-                DiagnosticsLog.log(.comic, "comicTurn: curl animate forward=\(forward) dur=\(String(format: "%.3f", pace.curlDuration)) target=\(target)")
+                DiagnosticsLog.log(.comic, "comicTurn: \(styleName) animate forward=\(forward) dur=\(String(format: "%.3f", duration)) target=\(target)")
                 return
             }
-            // 上一次卷页动画仍在播放：按当前点击节奏无级加速在飞卷页，且只覆盖保留最新 1 击。
+            // 上一次翻页动画仍在播放：按当前点击节奏无级加速在飞动画，且只覆盖保留最新 1 击。
             if activeCurlTarget != nil || pager.canAnimateTurn(forward: forward) || queuedTurn != nil {
                 pager.accelerateActiveTurn(targetDuration: pace.accelerateDuration)
                 queuedTurn = (target: target, animated: true, notifySwiftUI: true, pace: pace)
-                DiagnosticsLog.log(.comic, "comicTurn: curl queued forward=\(forward) pace=\(String(format: "%.2f", pace.factor)) target=\(target)")
+                DiagnosticsLog.log(.comic, "comicTurn: \(styleName) queued forward=\(forward) pace=\(String(format: "%.2f", pace.factor)) target=\(target)")
                 return
             }
             DiagnosticsLog.log(.comic, "comicTurn: fallback-no-anim forward=\(forward) target=\(target)")
@@ -594,10 +599,15 @@ final class ComicPagerHostController: UIViewController,
         transition(to: target, direction: direction, animated: config.animatePageTurn, notifySwiftUI: true)
     }
 
-    // MARK: - 漫画 Metal 卷页引擎协同
+    // MARK: - 漫画 Metal 卷页 / 推叠滑页引擎协同
+
+    private func metalTurnDuration(for pace: PageTurnPaceTracker.Pace) -> Double {
+        config.pageTurnStyle == .slide ? pace.slideDuration : pace.curlDuration
+    }
 
     private func syncCurlPager() {
-        let shouldEnable = config.usesCurl && !UIAccessibility.isReduceMotionEnabled
+        let shouldEnable = config.usesMetalPager && !UIAccessibility.isReduceMotionEnabled
+        let mode: MetalCurlPager.TransitionMode = config.pageTurnStyle == .slide ? .slide : .curl
         internalScrollView?.isScrollEnabled = !shouldEnable
         if !shouldEnable {
             guard let pager = curlPager else { return }
@@ -615,6 +625,7 @@ final class ComicPagerHostController: UIViewController,
             return
         }
         if let pager = curlPager {
+            pager.transitionMode = mode
             pager.isRTL = config.rtl
             pager.canvasColor = config.background.uiColor.resolvedColor(with: traitCollection)
             return
@@ -623,6 +634,7 @@ final class ComicPagerHostController: UIViewController,
             internalScrollView?.isScrollEnabled = true
             return
         }
+        pager.transitionMode = mode
         pager.isRTL = config.rtl
         pager.canvasColor = config.background.uiColor.resolvedColor(with: traitCollection)
         pager.canBeginDrag = { [weak self] in

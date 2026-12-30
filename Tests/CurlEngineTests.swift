@@ -639,6 +639,57 @@ final class CurlEngineTests: XCTestCase {
         XCTAssertTrue(pager.debugIsMetalHidden, "预取彻底落定后应恢复空闲透传隐藏")
     }
 
+    func testSlideDeckModeRendersParallaxPushAndBackwardReveal() throws {
+        // 1. 验证 Apple Books 推叠曲线与进度映射。
+        XCTAssertEqual(CurlGeometry.slideEase(0), 0, accuracy: 1e-4)
+        XCTAssertEqual(CurlGeometry.slideEase(1), 1, accuracy: 1e-4)
+        var prev: Float = -1
+        for i in 0...20 {
+            let v = CurlGeometry.slideEase(Float(i) / 20.0)
+            XCTAssertGreaterThanOrEqual(v, prev, "推叠滑动曲线必须单调非降")
+            prev = v
+        }
+        let quarter = CurlGeometry.slideEase(0.25)
+        XCTAssertGreaterThan(quarter, 0.40)
+        XCTAssertLessThan(quarter, 0.68)
+
+        XCTAssertEqual(CurlGeometry.slideDeckProgress(userProgress: 0.3, forward: true, isBoundaryTug: false), 0.3, accuracy: 1e-4)
+        XCTAssertEqual(CurlGeometry.slideDeckProgress(userProgress: 0.3, forward: false, isBoundaryTug: false), 0.7, accuracy: 1e-4)
+        XCTAssertEqual(CurlGeometry.slideShadowLift(deckProgress: 0), 0, accuracy: 1e-4)
+        XCTAssertEqual(CurlGeometry.slideShadowLift(deckProgress: 1), 0, accuracy: 1e-4)
+        XCTAssertEqual(CurlGeometry.slideShadowLift(deckProgress: 0.5), 1, accuracy: 1e-4)
+
+        // 2. 离屏渲染验证前翻「下一页从右侧推入盖住当前页」与后翻「当前页向右抽走露出上一页」。
+        let pager = try XCTUnwrap(MetalCurlPager.make())
+        pager.transitionMode = .slide
+        pager.canvasColor = .white
+        pager.setCurrent(view: solidView(.red))
+        pager.setNext(solidView(.blue))
+        pager.setPrevious(solidView(.blue))
+
+        let fwd0 = try XCTUnwrap(pager.debugRenderFrame(progress: 0, forward: true))
+        let fwdHalf = try XCTUnwrap(pager.debugRenderFrame(progress: 0.5, forward: true))
+        let fwd1 = try XCTUnwrap(pager.debugRenderFrame(progress: 1, forward: true))
+        let c0 = colorRatios(fwd0)
+        let cHalf = colorRatios(fwdHalf)
+        let c1 = colorRatios(fwd1)
+        if (c0.red + c0.blue + c0.paper == 0 && c1.red + c1.blue + c1.paper == 0) || (c0.paper > 0.99 && c1.paper > 0.99) {
+            throw XCTSkip("模拟器 Metal 未产出几何，跳过像素断言")
+        }
+        XCTAssertGreaterThan(c0.red, 0.9, "推叠滑动起点应整页显示当前页（红）")
+        XCTAssertGreaterThan(cHalf.red, 0.35, "推叠前翻半程左侧应露出微暗的当前页（红）")
+        XCTAssertGreaterThan(cHalf.blue, 0.40, "推叠前翻半程右侧应推入下一页（蓝）")
+        XCTAssertGreaterThan(c1.blue, 0.9, "推叠前翻终点应完整覆盖为下一页（蓝）")
+
+        let backHalf = try XCTUnwrap(pager.debugRenderFrame(progress: 0.5, forward: false))
+        let back1 = try XCTUnwrap(pager.debugRenderFrame(progress: 1, forward: false))
+        let cbHalf = colorRatios(backHalf)
+        let cb1 = colorRatios(back1)
+        XCTAssertGreaterThan(cbHalf.red, 0.40, "推叠后翻半程右侧应为正在抽走的当前页（红）")
+        XCTAssertGreaterThan(cbHalf.blue, 0.35, "推叠后翻半程左侧应露出回位中的上一页（蓝）")
+        XCTAssertGreaterThan(cb1.blue, 0.9, "推叠后翻终点应完整恢复为上一页（蓝）")
+    }
+
     private func textPageView() -> UIImageView {
         let format = UIGraphicsImageRendererFormat.default()
         format.scale = 1

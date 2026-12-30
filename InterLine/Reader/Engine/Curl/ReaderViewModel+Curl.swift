@@ -8,7 +8,7 @@ import WebKit
 // MARK: - 交互式横向卷页协同
 
 extension ReaderViewModel {
-    func updateCurlPager(active: Bool) {
+    func updateCurlPager(active: Bool, mode: MetalCurlPager.TransitionMode = .curl) {
         if !active {
             guard curlPager != nil else { return }
             curlCaptureToken += 1
@@ -28,6 +28,8 @@ extension ReaderViewModel {
             return
         }
         if let pager = curlPager {
+            pager.transitionMode = mode
+            pager.isRTL = navigator.presentation.readingProgression == .rtl
             pager.canvasColor = effectiveCanvasUIColor
             if navigator.parent != nil, pager.hostController.parent === navigator.parent { return }
             removeCurlPager()
@@ -37,6 +39,7 @@ extension ReaderViewModel {
             CurlLog.log("pager: MetalCurlPager unavailable, fallback to snapshot transition")
             return
         }
+        pager.transitionMode = mode
         pager.isRTL = navigator.presentation.readingProgression == .rtl
         pager.canvasColor = effectiveCanvasUIColor
         // 安装阶段处于 SwiftUI makeUIViewController 期间、视图尚未上窗，不能用强制提交截图
@@ -157,7 +160,7 @@ extension ReaderViewModel {
         pager.hostController.didMove(toParent: host)
         pager.attachGestureHost(host.view)
         curlPager = pager
-        CurlLog.log("pager: installed MetalCurlPager")
+        CurlLog.log("pager: installed MetalCurlPager mode=\(mode)")
         refreshCurlSnapshots()
     }
 

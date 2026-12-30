@@ -399,6 +399,40 @@ final class CurlMetalRenderer {
     ) {
         encoder.setRenderPipelineState(pipeline)
         var uniforms = uniforms
+        if uniforms.mode > 0.5 {
+            // Apple Books 卡片推叠模式：整帧仅画 2 个平面四边形（4 三角形），120Hz 零网格开销。
+            if let underlying, uniforms.progress < 0.9999 {
+                encoder.setDepthStencilState(flatDepthState)
+                encoder.setVertexBuffer(flatVertexBuffer, offset: 0, index: 0)
+                var base = uniforms
+                base.isUnderlying = 1
+                encoder.setVertexBytes(&base, length: MemoryLayout<CurlUniforms>.stride, index: 1)
+                encoder.setFragmentBytes(&base, length: MemoryLayout<CurlUniforms>.stride, index: 1)
+                encoder.setFragmentTexture(underlying, index: 0)
+                encoder.drawIndexedPrimitives(
+                    type: .triangle,
+                    indexCount: 6,
+                    indexType: .uint16,
+                    indexBuffer: flatIndexBuffer,
+                    indexBufferOffset: 0
+                )
+            }
+            if underlying == nil || uniforms.progress > 0.0001 {
+                encoder.setDepthStencilState(flatDepthState)
+                encoder.setVertexBuffer(flatVertexBuffer, offset: 0, index: 0)
+                encoder.setVertexBytes(&uniforms, length: MemoryLayout<CurlUniforms>.stride, index: 1)
+                encoder.setFragmentBytes(&uniforms, length: MemoryLayout<CurlUniforms>.stride, index: 1)
+                encoder.setFragmentTexture(curling, index: 0)
+                encoder.drawIndexedPrimitives(
+                    type: .triangle,
+                    indexCount: 6,
+                    indexType: .uint16,
+                    indexBuffer: flatIndexBuffer,
+                    indexBufferOffset: 0
+                )
+            }
+            return
+        }
         // 先画静止底层页（仅需 2 个三角形的平面四边形 + 关闭深度写入），
         // 保留真实 lift 供片元着色器渲染平滑渐入的下一页投射阴影。
         if let underlying, uniforms.progress > 0.0001 {

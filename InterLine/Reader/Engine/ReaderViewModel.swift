@@ -256,14 +256,15 @@ final class ReaderViewModel: ObservableObject {
         navigationAdapter.pointerPolicy.edges = (zones.preset == .custom || settingsStore.settings.scroll || usesCustomTransition)
             ? [] : .horizontal
         navigationAdapter.pointerPolicy.horizontalEdgeThresholdPercent = UserDefaults.standard.object(forKey: "reading.edge") as? Double ?? 0.3
-        let curlActive = style == .curl
+        let pagerActive = (style == .curl || style == .slide)
             && !settingsStore.settings.scroll
             && settingsStore.settings.isPageTurnAnimated
             && !UIAccessibility.isReduceMotionEnabled
-        updateCurlPager(active: curlActive)
-        // 卷页激活时每次都重放一遍禁用：Readium 重建内部 UICollectionView 后，
-        // 只在安装时遍历一次是不够的，重新可滚会与卷页 pan 同时生效。
-        if curlActive { setInternalPagingScrollEnabled(false) }
+        let mode: MetalCurlPager.TransitionMode = style == .slide ? .slide : .curl
+        updateCurlPager(active: pagerActive, mode: mode)
+        // 卷页 / 推叠滑页激活时每次都重放一遍禁用：Readium 重建内部 UICollectionView / WKWebView 后，
+        // 只在安装时遍历一次是不够的，重新可滚会与 Metal 翻页 pan 同时生效。
+        if pagerActive { setInternalPagingScrollEnabled(false) }
     }
 
     func hideChrome() {

@@ -3,12 +3,22 @@ import Metal
 import QuartzCore
 import simd
 
-/// 自研 Metal 卷页交互控制器：实体书脊锥形卷曲——前翻从自由边掀走当前页，后翻从书脊边把上一页盖回；
+/// 自研 Metal 交互式翻页控制器：支持两种物理渲染模式——
+/// - `.curl`：实体书脊锥形卷曲（前翻从自由边掀走当前页，后翻从书脊边把上一页盖回）；
+/// - `.slide`：Apple Books 卡片推叠（前翻下一页带左缘投影从右侧推入、旧页轻微视差退让变暗，后翻对称抽走恢复）。
 /// 负责手势状态机、弹簧/定时动画与三页纹理槽位管理，底层 GPU 管线与光栅化委托给 `CurlMetalRenderer`。
 @MainActor
 final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
+    enum TransitionMode: Equatable {
+        case curl
+        case slide
+    }
+
     let controller: UIViewController
     var hostController: UIViewController { controller }
+    var transitionMode: TransitionMode = .curl {
+        didSet { if transitionMode != oldValue { render() } }
+    }
     var onCommitTurn: ((Bool) -> Void)?
     var onTurnInterrupted: (() -> Void)?
     var onTap: ((CGPoint) -> Void)?
@@ -331,6 +341,13 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
     private func updateDragGeometry(finger: SIMD2<Float>, forward: Bool) {
         let size = drawableSize
         let dragRight = dragOriginatesRight(forward: forward)
+        if transitionMode == .slide {
+            // 卡片推叠模式采用 1:1 严格水平跟手映射，手指拖到哪里页面边缘就推到哪里。
+            let dx = dragRight ? (dragStartPoint.x - finger.x) : (finger.x - dragStartPoint.x)
+            progress = min(max(dx / max(size.x, 1), 0), 1)
+            curlTilt = 0
+            return
+        }
         let metrics = CurlGeometry.dragMetrics(
             from: dragStartPoint,
             to: finger,
@@ -809,10 +826,12 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
             self.animation = .spring(target: target, velocity: velocity, stiffness: stiffness, commit: commit)
         case .timed(let from, let to, let start, let duration, let peakTilt, let commitDirection):
             let t = Float(min(max((presentNow - start) / max(duration, 0.001), 0), 1))
-            let eased = CurlGeometry.programmaticEase(t)
+            let eased = transitionMode == .slide
+                ? CurlGeometry.slideEase(t)
+                : CurlGeometry.programmaticEase(t)
             progress = from + (to - from) * eased
-            // 程序化翻页按点击高度建立克制自然微倾，前段迅速成形、后段平稳贴边回正。
-            curlTilt = sin(pow(progress, 0.75) * .pi) * peakTilt
+            // 卷页模式按点击高度建立克制自然微倾；推叠滑动模式保持纯粹水平直线推进。
+            curlTilt = transitionMode == .slide ? 0 : sin(pow(progress, 0.75) * .pi) * peakTilt
             if t >= 1 {
                 if let id = activeProgrammaticID {
                     finishProgrammaticTurn(finished: true, id: id)
@@ -849,6 +868,15 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
     ) -> (uniforms: CurlUniforms, curling: MTLTexture, underlying: MTLTexture?)? {
         guard let currentTexture else { return nil }
         let clampedProgress = min(max(userProgress, 0), 1)
+        if transitionMode == .slide {
+            return resolveSlideDeckLayers(
+                size: size,
+                clampedProgress: clampedProgress,
+                forward: forward,
+                boundaryTug: boundaryTug,
+                currentTexture: currentTexture
+            )
+        }
         let curling: MTLTexture
         let underlying: MTLTexture?
         let meshProgress: Float
@@ -896,9 +924,108 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
             paper: CurlGeometry.rgbaComponents(of: canvasColor),
             lift: lift,
             isUnderlying: 0,
-            taper: taper
+            taper: taper,
+            mode: 0
         )
         return (uniforms, curling, underlying)
+    }
+
+    /// 解析 Apple Books 卡片推叠模式的顶层与底层页：
+    /// - 前翻：顶层为下一页从侧边推入盖在当前页上（deckProgress 0→1），底层当前页轻微退让并柔和变暗；
+    /// - 后翻：顶层为当前页向侧边抽走露出上一页（deckProgress 1→0），底层上一页同步回位提亮。
+    private func resolveSlideDeckLayers(
+        size: SIMD2<Float>,
+        clampedProgress: Float,
+        forward: Bool,
+        boundaryTug: Bool,
+        currentTexture: MTLTexture
+    ) -> (uniforms: CurlUniforms, curling: MTLTexture, underlying: MTLTexture?) {
+        let paper = CurlGeometry.rgbaComponents(of: canvasColor)
+        let deckSign: Float = isRTL ? -1 : 1
+
+        if clampedProgress <= 0.0001 {
+            let uniforms = CurlUniforms(
+                viewport: size,
+                progress: 1,
+                radius: 1,
+                origin: .zero,
+                nDir: SIMD2(deckSign, 0),
+                paper: paper,
+                lift: 0,
+                isUnderlying: 0,
+                taper: 0,
+                mode: 1
+            )
+            return (uniforms, currentTexture, nil)
+        }
+
+        if boundaryTug {
+            let tugSign: Float = dragOriginatesRight(forward: forward) ? 1 : -1
+            let uniforms = CurlUniforms(
+                viewport: size,
+                progress: clampedProgress,
+                radius: 1,
+                origin: .zero,
+                nDir: SIMD2(tugSign, 0),
+                paper: paper,
+                lift: 0,
+                isUnderlying: 0,
+                taper: 1,
+                mode: 1
+            )
+            return (uniforms, currentTexture, nil)
+        }
+
+        if forward, let nextTexture {
+            let deckProgress = CurlGeometry.slideDeckProgress(userProgress: clampedProgress, forward: true, isBoundaryTug: false)
+            let lift = CurlGeometry.slideShadowLift(deckProgress: deckProgress)
+            let uniforms = CurlUniforms(
+                viewport: size,
+                progress: deckProgress,
+                radius: 1,
+                origin: .zero,
+                nDir: SIMD2(deckSign, 0),
+                paper: paper,
+                lift: lift,
+                isUnderlying: 0,
+                taper: 0,
+                mode: 1
+            )
+            return (uniforms, nextTexture, currentTexture)
+        }
+
+        if !forward, let previousTexture {
+            let deckProgress = CurlGeometry.slideDeckProgress(userProgress: clampedProgress, forward: false, isBoundaryTug: false)
+            let lift = CurlGeometry.slideShadowLift(deckProgress: deckProgress)
+            let uniforms = CurlUniforms(
+                viewport: size,
+                progress: deckProgress,
+                radius: 1,
+                origin: .zero,
+                nDir: SIMD2(deckSign, 0),
+                paper: paper,
+                lift: lift,
+                isUnderlying: 0,
+                taper: 0,
+                mode: 1
+            )
+            return (uniforms, currentTexture, previousTexture)
+        }
+
+        let tugSign: Float = dragOriginatesRight(forward: forward) ? 1 : -1
+        let uniforms = CurlUniforms(
+            viewport: size,
+            progress: clampedProgress,
+            radius: 1,
+            origin: .zero,
+            nDir: SIMD2(tugSign, 0),
+            paper: paper,
+            lift: 0,
+            isUnderlying: 0,
+            taper: 1,
+            mode: 1
+        )
+        return (uniforms, currentTexture, nil)
     }
 
     private func render() {

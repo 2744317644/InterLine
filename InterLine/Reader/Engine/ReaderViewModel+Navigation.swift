@@ -70,8 +70,8 @@ extension ReaderViewModel {
                 "queue: forward=\(forward) pending=\(pendingTurns.count) replaced=\(replaced) style=\(style) pace=\(String(format: "%.2f", pace.factor))"
             )
             if !settingsStore.settings.scroll {
-                if style == .curl {
-                    curlPager?.accelerateActiveTurn(targetDuration: pace.accelerateDuration)
+                if (style == .curl || style == .slide), let pager = curlPager {
+                    pager.accelerateActiveTurn(targetDuration: pace.accelerateDuration)
                 } else if style == .slide {
                     accelerateActiveSlideTransition(targetDuration: pace.accelerateDuration)
                 }
@@ -141,8 +141,8 @@ extension ReaderViewModel {
             && !UIAccessibility.isReduceMotionEnabled
         let style = settingsStore.settings.resolvedPageTurnStyle
 
-        if shouldAnimate, !settingsStore.settings.scroll, style == .curl, let pager = curlPager {
-            // 先等上一次手势卷页的真实翻页落定（它结束时会启动新一轮预捕获），再等预捕获完成。
+        if shouldAnimate, !settingsStore.settings.scroll, (style == .curl || style == .slide), let pager = curlPager {
+            // 先等上一次手势翻页的真实翻页落定（它结束时会启动新一轮预捕获），再等预捕获完成。
             await curlCommitTask?.value
             await curlCaptureTask?.value
             guard !Task.isCancelled else { return false }
@@ -152,7 +152,7 @@ extension ReaderViewModel {
                 let ticket = curlTurnTicket
                 activeCurlTurnTicket = ticket
                 var animatedTurn = false
-                let duration = pace.curlDuration
+                let duration = style == .slide ? pace.slideDuration : pace.curlDuration
                 let moved = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
                     curlTurnContinuation = continuation
                     if pager.animateTurn(forward: forward, duration: duration, originYRatio: originYRatio) {
@@ -163,22 +163,22 @@ extension ReaderViewModel {
                     }
                 }
                 if animatedTurn {
-                    CurlLog.log("turn: curl animate forward=\(forward) dur=\(String(format: "%.3f", duration)) moved=\(moved)")
+                    CurlLog.log("turn: \(style) animate forward=\(forward) dur=\(String(format: "%.3f", duration)) moved=\(moved)")
                     return moved
                 }
-                // 卷页层暂不可动（系统仍在收尾上一次转场等）：清掉残留动画状态，退回直接翻页并重同步，
+                // 翻页层暂不可动（系统仍在收尾上一次转场等）：清掉残留动画状态，退回直接翻页并重同步，
                 // 避免点击被静默丢弃。
-                CurlLog.log("turn: animateTurn refused forward=\(forward)")
+                CurlLog.log("turn: animateTurn refused forward=\(forward) style=\(style)")
                 if curlPager === pager { pager.reset() }
             }
             if curlPager === pager {
-                // 没有邻居快照（边界 / 捕获失败）：卷页层盖在阅读视图上，
+                // 没有邻居快照（边界 / 捕获失败）：翻页层盖在阅读视图上，
                 // 不能在它下面做覆盖层过渡（用户看不到），直接翻页后重新同步快照。
                 let options = NavigatorGoOptions(animated: false)
                 let moved = forward
                     ? await navigator.goForward(options: options)
                     : await navigator.goBackward(options: options)
-                CurlLog.log("turn: curl no-snapshot direct forward=\(forward) moved=\(moved)")
+                CurlLog.log("turn: \(style) no-snapshot direct forward=\(forward) moved=\(moved)")
                 if moved { refreshCurlSnapshots(resyncCurrent: true) }
                 return moved
             }

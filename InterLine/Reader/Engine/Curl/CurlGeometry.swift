@@ -13,9 +13,10 @@ struct CurlUniforms {
     var lift: Float
     /// 0 = 正在卷曲的纸页，1 = 静止平铺的底层页。
     var isUnderlying: Float
-    /// 沿折痕轴向的轻微锥化系数（±0.12 内），让被捏起一角更紧凑、远端略宽，增强立体纸感。
+    /// 沿折痕轴向的轻微锥化系数（卷页 ±0.12 内；滑动推叠模式下 > 0.5 标记边界橡皮筋微拉）。
     var taper: Float
-    var padding: Float = 0
+    /// 渲染模式：0 = 3D 纸张卷页，1 = Apple Books 卡片推叠滑动。
+    var mode: Float = 0
 }
 
 /// 卷页引擎的纯几何、坐标换算与 Metal Shader 定义（无状态，便于单测直接验证）。
@@ -85,6 +86,36 @@ enum CurlGeometry {
             u = min(max(u - x / dx, 0), 1)
         }
         return min(max(((ay * u + by) * u + cy) * u, 0), 1)
+    }
+
+    /// Apple Books 卡片推叠滑动时间曲线（归一化临界阻尼弹簧 ω = 7.2）：
+    /// 起步干脆有分量、中段稳健推进、落位扎实卡位不发飘。
+    static func slideEase(_ rawT: Float) -> Float {
+        let t = min(max(rawT, 0), 1)
+        if t <= 0 { return 0 }
+        if t >= 1 { return 1 }
+        let omega: Float = 7.2
+        let norm = 1 - (1 + omega) * exp(-omega)
+        let value = 1 - (1 + omega * t) * exp(-omega * t)
+        return min(max(value / max(norm, 1e-5), 0), 1)
+    }
+
+    /// 卡片推叠模式进度映射：
+    /// - 前翻（forward=true）：顶层下一页从侧边推上来盖住当前页，`deckProgress = 0 → 1`；
+    /// - 后翻（forward=false）：顶层当前页向侧边抽走露出底层上一页，`deckProgress = 1 → 0`；
+    /// - 边界微拉：直接保留轻拉阻尼位移。
+    static func slideDeckProgress(userProgress: Float, forward: Bool, isBoundaryTug: Bool) -> Float {
+        let p = min(max(userProgress, 0), 1)
+        if isBoundaryTug || forward { return p }
+        return 1 - p
+    }
+
+    /// 卡片推叠边缘投影渐入渐出系数：起止 6% 平滑归零，消除首尾硬边跳变。
+    static func slideShadowLift(deckProgress: Float) -> Float {
+        let p = min(max(deckProgress, 0), 1)
+        let rise = smoothstep(0.0, 0.06, p)
+        let fall = smoothstep(0.0, 0.06, 1.0 - p)
+        return min(rise, fall)
     }
 
     /// 根据自由页边侧与折痕倾角计算指向卷起侧的单位法向（倾角限制在 ±22°，杜绝从底边往上掀）。
@@ -178,7 +209,7 @@ enum CurlGeometry {
         float lift;
         float isUnderlying;
         float taper;
-        float padding;
+        float mode;
     };
 
     struct VertexIn {
@@ -240,8 +271,37 @@ enum CurlGeometry {
     vertex VertexOut curlVertex(VertexIn in [[stage_in]],
                                 constant CurlUniforms &u [[buffer(1)]]) {
         VertexOut out;
-        // 网格顶点存的是归一化坐标，卷曲模型在像素空间计算。
+        // 网格顶点存的是归一化坐标，卷曲与推叠模型均在像素空间计算。
         float2 pixel = in.position * u.viewport;
+        if (u.mode > 0.5) {
+            float sign = u.nDir.x >= 0.0 ? 1.0 : -1.0;
+            float p = clamp(u.progress, 0.0, 1.0);
+            float shiftX = 0.0;
+            float zNdc = 0.5;
+            if (u.isUnderlying > 0.5) {
+                // 底层旧页轻微退让视差（最多 18% 屏宽），营造纸叠推入纵深感
+                shiftX = -sign * u.viewport.x * 0.18 * p;
+                zNdc = 0.85;
+            } else if (u.taper > 0.5) {
+                // 边界橡皮筋轻拉
+                shiftX = -sign * u.viewport.x * p;
+                zNdc = 0.25;
+            } else {
+                // 顶层新页从侧边推入（或后翻时当前页向侧边抽走）
+                shiftX = sign * u.viewport.x * (1.0 - p);
+                zNdc = 0.25;
+            }
+            float2 wp = float2(pixel.x + shiftX, pixel.y);
+            out.position = float4(wp.x / u.viewport.x * 2.0 - 1.0,
+                                  1.0 - wp.y / u.viewport.y * 2.0,
+                                  zNdc, 1.0);
+            out.uv = in.position;
+            out.normal = float3(0.0, 0.0, 1.0);
+            out.shade = 1.0;
+            out.spec = 0.0;
+            out.localR = 1.0;
+            return out;
+        }
         float3 normal;
         float shade;
         float spec;
@@ -271,6 +331,30 @@ enum CurlGeometry {
                                  texture2d<float> frontTex [[texture(0)]],
                                  constant CurlUniforms &u [[buffer(1)]]) {
         constexpr sampler s(filter::linear, address::clamp_to_edge);
+        if (u.mode > 0.5) {
+            float4 color = frontTex.sample(s, in.uv);
+            float sign = u.nDir.x >= 0.0 ? 1.0 : -1.0;
+            float p = clamp(u.progress, 0.0, 1.0);
+            float paperLum = dot(u.paper.rgb, float3(0.299, 0.587, 0.114));
+            float darkFactor = smoothstep(0.18, 0.0, paperLum);
+            if (u.isUnderlying > 0.5) {
+                // 底层页随顶层推入柔和变暗，并在紧贴顶层页边处接收紧致接触影 + 宽软投影
+                float edgeX = sign > 0.0 ? u.viewport.x * (1.0 - p) : u.viewport.x * p;
+                float dist = sign > 0.0 ? max(edgeX - in.position.x, 0.0) : max(in.position.x - edgeX, 0.0);
+                float dimStrength = mix(0.12, 0.22, darkFactor) * p;
+                float tightShadow = exp(-dist / max(u.viewport.x * 0.012, 4.0)) * mix(0.16, 0.26, darkFactor) * u.lift;
+                float wideShadow = exp(-dist / max(u.viewport.x * 0.055, 16.0)) * mix(0.12, 0.18, darkFactor) * u.lift;
+                color.rgb *= max(1.0 - dimStrength - tightShadow - wideShadow, 0.0);
+                return float4(clamp(color.rgb, 0.0, 1.0), color.a);
+            }
+            // 深色主题下给顶层推进页的前缘加 1.5px 极淡微光纸边，纯黑 OLED 屏下页面分界依然清晰
+            if (u.lift > 0.001 && darkFactor > 0.01 && u.taper <= 0.5) {
+                float edgePx = sign > 0.0 ? in.uv.x * u.viewport.x : (1.0 - in.uv.x) * u.viewport.x;
+                float rim = smoothstep(2.5, 0.0, edgePx) * 0.09 * darkFactor * u.lift;
+                color.rgb = clamp(color.rgb + float3(rim), 0.0, 1.0);
+            }
+            return color;
+        }
         float2 pixel = in.uv * u.viewport;
         float2 rel = pixel - u.origin;
         float b = dot(rel, u.nDir);
