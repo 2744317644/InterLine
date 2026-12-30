@@ -31,6 +31,12 @@ struct CurlCompositeItem: @unchecked Sendable {
     let bgColor: SIMD4<Float>
 }
 
+/// 单张活动纸页的 Metal 绘制描述（用于支持单页及 Apple Books 风格双页退场叠层渲染）。
+struct CurlSheetDraw {
+    let uniforms: CurlUniforms
+    let texture: MTLTexture
+}
+
 /// Metal 卷页渲染管线与纹理光栅化器（无手势状态，专责 GPU 管线、网格、纹理上传与帧提交）。
 @MainActor
 final class CurlMetalRenderer {
@@ -393,37 +399,44 @@ final class CurlMetalRenderer {
 
     private func encode(
         encoder: MTLRenderCommandEncoder,
-        uniforms: CurlUniforms,
-        curling: MTLTexture,
-        underlying: MTLTexture?
+        viewportSize: SIMD2<Float>,
+        underlying: CurlSheetDraw?,
+        sheets: [CurlSheetDraw]
     ) {
         encoder.setRenderPipelineState(pipeline)
-        var uniforms = uniforms
-        if uniforms.mode > 0.5 {
-            // Apple Books 书页纸叠滑动模式：整帧仅画 2 个平面四边形（4 三角形），120Hz 零网格开销。
-            // deckProgress=0 时上层页满屏盖住底层，deckProgress=1 时上层页完全划出侧边、底层完整露出。
-            if let underlying, uniforms.progress > 0.0001 {
-                encoder.setDepthStencilState(flatDepthState)
-                encoder.setVertexBuffer(flatVertexBuffer, offset: 0, index: 0)
-                var base = uniforms
-                base.isUnderlying = 1
-                encoder.setVertexBytes(&base, length: MemoryLayout<CurlUniforms>.stride, index: 1)
-                encoder.setFragmentBytes(&base, length: MemoryLayout<CurlUniforms>.stride, index: 1)
-                encoder.setFragmentTexture(underlying, index: 0)
-                encoder.drawIndexedPrimitives(
-                    type: .triangle,
-                    indexCount: 6,
-                    indexType: .uint16,
-                    indexBuffer: flatIndexBuffer,
-                    indexBufferOffset: 0
-                )
+        // 第一层：静止底层页（仅 2 个三角形的平面四边形 + 关闭深度写入）。
+        if var base = underlying {
+            encoder.setDepthStencilState(flatDepthState)
+            encoder.setVertexBuffer(flatVertexBuffer, offset: 0, index: 0)
+            if base.uniforms.mode <= 0.5 {
+                base.uniforms.progress = 0
             }
-            if underlying == nil || uniforms.progress < 0.9999 {
+            base.uniforms.isUnderlying = 1
+            encoder.setVertexBytes(&base.uniforms, length: MemoryLayout<CurlUniforms>.stride, index: 1)
+            encoder.setFragmentBytes(&base.uniforms, length: MemoryLayout<CurlUniforms>.stride, index: 1)
+            encoder.setFragmentTexture(base.texture, index: 0)
+            encoder.drawIndexedPrimitives(
+                type: .triangle,
+                indexCount: 6,
+                indexType: .uint16,
+                indexBuffer: flatIndexBuffer,
+                indexBufferOffset: 0
+            )
+        }
+
+        // 第二层及可选第三层（退场叠页）：按物理从下到上顺序绘制。
+        // 卷页模式在双页重叠期间用 MTLViewport 硬件深度分段（下层 [0.52, 1.00]、上层 [0.00, 0.48]），
+        // 单次 TBDR RenderPass 内彻底隔离两张 3D 纸卷的深度写入，零穿模且稳 120fps。
+        let multiSheet = sheets.count > 1
+        for (index, rawSheet) in sheets.enumerated() {
+            var uniforms = rawSheet.uniforms
+            if uniforms.mode > 0.5 {
+                if underlying != nil && uniforms.progress >= 0.9999 { continue }
                 encoder.setDepthStencilState(flatDepthState)
                 encoder.setVertexBuffer(flatVertexBuffer, offset: 0, index: 0)
                 encoder.setVertexBytes(&uniforms, length: MemoryLayout<CurlUniforms>.stride, index: 1)
                 encoder.setFragmentBytes(&uniforms, length: MemoryLayout<CurlUniforms>.stride, index: 1)
-                encoder.setFragmentTexture(curling, index: 0)
+                encoder.setFragmentTexture(rawSheet.texture, index: 0)
                 encoder.drawIndexedPrimitives(
                     type: .triangle,
                     indexCount: 6,
@@ -431,63 +444,56 @@ final class CurlMetalRenderer {
                     indexBuffer: flatIndexBuffer,
                     indexBufferOffset: 0
                 )
+                continue
             }
-            return
+            if multiSheet {
+                let isUpper = index == sheets.count - 1
+                let zNear: Double = isUpper ? 0.0 : 0.52
+                let zFar: Double = isUpper ? 0.48 : 1.0
+                encoder.setViewport(MTLViewport(
+                    originX: 0,
+                    originY: 0,
+                    width: Double(viewportSize.x),
+                    height: Double(viewportSize.y),
+                    znear: zNear,
+                    zfar: zFar
+                ))
+            }
+            encoder.setDepthStencilState(depthState)
+            if uniforms.progress <= 0.0001 {
+                encoder.setVertexBuffer(flatVertexBuffer, offset: 0, index: 0)
+                encoder.setVertexBytes(&uniforms, length: MemoryLayout<CurlUniforms>.stride, index: 1)
+                encoder.setFragmentBytes(&uniforms, length: MemoryLayout<CurlUniforms>.stride, index: 1)
+                encoder.setFragmentTexture(rawSheet.texture, index: 0)
+                encoder.drawIndexedPrimitives(
+                    type: .triangle,
+                    indexCount: 6,
+                    indexType: .uint16,
+                    indexBuffer: flatIndexBuffer,
+                    indexBufferOffset: 0
+                )
+            } else {
+                encoder.setVertexBuffer(vertexBuffer, offset: 0, index: 0)
+                encoder.setVertexBytes(&uniforms, length: MemoryLayout<CurlUniforms>.stride, index: 1)
+                encoder.setFragmentBytes(&uniforms, length: MemoryLayout<CurlUniforms>.stride, index: 1)
+                encoder.setFragmentTexture(rawSheet.texture, index: 0)
+                encoder.drawIndexedPrimitives(
+                    type: .triangle,
+                    indexCount: indexCount,
+                    indexType: .uint16,
+                    indexBuffer: indexBuffer,
+                    indexBufferOffset: 0
+                )
+            }
         }
-        // 先画静止底层页（仅需 2 个三角形的平面四边形 + 关闭深度写入），
-        // 保留真实 lift 供片元着色器渲染平滑渐入的下一页投射阴影。
-        if let underlying, uniforms.progress > 0.0001 {
-            encoder.setDepthStencilState(flatDepthState)
-            encoder.setVertexBuffer(flatVertexBuffer, offset: 0, index: 0)
-            var flat = uniforms
-            flat.progress = 0
-            flat.isUnderlying = 1
-            encoder.setVertexBytes(&flat, length: MemoryLayout<CurlUniforms>.stride, index: 1)
-            encoder.setFragmentBytes(&flat, length: MemoryLayout<CurlUniforms>.stride, index: 1)
-            encoder.setFragmentTexture(underlying, index: 0)
-            encoder.drawIndexedPrimitives(
-                type: .triangle,
-                indexCount: 6,
-                indexType: .uint16,
-                indexBuffer: flatIndexBuffer,
-                indexBufferOffset: 0
-            )
-        }
-        encoder.setDepthStencilState(depthState)
-        // 平铺静止帧（progress <= 0.0001）同样只需 2 个三角形，减少无谓网格开销。
-        if uniforms.progress <= 0.0001 {
-            encoder.setVertexBuffer(flatVertexBuffer, offset: 0, index: 0)
-            encoder.setVertexBytes(&uniforms, length: MemoryLayout<CurlUniforms>.stride, index: 1)
-            encoder.setFragmentBytes(&uniforms, length: MemoryLayout<CurlUniforms>.stride, index: 1)
-            encoder.setFragmentTexture(curling, index: 0)
-            encoder.drawIndexedPrimitives(
-                type: .triangle,
-                indexCount: 6,
-                indexType: .uint16,
-                indexBuffer: flatIndexBuffer,
-                indexBufferOffset: 0
-            )
-            return
-        }
-        encoder.setVertexBuffer(vertexBuffer, offset: 0, index: 0)
-        encoder.setVertexBytes(&uniforms, length: MemoryLayout<CurlUniforms>.stride, index: 1)
-        encoder.setFragmentBytes(&uniforms, length: MemoryLayout<CurlUniforms>.stride, index: 1)
-        encoder.setFragmentTexture(curling, index: 0)
-        encoder.drawIndexedPrimitives(
-            type: .triangle,
-            indexCount: indexCount,
-            indexType: .uint16,
-            indexBuffer: indexBuffer,
-            indexBufferOffset: 0
-        )
     }
 
     /// 呈现到宿主 MetalView；返回非空字符串表示被前置条件阻断的原因（绝不在跳过前取 drawable）。
     func render(
         to metalView: CurlMetalView,
-        uniforms: CurlUniforms,
-        curling: MTLTexture,
-        underlying: MTLTexture?,
+        viewportSize: SIMD2<Float>,
+        underlying: CurlSheetDraw?,
+        sheets: [CurlSheetDraw],
         clearColor: UIColor
     ) -> String? {
         guard metalView.depthTexture != nil else { return "no depth texture" }
@@ -512,7 +518,7 @@ final class CurlMetalRenderer {
               let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else {
             return "no encoder"
         }
-        encode(encoder: encoder, uniforms: uniforms, curling: curling, underlying: underlying)
+        encode(encoder: encoder, viewportSize: viewportSize, underlying: underlying, sheets: sheets)
         encoder.endEncoding()
         commandBuffer.present(drawable)
         commandBuffer.commit()
@@ -520,13 +526,12 @@ final class CurlMetalRenderer {
     }
 
     #if DEBUG
-    /// 离屏渲染单帧卷页画面，供 CI 单测断言与截图导出。
+    /// 离屏渲染单帧卷页画面（支持单页及双页退场叠层），供 CI 单测断言与截图导出。
     func renderOffscreen(
         width: Int,
         height: Int,
-        uniforms: CurlUniforms,
-        curling: MTLTexture,
-        underlying: MTLTexture?,
+        underlying: CurlSheetDraw?,
+        sheets: [CurlSheetDraw],
         clearColor: UIColor
     ) -> UIImage? {
         let colorDescriptor = MTLTextureDescriptor.texture2DDescriptor(
@@ -563,7 +568,8 @@ final class CurlMetalRenderer {
         pass.depthAttachment.clearDepth = 1
         pass.depthAttachment.storeAction = .dontCare
         guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else { return nil }
-        encode(encoder: encoder, uniforms: uniforms, curling: curling, underlying: underlying)
+        let viewportSize = SIMD2<Float>(Float(width), Float(height))
+        encode(encoder: encoder, viewportSize: viewportSize, underlying: underlying, sheets: sheets)
         encoder.endEncoding()
         commandBuffer.commit()
         commandBuffer.waitUntilCompleted()

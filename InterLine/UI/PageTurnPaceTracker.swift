@@ -2,10 +2,10 @@ import Foundation
 import QuartzCore
 
 /// 翻页速度无级自适应跟踪器（电子书与漫画共用）：
-/// 通过对连续点击间隔做指数平滑（EMA）与 smoothstep 映射，将翻页动画时长严格匹配在点击节奏以内：
-/// - 正常阅读单点（间隔 ≥ 0.72s）：全时长舒展动画（卷页 0.34s / 滑动 0.30s / 淡入 0.16s）；
-/// - 中速至极速连续翻页（间隔 0.72s → 0.12s）：时长无级收紧至 0.085s（淡入 0.07s），
-///   且始终短于实际点击间隔，同时把在飞动画无级压缩至 0.045s–0.10s，保证「跟手不积压、最后按的一刻即最后一次翻页」。
+/// 通过对连续翻页间隔做指数平滑（EMA）与 smoothstep 映射，在优雅从容与连翻跟手之间取得平衡：
+/// - 正常阅读单点（间隔 ≥ 0.85s）：Apple Books 风格舒展满时长（卷页 0.42s / 滑动 0.36s / 淡入 0.18s）；
+/// - 中速至极速连续翻页（间隔 0.85s → 0.14s）：时长克制收紧至 0.24s（卷页）/ 0.22s（滑动）/ 0.10s（淡入），
+///   配合引擎退场叠页（RetiringSheet）实现双页时间重叠，既跟手不积压，又绝不把每页压成 80ms 闪切。
 struct PageTurnPaceTracker: Equatable, Sendable {
     struct Pace: Equatable, Sendable {
         /// 归一化节奏因子：1.0 = 慢速舒展，0.0 = 极速连点。
@@ -13,12 +13,12 @@ struct PageTurnPaceTracker: Equatable, Sendable {
         let curlDuration: Double
         let slideDuration: Double
         let fastFadeDuration: Double
-        /// 连点到来时，正在播放中的上一页动画被无级压缩到的剩余目标时长。
+        /// 连点到来时，在飞上一页进入退场叠页交接前的温和加速目标时长。
         let accelerateDuration: Double
     }
 
-    static let slowInterval: TimeInterval = 0.72
-    static let fastInterval: TimeInterval = 0.12
+    static let slowInterval: TimeInterval = 0.85
+    static let fastInterval: TimeInterval = 0.14
     private static let smoothingAlpha: Double = 0.62
 
     private(set) var lastTapTime: CFTimeInterval?
@@ -67,10 +67,10 @@ struct PageTurnPaceTracker: Equatable, Sendable {
         let f = min(max(rawFactor, 0.0), 1.0)
         return Pace(
             factor: f,
-            curlDuration: lerp(0.085, 0.34, f),
-            slideDuration: lerp(0.085, 0.30, f),
-            fastFadeDuration: lerp(0.07, 0.16, f),
-            accelerateDuration: lerp(0.045, 0.10, f)
+            curlDuration: lerp(0.24, 0.42, f),
+            slideDuration: lerp(0.22, 0.36, f),
+            fastFadeDuration: lerp(0.10, 0.18, f),
+            accelerateDuration: lerp(0.14, 0.22, f)
         )
     }
 

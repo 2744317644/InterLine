@@ -64,14 +64,14 @@ enum CurlGeometry {
         return base * (0.48 + 0.52 * sin(p * .pi * 0.88))
     }
 
-    /// Apple Books 风格程序化翻页时间曲线（cubic-bezier(0.28, 0.48, 0.32, 1.00)）：
-    /// 起步干脆零粘滞，中段轻快掠过屏幕，尾段丝滑减速贴合。
+    /// Apple Books 风格程序化卷页时间曲线（cubic-bezier(0.32, 0.24, 0.24, 1.00)）：
+    /// 带有克制的真纸惯性缓入，中段轻盈掠过屏幕，尾段舒缓减速轻柔落定。
     static func programmaticEase(_ rawT: Float) -> Float {
         let t = min(max(rawT, 0), 1)
         if t <= 0 { return 0 }
         if t >= 1 { return 1 }
-        let x1: Float = 0.28, y1: Float = 0.48
-        let x2: Float = 0.32, y2: Float = 1.00
+        let x1: Float = 0.32, y1: Float = 0.24
+        let x2: Float = 0.24, y2: Float = 1.00
         let cx = 3 * x1
         let bx = 3 * (x2 - x1) - cx
         let ax = 1 - cx - bx
@@ -88,13 +88,13 @@ enum CurlGeometry {
         return min(max(((ay * u + by) * u + cy) * u, 0), 1)
     }
 
-    /// Apple Books 卡片推叠滑动时间曲线（归一化临界阻尼弹簧 ω = 7.2）：
-    /// 起步干脆有分量、中段稳健推进、落位扎实卡位不发飘。
+    /// Apple Books 卡片推叠滑动时间曲线（归一化临界阻尼弹簧 ω = 5.4）：
+    /// 零突跳顺滑起步、中段沉稳推进、尾段柔缓浮落卡位，优雅不发冲。
     static func slideEase(_ rawT: Float) -> Float {
         let t = min(max(rawT, 0), 1)
         if t <= 0 { return 0 }
         if t >= 1 { return 1 }
-        let omega: Float = 7.2
+        let omega: Float = 5.4
         let norm = 1 - (1 + omega) * exp(-omega)
         let value = 1 - (1 + omega * t) * exp(-omega * t)
         return min(max(value / max(norm, 1e-5), 0), 1)
@@ -279,8 +279,8 @@ enum CurlGeometry {
             float shiftX = 0.0;
             float zNdc = 0.5;
             if (u.isUnderlying > 0.5) {
-                // 底层页（前翻为下一页、后翻为当前页）：随上层页划走从轻微侧偏（14%）柔和浮现归位
-                shiftX = sign * u.viewport.x * 0.14 * (1.0 - p);
+                // 底层页（前翻为下一页、后翻为当前页）：随上层页划走从轻微侧偏（10%）柔和浮现归位
+                shiftX = sign * u.viewport.x * 0.10 * (1.0 - p);
                 zNdc = 0.85;
             } else if (u.taper > 0.5) {
                 // 边界橡皮筋轻拉

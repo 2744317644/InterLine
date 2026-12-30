@@ -17,7 +17,12 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
     let controller: UIViewController
     var hostController: UIViewController { controller }
     var transitionMode: TransitionMode = .curl {
-        didSet { if transitionMode != oldValue { render() } }
+        didSet {
+            guard transitionMode != oldValue else { return }
+            retiringSheet = nil
+            stopDisplayLinkIfIdle()
+            render()
+        }
     }
     /// 手势松手进入提交弹簧瞬间触发（与动画并行启动真实翻页与邻页预捕获，消除松手后盲窗）。
     var onWillCommitTurn: ((Bool) -> Void)?
@@ -79,9 +84,27 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
     private var isBoundaryTug = false
     private var dragLocked = false
 
+    /// 连续翻页时的退场叠页（Apple Books 风格）：
+    /// 连滑或连点启动下一页时，上一页不再被 1 帧抹掉或猛抽，而是携带原速度继续优雅滑/卷出屏幕。
+    private struct RetiringSheet {
+        let texture: MTLTexture
+        /// 后翻退场时需要保留被盖住的底层旧页纹理（rotate 后原 current 已移到 next）。
+        let baseTexture: MTLTexture?
+        let mode: TransitionMode
+        let forward: Bool
+        var progress: Float
+        var velocity: Float
+        let stiffness: Float
+        let anchorY: Float
+        var tilt: Float
+    }
+    private var retiringSheet: RetiringSheet?
+    /// 连点叠页交接的最小视觉分离进度：确保退场页已明显拉开距离后再由下一页接力，避免两页贴在一起。
+    static let overlapHandoffThreshold: Float = 0.28
+
     private enum Animation {
         case spring(target: Float, velocity: Float, stiffness: Float, commit: Bool?)
-        case timed(from: Float, to: Float, start: CFTimeInterval, duration: CFTimeInterval, peakTilt: Float, commitDirection: Bool)
+        case timed(elapsed: Double, duration: Double, peakTilt: Float, commitDirection: Bool, handoffWhenSeparated: Bool)
     }
     private var animation: Animation?
     private var lastFrameTime: CFTimeInterval = 0
@@ -144,11 +167,11 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
         syncVisibility(renderIfRevealed: true)
     }
 
-    /// 静止阅读（无拖拽、无动画、非预捕获/提交遮罩）时隐藏 Metal 层透传触摸，
+    /// 静止阅读（无拖拽、无动画、无退场叠页、非预捕获/提交遮罩）时隐藏 Metal 层透传触摸，
     /// 保留三张 GPU 纹理温热驻留，恢复原生 WKWebView 清晰度、选字/查词与实时排版预览。
     private var shouldShowMetalView: Bool {
         guard currentTexture != nil else { return false }
-        return isMaskingLiveView || dragLocked || animation != nil || progress > 0.0001
+        return isMaskingLiveView || dragLocked || animation != nil || retiringSheet != nil || progress > 0.0001
     }
 
     private func syncVisibility(renderIfRevealed: Bool) {
@@ -179,6 +202,9 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
         hasPendingCurrent = false
         pendingCurrentView = nil
         cancelProgrammaticTurnIfNeeded()
+        if view == nil {
+            retiringSheet = nil
+        }
         currentView = view
         currentTexture = renderer.makeTexture(from: view)
         progress = 0
@@ -186,7 +212,7 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
         curlForward = nil
         isBoundaryTug = false
         animation = nil
-        stopDisplayLink()
+        stopDisplayLinkIfIdle()
         syncVisibility(renderIfRevealed: true)
         CurlLog.log("setCurrent: texture=\(currentTexture != nil) hidden=\(metalView.isHidden)")
     }
@@ -253,7 +279,7 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
         guard activeProgrammaticID != nil else { return }
         activeProgrammaticID = nil
         animation = nil
-        stopDisplayLink()
+        stopDisplayLinkIfIdle()
         suppressCommit = false
         onTurnInterrupted?()
     }
@@ -287,7 +313,7 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
         curlForward = nil
         isBoundaryTug = false
         animation = nil
-        stopDisplayLink()
+        stopDisplayLinkIfIdle()
         syncVisibility(renderIfRevealed: true)
     }
 
@@ -378,6 +404,9 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
             CurlLog.log("animateTurn: refused forward=\(forward) target=\(targetTexture(forward: forward) != nil) anim=\(animation != nil) prog=\(progress)")
             return false
         }
+        if let retiring = retiringSheet, retiring.forward != forward || retiring.mode != transitionMode {
+            retiringSheet = nil
+        }
         CurlLog.log("animateTurn: start forward=\(forward) duration=\(duration)")
         programmaticTurnID += 1
         let id = programmaticTurnID
@@ -393,12 +422,11 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
         curlTilt = 0
         progress = 0
         animation = .timed(
-            from: 0,
-            to: 1,
-            start: CACurrentMediaTime(),
+            elapsed: 0,
             duration: duration,
             peakTilt: peakTilt,
-            commitDirection: forward
+            commitDirection: forward,
+            handoffWhenSeparated: false
         )
         resetAnimationStats()
         syncVisibility(renderIfRevealed: true)
@@ -414,78 +442,141 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
         return true
     }
 
-    func accelerateActiveTurn(targetDuration: Double = 0.12) {
-        guard case .timed(_, let to, let start, let duration, let peakTilt, let commitDirection) = animation else { return }
-        let clampedTarget = min(max(targetDuration, 0.045), 0.24)
-        let now = CACurrentMediaTime()
-        let remaining = (start + duration) - now
-        // 剩余时间已短于目标压缩时长时不再重置计时器，避免高频连点反复推迟收尾。
-        guard remaining > clampedTarget + 0.01 else { return }
-        animation = .timed(from: progress, to: to, start: now, duration: clampedTarget, peakTilt: peakTilt, commitDirection: commitDirection)
+    func accelerateActiveTurn(targetDuration: Double = 0.18) {
+        guard case .timed(let elapsed, let duration, let peakTilt, let commitDirection, _) = animation else { return }
+        let clampedTarget = min(max(targetDuration, 0.12), 0.28)
+        let remaining = max(0, duration - elapsed)
+        let newDuration: Double
+        let newElapsed: Double
+        if remaining > clampedTarget + 0.01 {
+            // 保持当前归一化进度 t = elapsed / duration 完全不变，只温和缩短剩余时间，
+            // 彻底消除重置 t=0 导致的曲线速度突跳与「猛抽」感。
+            let t = min(max(elapsed / max(duration, 0.001), 0), 0.99)
+            let scale = clampedTarget / max(remaining, 0.001)
+            newDuration = max(duration * scale, clampedTarget)
+            newElapsed = t * newDuration
+        } else {
+            newDuration = duration
+            newElapsed = elapsed
+        }
+        // 标记分离交接：当本页进度拉开至 overlapHandoffThreshold（28%）后平滑转入退场叠页，
+        // 立即释放下一击并让两页在屏幕中自然叠层接力，既不压扁动画也不积压等待。
+        animation = .timed(
+            elapsed: newElapsed,
+            duration: newDuration,
+            peakTilt: peakTilt,
+            commitDirection: commitDirection,
+            handoffWhenSeparated: true
+        )
     }
 
-    private func finishProgrammaticTurn(finished: Bool, id: Int) {
+    private func spawnRetiringSheet(progress: Float, velocity: Float, stiffness: Float, forward: Bool) {
+        guard progress > 0.005, progress < 0.992 else { return }
+        let texture: MTLTexture?
+        let baseTexture: MTLTexture?
+        if forward {
+            texture = currentTexture
+            baseTexture = nil
+        } else {
+            texture = previousTexture
+            baseTexture = currentTexture
+        }
+        guard let texture else { return }
+        retiringSheet = RetiringSheet(
+            texture: texture,
+            baseTexture: baseTexture,
+            mode: transitionMode,
+            forward: forward,
+            progress: progress,
+            velocity: max(velocity, 0.9),
+            stiffness: stiffness,
+            anchorY: curlAnchorY,
+            tilt: curlTilt
+        )
+    }
+
+    private func finishProgrammaticTurn(finished: Bool, id: Int, preserveRetiring: Bool = false) {
         guard activeProgrammaticID == id else { return }
-        CurlLog.log("finishProgrammatic: finished=\(finished) suppress=\(suppressCommit)")
+        CurlLog.log("finishProgrammatic: finished=\(finished) suppress=\(suppressCommit) overlap=\(preserveRetiring)")
         // 方向取自定时动画自身：动画期间的手指事件会把 curlForward 清空，
         // 用它提交会把「向后翻」变成「向前翻」，收尾那帧也会露出错误的下层页。
         let direction: Bool
-        if case .timed(_, _, _, _, _, let commitDirection) = animation {
+        if case .timed(_, _, _, let commitDirection, _) = animation {
             direction = commitDirection
         } else {
             direction = renderForward
         }
         activeProgrammaticID = nil
         animation = nil
-        stopDisplayLink()
+        if !preserveRetiring {
+            stopDisplayLinkIfIdle()
+        }
         logAnimationStats(kind: "timed")
         if suppressCommit {
             suppressCommit = false
+            retiringSheet = nil
             progress = 0
             curlForward = nil
             isBoundaryTug = false
+            stopDisplayLinkIfIdle()
             syncVisibility(renderIfRevealed: true)
             return
         }
         if finished {
-            progress = 1
+            progress = preserveRetiring ? 0 : 1
             curlForward = direction
             renderForward = direction
             let beforeGen = renderGeneration
             onCommitTurn?(direction)
+            if retiringSheet != nil {
+                startDisplayLink()
+            } else {
+                stopDisplayLinkIfIdle()
+            }
             // 若宿主回调里已调用 rotate() 完成新页绘制，则跳过同帧多余的第二次 nextDrawable 抢占。
             if renderGeneration == beforeGen {
                 render()
             }
         } else {
+            retiringSheet = nil
             progress = 0
             curlForward = nil
             isBoundaryTug = false
+            stopDisplayLinkIfIdle()
             syncVisibility(renderIfRevealed: true)
             onTurnInterrupted?()
         }
     }
 
-    /// 新手势到来时若上一页正在飞向提交态（target=1），先立即结算并轮转到下一页，
-    /// 避免被直接清零导致闪回原页且吞掉这次翻页；若在取消/边界回弹态则平滑终止并应用延迟快照。
+    /// 新手势到来时若上一页正在飞向提交态（target=1），将上一页转入退场叠页继续优雅飞出，
+    /// 再立即结算并轮转到下一页，既不闪回/丢页也不再 1 帧瞬移消失；
+    /// 若在取消/边界回弹态则平滑终止并应用延迟快照。
     private func settleInFlightSpringForNewGesture() {
-        guard case .spring(let target, _, _, let commit) = animation else { return }
+        guard case .spring(let target, let velocity, let stiffness, let commit) = animation else { return }
         animation = nil
-        stopDisplayLink()
-        curlTilt = 0
-        isBoundaryTug = false
         if target == 1, let commit {
-            progress = 1
+            spawnRetiringSheet(progress: progress, velocity: velocity, stiffness: stiffness, forward: commit)
+            curlTilt = 0
+            isBoundaryTug = false
+            progress = 0
             renderForward = commit
             curlForward = nil
             hasPendingCurrent = false
             pendingCurrentView = nil
             let beforeGen = renderGeneration
             onCommitTurn?(commit)
+            if retiringSheet != nil {
+                startDisplayLink()
+            } else {
+                stopDisplayLinkIfIdle()
+            }
             if renderGeneration == beforeGen {
                 render()
             }
         } else {
+            stopDisplayLinkIfIdle()
+            curlTilt = 0
+            isBoundaryTug = false
             progress = 0
             curlForward = nil
             syncVisibility(renderIfRevealed: true)
@@ -496,6 +587,7 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
     func reset() {
         hasPendingCurrent = false
         pendingCurrentView = nil
+        retiringSheet = nil
         suppressCommit = activeProgrammaticID != nil
         activeProgrammaticID = nil
         animation = nil
@@ -568,6 +660,9 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
                 if targetTexture(forward: forward) != nil {
                     curlForward = forward
                     isBoundaryTug = false
+                    if let retiring = retiringSheet, retiring.forward != forward {
+                        retiringSheet = nil
+                    }
                 } else {
                     curlForward = nil
                     // 后台提交/预捕获遮罩进行中时邻页纹理只是暂时在途，并非真正到达书首/书尾边界：
@@ -586,6 +681,9 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
                 if targetTexture(forward: dragForward) != nil {
                     curlForward = dragForward
                     isBoundaryTug = false
+                    if let retiring = retiringSheet, retiring.forward != dragForward {
+                        retiringSheet = nil
+                    }
                     dragStartPoint = location
                     curlAnchorY = min(max(location.y, size.y * 0.15), size.y * 0.85)
                 }
@@ -619,7 +717,7 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
                     progress = 0
                     curlTilt = 0
                     isBoundaryTug = false
-                    stopDisplayLink()
+                    stopDisplayLinkIfIdle()
                     syncVisibility(renderIfRevealed: true)
                     applyPendingCurrentIfNeeded()
                     let towardLeft = abs(translation.x) > 8 ? translation.x < 0 : velocity.x < 0
@@ -637,7 +735,7 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
                     progress = 0
                     curlTilt = 0
                     isBoundaryTug = false
-                    stopDisplayLink()
+                    stopDisplayLinkIfIdle()
                     syncVisibility(renderIfRevealed: true)
                     applyPendingCurrentIfNeeded()
                 }
@@ -782,14 +880,52 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
         lastFrameTime = 0
     }
 
-    static func springStiffness(forVelocity vx: Float) -> Float {
-        min(980, max(280, 300 + max(0, abs(vx) - 0.3) * 140))
+    private func stopDisplayLinkIfIdle() {
+        guard animation == nil, retiringSheet == nil else { return }
+        stopDisplayLink()
     }
 
-    /// 弹簧阻尼系数：提交态（target=1）收紧至 1.65×√k（配合 progress<=1 钳制与 0.992 收尾，
-    /// 零超调且消除高速甩页后半段 ~120ms 过度刹车拖尾）；取消回弹（target=0）维持临界阻尼 2.0×√k。
+    /// 优雅从容的手势提交弹簧刚度：配合退场叠页无需强行急刹，
+    /// 轻拉 ~355ms 柔缓飘落，快甩 ~275ms 顺滑收尾；中途再滑即刻零等待接管下一页。
+    static func springStiffness(forVelocity vx: Float) -> Float {
+        min(540, max(220, 240 + max(0, abs(vx) - 0.3) * 58))
+    }
+
+    /// 弹簧阻尼系数：提交态（target=1）采用接近临界阻尼的 1.90×√k（保留细腻舒缓的减速尾巴、零超调），
+    /// 取消回弹（target=0）维持临界阻尼 2.0×√k。
     static func springDamping(stiffness: Float, target: Float) -> Float {
-        (target == 1 ? 1.65 : 2.0) * sqrt(stiffness)
+        (target == 1 ? 1.90 : 2.0) * sqrt(stiffness)
+    }
+
+    private func timedCurve(_ t: Float) -> Float {
+        transitionMode == .slide ? CurlGeometry.slideEase(t) : CurlGeometry.programmaticEase(t)
+    }
+
+    private func timedVelocity(at t: Float, duration: Double) -> Float {
+        let eps: Float = 0.01
+        let lo = max(t - eps, 0)
+        let hi = min(t + eps, 1)
+        let span = max(hi - lo, 0.001)
+        let dp = (timedCurve(hi) - timedCurve(lo)) / span
+        return dp / Float(max(duration, 0.05))
+    }
+
+    private func advanceRetiringSheet(dt: Float) {
+        guard var sheet = retiringSheet else { return }
+        let damping = Self.springDamping(stiffness: sheet.stiffness, target: 1)
+        let acceleration = sheet.stiffness * (1 - sheet.progress) - damping * sheet.velocity
+        sheet.velocity += acceleration * dt
+        sheet.progress += sheet.velocity * dt
+        if sheet.progress > 1 {
+            sheet.progress = 1
+            if sheet.velocity > 0 { sheet.velocity = 0 }
+        }
+        sheet.tilt *= exp(-7.5 * dt)
+        if sheet.progress >= 0.992 {
+            retiringSheet = nil
+        } else {
+            retiringSheet = sheet
+        }
     }
 
     private func advanceSpring(
@@ -813,14 +949,14 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
             if velocity > 0 { velocity = 0 }
         }
         // 提交态（target == 1）：书页在 progress >= 0.992 时已完全离屏，
-        // 直接干脆收尾提交；取消回弹（target == 0）保持临界阻尼平滑贴合回原页。
+        // 优雅收尾提交；取消回弹（target == 0）保持临界阻尼平滑贴合回原页。
         let reachedTarget: Bool = (target == 1)
             ? (progress >= 0.992)
             : (abs(target - progress) < 0.004 && abs(velocity) < 0.06)
         if reachedTarget {
             progress = target
             self.animation = nil
-            stopDisplayLink()
+            stopDisplayLinkIfIdle()
             logAnimationStats(kind: "spring")
             curlTilt = 0
             isBoundaryTug = false
@@ -846,6 +982,61 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
         return false
     }
 
+    private func advanceTimed(
+        dt: Float,
+        elapsed previousElapsed: Double,
+        duration: Double,
+        peakTilt: Float,
+        commitDirection: Bool,
+        handoffWhenSeparated: Bool
+    ) -> Bool {
+        let elapsed = previousElapsed + Double(dt)
+        let t = Float(min(max(elapsed / max(duration, 0.001), 0), 1))
+        progress = timedCurve(t)
+        // 卷页模式按点击高度建立克制自然微倾；推叠滑动模式保持纯粹水平直线推进。
+        curlTilt = transitionMode == .slide ? 0 : sin(pow(progress, 0.75) * .pi) * peakTilt
+
+        // 连点叠页交接：一旦当前页已明显拉开视觉距离，将本页无级交接给退场叠页继续优雅飞出，
+        // 立即提交轮转，让下一击在底层平滑接力，无需把当前页硬压缩成 45ms 猛抽。
+        if handoffWhenSeparated, progress >= Self.overlapHandoffThreshold, t < 0.96, let id = activeProgrammaticID {
+            let velocity = timedVelocity(at: t, duration: duration)
+            spawnRetiringSheet(
+                progress: progress,
+                velocity: max(velocity, 1.4),
+                stiffness: 360,
+                forward: commitDirection
+            )
+            finishProgrammaticTurn(finished: true, id: id, preserveRetiring: true)
+            return true
+        }
+
+        if t >= 1 {
+            if let id = activeProgrammaticID {
+                finishProgrammaticTurn(finished: true, id: id)
+            } else {
+                self.animation = nil
+                stopDisplayLinkIfIdle()
+                logAnimationStats(kind: "timed")
+                curlForward = nil
+                let beforeGen = renderGeneration
+                onCommitTurn?(commitDirection)
+                if renderGeneration == beforeGen {
+                    render()
+                }
+            }
+            return true
+        }
+
+        self.animation = .timed(
+            elapsed: elapsed,
+            duration: duration,
+            peakTilt: peakTilt,
+            commitDirection: commitDirection,
+            handoffWhenSeparated: handoffWhenSeparated
+        )
+        return false
+    }
+
     @objc private func stepFrame(_ link: CADisplayLink) {
         // 使用 targetTimestamp 对齐屏幕真实呈现时刻：避免第 1 帧 timestamp 早于 start 而白画重复的 progress=0。
         let presentNow = link.targetTimestamp > 0 ? link.targetTimestamp : link.timestamp
@@ -864,39 +1055,32 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
         animFrames += 1
         let dt = Float(min(max(rawDelta, 1.0 / 240.0), 1.0 / 30.0))
         lastFrameTime = presentNow
-        guard let animation else {
-            stopDisplayLink()
-            return
+
+        if retiringSheet != nil {
+            advanceRetiringSheet(dt: dt)
         }
-        switch animation {
-        case .spring(let target, let velocity, let stiffness, let commit):
-            if advanceSpring(dt: dt, target: target, velocity: velocity, stiffness: stiffness, commit: commit) {
-                return
-            }
-        case .timed(let from, let to, let start, let duration, let peakTilt, let commitDirection):
-            let t = Float(min(max((presentNow - start) / max(duration, 0.001), 0), 1))
-            let eased = transitionMode == .slide
-                ? CurlGeometry.slideEase(t)
-                : CurlGeometry.programmaticEase(t)
-            progress = from + (to - from) * eased
-            // 卷页模式按点击高度建立克制自然微倾；推叠滑动模式保持纯粹水平直线推进。
-            curlTilt = transitionMode == .slide ? 0 : sin(pow(progress, 0.75) * .pi) * peakTilt
-            if t >= 1 {
-                if let id = activeProgrammaticID {
-                    finishProgrammaticTurn(finished: true, id: id)
-                } else {
-                    self.animation = nil
-                    stopDisplayLink()
-                    logAnimationStats(kind: "timed")
-                    curlForward = nil
-                    let beforeGen = renderGeneration
-                    onCommitTurn?(commitDirection)
-                    if renderGeneration == beforeGen {
-                        render()
-                    }
+        if let animation {
+            switch animation {
+            case .spring(let target, let velocity, let stiffness, let commit):
+                if advanceSpring(dt: dt, target: target, velocity: velocity, stiffness: stiffness, commit: commit) {
+                    return
                 }
-                return
+            case .timed(let elapsed, let duration, let peakTilt, let commitDirection, let handoffWhenSeparated):
+                if advanceTimed(
+                    dt: dt,
+                    elapsed: elapsed,
+                    duration: duration,
+                    peakTilt: peakTilt,
+                    commitDirection: commitDirection,
+                    handoffWhenSeparated: handoffWhenSeparated
+                ) {
+                    return
+                }
             }
+        } else if retiringSheet == nil {
+            stopDisplayLinkIfIdle()
+            syncVisibility(renderIfRevealed: true)
+            return
         }
         render()
     }
@@ -1077,6 +1261,100 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
         return (uniforms, currentTexture, nil)
     }
 
+    private func makeRetiringUniforms(size: SIMD2<Float>, sheet: RetiringSheet) -> CurlUniforms {
+        let clamped = min(max(sheet.progress, 0), 1)
+        let paper = CurlGeometry.rgbaComponents(of: canvasColor)
+        if sheet.mode == .slide {
+            let deckSign: Float = isRTL ? -1 : 1
+            let deckProgress = CurlGeometry.slideDeckProgress(userProgress: clamped, forward: sheet.forward, isBoundaryTug: false)
+            let lift = CurlGeometry.slideShadowLift(deckProgress: deckProgress)
+            return CurlUniforms(
+                viewport: size,
+                progress: deckProgress,
+                radius: 1,
+                origin: .zero,
+                nDir: SIMD2(deckSign, 0),
+                paper: paper,
+                lift: lift,
+                isUnderlying: 0,
+                taper: 0,
+                mode: 1
+            )
+        }
+        let meshProgress = CurlGeometry.sheetProgress(userProgress: clamped, forward: sheet.forward, isBoundaryTug: false)
+        let rightSide = !isRTL
+        let anchorY = sheet.anchorY > 1 ? sheet.anchorY : size.y * 0.5
+        let radius = CurlGeometry.curlRadius(progress: meshProgress, width: size.x)
+        let origin = CurlGeometry.creaseOrigin(progress: meshProgress, rightSide: rightSide, anchorY: anchorY, size: size, radius: radius)
+        let n = CurlGeometry.creaseNormal(rightSide: rightSide, tilt: sheet.tilt)
+        let lift = CurlGeometry.shadowLift(meshProgress: meshProgress)
+        let taper = CurlGeometry.coneTaper(anchorY: anchorY, height: size.y, rightSide: rightSide) * lift
+        return CurlUniforms(
+            viewport: size,
+            progress: meshProgress,
+            radius: radius,
+            origin: origin,
+            nDir: n,
+            paper: paper,
+            lift: lift,
+            isUnderlying: 0,
+            taper: taper,
+            mode: 0
+        )
+    }
+
+    private func resolveFrameDraws(size: SIMD2<Float>) -> (underlying: CurlSheetDraw?, sheets: [CurlSheetDraw])? {
+        guard let currentTexture else { return nil }
+        let anchorY = curlAnchorY > 1 ? curlAnchorY : size.y * 0.5
+        let activeProgress = min(max(progress, 0), 1)
+
+        // 情况 1：仅有退场叠页在飞，当前新页尚未开始移动（连滑起手瞬间或连点等待邻页就绪）
+        if let retiring = retiringSheet, activeProgress <= 0.0001 {
+            let retiringUniforms = makeRetiringUniforms(size: size, sheet: retiring)
+            let baseTex = retiring.forward ? currentTexture : (retiring.baseTexture ?? currentTexture)
+            return (
+                underlying: CurlSheetDraw(uniforms: retiringUniforms, texture: baseTex),
+                sheets: [CurlSheetDraw(uniforms: retiringUniforms, texture: retiring.texture)]
+            )
+        }
+
+        guard let active = resolveRenderLayers(
+            size: size,
+            userProgress: activeProgress,
+            forward: renderForward,
+            anchorY: anchorY,
+            tilt: curlTilt,
+            boundaryTug: isBoundaryTug
+        ) else { return nil }
+
+        let activeUnderlying: CurlSheetDraw? = active.underlying.map {
+            CurlSheetDraw(uniforms: active.uniforms, texture: $0)
+        }
+        let activeSheet = CurlSheetDraw(uniforms: active.uniforms, texture: active.curling)
+
+        // 情况 2：同方向双页叠层并发运动（Apple Books 风格叠页退场）
+        if let retiring = retiringSheet,
+           !isBoundaryTug,
+           retiring.forward == renderForward,
+           retiring.mode == transitionMode,
+           activeProgress > 0.0001 {
+            let retiringUniforms = makeRetiringUniforms(size: size, sheet: retiring)
+            let retiringDraw = CurlSheetDraw(uniforms: retiringUniforms, texture: retiring.texture)
+            if retiring.forward {
+                // 前翻叠页：底层 P3 → 中层当前页 P2 → 顶层退场页 P1
+                return (underlying: activeUnderlying, sheets: [activeSheet, retiringDraw])
+            } else {
+                // 后翻叠页：底层旧页 P2 → 中层退场页 P1 → 顶层新拉回页 P0
+                let baseTex = retiring.baseTexture ?? active.underlying
+                let baseDraw = baseTex.map { CurlSheetDraw(uniforms: retiringUniforms, texture: $0) }
+                return (underlying: baseDraw, sheets: [retiringDraw, activeSheet])
+            }
+        }
+
+        // 情况 3：常规单页渲染
+        return (underlying: activeUnderlying, sheets: [activeSheet])
+    }
+
     private func render() {
         var block: String?
         defer {
@@ -1089,20 +1367,12 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
         guard currentTexture != nil else { block = "no current texture"; return }
         let size = drawableSize
         guard size.x > 1, size.y > 1 else { block = "drawable size \(size)"; return }
-        let anchorY = curlAnchorY > 1 ? curlAnchorY : size.y * 0.5
-        guard let layers = resolveRenderLayers(
-            size: size,
-            userProgress: progress,
-            forward: renderForward,
-            anchorY: anchorY,
-            tilt: curlTilt,
-            boundaryTug: isBoundaryTug
-        ) else { block = "no render layers"; return }
+        guard let draws = resolveFrameDraws(size: size) else { block = "no render layers"; return }
         block = renderer.render(
             to: metalView,
-            uniforms: layers.uniforms,
-            curling: layers.curling,
-            underlying: layers.underlying,
+            viewportSize: size,
+            underlying: draws.underlying,
+            sheets: draws.sheets,
             clearColor: canvasColor
         )
         if block == nil {
@@ -1125,12 +1395,27 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
             tilt: 0,
             boundaryTug: false
         ) else { return nil }
+        let underlying = layers.underlying.map { CurlSheetDraw(uniforms: layers.uniforms, texture: $0) }
+        let sheet = CurlSheetDraw(uniforms: layers.uniforms, texture: layers.curling)
         return renderer.renderOffscreen(
             width: width,
             height: height,
-            uniforms: layers.uniforms,
-            curling: layers.curling,
-            underlying: layers.underlying,
+            underlying: underlying,
+            sheets: [sheet],
+            clearColor: canvasColor
+        )
+    }
+
+    /// 离屏渲染当前实时状态（包含双页退场叠层），用于 CI 单测验证叠页合成。
+    func debugRenderCurrentFrame() -> UIImage? {
+        let width = 400, height = 800
+        let size = SIMD2(Float(width), Float(height))
+        guard let draws = resolveFrameDraws(size: size) else { return nil }
+        return renderer.renderOffscreen(
+            width: width,
+            height: height,
+            underlying: draws.underlying,
+            sheets: draws.sheets,
             clearColor: canvasColor
         )
     }
@@ -1163,8 +1448,38 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
     /// 按固定步长推进当前弹簧动画，返回是否在本次步进中落定（供单测验证收敛耗时与零超调）。
     @discardableResult
     func debugStepSpring(dt: Float = 1.0 / 120.0) -> Bool {
+        if retiringSheet != nil {
+            advanceRetiringSheet(dt: dt)
+        }
         guard case .spring(let target, let velocity, let stiffness, let commit) = animation else { return true }
         return advanceSpring(dt: dt, target: target, velocity: velocity, stiffness: stiffness, commit: commit)
+    }
+
+    /// 按固定步长推进当前定时翻页动画，返回是否在本次步进中交接或落定。
+    @discardableResult
+    func debugStepTimed(dt: Float = 1.0 / 120.0) -> Bool {
+        if retiringSheet != nil {
+            advanceRetiringSheet(dt: dt)
+        }
+        guard case .timed(let elapsed, let duration, let peakTilt, let commitDirection, let handoffWhenSeparated) = animation else {
+            return true
+        }
+        return advanceTimed(
+            dt: dt,
+            elapsed: elapsed,
+            duration: duration,
+            peakTilt: peakTilt,
+            commitDirection: commitDirection,
+            handoffWhenSeparated: handoffWhenSeparated
+        )
+    }
+
+    func debugStepRetiring(dt: Float = 1.0 / 120.0) {
+        advanceRetiringSheet(dt: dt)
+        if animation == nil && retiringSheet == nil {
+            stopDisplayLinkIfIdle()
+            syncVisibility(renderIfRevealed: true)
+        }
     }
 
     func debugInterruptSpringWithNewDrag() {
@@ -1174,13 +1489,15 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
     var debugCurlForward: Bool? { curlForward }
     var debugProgress: Float { progress }
     var debugIsBoundaryTug: Bool { isBoundaryTug }
+    var debugHasRetiringSheet: Bool { retiringSheet != nil }
+    var debugRetiringProgress: Float? { retiringSheet?.progress }
     var debugHasPendingCurrent: Bool { hasPendingCurrent }
     var debugAnchorY: Float { curlAnchorY }
     var debugIsMetalHidden: Bool { metalView.isHidden }
     var debugPanGesture: UIPanGestureRecognizer { panGesture }
     var debugTimedRemainingDuration: Double? {
-        guard case .timed(_, _, let start, let duration, _, _) = animation else { return nil }
-        return max(0, (start + duration) - CACurrentMediaTime())
+        guard case .timed(let elapsed, let duration, _, _, _) = animation else { return nil }
+        return max(0, duration - elapsed)
     }
     #endif
 }

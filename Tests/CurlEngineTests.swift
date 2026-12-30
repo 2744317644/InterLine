@@ -261,11 +261,11 @@ final class CurlEngineTests: XCTestCase {
 
         pager.accelerateActiveTurn()
         let afterDefault = try XCTUnwrap(pager.debugTimedRemainingDuration)
-        XCTAssertLessThanOrEqual(afterDefault, 0.135, "默认加速应把剩余动画压缩到 120ms 左右收尾")
+        XCTAssertLessThanOrEqual(afterDefault, 0.19, "默认加速应温和压缩至 ~180ms 收尾")
 
-        pager.accelerateActiveTurn(targetDuration: 0.075)
+        pager.accelerateActiveTurn(targetDuration: 0.14)
         let afterFast = try XCTUnwrap(pager.debugTimedRemainingDuration)
-        XCTAssertLessThanOrEqual(afterFast, 0.09, "极速无级加速应进一步把剩余动画压缩到 75ms 左右收尾")
+        XCTAssertLessThanOrEqual(afterFast, 0.15, "连点无级加速应平滑压缩至 ~140ms 并等待叠页交接")
         pager.reset()
     }
 
@@ -467,12 +467,12 @@ final class CurlEngineTests: XCTestCase {
         pager.setCurrent(view: solidView(.red))
         pager.setNext(solidView(.blue))
 
-        XCTAssertTrue(pager.animateTurn(forward: true, duration: 0.36, originYRatio: 0.6))
+        XCTAssertTrue(pager.animateTurn(forward: true, duration: 0.42, originYRatio: 0.6))
         XCTAssertFalse(pager.hostController.view.isHidden, "卷页动画期间 Metal 层应保持可见")
-        pager.accelerateActiveTurn(targetDuration: 0.05)
+        pager.accelerateActiveTurn(targetDuration: 0.14)
         XCTAssertFalse(pager.hostController.view.isHidden, "连点加速时不得中断或隐藏当前卷页动画")
-        XCTAssertLessThanOrEqual(pager.debugTimedRemainingDuration ?? 1.0, 0.075,
-                                 "极速连点无级加速应将在飞卷页剩余时长压缩至 ~50ms 快速收尾")
+        XCTAssertLessThanOrEqual(pager.debugTimedRemainingDuration ?? 1.0, 0.155,
+                                 "连点无级加速应将在飞卷页剩余时长温和压缩至 ~140ms 并准备叠页交接")
         pager.reset()
     }
 
@@ -650,8 +650,8 @@ final class CurlEngineTests: XCTestCase {
             prev = v
         }
         let quarter = CurlGeometry.slideEase(0.25)
-        XCTAssertGreaterThan(quarter, 0.40)
-        XCTAssertLessThan(quarter, 0.68)
+        XCTAssertGreaterThan(quarter, 0.35)
+        XCTAssertLessThan(quarter, 0.60)
 
         XCTAssertEqual(CurlGeometry.slideDeckProgress(userProgress: 0.3, forward: true, isBoundaryTug: false), 0.3, accuracy: 1e-4)
         XCTAssertEqual(CurlGeometry.slideDeckProgress(userProgress: 0.3, forward: false, isBoundaryTug: false), 0.7, accuracy: 1e-4)
@@ -740,23 +740,114 @@ final class CurlEngineTests: XCTestCase {
 
         var frames = 0
         var settled = false
-        while frames < 40 {
+        while frames < 60 {
             frames += 1
             settled = pager.debugStepSpring(dt: 1.0 / 120.0)
             XCTAssertGreaterThanOrEqual(pager.debugProgress, 0)
             XCTAssertLessThanOrEqual(pager.debugProgress, 1)
             if settled { break }
         }
-        XCTAssertTrue(settled, "高速甩页提交弹簧应在短时间内收敛")
-        XCTAssertLessThanOrEqual(frames, 24, "高速甩页（vx=6.0）提交弹簧应在 200ms（24 帧@120Hz）内干脆落定，避免后半段拖尾")
+        XCTAssertTrue(settled, "高速甩页提交弹簧应在优雅时长内收敛")
+        XCTAssertGreaterThanOrEqual(frames, 24, "高速甩页提交弹簧应保留至少 ~200ms 的柔缓减速余韵，避免急刹抽离")
+        XCTAssertLessThanOrEqual(frames, 42, "高速甩页提交弹簧应在 ~350ms（42 帧@120Hz）内顺滑落定")
         XCTAssertEqual(committed, [true], "提交弹簧落定后必须触发 onCommitTurn")
         XCTAssertLessThan(
-            MetalCurlPager.springDamping(stiffness: 900, target: 1),
-            MetalCurlPager.springDamping(stiffness: 900, target: 0),
-            "提交态弹簧阻尼应低于取消回弹态以消除过度刹车拖尾"
+            MetalCurlPager.springDamping(stiffness: 500, target: 1),
+            MetalCurlPager.springDamping(stiffness: 500, target: 0),
+            "提交态弹簧阻尼应略低于取消回弹态以柔和贴合离屏"
         )
-        XCTAssertGreaterThanOrEqual(MetalCurlPager.springStiffness(forVelocity: 6.0), 900)
-        XCTAssertLessThanOrEqual(MetalCurlPager.springStiffness(forVelocity: 12.0), 980)
+        XCTAssertGreaterThanOrEqual(MetalCurlPager.springStiffness(forVelocity: 6.0), 500)
+        XCTAssertLessThanOrEqual(MetalCurlPager.springStiffness(forVelocity: 12.0), 540)
+    }
+
+    func testRapidDragHandoffPreservesRetiringSheetOverlap() throws {
+        let pager = try XCTUnwrap(MetalCurlPager.make())
+        pager.transitionMode = .slide
+        pager.canvasColor = .white
+        pager.setCurrent(view: solidView(.red))
+        pager.setNext(solidView(.blue))
+
+        var committed: [Bool] = []
+        pager.onCommitTurn = { forward in
+            committed.append(forward)
+            pager.rotate(forward: forward)
+        }
+
+        // 上一页正在滑向提交态（progress = 0.55），此时新一指落下打断：
+        // 上一页必须平滑转入退场叠页（而非 1 帧消失），同时结算轮转准备好下一页。
+        pager.debugSimulateCommittingSpring(forward: true, progress: 0.55, vx: 3.5)
+        pager.debugInterruptSpringWithNewDrag()
+
+        XCTAssertEqual(committed, [true])
+        XCTAssertTrue(pager.debugHasRetiringSheet, "打断在飞提交弹簧后必须保留退场叠页继续优雅飞出")
+        XCTAssertEqual(pager.debugRetiringProgress ?? 0, 0.55, accuracy: 1e-3, "退场叠页必须从当前进度无缝衔接")
+        XCTAssertFalse(pager.debugIsMetalHidden, "退场叠页在飞期间 Metal 层必须保持可见")
+
+        // 装入第 3 页（绿）并启动第 2 页（蓝）的拖拽，验证三层（绿底 + 蓝中 + 红顶退场）叠页离屏合成。
+        pager.setNext(solidView(.green))
+        pager.debugSimulateDragStart(forward: true)
+        let slideOverlap = try XCTUnwrap(pager.debugRenderCurrentFrame())
+        let cSlide = colorRatios(slideOverlap)
+        if cSlide.red + cSlide.blue + cSlide.paper > 0 && cSlide.paper < 0.99 {
+            XCTAssertGreaterThan(cSlide.red, 0.25, "滑动叠页左侧应继续保留退场中的第 1 页（红）")
+            XCTAssertGreaterThan(cSlide.blue, 0.15, "滑动叠页中段应露出正在跟手拖动的第 2 页（蓝）")
+        }
+
+        // 推进退场叠页直至飞出屏幕，验证自动清理。
+        for _ in 0..<80 where pager.debugHasRetiringSheet {
+            pager.debugStepRetiring(dt: 1.0 / 120.0)
+        }
+        XCTAssertFalse(pager.debugHasRetiringSheet, "退场叠页飞出屏幕后必须自动释放")
+    }
+
+    func testRapidTapHandoffTransitionsToRetiringSheetSmoothly() throws {
+        let pager = try XCTUnwrap(MetalCurlPager.make())
+        pager.transitionMode = .curl
+        pager.canvasColor = .white
+        pager.setCurrent(view: solidView(.red))
+        pager.setNext(solidView(.blue))
+
+        var committed: [Bool] = []
+        pager.onCommitTurn = { forward in
+            committed.append(forward)
+            pager.rotate(forward: forward)
+        }
+
+        XCTAssertTrue(pager.animateTurn(forward: true, duration: 0.42))
+        // 前 6 帧（~50ms）尚未拉开到交接阈值，此时触发连点加速必须保持进度连续无倒退。
+        for _ in 0..<6 {
+            XCTAssertFalse(pager.debugStepTimed(dt: 1.0 / 120.0))
+        }
+        let progressAtTap = pager.debugProgress
+        XCTAssertGreaterThan(progressAtTap, 0.05)
+        XCTAssertLessThan(progressAtTap, MetalCurlPager.overlapHandoffThreshold)
+
+        pager.accelerateActiveTurn(targetDuration: 0.16)
+        var handedOff = false
+        var prevProgress = progressAtTap
+        for _ in 0..<30 {
+            let done = pager.debugStepTimed(dt: 1.0 / 120.0)
+            if done {
+                handedOff = true
+                break
+            }
+            XCTAssertGreaterThanOrEqual(pager.debugProgress, prevProgress, "连点加速期间进度必须单调前进，不得重置曲线回跳")
+            prevProgress = pager.debugProgress
+        }
+
+        XCTAssertTrue(handedOff, "拉开至分离阈值后应平滑交接给退场叠页并提交")
+        XCTAssertEqual(committed, [true])
+        XCTAssertTrue(pager.debugHasRetiringSheet, "连点交接后原页应作为退场叠页继续优雅卷出")
+        let retiringP = try XCTUnwrap(pager.debugRetiringProgress)
+        XCTAssertGreaterThanOrEqual(retiringP, MetalCurlPager.overlapHandoffThreshold)
+        XCTAssertLessThan(retiringP, 0.85, "应在完成前就交接实现双页视觉重叠，而非等完全结束")
+
+        // 装入第 3 页（绿），验证在退场叠页仍在飞时即可立即启动下一页卷页，并且双页 3D 卷曲可正常离屏渲染。
+        pager.setNext(solidView(.green))
+        XCTAssertTrue(pager.animateTurn(forward: true, duration: 0.24), "退场叠页在飞期间必须允许下一页立即接力起播")
+        _ = pager.debugStepTimed(dt: 1.0 / 120.0)
+        XCTAssertNotNil(pager.debugRenderCurrentFrame(), "双页 3D 卷曲叠层（MTLViewport 深度分段）必须正常渲染")
+        pager.reset()
     }
 
     private func horizontalHalfColorRatios(_ image: UIImage, leftHalf: Bool) -> (red: Double, blue: Double, paper: Double) {
