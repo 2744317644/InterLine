@@ -33,7 +33,7 @@ struct CurlCompositeItem: @unchecked Sendable {
 
 /// 单张活动纸页的 Metal 绘制描述（用于支持单页及 Apple Books 风格双页退场叠层渲染）。
 struct CurlSheetDraw {
-    let uniforms: CurlUniforms
+    var uniforms: CurlUniforms
     let texture: MTLTexture
 }
 
@@ -405,15 +405,16 @@ final class CurlMetalRenderer {
     ) {
         encoder.setRenderPipelineState(pipeline)
         // 第一层：静止底层页（仅 2 个三角形的平面四边形 + 关闭深度写入）。
-        if var base = underlying {
+        if let base = underlying {
             encoder.setDepthStencilState(flatDepthState)
             encoder.setVertexBuffer(flatVertexBuffer, offset: 0, index: 0)
-            if base.uniforms.mode <= 0.5 {
-                base.uniforms.progress = 0
+            var baseUniforms = base.uniforms
+            if baseUniforms.mode <= 0.5 {
+                baseUniforms.progress = 0
             }
-            base.uniforms.isUnderlying = 1
-            encoder.setVertexBytes(&base.uniforms, length: MemoryLayout<CurlUniforms>.stride, index: 1)
-            encoder.setFragmentBytes(&base.uniforms, length: MemoryLayout<CurlUniforms>.stride, index: 1)
+            baseUniforms.isUnderlying = 1
+            encoder.setVertexBytes(&baseUniforms, length: MemoryLayout<CurlUniforms>.stride, index: 1)
+            encoder.setFragmentBytes(&baseUniforms, length: MemoryLayout<CurlUniforms>.stride, index: 1)
             encoder.setFragmentTexture(base.texture, index: 0)
             encoder.drawIndexedPrimitives(
                 type: .triangle,
