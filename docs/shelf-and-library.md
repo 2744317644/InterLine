@@ -48,6 +48,6 @@
 
 | 文件 | 职责说明 |
 | --- | --- |
-| `BookDetailScreen.swift` | 通过 `bookOpenPresenter(selectedBook:)` 统一承接书架、系列、搜索、统计页的开书动作：当 `library.detailOnOpen` 开启时以原生 `.sheet` 弹出大卡片（柔和封面氛围光、居中精巧胶囊「开始/继续阅读」主按钮、4 列元数据条、可展开简介卡、书籍信息卡、原生 `.toolbar` 关闭/编辑/移入系列），点击阅读后再以 `.fullScreenCover` 进入全屏阅读器；关闭 `detailOnOpen` 时直达阅读器。 |
+| `BookDetailScreen.swift` | 通过 `bookOpenPresenter(selectedBook:)` 统一承接书架、系列、搜索、统计页的开书动作：当 `library.detailOnOpen` 开启时以原生 `.sheet` 弹出大卡片（柔和封面氛围光、居中精巧胶囊「开始/继续阅读」主按钮、4 列元数据条、可展开简介卡、书籍信息卡、原生 `.toolbar` 关闭/编辑/移入系列），点击阅读后再以 `.fullScreenCover` 进入全屏阅读器；关闭 `detailOnOpen` 时直达阅读器。退出阅读时通过 `EnvironmentValues.exitReader` 一次性关闭阅读器与底层详情 `.sheet`，直接回到当前书架或文件夹。 |
 | `BookMetadataEditor.swift` | 书籍元数据编辑 `.sheet`（书名、作者、系列、出版社、出版日期、ISBN、简介、本地/相册换封面，顶部内置 Bangumi 一键刮削入口）。 |
 | `BangumiClient.swift` & `BangumiBatchScraper.swift` & `BangumiScraperSheet.swift` & `BangumiFolderAndBatchSheets.swift` | 对接 Bangumi 公开 v0 API（无须登录或密钥）：单书刮削保留卷号提示并自动展开系列「单行本」置顶目标卷，支持直接粘贴 `bgm.tv` / `bangumi.tv` / `chii.in` 链接或 ID 精准定位；文件夹支持刮削「系列主条目」信息（简介/作者/出版社/类型/评分）并一键批量刮削文件夹内全部单行本；设置「数据与存储」支持整库一键刮削并自动跳过已刮削书籍。 |

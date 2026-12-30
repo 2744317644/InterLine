@@ -8,6 +8,7 @@ struct ReaderScreen: View {
 
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.exitReader) private var exitReader
     @Environment(\.colorScheme) private var colorScheme
     @EnvironmentObject private var settingsStore: ReaderSettingsStore
     @EnvironmentObject private var interaction: ReaderInteractionStore
@@ -31,7 +32,7 @@ struct ReaderScreen: View {
                     Text(errorMessage)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
-                    Button("返回书架") { dismiss() }
+                    Button("返回书架") { closeReader() }
                         .buttonStyle(.borderedProminent)
                 }
             } else {
@@ -59,6 +60,14 @@ struct ReaderScreen: View {
         .readingBrightness()
         .readingOrientationLock()
     }
+
+    private func closeReader() {
+        if let exitReader {
+            exitReader()
+        } else {
+            dismiss()
+        }
+    }
 }
 
 private struct ReaderContent: View {
@@ -66,6 +75,7 @@ private struct ReaderContent: View {
     @EnvironmentObject private var settingsStore: ReaderSettingsStore
     @EnvironmentObject private var interaction: ReaderInteractionStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.exitReader) private var exitReader
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.colorScheme) private var colorScheme
 
@@ -182,6 +192,14 @@ private struct ReaderContent: View {
             .onDisappear(perform: saveOnDisappear)
     }
 
+    private func closeReader() {
+        if let exitReader {
+            exitReader()
+        } else {
+            dismiss()
+        }
+    }
+
     private func saveOnDisappear() {
         _ = viewModel.flushProgress()
     }
@@ -193,13 +211,13 @@ private struct ReaderContent: View {
                 viewModel.persist()
                 if pendingDismissAfterSaveFailure, !viewModel.saveFailed {
                     pendingDismissAfterSaveFailure = false
-                    dismiss()
+                    closeReader()
                 }
             }
             if pendingDismissAfterSaveFailure {
                 Button("放弃保存并退出", role: .destructive) {
                     pendingDismissAfterSaveFailure = false
-                    dismiss()
+                    closeReader()
                 }
             }
             Button("继续阅读", role: .cancel) {
@@ -296,7 +314,7 @@ private struct ReaderContent: View {
             isVisible: viewModel.isChromeVisible,
             onBack: {
                 if viewModel.flushProgress() {
-                    dismiss()
+                    closeReader()
                 } else {
                     pendingDismissAfterSaveFailure = true
                 }

@@ -8,6 +8,7 @@ struct ComicReaderScreen: View {
 
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.exitReader) private var exitReader
     @EnvironmentObject private var sharedSettings: ComicSettingsStore
 
     @State private var viewModel: ComicReaderViewModel?
@@ -34,7 +35,7 @@ struct ComicReaderScreen: View {
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 24)
                     Button("重试") { errorMessage = nil; attempt += 1 }
-                    Button("返回") { dismiss() }
+                    Button("返回") { closeReader() }
                         .buttonStyle(.borderedProminent)
                 }
             } else {
@@ -59,6 +60,14 @@ struct ComicReaderScreen: View {
         .readingOrientationLock()
     }
 
+    private func closeReader() {
+        if let exitReader {
+            exitReader()
+        } else {
+            dismiss()
+        }
+    }
+
     private nonisolated static func makePageSource(for hash: String, format: String, pageCount: Int) async throws -> ComicPageSource {
         let fileURL = BookStorage.fileURL(forHash: hash, fileFormat: format)
         switch format.lowercased() {
@@ -78,6 +87,7 @@ struct ComicReaderScreen: View {
 private struct ComicReaderContent: View {
     @ObservedObject var viewModel: ComicReaderViewModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.exitReader) private var exitReader
     @Environment(\.scenePhase) private var scenePhase
 
     @EnvironmentObject private var settingsStore: ComicSettingsStore
@@ -148,13 +158,13 @@ private struct ComicReaderContent: View {
                 viewModel.persist()
                 if pendingDismissAfterSaveFailure, !viewModel.saveFailed {
                     pendingDismissAfterSaveFailure = false
-                    dismiss()
+                    closeReader()
                 }
             }
             if pendingDismissAfterSaveFailure {
                 Button("放弃保存并退出", role: .destructive) {
                     pendingDismissAfterSaveFailure = false
-                    dismiss()
+                    closeReader()
                 }
             }
             Button("继续阅读", role: .cancel) {
@@ -694,7 +704,7 @@ private struct ComicReaderContent: View {
             marked: marked,
             onBack: {
                 if viewModel.flush() {
-                    dismiss()
+                    closeReader()
                 } else {
                     pendingDismissAfterSaveFailure = true
                 }
@@ -704,6 +714,13 @@ private struct ComicReaderContent: View {
             onSettings: { isSettingsPresented = true }
         )
         .appSensoryFeedback(.impact(weight: .light), trigger: marked)
+    }
+    private func closeReader() {
+        if let exitReader {
+            exitReader()
+        } else {
+            dismiss()
+        }
     }
 }
 

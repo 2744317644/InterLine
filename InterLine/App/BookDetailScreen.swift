@@ -1,6 +1,12 @@
 import SwiftData
 import SwiftUI
 
+extension EnvironmentValues {
+    /// 退出阅读器时的统一收尾回调：由外层书架/文件夹的 `bookOpenPresenter` 注入，
+    /// 一次性关闭阅读器及其底下的书籍详情 `.sheet`，避免退出阅读后退回到详情页。
+    @Entry var exitReader: (() -> Void)? = nil
+}
+
 /// 直接进入阅读器（电子书或漫画）的统一分发视图。
 struct BookReaderDestination: View {
     let book: Book
@@ -15,7 +21,7 @@ struct BookReaderDestination: View {
 }
 
 /// 统一的书籍打开呈现器：开启「打开书籍时先显示详情页」时以原生 `.sheet` 大卡片弹出详情页（非全屏），
-/// 关闭时直接以 `.fullScreenCover` 进入沉浸阅读器。
+/// 关闭时直接以 `.fullScreenCover` 进入沉浸阅读器；无论哪种方式进入，退出阅读都直接回到当前书架/文件夹。
 private struct BookOpenPresenterModifier: ViewModifier {
     @Binding var selectedBook: Book?
     @AppStorage("library.detailOnOpen") private var detailOnOpen = true
@@ -37,10 +43,11 @@ private struct BookOpenPresenterModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .sheet(item: sheetBook) { book in
-                BookDetailScreen(book: book)
+                BookDetailScreen(book: book, onExitReading: { selectedBook = nil })
             }
             .fullScreenCover(item: directReaderBook) { book in
                 BookReaderDestination(book: book)
+                    .environment(\.exitReader, { selectedBook = nil })
             }
     }
 }
@@ -55,6 +62,7 @@ extension View {
 /// 封面取色顶部柔和氛围光、Hero 封面与主阅读按钮、紧凑 4 列横向数据条、可展开简介卡（内置 Bangumi 刮削）与书籍信息卡。
 struct BookDetailScreen: View {
     let book: Book
+    var onExitReading: (() -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
@@ -152,6 +160,7 @@ struct BookDetailScreen: View {
         .presentationDragIndicator(.visible)
         .fullScreenCover(isPresented: $isReading) {
             BookReaderDestination(book: book)
+                .environment(\.exitReader, onExitReading)
         }
         .sheet(isPresented: $isEditing) {
             BookMetadataEditor(book: book)
