@@ -850,6 +850,73 @@ final class CurlEngineTests: XCTestCase {
         pager.reset()
     }
 
+    func testSlideDeckRendersRoundedCornersOverUnderlyingPage() throws {
+        // 1. 验证不同设备形态的屏幕圆角像素计算。
+        XCTAssertEqual(
+            CurlGeometry.slideCornerRadius(size: SIMD2(1179, 2556), scale: 3, hasRoundedBezel: false, isPad: false),
+            0,
+            accuracy: 1e-3,
+            "直角屏设备不应裁切卡片圆角"
+        )
+        XCTAssertEqual(
+            CurlGeometry.slideCornerRadius(size: SIMD2(1206, 2622), scale: 3, hasRoundedBezel: true, isPad: false),
+            156,
+            accuracy: 1e-3,
+            "全面屏 iPhone 滑动卡片圆角应对齐 52pt（3x 下 156px）"
+        )
+        XCTAssertEqual(
+            CurlGeometry.slideCornerRadius(size: SIMD2(1668, 2388), scale: 2, hasRoundedBezel: true, isPad: true),
+            36,
+            accuracy: 1e-3,
+            "全面屏 iPad 滑动卡片圆角应对齐 18pt（2x 下 36px）"
+        )
+
+        // 2. 离屏像素验证：progress=0.5 且圆角=60px 时，上层红页右缘在 x=200，
+        //    右上角 (196, 4) 与右下角 (196, 796) 位于圆角弧外，必须透出底层蓝页而非硬直角红像素。
+        let pager = try XCTUnwrap(MetalCurlPager.make())
+        pager.transitionMode = .slide
+        pager.canvasColor = .white
+        pager.debugSlideCornerRadiusOverride = 60
+        pager.setCurrent(view: solidView(.red))
+        pager.setNext(solidView(.blue))
+
+        let frame = try XCTUnwrap(pager.debugRenderFrame(progress: 0.5, forward: true))
+        let c = colorRatios(frame)
+        if c.red + c.blue + c.paper == 0 || c.paper > 0.99 {
+            throw XCTSkip("模拟器 Metal 未产出几何，跳过像素断言")
+        }
+        let topRightCorner = pixelRGB(frame, x: 196, y: 4)
+        let bottomRightCorner = pixelRGB(frame, x: 196, y: 796)
+        let cardInterior = pixelRGB(frame, x: 140, y: 400)
+        XCTAssertGreaterThan(cardInterior.r, 150, "卡片内部主体应为上层红页")
+        XCTAssertLessThan(cardInterior.b, 80)
+        XCTAssertGreaterThan(topRightCorner.b, 120, "右上圆角弧外像素必须透出底层蓝页")
+        XCTAssertLessThan(topRightCorner.r, 80, "右上圆角弧外不得残留直角红像素")
+        XCTAssertGreaterThan(bottomRightCorner.b, 120, "右下圆角弧外像素必须透出底层蓝页")
+        XCTAssertLessThan(bottomRightCorner.r, 80, "右下圆角弧外不得残留直角红像素")
+    }
+
+    private func pixelRGB(_ image: UIImage, x: Int, y: Int) -> (r: Int, g: Int, b: Int) {
+        guard let cgImage = image.cgImage else { return (0, 0, 0) }
+        let width = cgImage.width
+        let height = cgImage.height
+        guard x >= 0, x < width, y >= 0, y < height else { return (0, 0, 0) }
+        var data = [UInt8](repeating: 0, count: width * height * 4)
+        guard let context = CGContext(
+            data: &data,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        ) else { return (0, 0, 0) }
+        context.interpolationQuality = .none
+        context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let i = (y * width + x) * 4
+        return (Int(data[i + 2]), Int(data[i + 1]), Int(data[i]))
+    }
+
     private func horizontalHalfColorRatios(_ image: UIImage, leftHalf: Bool) -> (red: Double, blue: Double, paper: Double) {
         guard let cgImage = image.cgImage else { return (0, 0, 0) }
         let n = 64

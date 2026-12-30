@@ -118,6 +118,15 @@ enum CurlGeometry {
         return min(rise, fall)
     }
 
+    /// 推叠滑动模式的上层卡片圆角半径（物理像素），自动贴合设备屏幕圆角（全面屏 iPhone 52pt / 全面屏 iPad 18pt / 直角屏 0pt）。
+    static func slideCornerRadius(size: SIMD2<Float>, scale: Float, hasRoundedBezel: Bool, isPad: Bool) -> Float {
+        guard hasRoundedBezel else { return 0 }
+        let basePt: Float = isPad ? 18 : 52
+        let px = basePt * max(scale, 1)
+        let maxPx = min(size.x, size.y) * 0.16
+        return min(px, max(maxPx, 0))
+    }
+
     /// 根据自由页边侧与折痕倾角计算指向卷起侧的单位法向（倾角限制在 ±22°，杜绝从底边往上掀）。
     static func creaseNormal(rightSide: Bool, tilt: Float) -> SIMD2<Float> {
         let clamped = min(max(tilt, -0.38), 0.38)
@@ -327,6 +336,11 @@ enum CurlGeometry {
         return out;
     }
 
+    static float roundedRectSDF(float2 p, float2 halfSize, float r) {
+        float2 q = abs(p) - halfSize + float2(r);
+        return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+    }
+
     fragment float4 curlFragment(VertexOut in [[stage_in]],
                                  texture2d<float> frontTex [[texture(0)]],
                                  constant CurlUniforms &u [[buffer(1)]]) {
@@ -337,23 +351,41 @@ enum CurlGeometry {
             float p = clamp(u.progress, 0.0, 1.0);
             float paperLum = dot(u.paper.rgb, float3(0.299, 0.587, 0.114));
             float darkFactor = smoothstep(0.18, 0.0, paperLum);
+            float cornerR = clamp(u.radius, 0.0, min(u.viewport.x, u.viewport.y) * 0.25);
             if (u.isUnderlying > 0.5) {
-                // 上层页外露切边位置（LTR 为上层右缘 W*(1-p)，RTL 为上层左缘 W*p），底层在切边外侧接收投影并随揭开提亮
-                float edgeX = sign > 0.0 ? u.viewport.x * (1.0 - p) : u.viewport.x * p;
-                float dist = sign > 0.0 ? max(in.position.x - edgeX, 0.0) : max(edgeX - in.position.x, 0.0);
-                float dimStrength = mix(0.11, 0.20, darkFactor) * (1.0 - p);
-                float tightShadow = exp(-dist / max(u.viewport.x * 0.012, 4.0)) * mix(0.16, 0.26, darkFactor) * u.lift;
-                float wideShadow = exp(-dist / max(u.viewport.x * 0.055, 16.0)) * mix(0.12, 0.18, darkFactor) * u.lift;
+                // 上层滑动页在屏幕空间的圆角矩形投影：阴影与压暗自然环绕上下圆角过渡
+                float shiftX = -sign * u.viewport.x * p;
+                float2 halfSize = u.viewport * 0.5;
+                float2 cardCenter = float2(halfSize.x + shiftX, halfSize.y);
+                float dist = max(roundedRectSDF(in.position.xy - cardCenter, halfSize, cornerR), 0.0);
+                float dimStrength = mix(0.14, 0.20, darkFactor) * (1.0 - p);
+                float tightShadow = exp(-dist / max(u.viewport.x * 0.013, 4.0)) * mix(0.15, 0.24, darkFactor) * u.lift;
+                float wideShadow = exp(-dist / max(u.viewport.x * 0.065, 18.0)) * mix(0.12, 0.18, darkFactor) * u.lift;
                 color.rgb *= max(1.0 - dimStrength - tightShadow - wideShadow, 0.0);
                 return float4(clamp(color.rgb, 0.0, 1.0), color.a);
             }
-            // 深色主题下给上层页外露切边（LTR 为右缘，RTL 为左缘）加 1.5px 极淡微光纸边，纯黑 OLED 下分界依然清晰
-            if (u.lift > 0.001 && darkFactor > 0.01 && u.taper <= 0.5) {
+            // 上层滑动页圆角裁切（对齐 Apple Books / iOS 屏幕圆角，亚像素抗锯齿 alpha 混合）
+            float alpha = color.a;
+            if (cornerR > 1.0 && p > 0.0001 && u.taper <= 0.5) {
+                float2 halfSize = u.viewport * 0.5;
+                float2 localPx = in.uv * u.viewport;
+                float d = roundedRectSDF(localPx - halfSize, halfSize, cornerR);
+                alpha *= smoothstep(0.75, -0.75, d);
+                if (alpha <= 0.001) {
+                    discard_fragment();
+                }
+                // 深色主题下沿外露侧圆角切边加 1.5px 极淡微光纸边，纯黑 OLED 下圆角轮廓依然清晰
+                if (u.lift > 0.001 && darkFactor > 0.01) {
+                    float exposedMask = sign > 0.0 ? smoothstep(0.45, 0.65, in.uv.x) : smoothstep(0.55, 0.35, in.uv.x);
+                    float rim = smoothstep(-2.5, -0.5, d) * exposedMask * 0.10 * darkFactor * u.lift;
+                    color.rgb = clamp(color.rgb + float3(rim), 0.0, 1.0);
+                }
+            } else if (u.lift > 0.001 && darkFactor > 0.01 && u.taper <= 0.5) {
                 float edgePx = sign > 0.0 ? (1.0 - in.uv.x) * u.viewport.x : in.uv.x * u.viewport.x;
                 float rim = smoothstep(2.5, 0.0, edgePx) * 0.09 * darkFactor * u.lift;
                 color.rgb = clamp(color.rgb + float3(rim), 0.0, 1.0);
             }
-            return color;
+            return float4(color.rgb, alpha);
         }
         float2 pixel = in.uv * u.viewport;
         float2 rel = pixel - u.origin;

@@ -96,7 +96,18 @@ final class CurlMetalRenderer {
         let descriptor = MTLRenderPipelineDescriptor()
         descriptor.vertexFunction = vertexFn
         descriptor.fragmentFunction = fragmentFn
-        descriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
+        if let colorAttachment = descriptor.colorAttachments[0] {
+            colorAttachment.pixelFormat = .bgra8Unorm
+            // 启用标准 Source-Over Alpha 混合：支持滑动卡片圆角亚像素抗锯齿透出底层页，
+            // 卷页等不透明片元 alpha=1 时结果与关闭混合完全一致。
+            colorAttachment.isBlendingEnabled = true
+            colorAttachment.rgbBlendOperation = .add
+            colorAttachment.alphaBlendOperation = .add
+            colorAttachment.sourceRGBBlendFactor = .sourceAlpha
+            colorAttachment.destinationRGBBlendFactor = .oneMinusSourceAlpha
+            colorAttachment.sourceAlphaBlendFactor = .one
+            colorAttachment.destinationAlphaBlendFactor = .oneMinusSourceAlpha
+        }
         descriptor.depthAttachmentPixelFormat = .depth32Float
         let vertexDescriptor = MTLVertexDescriptor()
         vertexDescriptor.attributes[0].format = .float2

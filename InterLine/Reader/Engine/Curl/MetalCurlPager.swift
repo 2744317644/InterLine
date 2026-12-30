@@ -1163,9 +1163,28 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
         return (uniforms, curling, underlying)
     }
 
+    private func resolvedSlideCornerRadius(for size: SIMD2<Float>) -> Float {
+        #if DEBUG
+        if let override = debugSlideCornerRadiusOverride {
+            return override
+        }
+        #endif
+        let window = metalView.window ?? gestureHostView?.window
+        let insets = window?.safeAreaInsets ?? .zero
+        let hasRoundedBezel = max(insets.bottom, max(insets.left, insets.right)) > 0
+        let scale = Float(window?.screen.scale ?? UIScreen.main.scale)
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        return CurlGeometry.slideCornerRadius(
+            size: size,
+            scale: scale,
+            hasRoundedBezel: hasRoundedBezel,
+            isPad: isPad
+        )
+    }
+
     /// 解析 Apple Books 书页纸叠滑动模式的顶层与底层页（页码小在上、页码大在下）：
-    /// - 前翻：上层为当前页向左划走（deckProgress 0→1），底层下一页带切边投影与微视差浮现提亮；
-    /// - 后翻：上层为上一页从左侧拉回盖住当前页（deckProgress 1→0），底层当前页柔和退让变暗。
+    /// - 前翻：上层为当前页带屏幕圆角向左划走（deckProgress 0→1），底层下一页带环绕圆角投影与微视差浮现提亮；
+    /// - 后翻：上层为上一页带屏幕圆角从左侧拉回盖住当前页（deckProgress 1→0），底层当前页柔和退让变暗。
     private func resolveSlideDeckLayers(
         size: SIMD2<Float>,
         clampedProgress: Float,
@@ -1175,12 +1194,13 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
     ) -> (uniforms: CurlUniforms, curling: MTLTexture, underlying: MTLTexture?) {
         let paper = CurlGeometry.rgbaComponents(of: canvasColor)
         let deckSign: Float = isRTL ? -1 : 1
+        let cornerR = resolvedSlideCornerRadius(for: size)
 
         if clampedProgress <= 0.0001 {
             let uniforms = CurlUniforms(
                 viewport: size,
                 progress: 0,
-                radius: 1,
+                radius: 0,
                 origin: .zero,
                 nDir: SIMD2(deckSign, 0),
                 paper: paper,
@@ -1197,7 +1217,7 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
             let uniforms = CurlUniforms(
                 viewport: size,
                 progress: clampedProgress,
-                radius: 1,
+                radius: 0,
                 origin: .zero,
                 nDir: SIMD2(tugSign, 0),
                 paper: paper,
@@ -1215,7 +1235,7 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
             let uniforms = CurlUniforms(
                 viewport: size,
                 progress: deckProgress,
-                radius: 1,
+                radius: cornerR,
                 origin: .zero,
                 nDir: SIMD2(deckSign, 0),
                 paper: paper,
@@ -1233,7 +1253,7 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
             let uniforms = CurlUniforms(
                 viewport: size,
                 progress: deckProgress,
-                radius: 1,
+                radius: cornerR,
                 origin: .zero,
                 nDir: SIMD2(deckSign, 0),
                 paper: paper,
@@ -1249,7 +1269,7 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
         let uniforms = CurlUniforms(
             viewport: size,
             progress: clampedProgress,
-            radius: 1,
+            radius: 0,
             origin: .zero,
             nDir: SIMD2(tugSign, 0),
             paper: paper,
@@ -1268,10 +1288,11 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
             let deckSign: Float = isRTL ? -1 : 1
             let deckProgress = CurlGeometry.slideDeckProgress(userProgress: clamped, forward: sheet.forward, isBoundaryTug: false)
             let lift = CurlGeometry.slideShadowLift(deckProgress: deckProgress)
+            let cornerR = resolvedSlideCornerRadius(for: size)
             return CurlUniforms(
                 viewport: size,
                 progress: deckProgress,
-                radius: 1,
+                radius: cornerR,
                 origin: .zero,
                 nDir: SIMD2(deckSign, 0),
                 paper: paper,
@@ -1383,6 +1404,7 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
     // MARK: - 测试钩子
 
     #if DEBUG
+    var debugSlideCornerRadiusOverride: Float?
     /// 离屏渲染单帧卷页画面（固定 400×800），供 CI 单测断言与截图导出。
     func debugRenderFrame(progress: Float, forward: Bool = true) -> UIImage? {
         let width = 400, height = 800
