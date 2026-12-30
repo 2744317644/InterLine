@@ -498,6 +498,47 @@ final class WebDAVTests: XCTestCase {
         XCTAssertEqual(uploaded.books.count, 3)
     }
 
+    // MARK: - 后台/前台自动同步冷却与开关守卫
+
+    func testAutoSyncBackgroundAndForegroundGuardsAndCooldowns() throws {
+        let (defaults, suite) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let container = try makeContainer()
+        let transport = MockWebDAVTransport([
+            .init(status: 405),
+            .init(status: 404),
+            .init(status: 204),
+            .init(status: 405),
+            .init(status: 404),
+            .init(status: 204)
+        ])
+        let store = WebDAVStore(
+            defaults: defaults,
+            secrets: InMemoryWebDAVSecretStore(),
+            transportFactory: { _, _ in transport }
+        )
+        let server = WebDAVServer(name: "NAS", baseURL: "https://dav.example.com/dav", username: "u")
+        store.saveServer(server, password: "p")
+
+        let t0 = Date(timeIntervalSince1970: 1_767_100_000)
+
+        // 自动同步关闭时，退出 / 退后台 / 回前台均不触发
+        XCTAssertFalse(store.triggerAutoSyncOnExit(container: container))
+        XCTAssertFalse(store.triggerAutoSyncOnBackground(container: container, now: t0))
+        XCTAssertFalse(store.triggerAutoSyncOnForeground(container: container, now: t0))
+
+        // 开启自动同步后，退后台首次触发，5 秒冷却内再次触发会被合并跳过
+        store.syncConfig.autoSyncOnExit = true
+        XCTAssertTrue(store.triggerAutoSyncOnBackground(container: container, minimumInterval: 5, now: t0))
+        XCTAssertFalse(store.triggerAutoSyncOnBackground(container: container, minimumInterval: 5, now: t0.addingTimeInterval(2)))
+        XCTAssertTrue(store.triggerAutoSyncOnBackground(container: container, minimumInterval: 5, now: t0.addingTimeInterval(6)))
+
+        // 前台同步遵守 60 秒冷却，防止频繁切应用重复请求
+        XCTAssertTrue(store.triggerAutoSyncOnForeground(container: container, minimumInterval: 60, now: t0))
+        XCTAssertFalse(store.triggerAutoSyncOnForeground(container: container, minimumInterval: 60, now: t0.addingTimeInterval(30)))
+        XCTAssertTrue(store.triggerAutoSyncOnForeground(container: container, minimumInterval: 60, now: t0.addingTimeInterval(65)))
+    }
+
     // MARK: - 设置搜索索引兼容性
 
     func testSettingsSearchIndexFindsWebDAVWithoutBreakingBackupPriority() {

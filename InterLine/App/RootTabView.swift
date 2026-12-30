@@ -16,6 +16,11 @@ struct RootTabView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @EnvironmentObject private var readerSettings: ReaderSettingsStore
+    @EnvironmentObject private var comics: ComicSettingsStore
+    @EnvironmentObject private var interaction: ReaderInteractionStore
+    @EnvironmentObject private var highRefresh: HighRefreshManager
+    @EnvironmentObject private var webdav: WebDAVStore
     @AppStorage("app.theme") private var theme = "auto"
     @AppStorage("app.tint") private var tint = "默认"
     @AppStorage("app.haptics") private var hapticsEnabled = true
@@ -32,8 +37,18 @@ struct RootTabView: View {
         .environmentObject(shelf)
         .environmentObject(cloud)
         .environmentObject(pendingDeletion)
-        .onChange(of: scenePhase) { _, phase in
-            if phase != .active { pendingDeletion.flush() }
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            if phase != .active {
+                pendingDeletion.flush()
+            } else {
+                webdav.triggerAutoSyncOnForeground(
+                    container: context.container,
+                    readerStore: readerSettings,
+                    comicStore: comics,
+                    interactionStore: interaction,
+                    highRefreshManager: highRefresh
+                )
+            }
         }
         .overlay {
             if let progress = shelf.progress {

@@ -1,6 +1,7 @@
 import Foundation
 import SwiftData
 import SwiftUI
+import UIKit
 
 /// WebDAV 下载队列条目（供 ShelfModel 统一排队流式下载入库）。
 struct WebDAVDownloadItem: Hashable, Sendable {
@@ -35,6 +36,9 @@ final class WebDAVStore: ObservableObject {
     private var isReloading = false
     private var autoSyncTask: Task<Void, Never>?
     private var pendingAutoSync = false
+    private var lastBackgroundSyncAt: Date = .distantPast
+    private var lastForegroundSyncAt: Date = .distantPast
+    private var activeBackgroundTaskID: UIBackgroundTaskIdentifier = .invalid
 
     init(
         defaults: UserDefaults = .standard,
@@ -137,46 +141,149 @@ final class WebDAVStore: ObservableObject {
         return try makeClient(for: server)
     }
 
-    // MARK: - 退出阅读自动静默同步（合并防抖，不阻塞退出）
+    // MARK: - 自动静默同步（退出阅读 / 退后台抢同步 / 启动与回前台兜底）
 
+    private func endActiveBackgroundTask() {
+        guard activeBackgroundTaskID != .invalid else { return }
+        let id = activeBackgroundTaskID
+        activeBackgroundTaskID = .invalid
+        UIApplication.shared.endBackgroundTask(id)
+    }
+
+    /// 退出书籍/漫画阅读器时触发（轻防抖 350ms，等退出保存与动画收尾后静默同步）。
+    @discardableResult
     func triggerAutoSyncOnExit(
         container: ModelContainer,
         readerStore: ReaderSettingsStore? = nil,
         comicStore: ComicSettingsStore? = nil,
         interactionStore: ReaderInteractionStore? = nil,
         highRefreshManager: HighRefreshManager? = nil
-    ) {
-        guard syncConfig.autoSyncOnExit, selectedSyncServer != nil else { return }
+    ) -> Bool {
+        guard syncConfig.autoSyncOnExit, selectedSyncServer != nil else { return false }
         if isSyncing {
             pendingAutoSync = true
-            return
+            return true
         }
         autoSyncTask?.cancel()
+        endActiveBackgroundTask()
         autoSyncTask = Task { @MainActor [weak self] in
             // 轻微防抖 350ms，等退出保存与动画完全收尾后再发网络请求。
             try? await Task.sleep(for: .milliseconds(350))
             guard let self, !Task.isCancelled else { return }
-            do {
-                _ = try await self.syncProgressNow(
-                    container: container,
-                    readerStore: readerStore,
-                    comicStore: comicStore,
-                    interactionStore: interactionStore,
-                    highRefreshManager: highRefreshManager
-                )
-            } catch {
-                self.lastSyncError = error.localizedDescription
+            await self.runSilentSync(
+                container: container,
+                readerStore: readerStore,
+                comicStore: comicStore,
+                interactionStore: interactionStore,
+                highRefreshManager: highRefreshManager
+            )
+        }
+        return true
+    }
+
+    /// 阅读中切进多任务卡片 / 退到后台 / 锁屏时立即抢同步（无延迟 + 申请系统后台任务续命，
+    /// 尽量在用户划掉卡片前把几 KB 的进度清单发出）。
+    @discardableResult
+    func triggerAutoSyncOnBackground(
+        container: ModelContainer,
+        readerStore: ReaderSettingsStore? = nil,
+        comicStore: ComicSettingsStore? = nil,
+        interactionStore: ReaderInteractionStore? = nil,
+        highRefreshManager: HighRefreshManager? = nil,
+        minimumInterval: TimeInterval = 5,
+        now: Date = Date()
+    ) -> Bool {
+        guard syncConfig.autoSyncOnExit, selectedSyncServer != nil else { return false }
+        guard now.timeIntervalSince(lastBackgroundSyncAt) >= minimumInterval else { return false }
+        lastBackgroundSyncAt = now
+        if isSyncing {
+            pendingAutoSync = true
+            return true
+        }
+        autoSyncTask?.cancel()
+        endActiveBackgroundTask()
+        activeBackgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "InterLine.WebDAVSync") { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.autoSyncTask?.cancel()
+                self?.endActiveBackgroundTask()
             }
-            if self.pendingAutoSync {
-                self.pendingAutoSync = false
-                self.triggerAutoSyncOnExit(
-                    container: container,
-                    readerStore: readerStore,
-                    comicStore: comicStore,
-                    interactionStore: interactionStore,
-                    highRefreshManager: highRefreshManager
-                )
-            }
+        }
+        autoSyncTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.endActiveBackgroundTask() }
+            guard !Task.isCancelled else { return }
+            await self.runSilentSync(
+                container: container,
+                readerStore: readerStore,
+                comicStore: comicStore,
+                interactionStore: interactionStore,
+                highRefreshManager: highRefreshManager
+            )
+        }
+        return true
+    }
+
+    /// 冷启动或从后台切回前台时兜底同步（默认 60 秒冷却防抖）：
+    /// 补传上次极速划掉或断网时未发出的本地进度，同时拉取其他设备最新进度。
+    @discardableResult
+    func triggerAutoSyncOnForeground(
+        container: ModelContainer,
+        readerStore: ReaderSettingsStore? = nil,
+        comicStore: ComicSettingsStore? = nil,
+        interactionStore: ReaderInteractionStore? = nil,
+        highRefreshManager: HighRefreshManager? = nil,
+        minimumInterval: TimeInterval = 60,
+        now: Date = Date()
+    ) -> Bool {
+        guard syncConfig.autoSyncOnExit, selectedSyncServer != nil, !isSyncing else { return false }
+        if now.timeIntervalSince(lastForegroundSyncAt) < minimumInterval { return false }
+        if let lastSyncedAt = syncConfig.lastSyncedAt, now.timeIntervalSince(lastSyncedAt) < minimumInterval {
+            return false
+        }
+        lastForegroundSyncAt = now
+        autoSyncTask?.cancel()
+        endActiveBackgroundTask()
+        autoSyncTask = Task { @MainActor [weak self] in
+            guard let self, !Task.isCancelled else { return }
+            await self.runSilentSync(
+                container: container,
+                readerStore: readerStore,
+                comicStore: comicStore,
+                interactionStore: interactionStore,
+                highRefreshManager: highRefreshManager
+            )
+        }
+        return true
+    }
+
+    private func runSilentSync(
+        container: ModelContainer,
+        readerStore: ReaderSettingsStore?,
+        comicStore: ComicSettingsStore?,
+        interactionStore: ReaderInteractionStore?,
+        highRefreshManager: HighRefreshManager?
+    ) async {
+        do {
+            _ = try await syncProgressNow(
+                container: container,
+                readerStore: readerStore,
+                comicStore: comicStore,
+                interactionStore: interactionStore,
+                highRefreshManager: highRefreshManager
+            )
+        } catch {
+            if case WebDAVError.cancelled = error { return }
+            lastSyncError = error.localizedDescription
+        }
+        if pendingAutoSync {
+            pendingAutoSync = false
+            triggerAutoSyncOnExit(
+                container: container,
+                readerStore: readerStore,
+                comicStore: comicStore,
+                interactionStore: interactionStore,
+                highRefreshManager: highRefreshManager
+            )
         }
     }
 

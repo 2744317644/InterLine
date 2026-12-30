@@ -85,7 +85,7 @@ struct WebDAVSettingsView: View {
                     }
                     .appSensoryFeedback(.selection, trigger: webdav.syncConfig.serverID)
 
-                    Toggle("退出阅读时自动同步进度", isOn: $webdav.syncConfig.autoSyncOnExit)
+                    Toggle("自动同步阅读进度", isOn: $webdav.syncConfig.autoSyncOnExit)
                     Toggle("同时同步全局阅读设置", isOn: $webdav.syncConfig.syncPreferences)
 
                     Button {
@@ -121,7 +121,7 @@ struct WebDAVSettingsView: View {
                 } header: {
                     Text("跨设备进度同步")
                 } footer: {
-                    Text("轻量同步仅上传/合并阅读进度、书签、单书偏好与每日阅读时长（约数 KB），多设备按最新阅读时间合并且同日时长取较大值，退出书籍或漫画时后台静默完成。")
+                    Text("轻量同步仅上传/合并阅读进度、书签、单书偏好与每日阅读时长（约数 KB），多设备按最新阅读时间合并且同日时长取较大值。开启自动同步后，退出阅读、切到后台及下次打开应用时都会静默同步，即使在后台直接划掉卡片也不易漏传。")
                 }
 
                 Section {

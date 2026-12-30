@@ -146,8 +146,17 @@ private struct ComicReaderContent: View {
         .preferredColorScheme(settings.resolvedBackground.preferredColorScheme)
         .statusBarHidden(statusBarMode.isHidden(chromeVisible: isChromeVisible || isBookmarksPresented))
         .task(id: autoTurnKey) { await runAutoTurn() }
-        .onChange(of: scenePhase, initial: true) { _, phase in
+        .onChange(of: scenePhase, initial: true) { oldPhase, phase in
             viewModel.sceneChanged(active: phase == .active)
+            if oldPhase == .active && phase != .active {
+                webdav.triggerAutoSyncOnBackground(
+                    container: context.container,
+                    readerStore: readerSettings,
+                    comicStore: globalComicSettings,
+                    interactionStore: interaction,
+                    highRefreshManager: highRefresh
+                )
+            }
         }
         .onChange(of: settings.layout) { _, newLayout in
             if newLayout != .vertical, isVerticalSidebarOpen {

@@ -41,7 +41,10 @@
 
 - **触发时机**：
   - 手动点击「设置 → WebDAV → 立即同步进度与书签」；
-  - 开启「退出阅读时自动同步进度」后，退出 EPUB（`ReaderScreen`）或漫画（`ComicReaderScreen`）时在本地 `flush` 完成后由 `WebDAVStore.triggerAutoSyncOnExit` 防抖 350ms 后台静默同步（不阻塞退出，支持连退合并）。
+  - 开启「自动同步阅读进度」后，三道时机自动静默触发：
+    1. **退出阅读**：退出 EPUB（`ReaderScreen`）或漫画（`ComicReaderScreen`）在本地 `flush` 完成后经 `triggerAutoSyncOnExit` 防抖 350ms 静默同步；
+    2. **切到后台 / 多任务卡片**：阅读中 `scenePhase` 离开 `.active`（上滑进多任务或切后台/锁屏）时先完成本地落盘，随后 `triggerAutoSyncOnBackground` 无延迟申请 `UIApplication.shared.beginBackgroundTask` 抢在卡片被划掉前完成上传（5 秒内防重复）；
+    3. **启动与回到前台**：`RootTabView` 在 `scenePhase == .active` 时调用 `triggerAutoSyncOnForeground`（60 秒冷却），既兜底补传上次极速划掉或断网时未发出的本地进度，也自动拉取其他设备的最新阅读进度。
 - **冲突合并策略（`WebDAVSyncMerger`）**：
   - **书籍进度/书签/单书偏好**：按 `(contentKind, fileHash)` 匹配，比较 `lastOpenedAt`（1 秒容差内比较 `totalProgression`），较新一方胜出；云端独有的其他设备书籍完整保留，绝不误删。
   - **每日阅读时长**：按 `(bookKey, 自然日)` 归并，取较大时长，避免多端同日阅读互相覆盖。

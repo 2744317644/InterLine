@@ -199,8 +199,17 @@ private struct ReaderContent: View {
 
     private var lifecycle: some View {
         settingsObservation
-            .onChange(of: scenePhase, initial: true) { (_: ScenePhase, phase: ScenePhase) in
+            .onChange(of: scenePhase, initial: true) { (oldPhase: ScenePhase, phase: ScenePhase) in
                 viewModel.scenePhaseChanged(isActive: phase == ScenePhase.active, background: phase == ScenePhase.background)
+                if oldPhase == .active && phase != .active {
+                    webdav.triggerAutoSyncOnBackground(
+                        container: viewModel.context.container,
+                        readerStore: globalReaderSettings,
+                        comicStore: comics,
+                        interactionStore: interaction,
+                        highRefreshManager: highRefresh
+                    )
+                }
             }
             .onDisappear(perform: saveOnDisappear)
     }
