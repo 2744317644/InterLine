@@ -525,6 +525,12 @@ struct LibraryView: View {
                     shelf.picker = .init(section: section, asCopy: true)
                 }
                 .buttonStyle(.borderedProminent)
+                Button {
+                    shelf.webdavBrowser = WebDAVBrowserRequest(section: section)
+                } label: {
+                    Label("从 WebDAV 导入", systemImage: "server.rack")
+                }
+                .buttonStyle(.bordered)
                 Menu {
                     ForEach(CloudProvider.allCases) { provider in
                         Button {

@@ -1,0 +1,509 @@
+import Foundation
+import SwiftData
+import XCTest
+@testable import InterLine
+
+private final class InMemoryWebDAVSecretStore: CloudSecretStore, @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: [String: Data] = [:]
+
+    func data(forKey key: String) -> Data? {
+        lock.lock(); defer { lock.unlock() }
+        return storage[key]
+    }
+
+    func set(_ data: Data?, forKey key: String) {
+        lock.lock(); defer { lock.unlock() }
+        storage[key] = data
+    }
+}
+
+private final class MockWebDAVTransport: WebDAVHTTPTransport, @unchecked Sendable {
+    struct Stub {
+        let status: Int
+        let body: Data
+        let headers: [String: String]
+
+        init(status: Int = 200, body: Data = Data(), headers: [String: String] = [:]) {
+            self.status = status
+            self.body = body
+            self.headers = headers
+        }
+
+        init(status: Int = 200, text: String, headers: [String: String] = [:]) {
+            self.status = status
+            self.body = Data(text.utf8)
+            self.headers = headers
+        }
+    }
+
+    private let lock = NSLock()
+    private var stubs: [Stub]
+    private var recordedRequests: [URLRequest] = []
+
+    init(_ stubs: [Stub]) {
+        self.stubs = stubs
+    }
+
+    var requests: [URLRequest] {
+        lock.lock(); defer { lock.unlock() }
+        return recordedRequests
+    }
+
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        lock.lock()
+        recordedRequests.append(request)
+        let stub = stubs.isEmpty ? Stub(status: 500) : stubs.removeFirst()
+        lock.unlock()
+        let response = HTTPURLResponse(
+            url: request.url ?? URL(string: "https://example.invalid")!,
+            statusCode: stub.status,
+            httpVersion: "HTTP/1.1",
+            headerFields: stub.headers
+        )!
+        return (stub.body, response)
+    }
+
+    func upload(_ request: URLRequest, fromFile fileURL: URL) async throws -> (Data, HTTPURLResponse) {
+        let fileData = (try? Data(contentsOf: fileURL)) ?? Data()
+        var copy = request
+        copy.httpBody = fileData
+        return try await send(copy)
+    }
+
+    func download(
+        _ request: URLRequest,
+        to destination: URL,
+        progress: @escaping @Sendable (Int64, Int64?) -> Void
+    ) async throws {
+        let (data, http) = try await send(request)
+        guard (200...299).contains(http.statusCode) else {
+            throw WebDAVClient.mapHTTPStatus(http.statusCode, path: request.url?.path ?? "", body: data)
+        }
+        try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: destination, options: .atomic)
+        let count = Int64(data.count)
+        progress(count, count)
+    }
+}
+
+@MainActor
+final class WebDAVTests: XCTestCase {
+    private func makeDefaults() -> (UserDefaults, String) {
+        let suite = "com.interline.tests.webdav.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        return (defaults, suite)
+    }
+
+    private func makeContainer() throws -> ModelContainer {
+        let config = ModelConfiguration(isStoredInMemoryOnly: true)
+        return try ModelContainer(for: Book.self, ReadingRecord.self, BookFolder.self, configurations: config)
+    }
+
+    // MARK: - 模型与路径规范化
+
+    func testServerURLAndPathNormalization() {
+        let bare = WebDAVServer(name: "坚果云", baseURL: "dav.jianguoyun.com/dav/", username: "user@example.com")
+        XCTAssertEqual(bare.normalizedBaseURL()?.absoluteString, "https://dav.jianguoyun.com/dav")
+        XCTAssertEqual(bare.displayHost, "dav.jianguoyun.com")
+
+        let lan = WebDAVServer(name: "NAS", baseURL: " http://192.168.1.10:5244/dav/// ", username: "admin")
+        XCTAssertEqual(lan.normalizedBaseURL()?.absoluteString, "http://192.168.1.10:5244/dav")
+
+        let invalidScheme = WebDAVServer(name: "Bad", baseURL: "ftp://nas.local/dav", username: "")
+        XCTAssertNil(invalidScheme.normalizedBaseURL())
+        XCTAssertNil(WebDAVServer(name: "", baseURL: "   ", username: "").normalizedBaseURL())
+
+        XCTAssertEqual(WebDAVServer.normalizePath(""), "/")
+        XCTAssertEqual(WebDAVServer.normalizePath("Books\\LightNovel/"), "/Books/LightNovel")
+        XCTAssertEqual(WebDAVServer.normalizePath("/../Books/./Test//"), "/Books/Test")
+        XCTAssertEqual(WebDAVServer.joinPath("/", child: "InterLine"), "/InterLine")
+        XCTAssertEqual(WebDAVServer.joinPath("/InterLine/", child: "/books/demo.epub"), "/InterLine/books/demo.epub")
+    }
+
+    // MARK: - PROPFIND XML 解析
+
+    func testXMLParserHandlesMixedPrefixesEncodingSelfDirectoryAndSorting() throws {
+        let xml = """
+        <?xml version="1.0" encoding="utf-8"?>
+        <D:multistatus xmlns:D="DAV:" xmlns:lp1="DAV:">
+          <D:response>
+            <D:href>/dav/Books/</D:href>
+            <D:propstat>
+              <D:prop>
+                <D:resourcetype><D:collection/></D:resourcetype>
+                <D:displayname>Books</D:displayname>
+              </D:prop>
+              <D:status>HTTP/1.1 200 OK</D:status>
+            </D:propstat>
+          </D:response>
+          <D:response>
+            <D:href>/dav/Books/%E8%BD%BB%E5%B0%8F%E8%AF%B4.epub</D:href>
+            <D:propstat>
+              <D:prop>
+                <lp1:getcontentlength>1048576</lp1:getcontentlength>
+                <lp1:getlastmodified>Tue, 30 Dec 2025 12:00:00 GMT</lp1:getlastmodified>
+                <D:getetag>"abc-123"</D:getetag>
+                <D:resourcetype/>
+              </D:prop>
+              <D:status>HTTP/1.1 200 OK</D:status>
+            </D:propstat>
+            <D:propstat>
+              <D:prop>
+                <D:displayname>SHOULD_BE_IGNORED</D:displayname>
+              </D:prop>
+              <D:status>HTTP/1.1 404 Not Found</D:status>
+            </D:propstat>
+          </D:response>
+          <d:response xmlns:d="DAV:">
+            <d:href>https://dav.example.com/dav/Books/%25E6%25BC%25AB%25E7%2594%25BB/</d:href>
+            <d:propstat>
+              <d:prop>
+                <d:resourcetype><d:collection/></d:resourcetype>
+                <d:getlastmodified>2026-01-15T08:30:00Z</d:getlastmodified>
+              </d:prop>
+              <d:status>HTTP/1.1 200 OK</d:status>
+            </d:propstat>
+          </d:response>
+          <response>
+            <href>/dav/Books/Vol2.pdf</href>
+            <propstat>
+              <prop>
+                <getcontentlength>512</getcontentlength>
+              </prop>
+              <status>HTTP/1.1 200 OK</status>
+            </propstat>
+          </response>
+        </D:multistatus>
+        """
+        let baseURL = URL(string: "https://dav.example.com/dav")!
+        let entries = try WebDAVXMLParser.parseEntries(
+            from: Data(xml.utf8),
+            baseURL: baseURL,
+            requestedDirectoryPath: "/Books"
+        )
+
+        // 当前目录自身已被过滤，剩余 1 个子目录 + 2 个文件，且目录排在最前
+        XCTAssertEqual(entries.count, 3)
+        XCTAssertEqual(entries[0].name, "漫画")
+        XCTAssertEqual(entries[0].path, "/Books/漫画")
+        XCTAssertTrue(entries[0].isDirectory)
+        XCTAssertNotNil(entries[0].modifiedAt)
+
+        let epub = try XCTUnwrap(entries.first { $0.name == "轻小说.epub" })
+        XCTAssertEqual(epub.path, "/Books/轻小说.epub")
+        XCTAssertEqual(epub.size, 1_048_576)
+        XCTAssertEqual(epub.etag, "abc-123")
+        XCTAssertNotNil(epub.modifiedAt)
+        XCTAssertFalse(epub.isDirectory)
+
+        let pdf = try XCTUnwrap(entries.first { $0.name == "Vol2.pdf" })
+        XCTAssertEqual(pdf.size, 512)
+
+        XCTAssertThrowsError(try WebDAVXMLParser.parseEntries(
+            from: Data("<not-closed>".utf8),
+            baseURL: baseURL,
+            requestedDirectoryPath: "/"
+        )) { error in
+            XCTAssertEqual(error as? WebDAVError, .invalidXML)
+        }
+    }
+
+    // MARK: - 跨 Host 重定向安全与客户端协议
+
+    func testCrossHostRedirectStripsAuthorizationHeader() {
+        var sameHost = URLRequest(url: URL(string: "https://NAS.LOCAL/dav/book.epub")!)
+        sameHost.setValue("Basic dXNlcjpwYXNz", forHTTPHeaderField: "Authorization")
+        sameHost.setValue("InterLine", forHTTPHeaderField: "X-Custom")
+        let kept = URLSessionWebDAVTransport.redirectedRequest(proposed: sameHost, originalHost: "nas.local")
+        XCTAssertEqual(kept.value(forHTTPHeaderField: "Authorization"), "Basic dXNlcjpwYXNz")
+        XCTAssertEqual(kept.value(forHTTPHeaderField: "X-Custom"), "InterLine")
+
+        var crossHost = URLRequest(url: URL(string: "https://oss-cn-hangzhou.aliyuncs.com/signed-book.epub")!)
+        crossHost.setValue("Basic dXNlcjpwYXNz", forHTTPHeaderField: "Authorization")
+        crossHost.setValue("InterLine", forHTTPHeaderField: "X-Custom")
+        let stripped = URLSessionWebDAVTransport.redirectedRequest(proposed: crossHost, originalHost: "nas.local")
+        XCTAssertNil(stripped.value(forHTTPHeaderField: "Authorization"))
+        XCTAssertEqual(stripped.value(forHTTPHeaderField: "X-Custom"), "InterLine")
+    }
+
+    func testClientConnectionEnsureDirectory429RetryAndErrorMapping() async throws {
+        let server = WebDAVServer(
+            name: "测试",
+            baseURL: "https://dav.example.com/dav",
+            username: "alice",
+            rootPath: "/Books",
+            syncPath: "/InterLine"
+        )
+        let transport = MockWebDAVTransport([
+            .init(status: 207, text: "<d:multistatus xmlns:d=\"DAV:\"/>"),
+            .init(status: 405),
+            .init(status: 201),
+            .init(status: 429, headers: ["Retry-After": "0.05"]),
+            .init(status: 200, text: "{\"ok\":true}"),
+            .init(status: 404),
+            .init(status: 401)
+        ])
+        let client = try WebDAVClient(server: server, password: "secret", transport: transport)
+
+        try await client.testConnection()
+        try await client.ensureDirectory(at: "/InterLine/books")
+        let fetched = try await client.downloadDataIfPresent(at: "/InterLine/InterLine-sync.json")
+        XCTAssertEqual(fetched, Data("{\"ok\":true}".utf8))
+
+        let missing = try await client.downloadDataIfPresent(at: "/InterLine/missing.json")
+        XCTAssertNil(missing)
+
+        do {
+            try await client.testConnection()
+            XCTFail("Expected 401 authenticationFailed")
+        } catch let error as WebDAVError {
+            XCTAssertEqual(error, .authenticationFailed)
+        }
+
+        let requests = transport.requests
+        XCTAssertEqual(requests.count, 7)
+        XCTAssertEqual(requests[0].httpMethod, "PROPFIND")
+        XCTAssertEqual(requests[0].value(forHTTPHeaderField: "Depth"), "0")
+        XCTAssertEqual(
+            requests[0].value(forHTTPHeaderField: "Authorization"),
+            "Basic \(Data("alice:secret".utf8).base64EncodedString())"
+        )
+        XCTAssertEqual(requests[1].httpMethod, "MKCOL")
+        XCTAssertTrue(requests[1].url?.absoluteString.hasSuffix("/dav/InterLine/") == true)
+        XCTAssertEqual(requests[2].httpMethod, "MKCOL")
+        XCTAssertTrue(requests[2].url?.absoluteString.hasSuffix("/dav/InterLine/books/") == true)
+    }
+
+    // MARK: - Store 持久化与密码隔离
+
+    func testStoreCRUDPersistsMetadataAndIsolatesPasswordInSecretStore() {
+        let (defaults, suite) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let secrets = InMemoryWebDAVSecretStore()
+
+        let store = WebDAVStore(defaults: defaults, secrets: secrets)
+        let server = WebDAVServer(
+            name: "家庭 NAS",
+            baseURL: "http://192.168.1.50:5244/dav",
+            username: "reader"
+        )
+        let secretPassword = "SuperSecretAppPassword-987654"
+        store.saveServer(server, password: secretPassword)
+
+        XCTAssertEqual(store.servers.count, 1)
+        XCTAssertEqual(store.syncConfig.serverID, server.id)
+        XCTAssertEqual(store.password(for: server.id), secretPassword)
+
+        // 严格校验 UserDefaults 中绝不包含密码明文
+        let rawServersData = defaults.data(forKey: WebDAVStore.serversKey) ?? Data()
+        let rawConfigData = defaults.data(forKey: WebDAVStore.syncConfigKey) ?? Data()
+        XCTAssertFalse(String(decoding: rawServersData, as: UTF8.self).contains(secretPassword))
+        XCTAssertFalse(String(decoding: rawConfigData, as: UTF8.self).contains(secretPassword))
+
+        // 重载新实例可还原配置与钥匙串密码
+        let reloaded = WebDAVStore(defaults: defaults, secrets: secrets)
+        XCTAssertEqual(reloaded.servers.first?.name, "家庭 NAS")
+        XCTAssertEqual(reloaded.password(for: server.id), secretPassword)
+
+        // 删除服务器同时清理钥匙串中的密码
+        reloaded.deleteServer(id: server.id)
+        XCTAssertTrue(reloaded.servers.isEmpty)
+        XCTAssertNil(reloaded.syncConfig.serverID)
+        XCTAssertEqual(reloaded.password(for: server.id), "")
+    }
+
+    // MARK: - 双向进度合并与端到端同步
+
+    func testSyncMergerResolvesConflictsAndPreservesRemoteOnlyBooks() {
+        let day = Date(timeIntervalSince1970: 1_767_000_000)
+        let tOlder = day
+        let tNewer = day.addingTimeInterval(3600)
+
+        let localA = WebDAVSyncSnapshot.BookProgress(
+            key: "book:aaa", kind: "book", hash: "aaa", title: "书 A",
+            progress: 0.25, page: 10, count: 100, openedAt: tOlder,
+            finishedAt: nil, locatorJSON: nil, bookmarkData: nil, readingPreferences: nil
+        )
+        let remoteA = WebDAVSyncSnapshot.BookProgress(
+            key: "book:aaa", kind: "book", hash: "aaa", title: "书 A",
+            progress: 0.68, page: 42, count: 100, openedAt: tNewer,
+            finishedAt: nil, locatorJSON: Data("{\"href\":\"ch5\"}".utf8),
+            bookmarkData: Data("[1]".utf8), readingPreferences: nil
+        )
+        let localB = WebDAVSyncSnapshot.BookProgress(
+            key: "book:bbb", kind: "book", hash: "bbb", title: "书 B",
+            progress: 0.90, page: 90, count: 100, openedAt: tNewer,
+            finishedAt: nil, locatorJSON: nil, bookmarkData: nil, readingPreferences: nil
+        )
+        let remoteB = WebDAVSyncSnapshot.BookProgress(
+            key: "book:bbb", kind: "book", hash: "bbb", title: "书 B",
+            progress: 0.40, page: 40, count: 100, openedAt: tOlder,
+            finishedAt: nil, locatorJSON: nil, bookmarkData: nil, readingPreferences: nil
+        )
+        let remoteOnlyC = WebDAVSyncSnapshot.BookProgress(
+            key: "comic:ccc", kind: "comic", hash: "ccc", title: "iPad 独有漫画",
+            progress: 0.50, page: 25, count: 50, openedAt: tNewer,
+            finishedAt: nil, locatorJSON: nil, bookmarkData: nil, readingPreferences: nil
+        )
+
+        let recID = UUID()
+        let localRec = WebDAVSyncSnapshot.ReadingDayRecord(
+            id: recID, bookKey: "book:aaa", bookTitle: "书 A", bookAuthor: "作者",
+            day: day, updatedAt: tOlder, duration: 600
+        )
+        let remoteRec = WebDAVSyncSnapshot.ReadingDayRecord(
+            id: UUID(), bookKey: "book:aaa", bookTitle: "书 A", bookAuthor: "作者",
+            day: day, updatedAt: tNewer, duration: 1800
+        )
+
+        let localSnap = WebDAVSyncSnapshot(version: 1, updatedAt: tNewer, books: [localA, localB], records: [localRec], preferences: nil)
+        let remoteSnap = WebDAVSyncSnapshot(version: 1, updatedAt: tNewer, books: [remoteA, remoteB, remoteOnlyC], records: [remoteRec], preferences: nil)
+
+        let merged = WebDAVSyncMerger.merge(local: localSnap, remote: remoteSnap, syncPreferences: false, now: tNewer)
+
+        // 书 A 由较新的远端胜出并回写本机；书 B 本机较新触发上传；iPad 独有漫画 C 保留不丢失
+        XCTAssertEqual(merged.localBookUpdates.map(\.key), ["book:aaa"])
+        XCTAssertEqual(merged.localBookUpdates.first?.progress ?? 0, 0.68, accuracy: 0.0001)
+        XCTAssertEqual(merged.mergedSnapshot.books.count, 3)
+        XCTAssertTrue(merged.mergedSnapshot.books.contains { $0.key == "comic:ccc" })
+        XCTAssertTrue(merged.shouldUpload)
+
+        // 同日阅读记录取较大时长 1800s，并保留本机记录 ID
+        XCTAssertEqual(merged.localRecordUpdates.count, 1)
+        XCTAssertEqual(merged.localRecordUpdates.first?.id, recID)
+        XCTAssertEqual(merged.localRecordUpdates.first?.duration ?? 0, 1800, accuracy: 0.1)
+    }
+
+    func testEndToEndSyncProgressNowUpdatesSwiftDataAndUploadsMergedSnapshot() async throws {
+        let (defaults, suite) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let container = try makeContainer()
+
+        let day = Date(timeIntervalSince1970: 1_767_000_000)
+        let tOlder = day
+        let tNewer = day.addingTimeInterval(7200)
+
+        let seedContext = ModelContext(container)
+        let localBook1 = Book(
+            fileHash: String(repeating: "a", count: 64),
+            title: "同步测试书",
+            author: "作者甲",
+            lastOpenedAt: tOlder,
+            totalProgression: 0.20,
+            currentPageIndex: 10,
+            pageCount: 100
+        )
+        let localOnlyBook = Book(
+            fileHash: String(repeating: "b", count: 64),
+            title: "本机新增书",
+            author: "作者乙",
+            lastOpenedAt: tNewer,
+            totalProgression: 0.35,
+            currentPageIndex: 15,
+            pageCount: 80
+        )
+        seedContext.insert(localBook1)
+        seedContext.insert(localOnlyBook)
+        try seedContext.save()
+
+        let remoteSnapshot = WebDAVSyncSnapshot(
+            version: 1,
+            updatedAt: tNewer,
+            books: [
+                WebDAVSyncSnapshot.BookProgress(
+                    key: "book:\(localBook1.fileHash)",
+                    kind: "book",
+                    hash: localBook1.fileHash,
+                    title: "同步测试书",
+                    progress: 0.75,
+                    page: 75,
+                    count: 100,
+                    openedAt: tNewer,
+                    finishedAt: nil,
+                    locatorJSON: Data("{\"href\":\"ch9\"}".utf8),
+                    bookmarkData: Data("[{\"id\":1}]".utf8),
+                    readingPreferences: nil
+                ),
+                WebDAVSyncSnapshot.BookProgress(
+                    key: "comic:\(String(repeating: "c", count: 64))",
+                    kind: "comic",
+                    hash: String(repeating: "c", count: 64),
+                    title: "远端漫画",
+                    progress: 0.50,
+                    page: 20,
+                    count: 40,
+                    openedAt: tNewer,
+                    finishedAt: nil,
+                    locatorJSON: nil,
+                    bookmarkData: nil,
+                    readingPreferences: nil
+                )
+            ],
+            records: [
+                WebDAVSyncSnapshot.ReadingDayRecord(
+                    id: UUID(),
+                    bookKey: "book:\(localBook1.fileHash)",
+                    bookTitle: "同步测试书",
+                    bookAuthor: "作者甲",
+                    day: day,
+                    updatedAt: tNewer,
+                    duration: 1200
+                )
+            ],
+            preferences: nil
+        )
+        let remoteJSON = try JSONEncoder().encode(remoteSnapshot)
+
+        let transport = MockWebDAVTransport([
+            .init(status: 405),                  // MKCOL /InterLine/
+            .init(status: 200, body: remoteJSON), // GET InterLine-sync.json
+            .init(status: 204)                   // PUT InterLine-sync.json
+        ])
+
+        let store = WebDAVStore(
+            defaults: defaults,
+            secrets: InMemoryWebDAVSecretStore(),
+            transportFactory: { _, _ in transport }
+        )
+        let server = WebDAVServer(
+            name: "测试云",
+            baseURL: "https://dav.example.com/dav",
+            username: "tester",
+            rootPath: "/",
+            syncPath: "/InterLine"
+        )
+        store.saveServer(server, password: "pw")
+
+        let summary = try await store.syncProgressNow(container: container)
+        XCTAssertTrue(summary.contains("更新本机 1 本进度"))
+        XCTAssertTrue(summary.contains("已上传云端"))
+        XCTAssertNotNil(store.syncConfig.lastSyncedAt)
+
+        // 验证本机数据库已更新进度与阅读记录
+        let verifyContext = ModelContext(container)
+        let books = try verifyContext.fetch(FetchDescriptor<Book>())
+        let updated = try XCTUnwrap(books.first { $0.fileHash == localBook1.fileHash })
+        XCTAssertEqual(updated.totalProgression, 0.75, accuracy: 0.0001)
+        XCTAssertEqual(updated.currentPageIndex, 75)
+        XCTAssertEqual(updated.locatorJSON, Data("{\"href\":\"ch9\"}".utf8))
+
+        let records = try verifyContext.fetch(FetchDescriptor<ReadingRecord>())
+        XCTAssertEqual(records.count, 1)
+        XCTAssertEqual(records.first?.duration ?? 0, 1200, accuracy: 0.1)
+
+        // 验证上传至云端的清单保留了全部 3 本书
+        let putReq = try XCTUnwrap(transport.requests.first { $0.httpMethod == "PUT" })
+        let uploaded = try JSONDecoder().decode(WebDAVSyncSnapshot.self, from: try XCTUnwrap(putReq.httpBody))
+        XCTAssertEqual(uploaded.books.count, 3)
+    }
+
+    // MARK: - 设置搜索索引兼容性
+
+    func testSettingsSearchIndexFindsWebDAVWithoutBreakingBackupPriority() {
+        XCTAssertEqual(SettingsSearchIndex.search("webdav").first?.destination, .webdav)
+        XCTAssertEqual(SettingsSearchIndex.search("坚果云").first?.destination, .webdav)
+        XCTAssertEqual(SettingsSearchIndex.search("nas").first?.destination, .webdav)
+        XCTAssertEqual(SettingsSearchIndex.search("备份").first?.destination, .storage)
+    }
+}

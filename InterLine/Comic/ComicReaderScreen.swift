@@ -19,7 +19,7 @@ struct ComicReaderScreen: View {
     var body: some View {
         Group {
             if let viewModel, let bookSettings {
-                ComicReaderContent(viewModel: viewModel)
+                ComicReaderContent(viewModel: viewModel, globalComicSettings: sharedSettings)
                     .environmentObject(bookSettings)
                     .readingAwake()
             } else if let message = errorMessage {
@@ -86,11 +86,17 @@ struct ComicReaderScreen: View {
 
 private struct ComicReaderContent: View {
     @ObservedObject var viewModel: ComicReaderViewModel
+    let globalComicSettings: ComicSettingsStore
+    @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
     @Environment(\.exitReader) private var exitReader
     @Environment(\.scenePhase) private var scenePhase
 
     @EnvironmentObject private var settingsStore: ComicSettingsStore
+    @EnvironmentObject private var readerSettings: ReaderSettingsStore
+    @EnvironmentObject private var interaction: ReaderInteractionStore
+    @EnvironmentObject private var highRefresh: HighRefreshManager
+    @EnvironmentObject private var webdav: WebDAVStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var isSettingsPresented = false
@@ -187,6 +193,13 @@ private struct ComicReaderContent: View {
         .onDisappear {
             progressPillHideTask?.cancel()
             _ = viewModel.flush()
+            webdav.triggerAutoSyncOnExit(
+                container: context.container,
+                readerStore: readerSettings,
+                comicStore: globalComicSettings,
+                interactionStore: interaction,
+                highRefreshManager: highRefresh
+            )
         }
         .sheet(isPresented: $isSettingsPresented) {
             ComicSettingsFlow(settingsStore: settingsStore)

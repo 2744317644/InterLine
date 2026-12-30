@@ -46,6 +46,8 @@ targets:
           - UIInterfaceOrientationLandscapeRight
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
         UTImportedTypeDeclarations:
           - UTTypeIdentifier: com.interline.mobi
             UTTypeDescription: MOBI Comic

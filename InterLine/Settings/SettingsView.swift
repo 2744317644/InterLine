@@ -38,6 +38,9 @@ struct SettingsView: View {
                         NavigationLink(value: SettingsDestination.cloud) {
                             SettingsRow(title: "网盘导入", destination: .cloud)
                         }
+                        NavigationLink(value: SettingsDestination.webdav) {
+                            SettingsRow(title: "WebDAV", destination: .webdav)
+                        }
                         NavigationLink(value: SettingsDestination.storage) {
                             SettingsRow(title: "数据与存储", destination: .storage)
                         }
@@ -115,6 +118,8 @@ struct SettingsView: View {
             ReadingGoalSettingsView()
         case .cloud:
             CloudAccountsView()
+        case .webdav:
+            WebDAVSettingsView()
         case .storage:
             StorageSettings()
         case .about:

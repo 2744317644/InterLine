@@ -10,6 +10,7 @@ struct InterLineApp: App {
     @StateObject private var comics = ComicSettingsStore()
     @StateObject private var highRefresh = HighRefreshManager()
     @StateObject private var interaction = ReaderInteractionStore()
+    @StateObject private var webdav = WebDAVStore()
 
     var body: some Scene {
         WindowGroup {
@@ -18,6 +19,7 @@ struct InterLineApp: App {
                 .environmentObject(comics)
                 .environmentObject(highRefresh)
                 .environmentObject(interaction)
+                .environmentObject(webdav)
         }
         .modelContainer(for: [Book.self, ReadingRecord.self, BookFolder.self])
     }

@@ -11,12 +11,14 @@ enum SettingsDestination: Hashable {
     case hud
     case goal
     case cloud
+    case webdav
     case storage
     case about
 
     var symbolName: String {
         switch self {
         case .cloud: return "icloud.fill"
+        case .webdav: return "server.rack"
         case .storage: return "internaldrive.fill"
         case .display: return "circle.lefthalf.filled"
         case .shelf: return "books.vertical.fill"
@@ -33,6 +35,11 @@ enum SettingsDestination: Hashable {
         switch self {
         case .cloud:
             return .lightSurface(tint: Color(red: 0.14, green: 0.56, blue: 1.0))
+        case .webdav:
+            return .filled(
+                top: Color(red: 0.20, green: 0.67, blue: 0.86),
+                bottom: Color(red: 0.08, green: 0.46, blue: 0.78)
+            )
         case .storage:
             return .filled(
                 top: Color(red: 0.47, green: 0.47, blue: 0.51),
@@ -301,9 +308,13 @@ enum SettingsSearchIndex {
         .init(id: "goal.daily", title: "每日阅读目标", path: "阅读目标", icon: "flame.fill",
               keywords: ["目标", "打卡", "分钟", "统计", "计划"], destination: .goal),
 
-        // 网盘
+        // 网盘与 WebDAV
         .init(id: "cloud.accounts", title: "百度网盘与阿里云盘", path: "网盘导入", icon: "icloud.fill",
               keywords: ["网盘", "百度", "阿里", "云盘", "扫码", "授权", "凭证", "导入"], destination: .cloud),
+        .init(id: "webdav.servers", title: "WebDAV 服务器与导入", path: "WebDAV", icon: "server.rack",
+              keywords: ["webdav", "坚果云", "群晖", "nas", "alist", "openlist", "nextcloud", "服务器", "导入"], destination: .webdav),
+        .init(id: "webdav.sync", title: "WebDAV 跨设备进度同步", path: "WebDAV · 同步与备份", icon: "arrow.triangle.2.circlepath",
+              keywords: ["webdav", "同步", "跨设备", "进度同步", "自动同步", "书签同步", "云端备份", "增量备份"], destination: .webdav),
 
         // 数据与存储
         .init(id: "storage.usage", title: "存储空间与缓存清理", path: "数据与存储", icon: "internaldrive.fill",

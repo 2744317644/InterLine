@@ -19,7 +19,7 @@ struct ReaderScreen: View {
     var body: some View {
         Group {
             if let viewModel {
-                ReaderContent(viewModel: viewModel)
+                ReaderContent(viewModel: viewModel, globalReaderSettings: settingsStore)
                     .environmentObject(viewModel.settingsStore)
                     .readingAwake()
             } else if let errorMessage {
@@ -72,8 +72,12 @@ struct ReaderScreen: View {
 
 private struct ReaderContent: View {
     @ObservedObject var viewModel: ReaderViewModel
+    let globalReaderSettings: ReaderSettingsStore
     @EnvironmentObject private var settingsStore: ReaderSettingsStore
+    @EnvironmentObject private var comics: ComicSettingsStore
     @EnvironmentObject private var interaction: ReaderInteractionStore
+    @EnvironmentObject private var highRefresh: HighRefreshManager
+    @EnvironmentObject private var webdav: WebDAVStore
     @Environment(\.dismiss) private var dismiss
     @Environment(\.exitReader) private var exitReader
     @Environment(\.scenePhase) private var scenePhase
@@ -211,6 +215,13 @@ private struct ReaderContent: View {
 
     private func saveOnDisappear() {
         _ = viewModel.flushProgress()
+        webdav.triggerAutoSyncOnExit(
+            container: viewModel.context.container,
+            readerStore: globalReaderSettings,
+            comicStore: comics,
+            interactionStore: interaction,
+            highRefreshManager: highRefresh
+        )
     }
 
     private var saveAlert: some View {

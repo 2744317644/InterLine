@@ -36,6 +36,7 @@ final class ShelfModel: ObservableObject {
     }
     @Published var picker: EpubDocumentPicker.Request?
     @Published var cloudBrowser: CloudBrowserRequest?
+    @Published var webdavBrowser: WebDAVBrowserRequest?
     private let defaults: UserDefaults
 
     init(defaults: UserDefaults = .standard) {
@@ -142,6 +143,7 @@ final class ShelfModel: ObservableObject {
         enum Source {
             case local(URL)
             case cloud(CloudDownloadItem)
+            case webdav(WebDAVDownloadItem, WebDAVStore)
         }
         let source: Source
         let section: ShelfSection
@@ -159,6 +161,11 @@ final class ShelfModel: ObservableObject {
     func enqueueCloud(_ downloads: [CloudDownloadItem], in section: ShelfSection, context: ModelContext) {
         guard !downloads.isEmpty else { return }
         start(downloads.map { QueuedItem(source: .cloud($0), section: section) }, context: context)
+    }
+
+    func enqueueWebDAV(_ downloads: [WebDAVDownloadItem], store: WebDAVStore, in section: ShelfSection, context: ModelContext) {
+        guard !downloads.isEmpty else { return }
+        start(downloads.map { QueuedItem(source: .webdav($0, store), section: section) }, context: context)
     }
 
     func presentReport() {
@@ -193,6 +200,7 @@ final class ShelfModel: ObservableObject {
         switch item.source {
         case .local(let url): return url.lastPathComponent
         case .cloud(let download): return download.entry.name
+        case .webdav(let download, _): return download.entry.name
         }
     }
 
@@ -246,6 +254,14 @@ final class ShelfModel: ObservableObject {
                             section: item.section,
                             name: name,
                             clients: clients
+                        )
+                        cleanup = local.deletingLastPathComponent()
+                    case .webdav(let download, let webdavStore):
+                        local = try await downloadWebDAVFile(
+                            download,
+                            store: webdavStore,
+                            section: item.section,
+                            name: name
                         )
                         cleanup = local.deletingLastPathComponent()
                     }
@@ -375,6 +391,50 @@ final class ShelfModel: ObservableObject {
         return destination
     }
 
+    /// 通过 WebDAV 客户端流式下载到临时目录后返回本地文件 URL；调用方负责清理所在临时目录。
+    private func downloadWebDAVFile(
+        _ download: WebDAVDownloadItem,
+        store: WebDAVStore,
+        section: ShelfSection,
+        name: String
+    ) async throws -> URL {
+        guard section.supportsCloudFile(named: download.entry.name) else {
+            throw CloudDriveError.unsupportedFormat("「\(download.entry.name)」不能导入到\(section.rawValue)。\(section.cloudImportFormatHint)。")
+        }
+        let client = try store.makeClient(serverID: download.serverID)
+        progress?.detail = "正在从 WebDAV 下载"
+        progress?.speedText = nil
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("InterLineWebDAV-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let destination = directory.appendingPathComponent(CloudFileNaming.safeFilename(download.entry.name))
+        downloadSpeedTracker = DownloadSpeedTracker()
+        let expectedHint = download.entry.size > 0 ? download.entry.size : nil
+        do {
+            try await client.downloadFile(at: download.entry.path, to: destination) { [weak self] written, total in
+                let timestamp = CFAbsoluteTimeGetCurrent()
+                let resolvedTotal = total ?? expectedHint
+                let fraction: Double? = (resolvedTotal ?? 0) > 0
+                    ? min(0.85, Double(written) / Double(resolvedTotal!) * 0.85)
+                    : nil
+                Task { @MainActor [weak self] in
+                    guard let self, self.progress?.filename == name else { return }
+                    self.progress?.detail = "正在从 WebDAV 下载"
+                    if let fraction {
+                        self.progress?.itemFraction = fraction
+                    }
+                    if let rate = self.downloadSpeedTracker.sample(totalBytes: written, at: timestamp) {
+                        self.progress?.speedText = DownloadSpeedTracker.format(rate)
+                    }
+                }
+            }
+        } catch {
+            try? FileManager.default.removeItem(at: directory)
+            throw error
+        }
+        return destination
+    }
+
     /// 停止处理队列中剩余的文件；已经入库的书籍保留。
     func cancelImport() {
         importTask?.cancel()
@@ -396,6 +456,9 @@ struct ShelfView: View {
             }
             .sheet(item: $shelf.cloudBrowser) { request in
                 CloudBrowserView(section: request.section, initialProvider: request.provider)
+            }
+            .sheet(item: $shelf.webdavBrowser) { request in
+                WebDAVBrowserView(section: request.section)
             }
             .overlay(alignment: .bottom) {
                 if shelf.toast != nil || pendingDeletion.message != nil {
@@ -444,6 +507,9 @@ struct ShelfImportButton: View {
         Menu {
             Button("从文件导入（保存到本机）", systemImage: "folder") {
                 shelf.picker = .init(section: shelf.section, asCopy: true)
+            }
+            Button("从 WebDAV 导入", systemImage: "server.rack") {
+                shelf.webdavBrowser = WebDAVBrowserRequest(section: shelf.section)
             }
             Section("从网盘导入") {
                 ForEach(CloudProvider.allCases) { provider in
@@ -518,6 +584,9 @@ private struct ImportReportView: View {
                                 .buttonStyle(.borderless)
                             } else if case .cloud(let source) = failure.item.source {
                                 Text(source.provider.displayName).font(.caption)
+                            } else if case .webdav(let source, let store) = failure.item.source {
+                                Text("WebDAV · \(store.server(for: source.serverID)?.displayName ?? "未知服务器")")
+                                    .font(.caption)
                             }
                         }
                         .padding(.vertical, 4)
