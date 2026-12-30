@@ -83,10 +83,14 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
 
     /// 逻辑翻页进度：0 = 未翻，1 = 完全翻过。前翻对应 meshProgress 0→1，后翻对应 1→0。
     private var progress: Float = 0
-    /// 手势锁定时记录的起手像素点、折痕纵向锚点与折痕倾角（弧度，钳制在 ±22° 内）。
+    /// 手势锁定时记录的起手像素点、折痕纵向锚点、折痕倾角（手动拖拽支持 ±53°）与圆锥/透墨动态状态。
     private var dragStartPoint = SIMD2<Float>(0, 0)
     private var curlAnchorY: Float = 0
     private var curlTilt: Float = 0
+    /// 手动拖拽圆锥舒展权重（拖拽中为 1.0，松手弹簧平滑衰减，常规点击翻页为 0.0）。
+    private var dragConeFactor: Float = 0
+    /// 当前活动页纸背镜像透墨强度（常规单页/手拖 0.16，快速甩页/连点加速 0.0 呈纯纸背）。
+    private var activeBackBleed: Float = CurlGeometry.standardBackBleed
     private var curlForward: Bool?
     /// 渲染用的翻页方向：几何与底层页纹理共用，避免 curlForward 为空时两侧各取一个方向。
     private var renderForward = true
@@ -95,7 +99,8 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
     private var dragLocked = false
 
     /// 连续翻页时的退场叠页（Apple Books 风格）：
-    /// 连滑或连点启动下一页时，上一页不再被 1 帧抹掉或猛抽，而是携带原速度继续优雅滑/卷出屏幕。
+    /// 连滑或连点启动下一页时，上一页不再被 1 帧抹掉或猛抽，而是携带原速度继续优雅滑/卷出屏幕，
+    /// 同时纸背透墨归零呈洁净纯白纸背，消除多页叠影杂乱感。
     private struct RetiringSheet {
         let texture: MTLTexture
         /// 后翻退场时需要保留被盖住的底层旧页纹理（rotate 后原 current 已移到 next）。
@@ -107,6 +112,8 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
         let stiffness: Float
         let anchorY: Float
         var tilt: Float
+        var dragConeFactor: Float
+        let backBleed: Float
     }
     private var retiringSheet: RetiringSheet?
     /// 连点叠页交接的最小视觉分离进度：确保退场页已明显拉开距离后再由下一页接力，避免两页贴在一起。
@@ -219,6 +226,8 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
         currentTexture = renderer.makeTexture(from: view)
         progress = 0
         curlTilt = 0
+        dragConeFactor = 0
+        activeBackBleed = CurlGeometry.standardBackBleed
         curlForward = nil
         isBoundaryTug = false
         animation = nil
@@ -320,6 +329,8 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
         }
         progress = 0
         curlTilt = 0
+        dragConeFactor = 0
+        activeBackBleed = CurlGeometry.standardBackBleed
         curlForward = nil
         isBoundaryTug = false
         animation = nil
@@ -430,6 +441,11 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
         curlForward = forward
         renderForward = forward
         curlTilt = 0
+        dragConeFactor = 0
+        // 快速连续点击（节奏加速至 < 0.34s 或已有退场叠页在飞）关闭纸背透字，呈现 Apple Books 洁净纯纸背；
+        // 正常单页点击保留柔和镜像透墨。
+        let isRapidTurn = duration < 0.34 || retiringSheet != nil
+        activeBackBleed = isRapidTurn ? 0 : CurlGeometry.standardBackBleed
         progress = 0
         animation = .timed(
             elapsed: 0,
@@ -470,7 +486,8 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
             newElapsed = elapsed
         }
         // 标记分离交接：当本页进度拉开至 overlapHandoffThreshold（28%）后平滑转入退场叠页，
-        // 立即释放下一击并让两页在屏幕中自然叠层接力，既不压扁动画也不积压等待。
+        // 立即释放下一击并让两页在屏幕中自然叠层接力，同时快速连翻关闭纸背透墨保持干净。
+        activeBackBleed = 0
         animation = .timed(
             elapsed: newElapsed,
             duration: newDuration,
@@ -501,7 +518,9 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
             velocity: max(velocity, 0.9),
             stiffness: stiffness,
             anchorY: curlAnchorY,
-            tilt: curlTilt
+            tilt: curlTilt,
+            dragConeFactor: dragConeFactor,
+            backBleed: 0
         )
     }
 
@@ -606,6 +625,8 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
         dragLocked = false
         progress = 0
         curlTilt = 0
+        dragConeFactor = 0
+        activeBackBleed = CurlGeometry.standardBackBleed
         stopDisplayLink()
         syncVisibility(renderIfRevealed: true)
     }
@@ -645,8 +666,10 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
             isBoundaryTug = false
             dragLocked = false
             dragStartPoint = location
-            curlAnchorY = min(max(location.y, size.y * 0.15), size.y * 0.85)
+            curlAnchorY = min(max(location.y, size.y * 0.10), size.y * 0.90)
             curlTilt = 0
+            dragConeFactor = 1
+            activeBackBleed = retiringSheet != nil ? 0 : CurlGeometry.standardBackBleed
             progress = 0
             lastFrameTime = CACurrentMediaTime()
         case .changed:
@@ -665,7 +688,7 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
                 let towardLeft = abs(translation.x) >= abs(translation.y) ? translation.x < 0 : velocity.x < 0
                 let forward = towardLeft ? !isRTL : isRTL
                 dragStartPoint = location
-                curlAnchorY = min(max(location.y, size.y * 0.15), size.y * 0.85)
+                curlAnchorY = min(max(location.y, size.y * 0.10), size.y * 0.90)
                 renderForward = forward
                 if targetTexture(forward: forward) != nil {
                     curlForward = forward
@@ -695,7 +718,7 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
                         retiringSheet = nil
                     }
                     dragStartPoint = location
-                    curlAnchorY = min(max(location.y, size.y * 0.15), size.y * 0.85)
+                    curlAnchorY = min(max(location.y, size.y * 0.10), size.y * 0.90)
                 }
             }
             if let forward = curlForward {
@@ -763,8 +786,12 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
                 drawableSize: size
             )
             let complete = progress > 0.35 || vx > 0.9
-            // 弹簧刚度随甩手速度无级增强：轻拉舒展流畅（~300），快甩干脆利落（最高 980）。
+            // 弹簧刚度随甩手速度无级增强：轻拉舒展流畅（~300），快甩干脆利落（最高 540）。
             let adaptiveStiffness = Self.springStiffness(forVelocity: vx)
+            // 快速甩页（高速 flick）或连续翻页期间关闭纸背透字，慢拖单页保留细腻透墨。
+            if complete && (abs(vx) > 1.8 || retiringSheet != nil) {
+                activeBackBleed = 0
+            }
             CurlLog.log("pan: ended progress=\(progress) vx=\(vx) stiffness=\(Int(adaptiveStiffness)) complete=\(complete)")
             if complete {
                 animation = .spring(target: 1, velocity: max(vx, 1.0), stiffness: adaptiveStiffness, commit: forward)
@@ -938,6 +965,7 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
             if sheet.velocity > 0 { sheet.velocity = 0 }
         }
         sheet.tilt *= exp(-7.5 * dt)
+        sheet.dragConeFactor *= exp(-5.0 * dt)
         if sheet.progress >= 0.992 {
             retiringSheet = nil
         } else {
@@ -976,6 +1004,7 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
             stopDisplayLinkIfIdle()
             logAnimationStats(kind: "spring")
             curlTilt = 0
+            dragConeFactor = 0
             isBoundaryTug = false
             if target == 1, let commit {
                 curlForward = nil
@@ -993,8 +1022,9 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
             }
             return true
         }
-        // 松手后保留当前折痕倾角并平滑回正，彻底消除松手第 1 帧折痕甩跳。
-        curlTilt *= exp(-7.5 * dt)
+        // 松手后保留当前折痕倾角与圆锥展开系数并平滑回正，彻底消除松手第 1 帧折痕甩跳。
+        curlTilt *= exp(-6.5 * dt)
+        dragConeFactor *= exp(-4.5 * dt)
         self.animation = .spring(target: target, velocity: velocity, stiffness: stiffness, commit: commit)
         return false
     }
@@ -1165,6 +1195,16 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
         let n = CurlGeometry.creaseNormal(rightSide: rightSide, tilt: tilt)
         let lift = CurlGeometry.shadowLift(meshProgress: meshProgress)
         let taper = CurlGeometry.coneTaper(anchorY: anchorY, height: size.y, rightSide: rightSide) * lift
+        let cone = CurlGeometry.coneGeometry(
+            origin: origin,
+            normal: n,
+            anchorY: anchorY,
+            tilt: tilt,
+            radius: radius,
+            size: size,
+            lift: lift,
+            dragConeFactor: boundaryTug ? 0 : dragConeFactor
+        )
         let uniforms = CurlUniforms(
             viewport: size,
             progress: meshProgress,
@@ -1175,7 +1215,10 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
             lift: lift,
             isUnderlying: 0,
             taper: taper,
-            mode: 0
+            mode: 0,
+            apex: cone.apex,
+            sinTheta: cone.sinTheta,
+            backBleed: activeBackBleed
         )
         return (uniforms, curling, underlying)
     }
@@ -1327,6 +1370,16 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
         let n = CurlGeometry.creaseNormal(rightSide: rightSide, tilt: sheet.tilt)
         let lift = CurlGeometry.shadowLift(meshProgress: meshProgress)
         let taper = CurlGeometry.coneTaper(anchorY: anchorY, height: size.y, rightSide: rightSide) * lift
+        let cone = CurlGeometry.coneGeometry(
+            origin: origin,
+            normal: n,
+            anchorY: anchorY,
+            tilt: sheet.tilt,
+            radius: radius,
+            size: size,
+            lift: lift,
+            dragConeFactor: sheet.dragConeFactor
+        )
         return CurlUniforms(
             viewport: size,
             progress: meshProgress,
@@ -1337,7 +1390,10 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
             lift: lift,
             isUnderlying: 0,
             taper: taper,
-            mode: 0
+            mode: 0,
+            apex: cone.apex,
+            sinTheta: cone.sinTheta,
+            backBleed: sheet.backBleed
         )
     }
 
@@ -1423,15 +1479,30 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
     #if DEBUG
     var debugSlideCornerRadiusOverride: Float?
     /// 离屏渲染单帧卷页画面（固定 400×800），供 CI 单测断言与截图导出。
-    func debugRenderFrame(progress: Float, forward: Bool = true) -> UIImage? {
+    func debugRenderFrame(
+        progress: Float,
+        forward: Bool = true,
+        anchorYRatio: Float = 0.5,
+        tilt: Float = 0,
+        dragConeFactor: Float = 0,
+        backBleed: Float = CurlGeometry.standardBackBleed
+    ) -> UIImage? {
         let width = 400, height = 800
         let size = SIMD2(Float(width), Float(height))
+        let prevCone = self.dragConeFactor
+        let prevBleed = self.activeBackBleed
+        self.dragConeFactor = dragConeFactor
+        self.activeBackBleed = backBleed
+        defer {
+            self.dragConeFactor = prevCone
+            self.activeBackBleed = prevBleed
+        }
         guard let layers = resolveRenderLayers(
             size: size,
             userProgress: progress,
             forward: forward,
-            anchorY: size.y * 0.5,
-            tilt: 0,
+            anchorY: size.y * anchorYRatio,
+            tilt: tilt,
             boundaryTug: false
         ) else { return nil }
         let underlying = layers.underlying.map { CurlSheetDraw(uniforms: layers.uniforms, texture: $0) }
@@ -1530,6 +1601,8 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
     var debugIsBoundaryTug: Bool { isBoundaryTug }
     var debugHasRetiringSheet: Bool { retiringSheet != nil }
     var debugRetiringProgress: Float? { retiringSheet?.progress }
+    var debugActiveBackBleed: Float { activeBackBleed }
+    var debugRetiringBackBleed: Float? { retiringSheet?.backBleed }
     var debugHasPendingCurrent: Bool { hasPendingCurrent }
     var debugAnchorY: Float { curlAnchorY }
     var debugIsMetalHidden: Bool { metalView.isHidden }

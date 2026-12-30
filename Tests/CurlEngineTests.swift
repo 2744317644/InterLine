@@ -1032,6 +1032,91 @@ final class CurlEngineTests: XCTestCase {
         return maxLum
     }
 
+    // MARK: - 3D 圆锥大角度偏折与快速翻页纯纸背
+
+    func testConicalCurlUniformStrideCornerDragTwistAndRapidBackBleed() throws {
+        // 1. Swift ↔ Metal CurlUniforms 内存布局必须 16 字节对齐且严格 80 字节
+        XCTAssertEqual(MemoryLayout<CurlUniforms>.stride, 80)
+
+        let size = SIMD2<Float>(1179, 2556)
+
+        // 2. 手动抓右下角往左上斜拉：折痕可自然偏折 > 35°（> 0.60 rad），与向上拖拽物理方向一致
+        let start = SIMD2<Float>(1020, 2180)
+        let movedUpLeft = SIMD2<Float>(420, 1300)
+        let cornerMetrics = MetalCurlPager.dragMetrics(
+            from: start,
+            to: movedUpLeft,
+            rightSide: true,
+            anchorY: start.y,
+            size: size
+        )
+        XCTAssertGreaterThan(cornerMetrics.progress, 0.5)
+        XCTAssertGreaterThan(cornerMetrics.tilt, 0.60, "抓右下角往左上斜拉应产生大幅正向偏折（对标 Apple Books 手动抓角）")
+        XCTAssertLessThanOrEqual(cornerMetrics.tilt, 0.92)
+
+        // 抓右上角往左下斜拉：对称产生大幅负向偏折
+        let topStart = SIMD2<Float>(1020, 360)
+        let topMovedDownLeft = SIMD2<Float>(420, 1240)
+        let topMetrics = MetalCurlPager.dragMetrics(
+            from: topStart,
+            to: topMovedDownLeft,
+            rightSide: true,
+            anchorY: topStart.y,
+            size: size
+        )
+        XCTAssertLessThan(topMetrics.tilt, -0.60, "抓右上角往左下斜拉应产生大幅负向偏折")
+
+        // 3. 验证 3D 圆锥参数：手动抓角（dragConeFactor=1）比常规点击（dragConeFactor=0）锥角显著更大，
+        //    且圆锥顶点严格位于视口四角之外（任意角度无奇点）
+        let radius = CurlGeometry.curlRadius(progress: 0.5, width: size.x)
+        let origin = CurlGeometry.creaseOrigin(progress: 0.5, rightSide: true, anchorY: start.y, size: size, radius: radius)
+        let nCorner = CurlGeometry.creaseNormal(rightSide: true, tilt: cornerMetrics.tilt)
+        let dragCone = CurlGeometry.coneGeometry(
+            origin: origin, normal: nCorner, anchorY: start.y, tilt: cornerMetrics.tilt,
+            radius: radius, size: size, lift: 1.0, dragConeFactor: 1.0
+        )
+        let tapCone = CurlGeometry.coneGeometry(
+            origin: origin, normal: CurlGeometry.creaseNormal(rightSide: true, tilt: 0.08),
+            anchorY: size.y * 0.68, tilt: 0.08, radius: radius, size: size, lift: 1.0, dragConeFactor: 0.0
+        )
+        XCTAssertGreaterThan(dragCone.sinTheta, tapCone.sinTheta * 1.5, "手动抓角应产生明显强于常规点击的圆锥展开")
+        XCTAssertLessThan(dragCone.apex.y, 0, "抓底角向上斜拉时圆锥顶点应落在视口顶边之上（上尖下宽）")
+
+        // 4. 快速连续翻页与退场叠页关闭纸背透墨（backBleed == 0），常规单页翻页保留柔和透墨
+        let pager = try XCTUnwrap(MetalCurlPager.make())
+        pager.canvasColor = .white
+        pager.setCurrent(view: solidView(.red))
+        pager.setNext(solidView(.blue))
+
+        XCTAssertTrue(pager.animateTurn(forward: true, duration: 0.42))
+        XCTAssertGreaterThan(pager.debugActiveBackBleed, 0.10, "常规单页翻页应保留纸背镜像透墨")
+
+        pager.accelerateActiveTurn(targetDuration: 0.16)
+        XCTAssertEqual(pager.debugActiveBackBleed, 0, accuracy: 1e-4, "连点加速翻页应关闭纸背透墨呈洁净纯纸背")
+        pager.reset()
+
+        XCTAssertTrue(pager.animateTurn(forward: true, duration: 0.24))
+        XCTAssertEqual(pager.debugActiveBackBleed, 0, accuracy: 1e-4, "快节奏连续翻页（<0.34s）应关闭纸背透墨")
+        pager.reset()
+
+        // 5. 离屏验证大角度圆锥拖拽帧与零透墨纸背帧均可无报错光栅化
+        let coneFrame = try XCTUnwrap(pager.debugRenderFrame(
+            progress: 0.48, forward: true, anchorYRatio: 0.85, tilt: 0.72, dragConeFactor: 1.0, backBleed: 0.16
+        ))
+        let rapidFrame = try XCTUnwrap(pager.debugRenderFrame(
+            progress: 0.50, forward: true, anchorYRatio: 0.68, tilt: 0.08, dragConeFactor: 0.0, backBleed: 0.0
+        ))
+        let cCone = colorRatios(coneFrame)
+        let cRapid = colorRatios(rapidFrame)
+        if cCone.red + cCone.blue + cCone.paper == 0 || cCone.paper > 0.99 {
+            throw XCTSkip("模拟器 Metal 未产出几何，跳过像素断言")
+        }
+        XCTAssertGreaterThan(cCone.red, 0.1, "大角度斜折半程左上区应保留平坦正面（红）")
+        XCTAssertGreaterThan(cCone.blue, 0.1, "大角度斜折半程右下区应露出下一页（蓝）")
+        XCTAssertGreaterThan(cRapid.paper, 0.02, "快速翻页零透墨纸背应呈现清晰白纸区")
+        XCTAssertGreaterThan(peakPaperLuminance(rapidFrame), 235, "快速翻页零透墨纸背应呈现高亮度纯白纸面")
+    }
+
     private final class ZoomScrollDelegate: NSObject, UIScrollViewDelegate {
         let target: UIView
         init(target: UIView) { self.target = target }
