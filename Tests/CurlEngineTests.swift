@@ -459,8 +459,6 @@ final class CurlEngineTests: XCTestCase {
     func testContinuousTurnLimitAndRapidAccelerationPreserveAnimation() throws {
         XCTAssertEqual(ReaderViewModel.maxPendingTurns, 1,
                        "连点待播槽位必须封顶为 1（最新点击覆盖旧排队），杜绝松手后继续拖尾翻页")
-        XCTAssertGreaterThanOrEqual(ReaderViewModel.animatedContinuousTurnLimit, 3,
-                                    "连续点击应保持逐页翻页动画而非降级为无动画")
         guard let pager = MetalCurlPager.make() else {
             throw XCTSkip("模拟器无 Metal 设备")
         }

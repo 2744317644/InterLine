@@ -13,7 +13,7 @@ flowchart LR
     Screen["ReaderScreen (SwiftUI)"] --> VM["ReaderViewModel (@MainActor)"]
     VM --> Host["NavigatorHostController (UIKit)"]
     Host --> Readium["EPUBNavigatorViewController"]
-    Host --> Curl["CurlPaging (MetalCurlPager / PageCurlPager)"]
+    Host --> Curl["MetalCurlPager"]
     VM --> Settings["ReaderSettingsStore"]
     VM --> Session["ReadingSession / SwiftData"]
 ```
@@ -64,13 +64,11 @@ flowchart LR
 
 | 文件 | 职责说明 |
 | --- | --- |
-| `Engine/Curl/CurlPaging.swift` | 卷页引擎统一协议 `CurlPaging`（含 `setMaskingLiveView` 与 `attachGestureHost` 空闲透传钩子）。 |
-| `Engine/Curl/CurlGeometry.swift` | 纯几何数学、坐标/速度归一化、实体书脊前/后翻进度映射、锥化参数与内嵌 Metal Shader 源码（无状态，便于单测直接验证）。 |
+| `Engine/Curl/CurlGeometry.swift` | 纯几何数学、坐标/速度归一化、实体书脊前/后翻进度映射、Apple Books 响应曲线、锥化参数与内嵌 Metal Shader 源码（无状态，便于单测直接验证）。 |
 | `Engine/Curl/CurlMetalRenderer.swift` | Metal 渲染管线、72×96 卷曲网格与 2 三角形静止平面缓冲、深度状态、离主线程 BGRA32 零拷贝纹理直传、64×64 面积降采样判空、`CurlMetalView` 及离屏回归渲染钩子（电子书与漫画共用）。 |
-| `Engine/Curl/MetalCurlPager.swift` | 自研 Metal 卷页交互控制器（默认）：手势状态机（支持 `canBeginDrag` 缩放拦截与选字手柄放行）、实体书脊双面调度、空闲透传显隐管理、120Hz `CADisplayLink` 弹簧/定时动画与边界软弹簧回弹。 |
-| `Engine/Curl/PageCurlPager.swift` | 系统 `UIPageViewController(.pageCurl)` 兜底引擎，共用 `CurlPaging`。 |
-| `Engine/Curl/ReaderViewModel+Curl.swift` | 宿主协同层：快照合成、程序化并行预取、往返预捕获、遮罩态统一同步（`syncCurlMaskingState`）、手势提交防竞态、视觉变更实时失效重捕与遮罩期链接/脚注点击透传。 |
-| `Engine/Curl/CurlDiagnostics.swift` | 卷页诊断日志（`CurlLog`），设置 → 关于行间 → 诊断中开启，导出 `curl-diag.log`。 |
+| `Engine/Curl/MetalCurlPager.swift` | 自研 Metal 卷页交互控制器：手势状态机（支持 `canBeginDrag` 缩放拦截与选字手柄放行）、实体书脊双面调度、空闲透传显隐管理、120Hz `CADisplayLink` 弹簧/定时动画与边界软弹簧回弹。 |
+| `Engine/Curl/ReaderViewModel+Curl.swift` | 宿主协同层：快照合成、程序化并行预取、往返预捕获与视口锚点校验、遮罩态统一同步（`syncCurlMaskingState`）、手势提交防竞态、视觉变更实时失效重捕与遮罩期链接/脚注点击透传。 |
+| `Engine/Curl/CurlDiagnostics.swift` | 卷页诊断日志薄封装（`CurlLog`），转发至统一诊断日志 `DiagnosticsLog`。 |
 
 ```mermaid
 flowchart LR
@@ -105,5 +103,4 @@ flowchart LR
 
 ### 调试开关
 
-- `UserDefaults` 键 `reading.curl.metal = false`：回退系统 `UIPageViewController` 卷页做对照。
-- 设置 → 关于行间 → 诊断 → 「卷页诊断日志」：开启后记录安装、捕获、渲染阻塞与翻页提交日志。
+- 设置 → 关于行间 → 诊断 → 「导出诊断日志」：记录并导出卷页捕获、渲染阻塞、帧率遥测与翻页提交诊断报告。

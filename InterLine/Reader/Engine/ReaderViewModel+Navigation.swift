@@ -53,8 +53,6 @@ extension ReaderViewModel {
     /// 始终至多保留「最新 1 次」待翻页，连点时即时加速当前在飞动画并用最新点击覆盖未起播的旧排队，
     /// 彻底杜绝「手已经停了还在连续自动翻好几页」的拖尾积压，同时保证每一次翻页都有跟手动画不降级。
     static let maxPendingTurns = 1
-    /// 兼容既有单测命名：正常连续点击全程保留逐页动画。
-    static let animatedContinuousTurnLimit = 5
 
     @discardableResult
     func turnPage(forward: Bool, animated: Bool? = nil, originYRatio: Float? = nil) async -> Bool {
@@ -344,25 +342,6 @@ extension ReaderViewModel {
         let cont = slideTransitionContinuation
         slideTransitionContinuation = nil
         cont?.resume()
-    }
-
-    /// 非卷页连点批量翻页：逐页快闪，间隔随请求数收紧——连点越多翻得越快，松手即停。
-    private func performBurstTurn(forward: Bool, count: Int) async -> Bool {
-        CurlLog.log("burst: forward=\(forward) count=\(count)")
-        let options = NavigatorGoOptions(animated: false)
-        var moved = false
-        let interval = max(0.03, 0.3 / Double(count))
-        for i in 0..<count {
-            guard !Task.isCancelled else { break }
-            moved = forward
-                ? await navigator.goForward(options: options)
-                : await navigator.goBackward(options: options)
-            if !moved { break }
-            if i < count - 1 {
-                try? await Task.sleep(for: .seconds(interval))
-            }
-        }
-        return moved
     }
 
     /// 卷页兜底 / 快速淡入淡出翻页：先把当前画面截成覆盖层盖在阅读视图上，无动画翻页后再让覆盖层按当前节奏退场。
@@ -684,16 +663,6 @@ extension ReaderViewModel {
         }
     }
 
-    /// 拖动预览：目标章节名 + 百分比，章节名按阅读位置表就近匹配。
-    func scrubPreviewLabel(_ progression: Double) -> String {
-        let value = min(1, max(0, progression))
-        let percent = value.formatted(.percent.precision(.fractionLength(1)))
-        if let title = chapterTitle(atProgression: value), !title.isEmpty {
-            return "\(title) · \(percent)"
-        }
-        return percent
-    }
-
     /// 拖动预览第一行：目标章节名。
     func scrubPreviewChapterTitle(_ progression: Double) -> String? {
         chapterTitle(atProgression: min(1, max(0, progression)))
@@ -805,14 +774,6 @@ extension ReaderViewModel {
         guard let index = href.firstIndex(of: "#") else { return nil }
         let value = String(href[href.index(after: index)...])
         return value.removingPercentEncoding ?? value
-    }
-
-    /// 按 EPUB 阅读顺序定位相邻章节，也能到达目录未列出的插图和番外。
-    func adjacentSection(_ offset: Int) -> Link? {
-        let order = publication.readingOrder
-        guard let currentLocator, let index = order.firstIndexWithHREF(currentLocator.href),
-              order.indices.contains(index + offset) else { return nil }
-        return order[index + offset]
     }
 
     var visibleBookmark: Locator? {

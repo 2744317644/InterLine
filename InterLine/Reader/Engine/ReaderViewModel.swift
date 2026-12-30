@@ -70,8 +70,8 @@ final class ReaderViewModel: ObservableObject {
 
     // MARK: - 卷页协同状态（由 ReaderViewModel+Curl 维护）
 
-    /// 交互式横向卷页引擎（卷页模式且动画开启时挂载）。
-    var curlPager: (any CurlPaging)?
+    /// 交互式横向 Metal 卷页引擎（卷页模式且动画开启时挂载）。
+    var curlPager: MetalCurlPager?
     var curlCaptureTask: Task<Void, Never>?
     var isCurlCapturing = false
     /// resyncCurrent 重捕当前页期间暂不亮起旧快照遮罩，待新当前页纹理就位后再遮罩邻页往返，避免闪出旧页文字。

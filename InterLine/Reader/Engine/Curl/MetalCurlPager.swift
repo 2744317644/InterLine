@@ -6,8 +6,9 @@ import simd
 /// 自研 Metal 卷页交互控制器：实体书脊锥形卷曲——前翻从自由边掀走当前页，后翻从书脊边把上一页盖回；
 /// 负责手势状态机、弹簧/定时动画与三页纹理槽位管理，底层 GPU 管线与光栅化委托给 `CurlMetalRenderer`。
 @MainActor
-final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
+final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
     let controller: UIViewController
+    var hostController: UIViewController { controller }
     var onCommitTurn: ((Bool) -> Void)?
     var onTurnInterrupted: (() -> Void)?
     var onTap: ((CGPoint) -> Void)?
@@ -301,10 +302,6 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
         CurlGeometry.curlRadius(progress: progress, width: width)
     }
 
-    static func creaseNormal(rightSide: Bool, tilt: Float) -> SIMD2<Float> {
-        CurlGeometry.creaseNormal(rightSide: rightSide, tilt: tilt)
-    }
-
     static func creaseOrigin(progress: Float, rightSide: Bool, anchorY: Float, size: SIMD2<Float>, radius: Float) -> SIMD2<Float> {
         CurlGeometry.creaseOrigin(progress: progress, rightSide: rightSide, anchorY: anchorY, size: size, radius: radius)
     }
@@ -352,7 +349,7 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
     }
 
     @discardableResult
-    func animateTurn(forward: Bool, duration: Double, originYRatio: Float?) -> Bool {
+    func animateTurn(forward: Bool, duration: Double, originYRatio: Float? = nil) -> Bool {
         guard targetTexture(forward: forward) != nil,
               animation == nil, activeProgrammaticID == nil, progress < 0.001 else {
             CurlLog.log("animateTurn: refused forward=\(forward) target=\(targetTexture(forward: forward) != nil) anim=\(animation != nil) prog=\(progress)")
@@ -394,7 +391,7 @@ final class MetalCurlPager: NSObject, CurlPaging, UIGestureRecognizerDelegate {
         return true
     }
 
-    func accelerateActiveTurn(targetDuration: Double) {
+    func accelerateActiveTurn(targetDuration: Double = 0.12) {
         guard case .timed(_, let to, let start, let duration, let peakTilt, let commitDirection) = animation else { return }
         let clampedTarget = min(max(targetDuration, 0.045), 0.24)
         let now = CACurrentMediaTime()

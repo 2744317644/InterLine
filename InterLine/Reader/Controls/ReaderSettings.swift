@@ -494,17 +494,6 @@ struct ReaderSettings: Codable, Equatable {
         }
     }
 
-    func themeDescription(systemIsDark: Bool, screenBrightness: Double = 0.5, at date: Date = .now) -> String {
-        if customColorsEnabled { return "自定义配色" }
-        if isNight(at: date) { return "自动夜间 · 深色" }
-        if let preset = themePreset {
-            let dark = effectiveColorModeIsDark(systemIsDark: systemIsDark, screenBrightness: screenBrightness, at: date)
-            return "\(preset.displayName) · \(dark ? "深色" : "浅色")"
-        }
-        if theme == .auto { return systemIsDark ? "系统 · 深色" : "系统 · 浅色" }
-        return theme.displayName
-    }
-
     var isAutoNightEnabled: Bool {
         autoNight ?? false
     }

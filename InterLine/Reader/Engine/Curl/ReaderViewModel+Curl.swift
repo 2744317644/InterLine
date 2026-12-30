@@ -33,9 +33,10 @@ extension ReaderViewModel {
             removeCurlPager()
         }
         guard let host = navigator.parent, let view = navigator.view else { return }
-        // 默认自研 Metal 卷页；UserDefaults "reading.curl.metal" = false 回退系统卷页对照。
-        let useMetal = UserDefaults.standard.object(forKey: "reading.curl.metal") as? Bool ?? true
-        let pager: any CurlPaging = (useMetal ? MetalCurlPager.make() : nil) ?? PageCurlPager()
+        guard let pager = MetalCurlPager.make() else {
+            CurlLog.log("pager: MetalCurlPager unavailable, fallback to snapshot transition")
+            return
+        }
         pager.isRTL = navigator.presentation.readingProgression == .rtl
         pager.canvasColor = effectiveCanvasUIColor
         // 安装阶段处于 SwiftUI makeUIViewController 期间、视图尚未上窗，不能用强制提交截图
@@ -156,7 +157,7 @@ extension ReaderViewModel {
         pager.hostController.didMove(toParent: host)
         pager.attachGestureHost(host.view)
         curlPager = pager
-        CurlLog.log("pager: installed \(type(of: pager)) metal=\(useMetal)")
+        CurlLog.log("pager: installed MetalCurlPager")
         refreshCurlSnapshots()
     }
 
@@ -293,7 +294,7 @@ extension ReaderViewModel {
     /// 动画结束（onCommitTurn 已触发并轮转）后应用预取结果：补位置状态并挂上下一侧邻居快照，
     /// 完成后才释放翻页串行化 continuation 与 Metal 遮罩，保证底层 WebView 已稳稳停在目标页，
     /// 且紧随其后的点击能直接开始下一次卷页。
-    func finishCurlPrefetch(_ prefetch: CurlPrefetch, pager: any CurlPaging, generation: Int) {
+    func finishCurlPrefetch(_ prefetch: CurlPrefetch, pager: MetalCurlPager, generation: Int) {
         Task { @MainActor [weak self] in
             await prefetch.task?.value
             guard let self else { return }
@@ -540,7 +541,7 @@ extension ReaderViewModel {
         guard token == curlCaptureToken else { return (nil, true) }
 
         // 后台线程立即开始合成 + GPU 纹理上传，与主线程返程导航完全并行。
-        let deviceBox = SendableDeviceBox(device: (curlPager as? MetalCurlPager)?.metalDevice)
+        let deviceBox = SendableDeviceBox(device: curlPager?.metalDevice)
         let buildTask: Task<BuiltCurlSnapshot?, Never>? = raw.map { capture in
             Task.detached(priority: .userInitiated) {
                 guard let built = CurlMetalRenderer.buildCompositeSnapshot(
@@ -766,7 +767,7 @@ extension ReaderViewModel {
     /// 整屏像素合成、纯白检测与 GPU 纹理上传全部在后台线程完成，不阻塞 120Hz 主线程。
     func captureCurlPageView() async -> UIView? {
         guard let raw = await captureCurlPageRaw() else { return nil }
-        let deviceBox = SendableDeviceBox(device: (curlPager as? MetalCurlPager)?.metalDevice)
+        let deviceBox = SendableDeviceBox(device: curlPager?.metalDevice)
         let built = await Task.detached(priority: .userInitiated) { () -> BuiltCurlSnapshot? in
             guard let result = CurlMetalRenderer.buildCompositeSnapshot(
                 device: deviceBox.device,
@@ -787,33 +788,6 @@ extension ReaderViewModel {
         activeCurlTurnTicket = nil
         curlTurnContinuation?.resume(returning: moved)
         curlTurnContinuation = nil
-    }
-
-    /// 卷页模式连点快进：先收起旧快照露出底层真实页面，连续直达翻页不做中间页截图，
-    /// 队列清空后再异步重同步最终页快照，实现「连点 N 下、松手即停在第 N 页」。
-    func performCurlBurstTurn(forward: Bool, count: Int) async -> Bool {
-        CurlLog.log("curlBurst: forward=\(forward) count=\(count)")
-        if let pager = curlPager {
-            pager.reset()
-            pager.clearNeighbors()
-            pager.setCurrent(view: nil)
-        }
-        let options = NavigatorGoOptions(animated: false)
-        var moved = false
-        // 与非卷页批量翻页一致：页间留出节流，避免 WebView 位置尚未解析时 goForward 提前返回 false 而少翻页。
-        let interval = max(0.03, 0.3 / Double(max(count, 1)))
-        for i in 0..<count {
-            guard !Task.isCancelled else { break }
-            let step = forward
-                ? await navigator.goForward(options: options)
-                : await navigator.goBackward(options: options)
-            if !step { break }
-            moved = true
-            if i < count - 1 {
-                try? await Task.sleep(for: .seconds(interval))
-            }
-        }
-        return moved
     }
 
     /// 卷页层吞掉了全部触摸，正文链接与脚注引用无法响应。
@@ -860,9 +834,9 @@ extension ReaderViewModel {
     }
 
     #if DEBUG
-    var debugCurlPager: (any CurlPaging)? { curlPager }
+    var debugCurlPager: MetalCurlPager? { curlPager }
     var debugHasCurlResyncTask: Bool { curlResyncTask != nil }
-    func debugInstallCurlPager(_ pager: any CurlPaging) {
+    func debugInstallCurlPager(_ pager: MetalCurlPager) {
         curlPager = pager
     }
     #endif
