@@ -659,7 +659,9 @@ final class CurlEngineTests: XCTestCase {
         XCTAssertEqual(CurlGeometry.slideShadowLift(deckProgress: 1), 0, accuracy: 1e-4)
         XCTAssertEqual(CurlGeometry.slideShadowLift(deckProgress: 0.5), 1, accuracy: 1e-4)
 
-        // 2. 离屏渲染验证前翻「下一页从右侧推入盖住当前页」与后翻「当前页向右抽走露出上一页」。
+        // 2. 离屏渲染验证 Apple Books 书页纸叠顺序：
+        //    - 前翻：当前页（红）在上层往左划走，右半屏露出底层的下一页（蓝）；
+        //    - 后翻：上一页（蓝）在上层从左侧拉回盖在当前页（红）上。
         let pager = try XCTUnwrap(MetalCurlPager.make())
         pager.transitionMode = .slide
         pager.canvasColor = .white
@@ -671,23 +673,55 @@ final class CurlEngineTests: XCTestCase {
         let fwdHalf = try XCTUnwrap(pager.debugRenderFrame(progress: 0.5, forward: true))
         let fwd1 = try XCTUnwrap(pager.debugRenderFrame(progress: 1, forward: true))
         let c0 = colorRatios(fwd0)
-        let cHalf = colorRatios(fwdHalf)
         let c1 = colorRatios(fwd1)
         if (c0.red + c0.blue + c0.paper == 0 && c1.red + c1.blue + c1.paper == 0) || (c0.paper > 0.99 && c1.paper > 0.99) {
             throw XCTSkip("模拟器 Metal 未产出几何，跳过像素断言")
         }
         XCTAssertGreaterThan(c0.red, 0.9, "推叠滑动起点应整页显示当前页（红）")
-        XCTAssertGreaterThan(cHalf.red, 0.35, "推叠前翻半程左侧应露出微暗的当前页（红）")
-        XCTAssertGreaterThan(cHalf.blue, 0.40, "推叠前翻半程右侧应推入下一页（蓝）")
-        XCTAssertGreaterThan(c1.blue, 0.9, "推叠前翻终点应完整覆盖为下一页（蓝）")
+        let fwdLeft = horizontalHalfColorRatios(fwdHalf, leftHalf: true)
+        let fwdRight = horizontalHalfColorRatios(fwdHalf, leftHalf: false)
+        XCTAssertGreaterThan(fwdLeft.red, 0.85, "前翻半程左半屏必须为上层正在向左划走的当前页（红）")
+        XCTAssertGreaterThan(fwdRight.blue, 0.85, "前翻半程右半屏必须为底层露出的下一页（蓝）")
+        XCTAssertGreaterThan(c1.blue, 0.9, "推叠前翻终点应完整露出下一页（蓝）")
 
         let backHalf = try XCTUnwrap(pager.debugRenderFrame(progress: 0.5, forward: false))
         let back1 = try XCTUnwrap(pager.debugRenderFrame(progress: 1, forward: false))
-        let cbHalf = colorRatios(backHalf)
+        let backLeft = horizontalHalfColorRatios(backHalf, leftHalf: true)
+        let backRight = horizontalHalfColorRatios(backHalf, leftHalf: false)
         let cb1 = colorRatios(back1)
-        XCTAssertGreaterThan(cbHalf.red, 0.40, "推叠后翻半程右侧应为正在抽走的当前页（红）")
-        XCTAssertGreaterThan(cbHalf.blue, 0.35, "推叠后翻半程左侧应露出回位中的上一页（蓝）")
-        XCTAssertGreaterThan(cb1.blue, 0.9, "推叠后翻终点应完整恢复为上一页（蓝）")
+        XCTAssertGreaterThan(backLeft.blue, 0.85, "后翻半程左半屏必须为上层从左侧拉回的上一页（蓝）")
+        XCTAssertGreaterThan(backRight.red, 0.85, "后翻半程右半屏必须为底层的当前页（红）")
+        XCTAssertGreaterThan(cb1.blue, 0.9, "推叠后翻终点应完整铺平上一页（蓝）")
+    }
+
+    private func horizontalHalfColorRatios(_ image: UIImage, leftHalf: Bool) -> (red: Double, blue: Double, paper: Double) {
+        guard let cgImage = image.cgImage else { return (0, 0, 0) }
+        let n = 64
+        var data = [UInt8](repeating: 0, count: n * n * 4)
+        guard let context = CGContext(
+            data: &data,
+            width: n,
+            height: n,
+            bitsPerComponent: 8,
+            bytesPerRow: n * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        ) else { return (0, 0, 0) }
+        context.interpolationQuality = .none
+        context.draw(cgImage, in: CGRect(x: 0, y: 0, width: n, height: n))
+        let xRange = leftHalf ? 0..<(n / 2) : (n / 2)..<n
+        var red = 0, blue = 0, paper = 0, total = 0
+        for y in 0..<n {
+            for x in xRange {
+                let i = (y * n + x) * 4
+                let b = Int(data[i]), g = Int(data[i + 1]), r = Int(data[i + 2])
+                if r > 150 && g < 100 && b < 100 { red += 1 }
+                else if b > 150 && r < 100 && g < 100 { blue += 1 }
+                else if max(r, g, b) - min(r, g, b) < 80 && min(r, g, b) > 120 { paper += 1 }
+                total += 1
+            }
+        }
+        return (Double(red) / Double(total), Double(blue) / Double(total), Double(paper) / Double(total))
     }
 
     private func textPageView() -> UIImageView {

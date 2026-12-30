@@ -100,9 +100,9 @@ enum CurlGeometry {
         return min(max(value / max(norm, 1e-5), 0), 1)
     }
 
-    /// 卡片推叠模式进度映射：
-    /// - 前翻（forward=true）：顶层下一页从侧边推上来盖住当前页，`deckProgress = 0 → 1`；
-    /// - 后翻（forward=false）：顶层当前页向侧边抽走露出底层上一页，`deckProgress = 1 → 0`；
+    /// 书页纸叠滑动进度映射（页码小在上、页码大在下，与 Apple Books 一致）：
+    /// - 前翻（forward=true）：上层当前页向左划走露出底层下一页，`deckProgress = 0 → 1`；
+    /// - 后翻（forward=false）：上层上一页从左侧向右拉回盖住当前页，`deckProgress = 1 → 0`；
     /// - 边界微拉：直接保留轻拉阻尼位移。
     static func slideDeckProgress(userProgress: Float, forward: Bool, isBoundaryTug: Bool) -> Float {
         let p = min(max(userProgress, 0), 1)
@@ -279,16 +279,16 @@ enum CurlGeometry {
             float shiftX = 0.0;
             float zNdc = 0.5;
             if (u.isUnderlying > 0.5) {
-                // 底层旧页轻微退让视差（最多 18% 屏宽），营造纸叠推入纵深感
-                shiftX = -sign * u.viewport.x * 0.18 * p;
+                // 底层页（前翻为下一页、后翻为当前页）：随上层页划走从轻微侧偏（14%）柔和浮现归位
+                shiftX = sign * u.viewport.x * 0.14 * (1.0 - p);
                 zNdc = 0.85;
             } else if (u.taper > 0.5) {
                 // 边界橡皮筋轻拉
                 shiftX = -sign * u.viewport.x * p;
                 zNdc = 0.25;
             } else {
-                // 顶层新页从侧边推入（或后翻时当前页向侧边抽走）
-                shiftX = sign * u.viewport.x * (1.0 - p);
+                // 上层页（前翻当前页往左划走 0→-W，后翻上一页从左侧拉回 -W→0；RTL 自动镜像）
+                shiftX = -sign * u.viewport.x * p;
                 zNdc = 0.25;
             }
             float2 wp = float2(pixel.x + shiftX, pixel.y);
@@ -338,18 +338,18 @@ enum CurlGeometry {
             float paperLum = dot(u.paper.rgb, float3(0.299, 0.587, 0.114));
             float darkFactor = smoothstep(0.18, 0.0, paperLum);
             if (u.isUnderlying > 0.5) {
-                // 底层页随顶层推入柔和变暗，并在紧贴顶层页边处接收紧致接触影 + 宽软投影
+                // 上层页外露切边位置（LTR 为上层右缘 W*(1-p)，RTL 为上层左缘 W*p），底层在切边外侧接收投影并随揭开提亮
                 float edgeX = sign > 0.0 ? u.viewport.x * (1.0 - p) : u.viewport.x * p;
-                float dist = sign > 0.0 ? max(edgeX - in.position.x, 0.0) : max(in.position.x - edgeX, 0.0);
-                float dimStrength = mix(0.12, 0.22, darkFactor) * p;
+                float dist = sign > 0.0 ? max(in.position.x - edgeX, 0.0) : max(edgeX - in.position.x, 0.0);
+                float dimStrength = mix(0.11, 0.20, darkFactor) * (1.0 - p);
                 float tightShadow = exp(-dist / max(u.viewport.x * 0.012, 4.0)) * mix(0.16, 0.26, darkFactor) * u.lift;
                 float wideShadow = exp(-dist / max(u.viewport.x * 0.055, 16.0)) * mix(0.12, 0.18, darkFactor) * u.lift;
                 color.rgb *= max(1.0 - dimStrength - tightShadow - wideShadow, 0.0);
                 return float4(clamp(color.rgb, 0.0, 1.0), color.a);
             }
-            // 深色主题下给顶层推进页的前缘加 1.5px 极淡微光纸边，纯黑 OLED 屏下页面分界依然清晰
+            // 深色主题下给上层页外露切边（LTR 为右缘，RTL 为左缘）加 1.5px 极淡微光纸边，纯黑 OLED 下分界依然清晰
             if (u.lift > 0.001 && darkFactor > 0.01 && u.taper <= 0.5) {
-                float edgePx = sign > 0.0 ? in.uv.x * u.viewport.x : (1.0 - in.uv.x) * u.viewport.x;
+                float edgePx = sign > 0.0 ? (1.0 - in.uv.x) * u.viewport.x : in.uv.x * u.viewport.x;
                 float rim = smoothstep(2.5, 0.0, edgePx) * 0.09 * darkFactor * u.lift;
                 color.rgb = clamp(color.rgb + float3(rim), 0.0, 1.0);
             }

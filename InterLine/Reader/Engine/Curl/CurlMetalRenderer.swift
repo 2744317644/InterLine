@@ -400,8 +400,9 @@ final class CurlMetalRenderer {
         encoder.setRenderPipelineState(pipeline)
         var uniforms = uniforms
         if uniforms.mode > 0.5 {
-            // Apple Books 卡片推叠模式：整帧仅画 2 个平面四边形（4 三角形），120Hz 零网格开销。
-            if let underlying, uniforms.progress < 0.9999 {
+            // Apple Books 书页纸叠滑动模式：整帧仅画 2 个平面四边形（4 三角形），120Hz 零网格开销。
+            // deckProgress=0 时上层页满屏盖住底层，deckProgress=1 时上层页完全划出侧边、底层完整露出。
+            if let underlying, uniforms.progress > 0.0001 {
                 encoder.setDepthStencilState(flatDepthState)
                 encoder.setVertexBuffer(flatVertexBuffer, offset: 0, index: 0)
                 var base = uniforms
@@ -417,7 +418,7 @@ final class CurlMetalRenderer {
                     indexBufferOffset: 0
                 )
             }
-            if underlying == nil || uniforms.progress > 0.0001 {
+            if underlying == nil || uniforms.progress < 0.9999 {
                 encoder.setDepthStencilState(flatDepthState)
                 encoder.setVertexBuffer(flatVertexBuffer, offset: 0, index: 0)
                 encoder.setVertexBytes(&uniforms, length: MemoryLayout<CurlUniforms>.stride, index: 1)

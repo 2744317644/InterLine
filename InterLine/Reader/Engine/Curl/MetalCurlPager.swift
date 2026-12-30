@@ -5,7 +5,7 @@ import simd
 
 /// 自研 Metal 交互式翻页控制器：支持两种物理渲染模式——
 /// - `.curl`：实体书脊锥形卷曲（前翻从自由边掀走当前页，后翻从书脊边把上一页盖回）；
-/// - `.slide`：Apple Books 卡片推叠（前翻下一页带左缘投影从右侧推入、旧页轻微视差退让变暗，后翻对称抽走恢复）。
+/// - `.slide`：Apple Books 书页纸叠滑动（前翻当前页在上层向左划走、底层下一页带视差与投影浮现提亮，后翻上一页从左侧拉回盖住当前页）。
 /// 负责手势状态机、弹簧/定时动画与三页纹理槽位管理，底层 GPU 管线与光栅化委托给 `CurlMetalRenderer`。
 @MainActor
 final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
@@ -930,9 +930,9 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
         return (uniforms, curling, underlying)
     }
 
-    /// 解析 Apple Books 卡片推叠模式的顶层与底层页：
-    /// - 前翻：顶层为下一页从侧边推入盖在当前页上（deckProgress 0→1），底层当前页轻微退让并柔和变暗；
-    /// - 后翻：顶层为当前页向侧边抽走露出上一页（deckProgress 1→0），底层上一页同步回位提亮。
+    /// 解析 Apple Books 书页纸叠滑动模式的顶层与底层页（页码小在上、页码大在下）：
+    /// - 前翻：上层为当前页向左划走（deckProgress 0→1），底层下一页带切边投影与微视差浮现提亮；
+    /// - 后翻：上层为上一页从左侧拉回盖住当前页（deckProgress 1→0），底层当前页柔和退让变暗。
     private func resolveSlideDeckLayers(
         size: SIMD2<Float>,
         clampedProgress: Float,
@@ -946,7 +946,7 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
         if clampedProgress <= 0.0001 {
             let uniforms = CurlUniforms(
                 viewport: size,
-                progress: 1,
+                progress: 0,
                 radius: 1,
                 origin: .zero,
                 nDir: SIMD2(deckSign, 0),
@@ -991,7 +991,7 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
                 taper: 0,
                 mode: 1
             )
-            return (uniforms, nextTexture, currentTexture)
+            return (uniforms, currentTexture, nextTexture)
         }
 
         if !forward, let previousTexture {
@@ -1009,7 +1009,7 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
                 taper: 0,
                 mode: 1
             )
-            return (uniforms, currentTexture, previousTexture)
+            return (uniforms, previousTexture, currentTexture)
         }
 
         let tugSign: Float = dragOriginatesRight(forward: forward) ? 1 : -1
