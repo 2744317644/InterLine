@@ -1,4 +1,4 @@
-# 漫画阅读器模块（`InterLine/Comic/`）
+# 漫画阅读器模块（`Packages/Sources/ComicFeature/`）
 
 > **返回总文档**：[DEVELOPMENT.md](../DEVELOPMENT.md)
 

@@ -1,4 +1,4 @@
-# 书架、详情与数据层（`InterLine/App/` & `InterLine/Library/`）
+# 书架、详情与数据层（`InterLine/App/` & `Packages/Sources/InterLineCore/`）
 
 > **返回总文档**：[DEVELOPMENT.md](../DEVELOPMENT.md)
 
@@ -6,7 +6,7 @@
 
 ---
 
-## 1. 数据模型与持久化约定（`InterLine/Library/`）
+## 1. 数据模型与持久化约定（`Packages/Sources/InterLineCore/`）
 
 ### 1.1 SwiftData 核心模型
 - **`InterLineSchema.swift`**：冻结 `InterLineSchemaV1`（`1.0.0`）版本化模型契约、`InterLineMigrationPlan` 与统一容器工厂 `InterLineModelContainer.make(inMemory:/url:)`，兼容旧版无版本 SQLite 无损自动迁移。

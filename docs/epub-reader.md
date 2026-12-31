@@ -1,8 +1,8 @@
-# EPUB 电子书阅读器模块（`InterLine/Reader/`）
+# EPUB 电子书阅读器模块（`Packages/Sources/EpubFeature/Reader/`）
 
 > **返回总文档**：[DEVELOPMENT.md](../DEVELOPMENT.md)
 
-本文档说明基于 Readium Swift Toolkit `3.11.1` 构建的 EPUB 阅读引擎、样式注入管线、手势/进度控制、Apple Books 风格阅读设置流，以及自研 Metal 交互式卷页引擎（`InterLine/Reader/Curl/`）的设计要点。
+本文档说明基于 Readium Swift Toolkit `3.11.1` 构建的 EPUB 阅读引擎、样式注入管线、手势/进度控制、Apple Books 风格阅读设置流，以及自研 Metal 交互式卷页引擎（`Packages/Sources/EpubFeature/Reader/Curl/`）的设计要点。
 
 ---
 
@@ -19,9 +19,9 @@ flowchart LR
 ```
 
 - **二级目录分层**：
-  - `InterLine/Reader/ReaderScreen.swift`：全屏阅读入口，协调引擎视口、HUD 与设置弹窗。
-  - `InterLine/Reader/Engine/`：Readium 托管（`NavigatorContainer.swift`）、核心状态与生命周期（`ReaderViewModel.swift`）、整页底色与章节分页协调器（`PageCanvasCoordinator.swift`）、连点翻页队列协调器（`TurnQueueCoordinator.swift`）、翻页/目录/书签/预览文本（`ReaderViewModel+Navigation.swift`）、下滑阅读越界垂直切章（`ScrollChapterTransition.swift`）、样式与排版注入（`EastAsianCSS.swift`、`PublisherPanel.swift`、`ImageCentering.swift`、`ImportedFont.swift`、`ReaderContentsIndex.swift`）以及卷页引擎子目录 `Engine/Curl/`。
-  - `InterLine/Reader/Controls/`：偏好模型与 Apple Books 风格设置流（`ReaderSettings.swift`、`ReaderSettingsFlow.swift`、`ReaderCustomizeSheet.swift`、`ReaderSettingsComponents.swift`、`ReaderQuickSettings.swift`、`ReaderSettingsView.swift`、`ReadingOptionPicker.swift`）、HUD（`ReaderHUD.swift`、`ReadingHUDSettings.swift`）、目录（`TableOfContentsView.swift`）与脚注弹窗（`FootnotePopupView.swift`）。
+  - `Packages/Sources/EpubFeature/Reader/ReaderScreen.swift`：全屏阅读入口，协调引擎视口、HUD 与设置弹窗。
+  - `Packages/Sources/EpubFeature/Reader/Engine/`：Readium 托管（`NavigatorContainer.swift`）、核心状态与生命周期（`ReaderViewModel.swift`）、整页底色与章节分页协调器（`PageCanvasCoordinator.swift`）、连点翻页队列协调器（`TurnQueueCoordinator.swift`）、翻页/目录/书签/预览文本（`ReaderViewModel+Navigation.swift`）、下滑阅读越界垂直切章（`ScrollChapterTransition.swift`）、样式与排版注入（`EastAsianCSS.swift`、`PublisherPanel.swift`、`ImageCentering.swift`、`ImportedFont.swift`、`ReaderContentsIndex.swift`）以及卷页引擎子目录 `Engine/Curl/`。
+  - `Packages/Sources/EpubFeature/Reader/Controls/`：偏好模型与 Apple Books 风格设置流（`ReaderSettings.swift`、`ReaderSettingsFlow.swift`、`ReaderCustomizeSheet.swift`、`ReaderSettingsComponents.swift`、`ReaderQuickSettings.swift`、`ReaderSettingsView.swift`、`ReadingOptionPicker.swift`）、HUD（`ReaderHUD.swift`、`ReadingHUDSettings.swift`）、目录（`TableOfContentsView.swift`）与脚注弹窗（`FootnotePopupView.swift`）。
 
 ---
 
@@ -34,7 +34,7 @@ flowchart LR
    - 底部 HUD 显示开关或上下边距变化时，`ReaderScreen` 触发 `ReaderViewModel.syncContentInsets()`，直接更新 `navigator.additionalSafeAreaInsets`（零重建、无闪烁、无底部多余留白）。
    - `applyCanvasColor` 仅修改包含 `WKWebView` 的严格祖先容器底色，绝不给 iOS 26 `UIScrollView` 内部浮层/边缘效果兄弟视图涂不透明色，彻底防止后台返回后正文空白；同时记录 `lastAppliedSystemIsDark` 过滤 iOS 后台切屏快照触发的虚假深浅色翻转。
 3. **专项渲染增强（位于 `Engine/`）**：
-   - **`EastAsianCSS.swift` & `InterLine/Resources/cjk.css`**：限定 `:lang(zh*)/:lang(ja)` 的东亚排版规则（避头尾、两端对齐、首行缩进排除标题/图注/居中段、着重号代替中文斜体同时保护西文斜体、防图片溢出与图文防跨页截断）。
+   - **`EastAsianCSS.swift` & `Packages/Sources/EpubFeature/Resources/cjk.css`**：限定 `:lang(zh*)/:lang(ja)` 的东亚排版规则（避头尾、两端对齐、首行缩进排除标题/图注/居中段、着重号代替中文斜体同时保护西文斜体、防图片溢出与图文防跨页截断）。
    - **`PublisherPanel.swift`**：识别出版商彩底/红底/黑底面板并在分页边界处自然延伸至整页背景，避免半截色块割裂；`documentEnd` 仅在明确探测到特殊底色时早报（避免普通页与延迟样式章双发消息），`ReaderViewModel` 预缓存排序后的全书路径并推迟 120Hz 翻页动画期间的 `@Published pageBackground` / 隐藏态工具栏深浅色重建，杜绝特殊背景页翻页掉帧。
    - **`ImageCentering.swift`**：流式 EPUB 的纯图片章节自动水平垂直居中；深色模式下智能检测并提亮大面积透明插画中的深色线条。
    - **`ImportedFont.swift`**：管理用户导入的 TTF/OTF 自定义字体（沙盒落盘、CoreText 预览注册与 Readium `fontFamily` 注入）。
@@ -58,7 +58,7 @@ flowchart LR
 
 ---
 
-## 4. 交互式 Metal 翻页引擎（`InterLine/Reader/Engine/Curl/`）
+## 4. 交互式 Metal 翻页引擎（`Packages/Sources/CurlEngine/`）
 
 卷页与滑动模式下平时保持**空闲透传**（隐藏 Metal 层但保留三张 GPU 纹理温热驻留），横向拖拽或点击翻页第 0 帧零延迟唤醒 Metal 动画（`.curl` 为实体书脊 3D 卷页，`.slide` 为 Apple Books 书页纸叠滑动：前翻当前页在上层向左划走、底层下一页带切边投影与微视差浮现提亮，后翻上一页从左侧拉回盖住当前页），真实翻页（`navigator.goForward/Backward`）与邻居预捕获在遮罩态下静默完成。
 

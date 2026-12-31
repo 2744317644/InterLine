@@ -1,8 +1,8 @@
-# 原生组件与交互规范（`InterLine/UI/`）
+# 原生组件与交互规范（`Packages/Sources/InterLineCore/`）
 
 > **返回总文档**：[DEVELOPMENT.md](../DEVELOPMENT.md)
 
-本文档定义 InterLine（行间）的 **iOS 原生 SwiftUI / UIKit 优先开发准则**、iOS 26/27 Liquid Glass 使用边界、触觉反馈与辅助功能约定，以及 `InterLine/UI/` 通用交互基础设施的维护说明。
+本文档定义 InterLine（行间）的 **iOS 原生 SwiftUI / UIKit 优先开发准则**、iOS 26/27 Liquid Glass 使用边界、触觉反馈与辅助功能约定，以及 `Packages/Sources/InterLineCore/` 通用交互基础设施的维护说明。
 
 ---
 
@@ -36,7 +36,7 @@
 
 ---
 
-## 3. `InterLine/UI/` 核心文件职责
+## 3. `Packages/Sources/InterLineCore/` 核心文件职责
 
 | 文件 | 职责说明 |
 | --- | --- |
