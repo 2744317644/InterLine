@@ -144,6 +144,25 @@ extension ReaderViewModel {
         resumeCurlTurnContinuation(false)
     }
 
+    /// 判断当前翻页是否允许借用快翻纯白占位动画起飞：
+    /// 仅在卷页模式下、未到达对应方向全书首/末页边界、确实因快翻/跨章跳过该侧邻页捕获且当前页纹理有效时放行，
+    /// 彻底杜绝第一页往回翻或最后一页往前翻空播翻页动画。
+    func canUseRapidCurlPlaceholder(
+        forward: Bool,
+        style: ReaderPageTurnStyle,
+        pace: PageTurnPaceTracker.Pace,
+        pager: MetalCurlPager
+    ) -> Bool {
+        let atBoundary = forward ? isAtLastPageOfBook() : isAtFirstPageOfBook()
+        guard !atBoundary else { return false }
+        let skippedTarget = forward ? curlSkippedNextForRapid : curlSkippedPreviousForRapid
+        let isRapidPace = pace.factor < 0.72 || !pendingTurns.isEmpty
+        return style == .curl
+            && skippedTarget
+            && !pager.needsCurrent
+            && (isRapidPace || !pager.canAnimateTurn(forward: forward))
+    }
+
     func performTurn(
         forward: Bool,
         animated: Bool?,
@@ -167,13 +186,13 @@ extension ReaderViewModel {
                 if forward { curlSkippedNextForRapid = false } else { curlSkippedPreviousForRapid = false }
                 pendingTurns.removeAll()
             }
-            let skippedTarget = forward ? curlSkippedNextForRapid : curlSkippedPreviousForRapid
             let isRapidPace = pace.factor < 0.72 || !pendingTurns.isEmpty
-            let allowRapidPlaceholder = style == .curl
-                && !atBoundary
-                && skippedTarget
-                && !pager.needsCurrent
-                && (isRapidPace || !pager.canAnimateTurn(forward: forward))
+            let allowRapidPlaceholder = canUseRapidCurlPlaceholder(
+                forward: forward,
+                style: style,
+                pace: pace,
+                pager: pager
+            )
             if curlPager === pager, !atBoundary, (pager.canAnimateTurn(forward: forward) || allowRapidPlaceholder) {
                 let usingPlaceholder = !pager.canAnimateTurn(forward: forward) && allowRapidPlaceholder
                 resumeCurlTurnContinuation(false)

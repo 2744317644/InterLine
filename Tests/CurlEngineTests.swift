@@ -1239,14 +1239,29 @@ final class CurlEngineTests: XCTestCase {
             reader.curlSkippedPreviousForRapid = false
             XCTAssertFalse(pager.canAnimateTurn(forward: true))
             XCTAssertFalse(pager.canAnimateTurn(forward: false))
-            // 模拟末页往前翻：不得启动 Metal 占位翻页动画
-            _ = await reader.performTurn(forward: true, animated: true, originYRatio: 0.68, pace: fastPace)
-            XCTAssertFalse(pager.isAnimatingOrDragging, "\(style) 模式在末页（无下一页且非快翻跳过）不得启动占位翻页动画")
-            XCTAssertFalse(reader.curlSkippedNextForRapid)
-            // 模拟首页往回翻：同样不得启动 Metal 占位翻页动画
-            _ = await reader.performTurn(forward: false, animated: true, originYRatio: 0.68, pace: fastPace)
-            XCTAssertFalse(pager.isAnimatingOrDragging, "\(style) 模式在首页（无上一页且非快翻跳过）不得启动占位翻页动画")
-            XCTAssertFalse(reader.curlSkippedPreviousForRapid)
+
+            // 模拟末页往前翻与首页往回翻：非快翻跳过时，不得借用占位起飞，且 MetalCurlPager 拒绝空播任何动画
+            let allowForward = reader.canUseRapidCurlPlaceholder(forward: true, style: style, pace: fastPace, pager: pager)
+            XCTAssertFalse(allowForward, "\(style) 模式在末页（无下一页且非快翻跳过）不得放行占位翻页")
+            XCTAssertFalse(pager.animateTurn(forward: true, duration: fastPace.curlDuration, allowRapidPlaceholder: allowForward))
+            XCTAssertFalse(pager.isAnimatingOrDragging)
+
+            let allowBackward = reader.canUseRapidCurlPlaceholder(forward: false, style: style, pace: fastPace, pager: pager)
+            XCTAssertFalse(allowBackward, "\(style) 模式在首页（无上一页且非快翻跳过）不得放行占位翻页")
+            XCTAssertFalse(pager.animateTurn(forward: false, duration: fastPace.curlDuration, allowRapidPlaceholder: allowBackward))
+            XCTAssertFalse(pager.isAnimatingOrDragging)
+
+            // 仅在卷页模式下且明确因快翻/跨章跳过邻页捕获（非边界）时才允许前/后翻占位接力；滑动模式始终禁用卷页占位
+            reader.curlSkippedNextForRapid = true
+            reader.curlSkippedPreviousForRapid = true
+            XCTAssertEqual(
+                reader.canUseRapidCurlPlaceholder(forward: true, style: style, pace: fastPace, pager: pager),
+                style == .curl
+            )
+            XCTAssertEqual(
+                reader.canUseRapidCurlPlaceholder(forward: false, style: style, pace: fastPace, pager: pager),
+                style == .curl
+            )
         }
 
         // 2. 漫画分页（卷页 / 滑动）：在第一页往回翻、最后一页往前翻均严格不触发任何动画。
