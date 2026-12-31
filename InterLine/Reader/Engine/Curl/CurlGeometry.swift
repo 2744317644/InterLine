@@ -63,10 +63,10 @@ enum CurlGeometry {
         return SIMD4(1, 1, 1, 1)
     }
 
-    /// 纤薄真纸卷筒半径（对标 Apple Books）：起止柔和收紧，中段保持精致紧致的圆柱弧宽。
+    /// 纤薄真纸卷筒半径（对标 Apple Books）：收紧至 0.050×屏宽，起止柔和收紧，中段纤薄精致立体。
     static func curlRadius(progress: Float, width: Float) -> Float {
         let p = min(max(progress, 0), 1)
-        let base = max(width * 0.058, 1)
+        let base = max(width * 0.050, 1)
         return base * (0.48 + 0.52 * sin(p * .pi * 0.88))
     }
 
@@ -174,10 +174,10 @@ enum CurlGeometry {
     }
 
     /// 根据点击高度估算常规程序化翻页中段的克制自然倾角（参考 Apple Books 常规点击翻页，
-    /// 仅微斜 5°–9° 保持利落，大幅偏折留给手动抓角拖拽）。
+    /// 拇指热区约 6°–9° 灵动微斜，大幅偏折留给手动抓角拖拽）。
     static func programmaticPeakTilt(originYRatio: Float) -> Float {
         let clamped = min(max(originYRatio, 0.15), 0.85)
-        return min(max((clamped - 0.5) * 0.38, -0.15), 0.15)
+        return min(max((clamped - 0.5) * 0.50, -0.20), 0.20)
     }
 
     /// 阴影与透视抬升系数：在 meshProgress 接近 0 或 1 时平滑归零，消除首尾硬跳变。
@@ -510,14 +510,14 @@ enum CurlGeometry {
         float b = dot(rel, u.nDir);
         float r = max(in.localR, 1.0);
 
-        // 第一层：静止底层页（随圆锥局部半径自然扩散的干净软阴影：尖端紧凑、宽端柔和浮空）
+        // 第一层：静止底层页（随圆锥局部半径自然扩散的干净软阴影：紧贴卷脊一侧利落立体，让白纸卷在白底上清晰跃出）
         if (u.isUnderlying > 0.5) {
             float4 color = frontTex.sample(s, in.uv);
             if (b > 0.0 && u.lift > 0.0001) {
                 float rLocal = localCurlRadius(pixel, u);
-                float d = max(b - rLocal * 0.85, 0.0);
-                float tightShadow = exp(-d / max(rLocal * 0.30, 5.0)) * 0.14 * u.lift;
-                float wideShadow = exp(-d / max(rLocal * 1.45, 16.0)) * 0.16 * u.lift;
+                float d = max(b - rLocal * 0.82, 0.0);
+                float tightShadow = exp(-d / max(rLocal * 0.24, 4.5)) * 0.21 * u.lift;
+                float wideShadow = exp(-d / max(rLocal * 1.40, 15.0)) * 0.16 * u.lift;
                 color.rgb *= max(1.0 - tightShadow - wideShadow, 0.0);
             }
             return color;
@@ -578,8 +578,8 @@ enum CurlGeometry {
             float maxB = max(b + max(tMax, 0.0), 0.0);
             float flapExtent = max(maxB - 3.14159265 * r, 0.0);
             float distPastFlap = max(-(b + flapExtent), 0.0);
-            float flapShadow = exp(-distPastFlap / max(r * 1.15, 14.0)) * 0.14 * u.lift;
-            float contactShadow = exp(-distPastFlap / max(r * 0.25, 5.0)) * 0.10 * u.lift;
+            float flapShadow = exp(-distPastFlap / max(r * 1.18, 14.0)) * 0.17 * u.lift;
+            float contactShadow = exp(-distPastFlap / max(r * 0.24, 5.0)) * 0.13 * u.lift;
             color.rgb *= max(1.0 - flapShadow - contactShadow, 0.0);
         } else {
             float grazing = 1.0 - clamp(in.normal.z, 0.0, 1.0);

@@ -135,6 +135,7 @@ extension ReaderViewModel {
         isDeferringCurlMaskForResync = false
         isFinishingCurlPrefetch = false
         curlSkippedNextForRapid = false
+        curlSkippedPreviousForRapid = false
         curlPrefetch = nil
         curlCommitNeedsResync = false
         syncCurlMaskingState()
@@ -159,20 +160,21 @@ extension ReaderViewModel {
             await curlCommitTask?.value
             await curlCaptureTask?.value
             guard !Task.isCancelled else { return false }
-            // 仅在「上次快翻确实跳过了邻页捕获」且「未到达全书末页」时才允许纯白占位起飞；
-            // 真正停在最后一页时（nextTexture == nil）绝不空播任何翻页动画。
-            let atEnd = forward && isAtLastPageOfBook()
-            if atEnd {
-                curlSkippedNextForRapid = false
+            // 仅在「上次快翻/跨章确实跳过了对应侧邻页捕获」且「未到达全书首/末页」时才允许占位起飞；
+            // 真正停在第一页往回翻或最后一页往前翻时绝不空播任何翻页动画。
+            let atBoundary = forward ? isAtLastPageOfBook() : isAtFirstPageOfBook()
+            if atBoundary {
+                if forward { curlSkippedNextForRapid = false } else { curlSkippedPreviousForRapid = false }
                 pendingTurns.removeAll()
             }
+            let skippedTarget = forward ? curlSkippedNextForRapid : curlSkippedPreviousForRapid
+            let isRapidPace = pace.factor < 0.72 || !pendingTurns.isEmpty
             let allowRapidPlaceholder = style == .curl
-                && forward
-                && !atEnd
-                && curlSkippedNextForRapid
+                && !atBoundary
+                && skippedTarget
                 && !pager.needsCurrent
-                && (pace.factor < 0.78 || !pendingTurns.isEmpty)
-            if curlPager === pager, !atEnd, (pager.canAnimateTurn(forward: forward) || allowRapidPlaceholder) {
+                && (isRapidPace || !pager.canAnimateTurn(forward: forward))
+            if curlPager === pager, !atBoundary, (pager.canAnimateTurn(forward: forward) || allowRapidPlaceholder) {
                 let usingPlaceholder = !pager.canAnimateTurn(forward: forward) && allowRapidPlaceholder
                 resumeCurlTurnContinuation(false)
                 curlTurnTicket += 1
@@ -192,7 +194,8 @@ extension ReaderViewModel {
                         beginCurlProgrammaticPrefetch(
                             forward: forward,
                             ticket: ticket,
-                            rapidPlaceholder: usingPlaceholder
+                            rapidPlaceholder: usingPlaceholder,
+                            isRapidPace: isRapidPace
                         )
                     } else {
                         resumeCurlTurnContinuation(false, ticket: ticket)

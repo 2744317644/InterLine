@@ -279,6 +279,11 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
         previousTexture = restoredTexture(stashedPrevious, for: view) ?? renderer.makeTexture(from: view)
         stashedPrevious = nil
         CurlLog.log("setPrevious: texture=\(previousTexture != nil)")
+        // 后翻占位期间一旦真实上一页纹理热切就位，立刻恢复正面正文展示，落定绝不白页。
+        if previousTexture != nil && isRapidPlaceholderTurn && !renderForward {
+            activeFrontBlank = 0
+            targetFrontBlank = 0
+        }
         if progress > 0.0001 && displayLink == nil { render() }
     }
 
@@ -472,7 +477,7 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
         originYRatio: Float? = nil,
         allowRapidPlaceholder: Bool = false
     ) -> Bool {
-        let canPlaceholder = allowRapidPlaceholder && transitionMode == .curl && forward && currentTexture != nil
+        let canPlaceholder = allowRapidPlaceholder && transitionMode == .curl && currentTexture != nil
         let hasTarget = targetTexture(forward: forward) != nil
         guard (hasTarget || canPlaceholder),
               animation == nil, activeProgrammaticID == nil, progress < 0.001 else {
@@ -496,13 +501,15 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
         curlAnchorY = size.y * yRatio
         curlForward = forward
         renderForward = forward
-        curlTilt = 0
+        // 起手即带克制自然微倾（避免从死板垂直 0° 起步），与 Apple Books 灵动微斜卷脊对齐。
+        curlTilt = transitionMode == .slide ? 0 : peakTilt * 0.55
         dragConeFactor = 0
         // 快速连续点击（节奏加速至 < 0.34s、已有退场叠页在飞或进入快翻纯白占位）关闭纸背透字；
-        // 前翻快翻时过渡页正面同步切为洁净纯纸面（仅底层露出目标页正文），对齐 Apple Books 连翻效果。
+        // 前翻快翻时过渡页正面同步切为洁净纯纸面（仅底层露出目标页正文），对齐 Apple Books 连翻效果；
+        // 后翻占位在上一页纹理尚未热切进来前短暂以纯纸面展开，一旦热切完成立刻还原真实正文。
         let isRapidTurn = usingPlaceholder || duration < 0.34 || !retiringSheets.isEmpty
         activeBackBleed = isRapidTurn ? 0 : CurlGeometry.standardBackBleed
-        let blankFront: Float = (isRapidTurn && forward && transitionMode == .curl) ? 1 : 0
+        let blankFront: Float = (isRapidTurn && transitionMode == .curl && (forward || usingPlaceholder)) ? 1 : 0
         activeFrontBlank = blankFront
         targetFrontBlank = blankFront
         progress = 0
@@ -571,7 +578,7 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
             texture = currentTexture
             baseTexture = nil
         } else {
-            texture = previousTexture
+            texture = previousTexture ?? (isRapidPlaceholderTurn ? currentTexture : nil)
             baseTexture = currentTexture
         }
         guard let texture else { return }
@@ -579,9 +586,9 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
             retiringSheets.removeAll()
         }
         // 卷页退场保持自然从容惯性（不强行猛踹过中线），让 2–3 张纯白纸页在右半屏至中段自然叠飞；
-        // 仅在越过 65% 后启用保底巡航速干脆离屏。
-        let resolvedVelocity: Float = transitionMode == .curl ? min(max(velocity, 1.05), 2.2) : max(velocity, 1.35)
-        let resolvedStiffness: Float = transitionMode == .curl ? min(max(stiffness, 250), 320) : max(stiffness, 360)
+        // 仅在越过 72% 后启用保底巡航速干脆离屏。
+        let resolvedVelocity: Float = transitionMode == .curl ? min(max(velocity, 0.90), 1.70) : max(velocity, 1.35)
+        let resolvedStiffness: Float = transitionMode == .curl ? min(max(stiffness, 215), 260) : max(stiffness, 360)
         retiringSheets.append(RetiringSheet(
             texture: texture,
             baseTexture: baseTexture,
@@ -594,7 +601,7 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
             tilt: curlTilt,
             dragConeFactor: dragConeFactor,
             backBleed: 0,
-            frontBlank: (forward && transitionMode == .curl) ? 1 : 0
+            frontBlank: (transitionMode == .curl && (forward || activeFrontBlank > 0.5)) ? 1 : 0
         ))
         if retiringSheets.count > Self.maxRetiringSheets {
             retiringSheets.removeFirst(retiringSheets.count - Self.maxRetiringSheets)
@@ -1045,10 +1052,10 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
             let damping = Self.springDamping(stiffness: sheet.stiffness, target: 1)
             let acceleration = sheet.stiffness * (1 - sheet.progress) - damping * sheet.velocity
             sheet.velocity += acceleration * dt
-            // 右半屏与中段（0...0.65）保持从容自然滑行，使多层白纸在屏幕大面积优雅叠飞；
-            // 越过 65% 进入左三分之一后启用保底离屏巡航速，干脆飞出左边缘不拖尾。
-            let minExitSpeed: Float = sheet.mode == .curl ? 1.35 : 1.15
-            if sheet.progress > 0.65, sheet.velocity < minExitSpeed {
+            // 右半屏与中段（0...0.72）保持从容自然滑行，使多层白纸在屏幕大面积优雅叠飞；
+            // 越过 72% 进入最左四分之一后启用保底离屏巡航速，干脆飞出左边缘不拖尾。
+            let minExitSpeed: Float = sheet.mode == .curl ? 1.25 : 1.15
+            if sheet.progress > 0.72, sheet.velocity < minExitSpeed {
                 sheet.velocity = minExitSpeed
             }
             sheet.progress += sheet.velocity * dt
@@ -1056,8 +1063,9 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
                 sheet.progress = 1
                 if sheet.velocity > 0 { sheet.velocity = 0 }
             }
-            sheet.tilt *= exp(-7.5 * dt)
-            sheet.dragConeFactor *= exp(-5.0 * dt)
+            // 保持优雅微斜的卷脊姿态贯通全屏，不再在 150ms 内迅速僵直成纯竖条。
+            sheet.tilt *= exp(-1.2 * dt)
+            sheet.dragConeFactor *= exp(-4.0 * dt)
             let finishThreshold: Float = sheet.mode == .curl ? 0.985 : 0.992
             if sheet.progress < finishThreshold {
                 remaining.append(sheet)
@@ -1137,8 +1145,8 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
         if activeFrontBlank < targetFrontBlank {
             activeFrontBlank = min(targetFrontBlank, activeFrontBlank + dt * 12.5)
         }
-        // 卷页模式按点击高度建立克制自然微倾；推叠滑动模式保持纯粹水平直线推进。
-        curlTilt = transitionMode == .slide ? 0 : sin(pow(progress, 0.75) * .pi) * peakTilt
+        // 卷页模式全程保持柔和自然的微斜纸脊（不再从 0° 起步又迅速归 0° 变硬直竖条）；推叠滑动保持纯水平。
+        curlTilt = transitionMode == .slide ? 0 : (0.55 + 0.45 * sin(progress * .pi)) * peakTilt
 
         // 速度自适应叠页交接：一旦当前页拉开至 handoffThreshold（中速 24% → 极速 11%），
         // 平滑移交至退场叠页队列从容飞出，立即释放下一张白纸在右侧叠加起飞。
@@ -1280,6 +1288,12 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
             underlying = currentTexture
             meshProgress = CurlGeometry.sheetProgress(userProgress: clampedProgress, forward: false, isBoundaryTug: false)
             rightSide = !isRTL
+        } else if isRapidPlaceholderTurn {
+            // 快速连续后翻跨章且上一页纹理在途：先以洁净纯纸从书脊展开，单向快照就位即热切为真实上一页正文。
+            curling = currentTexture
+            underlying = currentTexture
+            meshProgress = CurlGeometry.sheetProgress(userProgress: clampedProgress, forward: false, isBoundaryTug: false)
+            rightSide = !isRTL
         } else {
             curling = currentTexture
             underlying = nil
@@ -1291,7 +1305,7 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
         let origin = CurlGeometry.creaseOrigin(progress: meshProgress, rightSide: rightSide, anchorY: anchorY, size: size, radius: radius)
         let n = CurlGeometry.creaseNormal(rightSide: rightSide, tilt: tilt)
         let lift = CurlGeometry.shadowLift(meshProgress: meshProgress)
-        let frontBlank: Float = (!boundaryTug && forward) ? activeFrontBlank : 0
+        let frontBlank: Float = !boundaryTug ? activeFrontBlank : 0
         let cone = CurlGeometry.coneGeometry(
             origin: origin,
             normal: n,
@@ -1713,10 +1727,12 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
 
     var debugCurlForward: Bool? { curlForward }
     var debugProgress: Float { progress }
+    var debugCurlTilt: Float { curlTilt }
     var debugIsBoundaryTug: Bool { isBoundaryTug }
     var debugHasRetiringSheet: Bool { !retiringSheets.isEmpty }
     var debugRetiringSheetCount: Int { retiringSheets.count }
     var debugRetiringProgress: Float? { retiringSheets.last?.progress }
+    var debugRetiringTilt: Float? { retiringSheets.last?.tilt }
     var debugActiveBackBleed: Float { activeBackBleed }
     var debugActiveFrontBlank: Float { activeFrontBlank }
     var debugTargetFrontBlank: Float { targetFrontBlank }

@@ -20,6 +20,7 @@ extension ReaderViewModel {
             isDeferringCurlMaskForResync = false
             isFinishingCurlPrefetch = false
             curlSkippedNextForRapid = false
+            curlSkippedPreviousForRapid = false
             curlPrefetch = nil
             curlCommitNeedsResync = false
             curlSettlingTurnUntil = 0
@@ -52,14 +53,19 @@ extension ReaderViewModel {
         pager.onWillCommitTurn = { [weak self] forward in
             guard let self else { return }
             self.hideChrome()
-            _ = self.pageTurnPace.recordTap()
+            let pace = self.pageTurnPace.recordTap()
             // 手势松手进入提交弹簧瞬间立即并行执行真实翻页与邻页预捕获，
-            // 将 150–350ms 跨章加载与快照耗时藏进弹簧飞行窗口，消除松手后的邻页空窗。
+            // 将 150–350ms 跨章加载与快照耗时藏进弹簧飞行窗口，消除松手后的邻页空窗；
+            // 快速连滑时跳过邻页往返捕获，防止跨章阻塞。
             guard self.curlPrefetch == nil,
                   !self.isCurlCapturing,
                   !self.isFinishingCurlPrefetch,
                   self.curlCommitTask == nil else { return }
-            self.beginCurlProgrammaticPrefetch(forward: forward, ticket: -1)
+            self.beginCurlProgrammaticPrefetch(
+                forward: forward,
+                ticket: -1,
+                isRapidPace: pace.factor < 0.72
+            )
         }
         pager.onCommitTurn = { [weak self] forward in
             guard let self else { return }
@@ -139,6 +145,7 @@ extension ReaderViewModel {
             self.isCurlCapturing = false
             self.isDeferringCurlMaskForResync = false
             self.curlSkippedNextForRapid = false
+            self.curlSkippedPreviousForRapid = false
             self.curlSnapshotLocator = nil
             self.curlSettlingTurnUntil = 0
             self.syncCurlMaskingState()
@@ -235,6 +242,7 @@ extension ReaderViewModel {
         isDeferringCurlMaskForResync = false
         isFinishingCurlPrefetch = false
         curlSkippedNextForRapid = false
+        curlSkippedPreviousForRapid = false
         curlPrefetch = nil
         curlSnapshotLocator = nil
         curlSettlingTurnUntil = 0
@@ -255,9 +263,14 @@ extension ReaderViewModel {
 
     /// 程序化卷页开始播放时调用：动画期间下层 navigator 被快照页盖住，
     /// 立即并行执行真实翻页并预捕获同方向下一侧快照，动画结束时结果基本就绪；
-    /// 高频连点期间跳过 200ms 邻页往返捕获（快翻占位模式改用单向快照热切底层页），
-    /// 让多张纯白过渡页在屏幕中段紧密接力飞过，停手后再静默补齐邻页缓存。
-    func beginCurlProgrammaticPrefetch(forward: Bool, ticket: Int, rapidPlaceholder: Bool = false) {
+    /// 只要处于快翻节奏（`isRapidPace`）或连点排队中，彻底跳过 150–340ms 邻页往返捕获（避免跨章往返阻塞 200ms 与
+    /// 主线程 takeSnapshot 掉帧），快翻占位模式仅做一次 ~30ms 单向当前页热切，停手后再静默补齐邻页缓存。
+    func beginCurlProgrammaticPrefetch(
+        forward: Bool,
+        ticket: Int,
+        rapidPlaceholder: Bool = false,
+        isRapidPace: Bool = false
+    ) {
         let token = curlCaptureToken
         let startGeneration = curlTurnGeneration
         isCurlCapturing = true
@@ -289,7 +302,8 @@ extension ReaderViewModel {
             let afterHref = self.currentVisibleWebViewHref()
             let loadingNewChapter = self.hasLoadingVisibleWebView()
             let crossedChapter = loadingNewChapter || (beforeHref != nil && afterHref != nil && beforeHref != afterHref)
-            let isRapidBurst = !self.pendingTurns.isEmpty && self.settingsStore.settings.resolvedPageTurnStyle == .curl
+            let isCurlMode = self.settingsStore.settings.resolvedPageTurnStyle == .curl
+            let isRapidBurst = !self.pendingTurns.isEmpty && isCurlMode
 
             // 路径 0（快翻跨章零卡顿穿透）：连点队列还有后续点击时，不在过渡章节（如黑底扉页/独立插图章）
             // 上死等 900ms 渲染和拍高清截图：仅给新章极短的就绪窗口（≤120ms，防止 Readium 半加载误跳整章），
@@ -339,7 +353,7 @@ extension ReaderViewModel {
             result.committedLocator = committed
 
             // 路径 A：快翻纯白占位模式的停手落定页 — 单向拍下刚刚落定的真实目标页（~30ms，无往返导航），
-            // 趁纯白纸卷还在飞行时热切进 pager 底层页，确保落定瞬间 100% 呈现高清目标页。
+            // 趁纸卷还在飞行时热切进 pager，确保落定瞬间 100% 呈现高清目标页。
             if rapidPlaceholder {
                 let rapidSnap = await self.captureCurlPageView()
                 guard token == self.curlCaptureToken else { return }
@@ -357,11 +371,10 @@ extension ReaderViewModel {
                 return
             }
 
-            // 路径 B：中途又有新一击连点到达，或本次已经发生跨章（如刚跨进黑底扉页/新章节）：
-            // 不再同步往返跨进再下一章（拆掉单次翻页触发两次跨章加载的双跳卡顿），
-            // 先立刻释放本次翻页结束动画，再由空闲后台刷新静默补齐邻页缓存。
-            if (!self.pendingTurns.isEmpty || crossedChapter),
-               self.settingsStore.settings.resolvedPageTurnStyle == .curl {
+            // 路径 B：处于快翻节奏（isRapidPace）、中途有新一击连点到达，或本次已经发生跨章：
+            // 绝不在翻页动画期间发起 150–340ms 的 captureCurlNeighbor 往返截图（实机日志证实这是快翻
+            // 掉帧 25–65ms 和临近章尾跨入黑底章冻住 200ms 的元凶），改为停手后后台补齐邻页缓存。
+            if (isRapidPace || !self.pendingTurns.isEmpty || crossedChapter), isCurlMode {
                 result.skippedNeighborForRapid = true
                 return
             }
@@ -412,20 +425,30 @@ extension ReaderViewModel {
                 }
                 if let rapidCurrent = result.rapidCurrentView {
                     pager.applyRapidCurrentIfNeeded(rapidCurrent)
-                    self.curlSkippedNextForRapid = prefetch.forward && !self.isAtLastPageOfBook()
+                    if prefetch.forward {
+                        self.curlSkippedNextForRapid = !self.isAtLastPageOfBook()
+                    } else {
+                        self.curlSkippedPreviousForRapid = !self.isAtFirstPageOfBook()
+                    }
                 } else if !result.skippedNeighborForRapid {
                     if prefetch.forward {
                         pager.setNext(result.neighborView)
                         self.curlSkippedNextForRapid = false
                     } else {
                         pager.setPrevious(result.neighborView)
+                        self.curlSkippedPreviousForRapid = false
                     }
-                } else if prefetch.forward {
-                    self.curlSkippedNextForRapid = !self.isAtLastPageOfBook()
+                } else {
+                    if prefetch.forward {
+                        self.curlSkippedNextForRapid = !self.isAtLastPageOfBook()
+                    } else {
+                        self.curlSkippedPreviousForRapid = !self.isAtFirstPageOfBook()
+                    }
                 }
             } else {
                 // 翻页失败（已到书首/书尾边界）或锚点未移动：清除占位放行与剩余排队点击，按真实画面重同步。
                 self.curlSkippedNextForRapid = false
+                self.curlSkippedPreviousForRapid = false
                 self.pendingTurns.removeAll()
                 self.curlSettlingTurnUntil = 0
                 self.refreshCurlSnapshots(resyncCurrent: true)
@@ -571,6 +594,9 @@ extension ReaderViewModel {
             }
             if needPrevious {
                 pager.setPrevious(!degraded ? previousView : retained.previous)
+                if !degraded {
+                    self.curlSkippedPreviousForRapid = false
+                }
             }
             self.curlSnapshotLocator = origin
         }
@@ -715,13 +741,45 @@ extension ReaderViewModel {
         return (view, !returned || !anchorRestored)
     }
 
+    /// 判断当前是否已停在全书第一页（处于 readingOrder 首项资源且主可见 WKWebView 已到达水平最起点）。
+    func isAtFirstPageOfBook() -> Bool {
+        guard let firstResourceHref = publication.readingOrder.first?.url().string else { return false }
+        let normalizedFirst = PublisherPanel.normalizedHref(firstResourceHref)
+        let currentHref: String? = currentVisibleWebViewHref().flatMap { matchedReadingOrderHref(forWebViewPath: $0) }
+            ?? (navigator.currentLocation ?? currentLocator).map { PublisherPanel.normalizedHref($0.href.string) }
+        guard currentHref == normalizedFirst else { return false }
+        guard let root = navigator.view else { return false }
+        let webViews = Self.collectWebViews(in: root)
+        var primary: WKWebView?
+        var bestArea: CGFloat = 0
+        for webView in webViews {
+            let intersection = root.bounds.intersection(webView.convert(webView.bounds, to: root))
+            guard !intersection.isNull, !intersection.isEmpty else { continue }
+            let area = intersection.width * intersection.height
+            if area > bestArea {
+                bestArea = area
+                primary = webView
+            }
+        }
+        guard let webView = primary, !webView.isLoading else { return false }
+        let sv = webView.scrollView
+        guard sv.bounds.width > 1, sv.contentSize.width >= sv.bounds.width - 1 else { return false }
+        let isRTL = navigator.presentation.readingProgression == .rtl
+        if isRTL {
+            return sv.contentOffset.x + sv.bounds.width >= sv.contentSize.width - 2
+        } else {
+            return sv.contentOffset.x <= 2
+        }
+    }
+
     /// 判断当前是否已停在全书最后一页（处于 readingOrder 最后一项资源且主可见 WKWebView 已到达水平最末端）。
     /// 零 JS IPC 同步判定，用于在快翻连点冲向书尾时精准拦截，杜绝末页继续播纯白占位翻页动画。
     func isAtLastPageOfBook() -> Bool {
         guard let lastResourceHref = publication.readingOrder.last?.url().string else { return false }
         let normalizedLast = PublisherPanel.normalizedHref(lastResourceHref)
-        guard let loc = navigator.currentLocation ?? currentLocator else { return false }
-        guard PublisherPanel.normalizedHref(loc.href.string) == normalizedLast else { return false }
+        let currentHref: String? = currentVisibleWebViewHref().flatMap { matchedReadingOrderHref(forWebViewPath: $0) }
+            ?? (navigator.currentLocation ?? currentLocator).map { PublisherPanel.normalizedHref($0.href.string) }
+        guard currentHref == normalizedLast else { return false }
         guard let root = navigator.view else { return false }
         let webViews = Self.collectWebViews(in: root)
         var primary: WKWebView?
@@ -838,12 +896,20 @@ extension ReaderViewModel {
         }
     }
 
-    private func currentVisibleWebViewHref() -> String? {
+    func currentVisibleWebViewHref() -> String? {
         guard let root = navigator.view else { return nil }
-        return Self.collectWebViews(in: root).first { webView in
+        var primary: WKWebView?
+        var bestArea: CGFloat = 0
+        for webView in Self.collectWebViews(in: root) {
             let intersection = root.bounds.intersection(webView.convert(webView.bounds, to: root))
-            return !intersection.isNull && intersection.width > 4 && intersection.height > 4
-        }?.url?.path
+            guard !intersection.isNull, !intersection.isEmpty else { continue }
+            let area = intersection.width * intersection.height
+            if area > bestArea {
+                bestArea = area
+                primary = webView
+            }
+        }
+        return primary?.url?.path
     }
 
     func waitCurlRender(sameChapterFast: Bool = false) async {

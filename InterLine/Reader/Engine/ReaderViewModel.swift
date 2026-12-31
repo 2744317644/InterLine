@@ -142,9 +142,10 @@ final class ReaderViewModel: ObservableObject {
         /// 快翻连点时跳过邻页往返预捕获的标记（停手后由后台补齐）。
         var skippedNeighborForRapid = false
     }
-    /// 预取或连点跳过邻页往返捕获导致 nextTexture 暂缺（而非到达书尾）：
-    /// 仅在此标记为 true 且尚未到达全书末页时才允许快翻纯白占位起飞，彻底杜绝末页空播翻页动画。
+    /// 预取或连点跳过邻页往返捕获导致 next/previous 纹理暂缺（而非到达书首/书尾）：
+    /// 仅在对应方向标记为 true 且尚未到达全书首末页时才允许快翻占位起飞，彻底杜绝首末页空播翻页动画。
     var curlSkippedNextForRapid = false
+    var curlSkippedPreviousForRapid = false
     /// 每次卷页提交递增：预取结果落地前若已有新的交互式卷页接管，丢弃过期结果。
     var curlTurnGeneration = 0
     /// 程序化卷页 continuation 的归属次号：迟到的预取收尾只能恢复自己那一轮。
@@ -335,7 +336,7 @@ final class ReaderViewModel: ObservableObject {
         return themeCanvasUIColor
     }
 
-    private func matchedReadingOrderHref(forWebViewPath rawPath: String) -> String? {
+    func matchedReadingOrderHref(forWebViewPath rawPath: String) -> String? {
         guard !rawPath.isEmpty else { return nil }
         if let cached = matchedHrefCache[rawPath] {
             return cached.isEmpty ? nil : cached
@@ -771,7 +772,10 @@ extension ReaderViewModel: EPUBNavigatorDelegate {
     }
 
     func syncCurrentPageBackground(forceImmediate: Bool = false) {
-        let href = currentLocator.map { PublisherPanel.normalizedHref($0.href.string) }
+        // 优先从主可见 WKWebView 的实时 URL 解析当前章节底色（同步准确，与屏幕真实画面 1:1 一致），
+        // 避免 Readium 异步滞后的 currentLocator 仍停在上一黑底章，导致停在白底章时闪黑 300ms 再闪白。
+        let visibleKey: String? = currentVisibleWebViewHref().flatMap { matchedReadingOrderHref(forWebViewPath: $0) }
+        let href = visibleKey ?? currentLocator.map { PublisherPanel.normalizedHref($0.href.string) }
         let next = href.flatMap { pageBackgrounds[$0] }
         guard pageBackground != next else {
             hasDeferredPageBackgroundSync = false

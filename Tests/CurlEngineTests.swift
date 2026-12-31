@@ -1186,14 +1186,28 @@ final class CurlEngineTests: XCTestCase {
         XCTAssertGreaterThan(cBlank.paper, 0.45, "快翻纯白过渡页在 progress=0.35 时左侧大片应为洁净白纸")
         XCTAssertGreaterThan(cBlank.blue, 0.20, "快翻纯白过渡页右侧应清晰露出底层下一页（蓝）")
 
-        // 验证无 nextTexture 时的快翻占位起飞与安全轮转
+        // 验证无 nextTexture 时的前翻快翻占位起飞与安全轮转
         pager.clearNeighbors()
         XCTAssertFalse(pager.canAnimateTurn(forward: true))
         XCTAssertTrue(pager.animateTurn(forward: true, duration: 0.24, allowRapidPlaceholder: true))
+        XCTAssertGreaterThan(abs(pager.debugCurlTilt), 0.02, "定时卷页起手即应带柔和自然微倾，而非僵硬垂直 0°")
         XCTAssertEqual(pager.debugActiveFrontBlank, 1, accuracy: 1e-4)
         XCTAssertEqual(pager.debugActiveBackBleed, 0, accuracy: 1e-4)
         pager.rotate(forward: true)
         XCTAssertFalse(pager.needsCurrent, "快翻占位轮转若目标纹理尚未到达，应保留原纹理兜底不让 Metal 层骤空")
+        pager.reset()
+
+        // 验证无 previousTexture 时的后翻快翻占位起飞：起手以纯纸从书脊展开，
+        // 一旦真实上一页纹理热切就位即立刻恢复正面正文（activeFrontBlank 归 0），杜绝向后跨章硬切或白页。
+        pager.clearNeighbors()
+        XCTAssertFalse(pager.canAnimateTurn(forward: false))
+        XCTAssertTrue(pager.animateTurn(forward: false, duration: 0.24, allowRapidPlaceholder: true))
+        XCTAssertEqual(pager.debugActiveFrontBlank, 1, accuracy: 1e-4)
+        XCTAssertEqual(pager.debugActiveBackBleed, 0, accuracy: 1e-4)
+        _ = pager.debugStepTimed(dt: 1.0 / 120.0)
+        XCTAssertNotNil(pager.debugRenderCurrentFrame(), "后翻占位帧应可正常离屏渲染")
+        pager.setPrevious(solidView(.blue))
+        XCTAssertEqual(pager.debugActiveFrontBlank, 0, accuracy: 1e-4, "后翻占位热切入真实上一页纹理后必须立即恢复正文显示")
         pager.reset()
     }
 
@@ -1222,11 +1236,17 @@ final class CurlEngineTests: XCTestCase {
             reader.settingsStore.settings.pageTurnStyle = style
             pager.transitionMode = style == .slide ? .slide : .curl
             reader.curlSkippedNextForRapid = false
+            reader.curlSkippedPreviousForRapid = false
             XCTAssertFalse(pager.canAnimateTurn(forward: true))
-            // 模拟末页直接调 performTurn：不得启动 Metal 占位翻页动画
+            XCTAssertFalse(pager.canAnimateTurn(forward: false))
+            // 模拟末页往前翻：不得启动 Metal 占位翻页动画
             _ = await reader.performTurn(forward: true, animated: true, originYRatio: 0.68, pace: fastPace)
             XCTAssertFalse(pager.isAnimatingOrDragging, "\(style) 模式在末页（无下一页且非快翻跳过）不得启动占位翻页动画")
             XCTAssertFalse(reader.curlSkippedNextForRapid)
+            // 模拟首页往回翻：同样不得启动 Metal 占位翻页动画
+            _ = await reader.performTurn(forward: false, animated: true, originYRatio: 0.68, pace: fastPace)
+            XCTAssertFalse(pager.isAnimatingOrDragging, "\(style) 模式在首页（无上一页且非快翻跳过）不得启动占位翻页动画")
+            XCTAssertFalse(reader.curlSkippedPreviousForRapid)
         }
 
         // 2. 漫画分页（卷页 / 滑动）：在第一页往回翻、最后一页往前翻均严格不触发任何动画。
