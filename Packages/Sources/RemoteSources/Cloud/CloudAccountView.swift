@@ -1,59 +1,56 @@
 import SwiftUI
 import InterLineCore
-import CurlEngine
-import ComicFeature
-import EpubFeature
 
 extension CloudProvider {
-    var symbolName: String {
+    public var symbolName: String {
         switch self {
         case .baidu: return "cloud.fill"
         case .aliyun: return "cloud.circle.fill"
         }
     }
 
-    var accentColor: Color {
+    public var accentColor: Color {
         switch self {
         case .baidu: return .blue
         case .aliyun: return .cyan
         }
     }
 
-    var consoleURL: URL? {
+    public var consoleURL: URL? {
         switch self {
         case .baidu: return URL(string: "https://pan.baidu.com/union/console/applist")
         case .aliyun: return URL(string: "https://www.alipan.com/developer/f")
         }
     }
 
-    var guideURL: URL {
+    public var guideURL: URL {
         switch self {
         case .baidu: return URL(string: "https://pan.baidu.com/union/doc/")!
         case .aliyun: return URL(string: "https://www.yuque.com/aliyundrive/zpfszx/tyzl591kxmft4e81")!
         }
     }
 
-    var credentialTitle: String {
+    public var credentialTitle: String {
         self == .baidu ? "AppKey" : "AppID"
     }
 
-    var secretTitle: String {
+    public var secretTitle: String {
         self == .baidu ? "SecretKey" : "AppSecret（可选）"
     }
 
-    var rootFieldPlaceholder: String {
+    public var rootFieldPlaceholder: String {
         self == .baidu ? "起始目录（可选，默认 /）" : "根文件夹 ID（可选，默认 root）"
     }
 
-    var consoleLabel: String {
+    public var consoleLabel: String {
         self == .baidu ? "百度网盘开放平台控制台" : "阿里云盘开发者门户"
     }
 
-    var guideLabel: String {
+    public var guideLabel: String {
         self == .baidu ? "百度网盘开放平台文档" : "阿里云盘开放平台接入指南"
     }
 
-    var secretFooter: String {
+    public var secretFooter: String {
         switch self {
         case .baidu:
             return "在百度网盘开放平台创建「软件应用」后获取 AppKey 与 SecretKey。若安装包已内置应用，这里可以留空直接登录；填写后将优先使用你自己的凭证。行间不内置任何第三方应用的密钥。"
@@ -62,7 +59,7 @@ extension CloudProvider {
         }
     }
 
-    var setupSteps: String {
+    public var setupSteps: String {
         switch self {
         case .baidu:
             return "百度网盘开放平台控制台 → 创建应用 → 获取 AppKey / SecretKey。2026 年起创建的应用默认只能访问 /apps/应用名称 目录，可把起始目录设为该路径（可在设置中修改）。未上线应用有用户数与调用频率限制。"
@@ -73,12 +70,12 @@ extension CloudProvider {
 }
 
 /// 开放平台凭证输入项（不含 Section，便于嵌入 DisclosureGroup）。
-struct CloudCredentialsFields: View {
-    let provider: CloudProvider
-    @Binding var draft: CloudCredentials
+public struct CloudCredentialsFields: View {
+    public let provider: CloudProvider
+    @Binding public var draft: CloudCredentials
     @State private var showSecret = false
 
-    var body: some View {
+    public var body: some View {
         TextField(provider.credentialTitle, text: $draft.clientId)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
@@ -105,14 +102,22 @@ struct CloudCredentialsFields: View {
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
     }
+
+    public init(
+        provider: CloudProvider,
+        draft: Binding<CloudCredentials>
+    ) {
+        self.provider = provider
+        self._draft = draft
+    }
 }
 
 /// 凭证输入表单（作为一个 Section 直接嵌入 Form）。
-struct CloudCredentialsForm: View {
-    let provider: CloudProvider
-    @Binding var draft: CloudCredentials
+public struct CloudCredentialsForm: View {
+    public let provider: CloudProvider
+    @Binding public var draft: CloudCredentials
 
-    var body: some View {
+    public var body: some View {
         Section {
             CloudCredentialsFields(provider: provider, draft: $draft)
         } header: {
@@ -121,12 +126,20 @@ struct CloudCredentialsForm: View {
             Text(provider.secretFooter)
         }
     }
+
+    public init(
+        provider: CloudProvider,
+        draft: Binding<CloudCredentials>
+    ) {
+        self.provider = provider
+        self._draft = draft
+    }
 }
 
-struct CloudProviderHelpSection: View {
-    let provider: CloudProvider
+public struct CloudProviderHelpSection: View {
+    public let provider: CloudProvider
 
-    var body: some View {
+    public var body: some View {
         Section {
             if let consoleURL = provider.consoleURL {
                 Link(destination: consoleURL) {
@@ -142,21 +155,27 @@ struct CloudProviderHelpSection: View {
             Text(provider.setupSteps)
         }
     }
+
+    public init(
+        provider: CloudProvider
+    ) {
+        self.provider = provider
+    }
 }
 
 /// 未配置凭证时的引导表单，用于「从网盘导入」首次进入。
-struct CloudSetupView: View {
+public struct CloudSetupView: View {
     @EnvironmentObject private var cloud: CloudDriveStore
-    let provider: CloudProvider
-    let section: ShelfSection
-    let onSavedAndLogin: () -> Void
+    public let provider: CloudProvider
+    public let section: ShelfSection
+    public let onSavedAndLogin: () -> Void
 
     @State private var draft = CloudCredentials()
     @State private var notice: String?
 
     private var canSave: Bool { draft.isComplete(for: provider) }
 
-    var body: some View {
+    public var body: some View {
         Form {
             Section {
                 VStack(alignment: .leading, spacing: 8) {
@@ -202,13 +221,23 @@ struct CloudSetupView: View {
         notice = nil
         onSavedAndLogin()
     }
+
+    public init(
+        provider: CloudProvider,
+        section: ShelfSection,
+        onSavedAndLogin: @escaping () -> Void
+    ) {
+        self.provider = provider
+        self.section = section
+        self.onSavedAndLogin = onSavedAndLogin
+    }
 }
 
 /// 设置 → 网盘导入：两平台入口与状态。
-struct CloudAccountsView: View {
+public struct CloudAccountsView: View {
     @EnvironmentObject private var cloud: CloudDriveStore
 
-    var body: some View {
+    public var body: some View {
         Form {
             Section {
                 ForEach(CloudProvider.allCases) { provider in
@@ -249,12 +278,15 @@ struct CloudAccountsView: View {
         if cloud.isConfigured(provider) { return "已配置凭证 · 未登录" }
         return "未配置"
     }
+
+    public init() {
+    }
 }
 
 /// 单个平台的账号、凭证与存储盘设置。
-struct CloudProviderAccountView: View {
+public struct CloudProviderAccountView: View {
     @EnvironmentObject private var cloud: CloudDriveStore
-    let provider: CloudProvider
+    public let provider: CloudProvider
 
     @State private var draft = CloudCredentials()
     @State private var notice: String?
@@ -295,7 +327,7 @@ struct CloudProviderAccountView: View {
         draft.isComplete(for: provider) || cloud.isConfigured(provider)
     }
 
-    var body: some View {
+    public var body: some View {
         Form {
             Section {
                 LabeledContent("状态", value: statusText)
@@ -445,5 +477,11 @@ struct CloudProviderAccountView: View {
         let new = cloud.configuredCredentials(for: provider)
         let identityChanged = old?.clientId != new?.clientId || old?.clientSecret != new?.clientSecret
         notice = identityChanged ? "凭证已保存，请重新登录授权。" : "凭证已保存。"
+    }
+
+    public init(
+        provider: CloudProvider
+    ) {
+        self.provider = provider
     }
 }

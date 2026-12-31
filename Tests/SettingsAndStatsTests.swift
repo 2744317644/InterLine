@@ -7,6 +7,7 @@ import XCTest
 @testable import CurlEngine
 @testable import ComicFeature
 @testable import EpubFeature
+@testable import RemoteSources
 
 /// 全局设置搜索、整库备份恢复、EPUB 元数据导出与阅读时长统计测试（对应 InterLine/Settings/ & InterLine/Stats/）。
 @MainActor

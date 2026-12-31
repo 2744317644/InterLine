@@ -1,12 +1,9 @@
 import Foundation
 import SwiftUI
 import InterLineCore
-import CurlEngine
-import ComicFeature
-import EpubFeature
 
-enum CloudClientFactory {
-    static func make(
+public enum CloudClientFactory {
+    public static func make(
         provider: CloudProvider,
         credentialStore: CloudCredentialStore,
         builtIn: [CloudProvider: CloudCredentials] = CloudBuiltInApps.all,
@@ -21,7 +18,7 @@ enum CloudClientFactory {
         return make(provider: provider, credentials: credentials, credentialStore: credentialStore, transport: transport)
     }
 
-    static func make(
+    public static func make(
         provider: CloudProvider,
         credentials: CloudCredentials,
         credentialStore: CloudCredentialStore,
@@ -39,14 +36,14 @@ enum CloudClientFactory {
 /// 全局网盘状态：凭证、登录会话与存储盘选择。凭证和令牌都在钥匙串里，这里只做内存镜像。
 /// 用户没有填写自己的开放平台凭证时，若安装包内含维护者配置的内置应用，则自动使用内置应用。
 @MainActor
-final class CloudDriveStore: ObservableObject {
-    @Published private(set) var credentials: [CloudProvider: CloudCredentials] = [:]
-    @Published private(set) var sessions: [CloudProvider: CloudSession] = [:]
+public final class CloudDriveStore: ObservableObject {
+    @Published public private(set) var credentials: [CloudProvider: CloudCredentials] = [:]
+    @Published public private(set) var sessions: [CloudProvider: CloudSession] = [:]
 
     private let credentialStore: CloudCredentialStore
     private let builtInCredentials: [CloudProvider: CloudCredentials]
 
-    init(
+    public init(
         credentialStore: CloudCredentialStore = CloudCredentialStore(),
         builtIn: [CloudProvider: CloudCredentials] = CloudBuiltInApps.all
     ) {
@@ -56,7 +53,7 @@ final class CloudDriveStore: ObservableObject {
     }
 
     /// 实际生效的凭证：优先用户自己保存的完整凭证，其次内置应用。
-    func configuredCredentials(for provider: CloudProvider) -> CloudCredentials? {
+    public func configuredCredentials(for provider: CloudProvider) -> CloudCredentials? {
         CloudBuiltInApps.resolve(
             stored: credentials[provider],
             provider: provider,
@@ -65,18 +62,18 @@ final class CloudDriveStore: ObservableObject {
     }
 
     /// 当前是否正在使用安装包内置的应用（用户未填写自己的凭证）。
-    func usesBuiltInApp(_ provider: CloudProvider) -> Bool {
+    public func usesBuiltInApp(_ provider: CloudProvider) -> Bool {
         let stored = credentials[provider]
         let hasStored = stored?.isComplete(for: provider) ?? false
         return !hasStored && builtInCredentials[provider] != nil
     }
 
-    func hasBuiltInApp(_ provider: CloudProvider) -> Bool {
+    public func hasBuiltInApp(_ provider: CloudProvider) -> Bool {
         builtInCredentials[provider] != nil
     }
 
     /// 从钥匙串重新读取，登录、退出或令牌刷新后调用。绑定到旧应用的会话会被清除。
-    func reload() {
+    public func reload() {
         var loadedCredentials: [CloudProvider: CloudCredentials] = [:]
         var loadedSessions: [CloudProvider: CloudSession] = [:]
         for provider in CloudProvider.allCases {
@@ -109,11 +106,11 @@ final class CloudDriveStore: ObservableObject {
         sessions = loadedSessions
     }
 
-    func isConfigured(_ provider: CloudProvider) -> Bool {
+    public func isConfigured(_ provider: CloudProvider) -> Bool {
         configuredCredentials(for: provider)?.isComplete(for: provider) ?? false
     }
 
-    func isSignedIn(_ provider: CloudProvider) -> Bool {
+    public func isSignedIn(_ provider: CloudProvider) -> Bool {
         guard let session = sessions[provider] else { return false }
         guard !session.accessToken.isEmpty else { return false }
         let boundClientId = session.clientId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -124,7 +121,7 @@ final class CloudDriveStore: ObservableObject {
     }
 
     /// 保存用户自己填写的凭证。AppKey/SecretKey 等身份信息变化（含从内置应用切换过来）时清除旧会话；只改起始目录则保留登录。
-    func saveCredentials(_ newValue: CloudCredentials, for provider: CloudProvider) {
+    public func saveCredentials(_ newValue: CloudCredentials, for provider: CloudProvider) {
         let trimmed = newValue.trimmed
         let oldEffective = configuredCredentials(for: provider)
         let newStored: CloudCredentials? = (trimmed.clientId.isEmpty && trimmed.clientSecret.isEmpty && trimmed.rootPath.isEmpty)
@@ -141,14 +138,14 @@ final class CloudDriveStore: ObservableObject {
         }
     }
 
-    func removeCredentials(for provider: CloudProvider) {
+    public func removeCredentials(for provider: CloudProvider) {
         credentialStore.saveCredentials(nil, for: provider)
         credentialStore.clearSession(for: provider)
         credentials[provider] = nil
         sessions[provider] = nil
     }
 
-    func saveSession(_ session: CloudSession, for provider: CloudProvider) {
+    public func saveSession(_ session: CloudSession, for provider: CloudProvider) {
         var stored = session
         let boundClientId = stored.clientId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if boundClientId.isEmpty, let effective = configuredCredentials(for: provider) {
@@ -158,19 +155,19 @@ final class CloudDriveStore: ObservableObject {
         sessions[provider] = stored
     }
 
-    func signOut(_ provider: CloudProvider) {
+    public func signOut(_ provider: CloudProvider) {
         credentialStore.clearSession(for: provider)
         sessions[provider] = nil
     }
 
-    func selectDrive(_ option: CloudDriveOption, for provider: CloudProvider) {
+    public func selectDrive(_ option: CloudDriveOption, for provider: CloudProvider) {
         guard var session = sessions[provider] else { return }
         session.driveId = option.driveId
         session.driveKey = option.key
         saveSession(session, for: provider)
     }
 
-    func rootFolder(for provider: CloudProvider) -> CloudFolder {
+    public func rootFolder(for provider: CloudProvider) -> CloudFolder {
         let effective = configuredCredentials(for: provider)
         switch provider {
         case .baidu:
@@ -187,7 +184,7 @@ final class CloudDriveStore: ObservableObject {
         }
     }
 
-    func makeClient(for provider: CloudProvider, transport: CloudHTTPTransport = URLSessionCloudTransport()) -> CloudDriveClient? {
+    public func makeClient(for provider: CloudProvider, transport: CloudHTTPTransport = URLSessionCloudTransport()) -> CloudDriveClient? {
         CloudClientFactory.make(
             provider: provider,
             credentialStore: credentialStore,

@@ -1,17 +1,14 @@
 import Foundation
 import InterLineCore
-import CurlEngine
-import ComicFeature
-import EpubFeature
 
 /// 支持从本机浏览并下载书籍的网盘平台。
-enum CloudProvider: String, CaseIterable, Identifiable, Codable, Sendable {
+public enum CloudProvider: String, CaseIterable, Identifiable, Codable, Sendable {
     case baidu
     case aliyun
 
-    var id: Self { self }
+    public var id: Self { self }
 
-    var displayName: String {
+    public var displayName: String {
         switch self {
         case .baidu: return "百度网盘"
         case .aliyun: return "阿里云盘"
@@ -20,22 +17,32 @@ enum CloudProvider: String, CaseIterable, Identifiable, Codable, Sendable {
 }
 
 /// 网盘目录。百度用绝对路径作为 id 与 path；阿里云盘用 file_id 作为 id，path 仅用于展示和后续子目录拼接。
-struct CloudFolder: Hashable, Identifiable, Sendable {
-    let id: String
-    let name: String
-    let path: String?
+public struct CloudFolder: Hashable, Identifiable, Sendable {
+    public let id: String
+    public let name: String
+    public let path: String?
+
+    public init(
+        id: String,
+        name: String,
+        path: String? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.path = path
+    }
 }
 
 /// 网盘中的一项（文件或文件夹）。
-struct CloudEntry: Identifiable, Hashable, Sendable {
-    let id: String
-    let name: String
-    let isDirectory: Bool
-    let size: Int64
-    let modifiedAt: Date?
-    let path: String?
+public struct CloudEntry: Identifiable, Hashable, Sendable {
+    public let id: String
+    public let name: String
+    public let isDirectory: Bool
+    public let size: Int64
+    public let modifiedAt: Date?
+    public let path: String?
 
-    func childFolder(from parent: CloudFolder) -> CloudFolder {
+    public func childFolder(from parent: CloudFolder) -> CloudFolder {
         if let path, !path.isEmpty {
             return CloudFolder(id: path, name: name, path: path)
         }
@@ -43,37 +50,71 @@ struct CloudEntry: Identifiable, Hashable, Sendable {
         let childPath = parentPath.isEmpty ? "/\(name)" : "/\(parentPath)/\(name)"
         return CloudFolder(id: id, name: name, path: childPath)
     }
+
+    public init(
+        id: String,
+        name: String,
+        isDirectory: Bool,
+        size: Int64,
+        modifiedAt: Date? = nil,
+        path: String? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.isDirectory = isDirectory
+        self.size = size
+        self.modifiedAt = modifiedAt
+        self.path = path
+    }
 }
 
 /// 一页目录结果。nextMarker 为 nil 表示没有更多。
-struct CloudPage: Equatable, Sendable {
-    let entries: [CloudEntry]
-    let nextMarker: String?
+public struct CloudPage: Equatable, Sendable {
+    public let entries: [CloudEntry]
+    public let nextMarker: String?
+
+    public init(
+        entries: [CloudEntry],
+        nextMarker: String? = nil
+    ) {
+        self.entries = entries
+        self.nextMarker = nextMarker
+    }
 }
 
 /// 阿里云盘可用的存储盘。
-struct CloudDriveOption: Codable, Equatable, Hashable, Identifiable, Sendable {
-    let key: String
-    let name: String
-    let driveId: String
+public struct CloudDriveOption: Codable, Equatable, Hashable, Identifiable, Sendable {
+    public let key: String
+    public let name: String
+    public let driveId: String
 
-    var id: String { key }
+    public var id: String { key }
+
+    public init(
+        key: String,
+        name: String,
+        driveId: String
+    ) {
+        self.key = key
+        self.name = name
+        self.driveId = driveId
+    }
 }
 
 /// 登录会话。访问令牌与刷新令牌只保存在本机钥匙串。
-struct CloudSession: Codable, Equatable, Sendable {
-    var accessToken: String
-    var refreshToken: String?
-    var expiresAt: Date?
-    var accountName: String?
-    var scope: String?
-    var driveId: String?
-    var driveKey: String?
-    var driveOptions: [CloudDriveOption]
+public struct CloudSession: Codable, Equatable, Sendable {
+    public var accessToken: String
+    public var refreshToken: String?
+    public var expiresAt: Date?
+    public var accountName: String?
+    public var scope: String?
+    public var driveId: String?
+    public var driveKey: String?
+    public var driveOptions: [CloudDriveOption]
     /// 授权时所用开放平台应用的 Client ID / AppKey，用于在内置应用与自定义凭证切换后判定会话是否仍有效。
-    var clientId: String?
+    public var clientId: String?
 
-    init(
+    public init(
         accessToken: String,
         refreshToken: String? = nil,
         expiresAt: Date? = nil,
@@ -96,24 +137,24 @@ struct CloudSession: Codable, Equatable, Sendable {
     }
 
     /// 提前 60 秒视为过期，避免请求途中失效。
-    func isExpired(at date: Date = Date()) -> Bool {
+    public func isExpired(at date: Date = Date()) -> Bool {
         guard let expiresAt else { return false }
         return expiresAt <= date.addingTimeInterval(60)
     }
 
-    var canRefresh: Bool {
+    public var canRefresh: Bool {
         guard let refreshToken else { return false }
         return !refreshToken.isEmpty
     }
 }
 
 /// 用户自行在开放平台申请的应用凭证。
-struct CloudCredentials: Codable, Equatable, Sendable {
-    var clientId: String = ""
-    var clientSecret: String = ""
-    var rootPath: String = ""
+public struct CloudCredentials: Codable, Equatable, Sendable {
+    public var clientId: String = ""
+    public var clientSecret: String = ""
+    public var rootPath: String = ""
 
-    var trimmed: CloudCredentials {
+    public var trimmed: CloudCredentials {
         CloudCredentials(
             clientId: clientId.trimmingCharacters(in: .whitespacesAndNewlines),
             clientSecret: clientSecret.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -121,7 +162,7 @@ struct CloudCredentials: Codable, Equatable, Sendable {
         )
     }
 
-    func isComplete(for provider: CloudProvider) -> Bool {
+    public func isComplete(for provider: CloudProvider) -> Bool {
         let value = trimmed
         switch provider {
         case .baidu:
@@ -132,7 +173,7 @@ struct CloudCredentials: Codable, Equatable, Sendable {
     }
 
     /// 空值或 "/" 均视为根目录；其余补前导 "/"、去掉多余的尾随 "/"。
-    func normalizedRootPath() -> String {
+    public func normalizedRootPath() -> String {
         let value = trimmed.rootPath
         guard !value.isEmpty, value != "/" else { return "/" }
         var path = value
@@ -144,9 +185,19 @@ struct CloudCredentials: Codable, Equatable, Sendable {
         }
         return path.isEmpty ? "/" : path
     }
+
+    public init(
+        clientId: String = "",
+        clientSecret: String = "",
+        rootPath: String = ""
+    ) {
+        self.clientId = clientId
+        self.clientSecret = clientSecret
+        self.rootPath = rootPath
+    }
 }
 
-enum CloudDriveError: LocalizedError, Equatable, Sendable {
+public enum CloudDriveError: LocalizedError, Equatable, Sendable {
     case notConfigured
     case invalidCredentials(String)
     case authorizationRequired
@@ -161,7 +212,7 @@ enum CloudDriveError: LocalizedError, Equatable, Sendable {
     case invalidResponse
     case unsupportedFormat(String)
 
-    var errorDescription: String? {
+    public var errorDescription: String? {
         switch self {
         case .notConfigured:
             return "尚未配置开放平台凭证，请先在「网盘导入」中填写。"
@@ -192,7 +243,7 @@ enum CloudDriveError: LocalizedError, Equatable, Sendable {
         }
     }
 
-    var requiresReauthorization: Bool {
+    public var requiresReauthorization: Bool {
         switch self {
         case .authorizationRequired, .authorizationExpired:
             return true
@@ -202,19 +253,35 @@ enum CloudDriveError: LocalizedError, Equatable, Sendable {
     }
 }
 
-struct CloudSelectionKey: Hashable, Sendable {
-    let provider: CloudProvider
-    let entryID: String
+public struct CloudSelectionKey: Hashable, Sendable {
+    public let provider: CloudProvider
+    public let entryID: String
+
+    public init(
+        provider: CloudProvider,
+        entryID: String
+    ) {
+        self.provider = provider
+        self.entryID = entryID
+    }
 }
 
-struct CloudDownloadItem: Hashable, Sendable {
-    let provider: CloudProvider
-    let entry: CloudEntry
+public struct CloudDownloadItem: Hashable, Sendable {
+    public let provider: CloudProvider
+    public let entry: CloudEntry
+
+    public init(
+        provider: CloudProvider,
+        entry: CloudEntry
+    ) {
+        self.provider = provider
+        self.entry = entry
+    }
 }
 
-enum CloudFileNaming {
+public enum CloudFileNaming {
     /// 只保留最后一段文件名，去掉路径分隔符与 "."/".."，避免写出临时目录。
-    static func safeFilename(_ name: String) -> String {
+    public static func safeFilename(_ name: String) -> String {
         let normalized = name.replacingOccurrences(of: "\\", with: "/")
         let last = normalized.split(separator: "/").last.map(String.init) ?? ""
         let trimmed = last.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -226,16 +293,16 @@ enum CloudFileNaming {
 }
 
 extension ShelfSection {
-    var cloudImportExtensions: Set<String> {
+    public var cloudImportExtensions: Set<String> {
         self == .books ? ["epub"] : ["epub", "pdf", "mobi"]
     }
 
-    func supportsCloudFile(named name: String) -> Bool {
+    public func supportsCloudFile(named name: String) -> Bool {
         let ext = (name as NSString).pathExtension.lowercased()
         return cloudImportExtensions.contains(ext)
     }
 
-    var cloudImportFormatHint: String {
+    public var cloudImportFormatHint: String {
         self == .books ? "可导入 EPUB 电子书" : "可导入 EPUB、PDF 或 MOBI 漫画"
     }
 }

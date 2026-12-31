@@ -2,19 +2,16 @@ import Combine
 import Foundation
 import SwiftData
 import InterLineCore
-import CurlEngine
-import ComicFeature
-import EpubFeature
 
 /// 批量刮削的纯匹配与合并逻辑（独立抽取以便单元测试）。
-enum BangumiVolumeMatcher {
+public enum BangumiVolumeMatcher {
     private static let specialVolumeMarkers = [
         "sss", "short", "短篇", "番外", "外传", "画集", "设定", "公式", "指南", "ex", "sp", "extra", "bonus"
     ]
 
     /// 将系列的「单行本」列表整理为 `卷号 -> 条目` 映射；
     /// 若 Bangumi 第 1 卷标题未显式标注 `(1)`，自动将最早 ID 且非番外/短篇的无编号单行本归为第 1 卷。
-    static func resolveVolumeMap(from volumes: [BangumiSubjectSummary]) -> [Int: BangumiSubjectSummary] {
+    public static func resolveVolumeMap(from volumes: [BangumiSubjectSummary]) -> [Int: BangumiSubjectSummary] {
         var map: [Int: BangumiSubjectSummary] = [:]
         for volume in volumes {
             if let number = volume.volumeNumber, map[number] == nil {
@@ -36,7 +33,7 @@ enum BangumiVolumeMatcher {
     /// 1. 书名带明确卷号 → 精确匹配对应卷号；
     /// 2. 书名无卷号但含番外/短篇标识（如 `SSS`、`安可短篇集`）→ 匹配标题重合度最高的无编号单行本；
     /// 3. 书名无卷号且与系列名一致，同文件夹内没有其他显式第 1 卷 → 自动匹配第 1 卷。
-    static func matchBook(
+    public static func matchBook(
         title: String,
         in volumes: [BangumiSubjectSummary],
         seriesTitle: String,
@@ -106,7 +103,7 @@ enum BangumiVolumeMatcher {
     }
 
     /// 按分区类型（书库 vs 漫画）从候选列表中挑选最合适的系列主条目。
-    static func pickBestSeries(
+    public static func pickBestSeries(
         from candidates: [BangumiSubjectSummary],
         contentKind: String
     ) -> BangumiSubjectSummary? {
@@ -122,7 +119,7 @@ enum BangumiVolumeMatcher {
     }
 
     /// 从独立搜索结果中为单本书挑选高置信度匹配（若书名带卷号则要求精确卷号一致，避免误写入第 1 卷）。
-    static func pickBestStandaloneMatch(
+    public static func pickBestStandaloneMatch(
         for title: String,
         contentKind: String,
         candidates: [BangumiSubjectSummary]
@@ -138,7 +135,7 @@ enum BangumiVolumeMatcher {
     }
 
     /// 合并单本书籍草稿：只补空字段、不覆盖本地书名与已有高清封面，并记录 Bangumi 条目 ID。
-    static func mergeBookDraft(
+    public static func mergeBookDraft(
         existing: BookMetadataDraft,
         detail: BangumiSubjectDetail,
         fallbackSeriesName: String?,
@@ -185,7 +182,7 @@ enum BangumiVolumeMatcher {
     }
 
     /// 合并文件夹（系列）草稿：不覆盖本地文件夹名称，仅补齐缺失字段并记录系列主条目 ID。
-    static func mergeFolderDraft(
+    public static func mergeFolderDraft(
         existing: FolderMetadataDraft,
         detail: BangumiSubjectDetail
     ) -> FolderMetadataDraft {
@@ -209,7 +206,7 @@ enum BangumiVolumeMatcher {
         return next
     }
 
-    static func matchesContentKind(_ platform: String, contentKind: String) -> Bool {
+    public static func matchesContentKind(_ platform: String, contentKind: String) -> Bool {
         let lower = platform.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !lower.isEmpty else { return false }
         let isComicPlatform = lower.contains("漫画") || lower.contains("comic")
@@ -231,8 +228,8 @@ enum BangumiVolumeMatcher {
 
 /// 批量刮削任务控制器：统一驱动「系列文件夹内批量刮削」与「设置内整库一键刮削」，内置节流、系列缓存、429 退避与可随时取消。
 @MainActor
-final class BangumiBatchScrapeController: ObservableObject {
-    enum Phase: Equatable {
+public final class BangumiBatchScrapeController: ObservableObject {
+    public enum Phase: Equatable {
         case idle
         case running
         case completed
@@ -240,28 +237,28 @@ final class BangumiBatchScrapeController: ObservableObject {
         case failed(String)
     }
 
-    @Published private(set) var phase: Phase = .idle
-    @Published private(set) var totalCount = 0
-    @Published private(set) var processedCount = 0
-    @Published private(set) var updatedBooksCount = 0
-    @Published private(set) var updatedFoldersCount = 0
-    @Published private(set) var skippedCount = 0
-    @Published private(set) var failedCount = 0
-    @Published private(set) var currentItemTitle = ""
-    @Published private(set) var unmatchedItems: [String] = []
+    @Published public private(set) var phase: Phase = .idle
+    @Published public private(set) var totalCount = 0
+    @Published public private(set) var processedCount = 0
+    @Published public private(set) var updatedBooksCount = 0
+    @Published public private(set) var updatedFoldersCount = 0
+    @Published public private(set) var skippedCount = 0
+    @Published public private(set) var failedCount = 0
+    @Published public private(set) var currentItemTitle = ""
+    @Published public private(set) var unmatchedItems: [String] = []
 
     private var task: Task<Void, Never>?
     private var seriesVolumesCache: [Int: [BangumiSubjectSummary]] = [:]
     private var standaloneSearchCache: [String: [BangumiSubjectSummary]] = [:]
 
-    var isRunning: Bool { phase == .running }
+    public var isRunning: Bool { phase == .running }
 
-    var progress: Double {
+    public var progress: Double {
         guard totalCount > 0 else { return 0 }
         return min(max(Double(processedCount) / Double(totalCount), 0), 1)
     }
 
-    func cancel() {
+    public func cancel() {
         task?.cancel()
         if phase == .running {
             phase = .cancelled
@@ -269,7 +266,7 @@ final class BangumiBatchScrapeController: ObservableObject {
     }
 
     /// 批量刮削单个系列文件夹：自动关联/补齐系列信息，并按卷号逐本刮削文件夹内单行本。
-    func startFolderBatch(
+    public func startFolderBatch(
         folderID: UUID,
         skipScraped: Bool,
         preferredSeriesName: String? = nil,
@@ -289,7 +286,7 @@ final class BangumiBatchScrapeController: ObservableObject {
     }
 
     /// 批量刮削整库：跳过已刮削过的书籍（及可选的系列文件夹），优先复用文件夹已关联的系列单行本列表。
-    func startLibraryBatch(
+    public func startLibraryBatch(
         includeFolders: Bool,
         skipScraped: Bool = true,
         container: ModelContainer
@@ -695,5 +692,8 @@ final class BangumiBatchScrapeController: ObservableObject {
             guard !Task.isCancelled else { throw CancellationError() }
             return try await operation()
         }
+    }
+
+    public init() {
     }
 }

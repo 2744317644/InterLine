@@ -1,34 +1,47 @@
 import Foundation
 import InterLineCore
-import CurlEngine
-import ComicFeature
-import EpubFeature
 
-struct BaiduDeviceCode: Equatable, Sendable {
-    let deviceCode: String
-    let userCode: String
-    let verificationURL: URL
-    let qrcodeURL: URL?
-    let expiresIn: TimeInterval
-    let interval: TimeInterval
+public struct BaiduDeviceCode: Equatable, Sendable {
+    public let deviceCode: String
+    public let userCode: String
+    public let verificationURL: URL
+    public let qrcodeURL: URL?
+    public let expiresIn: TimeInterval
+    public let interval: TimeInterval
+
+    public init(
+        deviceCode: String,
+        userCode: String,
+        verificationURL: URL,
+        qrcodeURL: URL? = nil,
+        expiresIn: TimeInterval,
+        interval: TimeInterval
+    ) {
+        self.deviceCode = deviceCode
+        self.userCode = userCode
+        self.verificationURL = verificationURL
+        self.qrcodeURL = qrcodeURL
+        self.expiresIn = expiresIn
+        self.interval = interval
+    }
 }
 
-enum BaiduTokenPoll: Equatable, Sendable {
+public enum BaiduTokenPoll: Equatable, Sendable {
     case pending
     case slowDown
     case authorized(CloudSession)
 }
 
-struct BaiduFileDTO: Decodable, Equatable, Sendable {
-    let fsId: Int64?
-    let path: String?
-    let serverFilename: String?
-    let size: Int64?
-    let isDir: Int?
-    let serverMtime: Int64?
-    let dlink: String?
+public struct BaiduFileDTO: Decodable, Equatable, Sendable {
+    public let fsId: Int64?
+    public let path: String?
+    public let serverFilename: String?
+    public let size: Int64?
+    public let isDir: Int?
+    public let serverMtime: Int64?
+    public let dlink: String?
 
-    enum CodingKeys: String, CodingKey {
+    public enum CodingKeys: String, CodingKey {
         case fsId = "fs_id"
         case path
         case serverFilename = "server_filename"
@@ -37,28 +50,46 @@ struct BaiduFileDTO: Decodable, Equatable, Sendable {
         case serverMtime = "server_mtime"
         case dlink
     }
+
+    public init(
+        fsId: Int64? = nil,
+        path: String? = nil,
+        serverFilename: String? = nil,
+        size: Int64? = nil,
+        isDir: Int? = nil,
+        serverMtime: Int64? = nil,
+        dlink: String? = nil
+    ) {
+        self.fsId = fsId
+        self.path = path
+        self.serverFilename = serverFilename
+        self.size = size
+        self.isDir = isDir
+        self.serverMtime = serverMtime
+        self.dlink = dlink
+    }
 }
 
 /// 百度网盘各接口的错误/成功字段都摊平在顶层，用一个宽松的结构统一解析。
-struct BaiduRaw: Decodable, Sendable {
-    let error: String?
-    let errorDescription: String?
-    let errno: Int?
-    let errmsg: String?
-    let deviceCode: String?
-    let userCode: String?
-    let verificationURL: String?
-    let qrcodeURL: String?
-    let expiresIn: Int?
-    let interval: Int?
-    let accessToken: String?
-    let refreshToken: String?
-    let scope: String?
-    let list: [BaiduFileDTO]?
-    let baiduName: String?
-    let netdiskName: String?
+public struct BaiduRaw: Decodable, Sendable {
+    public let error: String?
+    public let errorDescription: String?
+    public let errno: Int?
+    public let errmsg: String?
+    public let deviceCode: String?
+    public let userCode: String?
+    public let verificationURL: String?
+    public let qrcodeURL: String?
+    public let expiresIn: Int?
+    public let interval: Int?
+    public let accessToken: String?
+    public let refreshToken: String?
+    public let scope: String?
+    public let list: [BaiduFileDTO]?
+    public let baiduName: String?
+    public let netdiskName: String?
 
-    enum CodingKeys: String, CodingKey {
+    public enum CodingKeys: String, CodingKey {
         case error
         case errorDescription = "error_description"
         case errno
@@ -76,17 +107,53 @@ struct BaiduRaw: Decodable, Sendable {
         case baiduName = "baidu_name"
         case netdiskName = "netdisk_name"
     }
+
+    public init(
+        error: String? = nil,
+        errorDescription: String? = nil,
+        errno: Int? = nil,
+        errmsg: String? = nil,
+        deviceCode: String? = nil,
+        userCode: String? = nil,
+        verificationURL: String? = nil,
+        qrcodeURL: String? = nil,
+        expiresIn: Int? = nil,
+        interval: Int? = nil,
+        accessToken: String? = nil,
+        refreshToken: String? = nil,
+        scope: String? = nil,
+        list: [BaiduFileDTO]? = nil,
+        baiduName: String? = nil,
+        netdiskName: String? = nil
+    ) {
+        self.error = error
+        self.errorDescription = errorDescription
+        self.errno = errno
+        self.errmsg = errmsg
+        self.deviceCode = deviceCode
+        self.userCode = userCode
+        self.verificationURL = verificationURL
+        self.qrcodeURL = qrcodeURL
+        self.expiresIn = expiresIn
+        self.interval = interval
+        self.accessToken = accessToken
+        self.refreshToken = refreshToken
+        self.scope = scope
+        self.list = list
+        self.baiduName = baiduName
+        self.netdiskName = netdiskName
+    }
 }
 
 /// 百度网盘开放平台客户端（设备码授权 + xpan 目录/下载接口）。
-actor BaiduPanClient: CloudDriveClient {
-    nonisolated let provider: CloudProvider = .baidu
-    nonisolated let rootFolder: CloudFolder
+public actor BaiduPanClient: CloudDriveClient {
+    public nonisolated let provider: CloudProvider = .baidu
+    public nonisolated let rootFolder: CloudFolder
 
-    static let userAgent = "pan.baidu.com"
-    static let scope = "basic,netdisk"
-    static let pageSize = 100
-    static let invalidTokenErrnos: Set<Int> = [110, 111, -6, 31045, 31066]
+    public static let userAgent = "pan.baidu.com"
+    public static let scope = "basic,netdisk"
+    public static let pageSize = 100
+    public static let invalidTokenErrnos: Set<Int> = [110, 111, -6, 31045, 31066]
 
     private static let deviceCodeEndpoint = "https://openapi.baidu.com/oauth/2.0/device/code"
     private static let tokenEndpoint = "https://openapi.baidu.com/oauth/2.0/token"
@@ -100,7 +167,7 @@ actor BaiduPanClient: CloudDriveClient {
     private let now: @Sendable () -> Date
     private var refreshTask: Task<String, Error>?
 
-    init(
+    public init(
         credentials: CloudCredentials,
         store: CloudCredentialStore,
         transport: CloudHTTPTransport = URLSessionCloudTransport(),
@@ -132,7 +199,7 @@ actor BaiduPanClient: CloudDriveClient {
         return url
     }
 
-    static func deviceCodeRequest(credentials: CloudCredentials) throws -> URLRequest {
+    public static func deviceCodeRequest(credentials: CloudCredentials) throws -> URLRequest {
         let trimmed = credentials.trimmed
         guard !trimmed.clientId.isEmpty else { throw CloudDriveError.notConfigured }
         let url = try endpoint(deviceCodeEndpoint, queryItems: [
@@ -143,7 +210,7 @@ actor BaiduPanClient: CloudDriveClient {
         return makeRequest(url: url)
     }
 
-    static func deviceTokenRequest(credentials: CloudCredentials, deviceCode: String) throws -> URLRequest {
+    public static func deviceTokenRequest(credentials: CloudCredentials, deviceCode: String) throws -> URLRequest {
         let trimmed = credentials.trimmed
         guard trimmed.isComplete(for: .baidu) else { throw CloudDriveError.notConfigured }
         let url = try endpoint(tokenEndpoint, queryItems: [
@@ -155,7 +222,7 @@ actor BaiduPanClient: CloudDriveClient {
         return makeRequest(url: url)
     }
 
-    static func refreshRequest(credentials: CloudCredentials, refreshToken: String) throws -> URLRequest {
+    public static func refreshRequest(credentials: CloudCredentials, refreshToken: String) throws -> URLRequest {
         let trimmed = credentials.trimmed
         guard trimmed.isComplete(for: .baidu) else { throw CloudDriveError.notConfigured }
         let url = try endpoint(tokenEndpoint, queryItems: [
@@ -167,7 +234,7 @@ actor BaiduPanClient: CloudDriveClient {
         return makeRequest(url: url)
     }
 
-    static func listRequest(accessToken: String, dir: String, start: Int, limit: Int = pageSize) throws -> URLRequest {
+    public static func listRequest(accessToken: String, dir: String, start: Int, limit: Int = pageSize) throws -> URLRequest {
         let url = try endpoint(listEndpoint, queryItems: [
             URLQueryItem(name: "method", value: "list"),
             URLQueryItem(name: "access_token", value: accessToken),
@@ -181,7 +248,7 @@ actor BaiduPanClient: CloudDriveClient {
         return makeRequest(url: url)
     }
 
-    static func fileMetaRequest(accessToken: String, fsId: String) throws -> URLRequest {
+    public static func fileMetaRequest(accessToken: String, fsId: String) throws -> URLRequest {
         let url = try endpoint(mediaEndpoint, queryItems: [
             URLQueryItem(name: "method", value: "filemetas"),
             URLQueryItem(name: "access_token", value: accessToken),
@@ -192,7 +259,7 @@ actor BaiduPanClient: CloudDriveClient {
     }
 
     /// 把 dlink 追加（并替换旧的）access_token，统一升级为 https。
-    static func authorizedDownloadURL(dlink: String, accessToken: String) throws -> URL {
+    public static func authorizedDownloadURL(dlink: String, accessToken: String) throws -> URL {
         var link = dlink
         if link.hasPrefix("http://") {
             link = "https://" + link.dropFirst("http://".count)
@@ -207,7 +274,7 @@ actor BaiduPanClient: CloudDriveClient {
 
     // MARK: - 解析与错误映射（纯函数，便于测试）
 
-    static func decodeRaw(_ data: Data) throws -> BaiduRaw {
+    public static func decodeRaw(_ data: Data) throws -> BaiduRaw {
         do {
             return try JSONDecoder().decode(BaiduRaw.self, from: data)
         } catch {
@@ -215,7 +282,7 @@ actor BaiduPanClient: CloudDriveClient {
         }
     }
 
-    static func mapOAuthError(_ code: String, description: String?) -> CloudDriveError {
+    public static func mapOAuthError(_ code: String, description: String?) -> CloudDriveError {
         switch code {
         case "access_denied":
             return .authorizationDenied(description ?? "用户拒绝授权。")
@@ -230,7 +297,7 @@ actor BaiduPanClient: CloudDriveClient {
         }
     }
 
-    static func apiError(errno: Int, errmsg: String?) -> CloudDriveError {
+    public static func apiError(errno: Int, errmsg: String?) -> CloudDriveError {
         let message = (errmsg?.isEmpty == false) ? (errmsg ?? "") : "错误码 \(errno)"
         switch errno {
         case -7:
@@ -244,7 +311,7 @@ actor BaiduPanClient: CloudDriveClient {
         }
     }
 
-    static func parseDeviceCode(_ data: Data) throws -> BaiduDeviceCode {
+    public static func parseDeviceCode(_ data: Data) throws -> BaiduDeviceCode {
         let raw = try decodeRaw(data)
         if let error = raw.error, !error.isEmpty {
             throw mapOAuthError(error, description: raw.errorDescription)
@@ -265,7 +332,7 @@ actor BaiduPanClient: CloudDriveClient {
         )
     }
 
-    static func parseTokenPoll(_ data: Data, now: Date = Date()) throws -> BaiduTokenPoll {
+    public static func parseTokenPoll(_ data: Data, now: Date = Date()) throws -> BaiduTokenPoll {
         let raw = try decodeRaw(data)
         if let error = raw.error, !error.isEmpty {
             switch error {
@@ -291,7 +358,7 @@ actor BaiduPanClient: CloudDriveClient {
         return .authorized(session)
     }
 
-    static func parseList(_ data: Data, start: Int, limit: Int = pageSize) throws -> CloudPage {
+    public static func parseList(_ data: Data, start: Int, limit: Int = pageSize) throws -> CloudPage {
         let raw = try decodeRaw(data)
         if let error = raw.error, !error.isEmpty {
             throw mapOAuthError(error, description: raw.errorDescription)
@@ -318,7 +385,7 @@ actor BaiduPanClient: CloudDriveClient {
         return CloudPage(entries: entries, nextMarker: next)
     }
 
-    static func parseDlink(_ data: Data, fsId: String) throws -> String {
+    public static func parseDlink(_ data: Data, fsId: String) throws -> String {
         let raw = try decodeRaw(data)
         if let error = raw.error, !error.isEmpty {
             throw mapOAuthError(error, description: raw.errorDescription)
@@ -335,7 +402,7 @@ actor BaiduPanClient: CloudDriveClient {
 
     // MARK: - 授权
 
-    func requestDeviceCode() async throws -> BaiduDeviceCode {
+    public func requestDeviceCode() async throws -> BaiduDeviceCode {
         let request = try Self.deviceCodeRequest(credentials: credentials)
         let (data, response) = try await transport.send(request)
         if let error = Self.httpFailure(data: data, response: response) {
@@ -344,7 +411,7 @@ actor BaiduPanClient: CloudDriveClient {
         return try Self.parseDeviceCode(data)
     }
 
-    func pollDeviceToken(_ deviceCode: String) async throws -> BaiduTokenPoll {
+    public func pollDeviceToken(_ deviceCode: String) async throws -> BaiduTokenPoll {
         let request = try Self.deviceTokenRequest(credentials: credentials, deviceCode: deviceCode)
         let (data, response) = try await transport.send(request)
         let poll = try Self.parseTokenPoll(data, now: now())
@@ -366,7 +433,7 @@ actor BaiduPanClient: CloudDriveClient {
     }
 
     /// 获取当前账号昵称，失败不影响主流程。
-    func refreshAccountName() async -> String? {
+    public func refreshAccountName() async -> String? {
         guard let token = try? await validAccessToken() else { return nil }
         guard let url = try? Self.endpoint(Self.nasEndpoint, queryItems: [
             URLQueryItem(name: "method", value: "uinfo"),
@@ -390,7 +457,7 @@ actor BaiduPanClient: CloudDriveClient {
 
     // MARK: - 目录与下载
 
-    func list(folder: CloudFolder, marker: String?) async throws -> CloudPage {
+    public func list(folder: CloudFolder, marker: String?) async throws -> CloudPage {
         let start = Int(marker ?? "0") ?? 0
         let dir = folder.path ?? folder.id
         do {
@@ -424,7 +491,7 @@ actor BaiduPanClient: CloudDriveClient {
         return try Self.parseList(data, start: start)
     }
 
-    func downloadRequest(for entry: CloudEntry) async throws -> URLRequest {
+    public func downloadRequest(for entry: CloudEntry) async throws -> URLRequest {
         do {
             return try await buildDownloadRequest(for: entry)
         } catch is BaiduTokenExpired {
@@ -552,4 +619,4 @@ actor BaiduPanClient: CloudDriveClient {
     }
 }
 
-struct BaiduTokenExpired: Error {}
+public struct BaiduTokenExpired: Error {}

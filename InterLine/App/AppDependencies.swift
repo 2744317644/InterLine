@@ -4,6 +4,7 @@ import InterLineCore
 import CurlEngine
 import ComicFeature
 import EpubFeature
+import RemoteSources
 
 /// 应用根级依赖装配容器：
 /// 集中管理 SwiftData 版本化 `ModelContainer` 与全部跨页面共享的全局 Store，

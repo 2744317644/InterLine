@@ -6,6 +6,7 @@ import XCTest
 @testable import CurlEngine
 @testable import ComicFeature
 @testable import EpubFeature
+@testable import RemoteSources
 
 private final class InMemoryWebDAVSecretStore: CloudSecretStore, @unchecked Sendable {
     private let lock = NSLock()

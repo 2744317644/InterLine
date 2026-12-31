@@ -1,11 +1,8 @@
 import Foundation
 import InterLineCore
-import CurlEngine
-import ComicFeature
-import EpubFeature
 
 extension RemoteFileItem {
-    init(cloudEntry: CloudEntry, parentPath: String? = nil) {
+    public init(cloudEntry: CloudEntry, parentPath: String? = nil) {
         let resolvedPath: String
         if let path = cloudEntry.path, !path.isEmpty {
             resolvedPath = path
@@ -26,7 +23,7 @@ extension RemoteFileItem {
         )
     }
 
-    init(webDAVEntry: WebDAVEntry) {
+    public init(webDAVEntry: WebDAVEntry) {
         self.init(
             id: webDAVEntry.id,
             name: webDAVEntry.name,
@@ -38,7 +35,7 @@ extension RemoteFileItem {
         )
     }
 
-    func toCloudEntry() -> CloudEntry {
+    public func toCloudEntry() -> CloudEntry {
         CloudEntry(
             id: id,
             name: name,
@@ -49,7 +46,7 @@ extension RemoteFileItem {
         )
     }
 
-    func toWebDAVEntry() -> WebDAVEntry {
+    public func toWebDAVEntry() -> WebDAVEntry {
         WebDAVEntry(
             path: path,
             name: name,
@@ -62,13 +59,13 @@ extension RemoteFileItem {
 }
 
 /// 网盘（百度网盘 / 阿里云盘）的 `RemoteBookSource` 适配器。
-struct CloudRemoteBookSource: RemoteBookSource {
-    typealias RequestDownloader = @Sendable (URLRequest, URL, @escaping @Sendable (Int64, Int64?) -> Void) async throws -> Void
+public struct CloudRemoteBookSource: RemoteBookSource {
+    public typealias RequestDownloader = @Sendable (URLRequest, URL, @escaping @Sendable (Int64, Int64?) -> Void) async throws -> Void
 
     private let client: any CloudDriveClient
     private let downloader: RequestDownloader
 
-    init(
+    public init(
         client: any CloudDriveClient,
         downloader: @escaping RequestDownloader = { request, destination, progress in
             try await CloudFileDownloader.download(request, to: destination, progress: progress)
@@ -78,11 +75,11 @@ struct CloudRemoteBookSource: RemoteBookSource {
         self.downloader = downloader
     }
 
-    var sourceID: String { "cloud.\(client.provider.rawValue)" }
-    var displayName: String { client.provider.displayName }
-    var rootPath: String { client.rootFolder.id }
+    public var sourceID: String { "cloud.\(client.provider.rawValue)" }
+    public var displayName: String { client.provider.displayName }
+    public var rootPath: String { client.rootFolder.id }
 
-    func listItems(at path: String, cursor: String?) async throws -> RemoteFilePage {
+    public func listItems(at path: String, cursor: String?) async throws -> RemoteFilePage {
         let folder: CloudFolder
         if path.isEmpty || path == client.rootFolder.id {
             folder = client.rootFolder
@@ -98,7 +95,7 @@ struct CloudRemoteBookSource: RemoteBookSource {
         )
     }
 
-    func download(
+    public func download(
         item: RemoteFileItem,
         to destination: URL,
         progress: @escaping @Sendable (Int64, Int64?) -> Void
@@ -109,18 +106,18 @@ struct CloudRemoteBookSource: RemoteBookSource {
 }
 
 /// WebDAV 服务器的 `RemoteBookSource` 适配器。
-struct WebDAVRemoteBookSource: RemoteBookSource {
+public struct WebDAVRemoteBookSource: RemoteBookSource {
     private let client: WebDAVClient
 
-    init(client: WebDAVClient) {
+    public init(client: WebDAVClient) {
         self.client = client
     }
 
-    var sourceID: String { "webdav.\(client.server.id.uuidString)" }
-    var displayName: String { client.server.displayName }
-    var rootPath: String { client.server.normalizedRootPath }
+    public var sourceID: String { "webdav.\(client.server.id.uuidString)" }
+    public var displayName: String { client.server.displayName }
+    public var rootPath: String { client.server.normalizedRootPath }
 
-    func listItems(at path: String, cursor: String?) async throws -> RemoteFilePage {
+    public func listItems(at path: String, cursor: String?) async throws -> RemoteFilePage {
         let targetPath = path.isEmpty ? rootPath : path
         let entries = try await client.listDirectory(at: targetPath)
         return RemoteFilePage(
@@ -129,7 +126,7 @@ struct WebDAVRemoteBookSource: RemoteBookSource {
         )
     }
 
-    func download(
+    public func download(
         item: RemoteFileItem,
         to destination: URL,
         progress: @escaping @Sendable (Int64, Int64?) -> Void
@@ -139,7 +136,7 @@ struct WebDAVRemoteBookSource: RemoteBookSource {
 }
 
 extension CloudDriveStore {
-    func makeRemoteSource(
+    public func makeRemoteSource(
         for provider: CloudProvider,
         transport: CloudHTTPTransport = URLSessionCloudTransport()
     ) -> CloudRemoteBookSource? {
@@ -149,11 +146,11 @@ extension CloudDriveStore {
 }
 
 extension WebDAVStore {
-    func makeRemoteSource(for server: WebDAVServer, passwordOverride: String? = nil) throws -> WebDAVRemoteBookSource {
+    public func makeRemoteSource(for server: WebDAVServer, passwordOverride: String? = nil) throws -> WebDAVRemoteBookSource {
         WebDAVRemoteBookSource(client: try makeClient(for: server, passwordOverride: passwordOverride))
     }
 
-    func makeRemoteSource(serverID: UUID) throws -> WebDAVRemoteBookSource {
+    public func makeRemoteSource(serverID: UUID) throws -> WebDAVRemoteBookSource {
         WebDAVRemoteBookSource(client: try makeClient(serverID: serverID))
     }
 }

@@ -3,6 +3,7 @@ import InterLineCore
 import CurlEngine
 import ComicFeature
 import EpubFeature
+import RemoteSources
 
 struct SettingsView: View {
     @EnvironmentObject private var comics: ComicSettingsStore

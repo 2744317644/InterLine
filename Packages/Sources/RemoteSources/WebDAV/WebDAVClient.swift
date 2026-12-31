@@ -1,11 +1,8 @@
 import Foundation
 import InterLineCore
-import CurlEngine
-import ComicFeature
-import EpubFeature
 
 /// WebDAV 网络传输抽象（生产环境走 `URLSessionWebDAVTransport`，单测可注入 Mock）。
-protocol WebDAVHTTPTransport: Sendable {
+public protocol WebDAVHTTPTransport: Sendable {
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse)
     func upload(_ request: URLRequest, fromFile fileURL: URL) async throws -> (Data, HTTPURLResponse)
     func download(
@@ -20,13 +17,13 @@ protocol WebDAVHTTPTransport: Sendable {
 /// - 跨 Host 302 重定向（如 AList / OpenList 跳向 OSS/S3 直链）自动剥离 `Authorization` 头，防 400/403 与凭证泄露；
 /// - 支持单服务器可选「信任自签名 HTTPS 证书」（默认关闭）；
 /// - 大文件下载与上传全程流式落盘/读盘，内存恒定。
-final class URLSessionWebDAVTransport: NSObject, WebDAVHTTPTransport, @unchecked Sendable {
+public final class URLSessionWebDAVTransport: NSObject, WebDAVHTTPTransport, @unchecked Sendable {
     private let username: String
     private let password: String
     private let originalHost: String?
     private let allowUntrustedCertificate: Bool
 
-    init(
+    public init(
         username: String,
         password: String,
         originalHost: String?,
@@ -53,7 +50,7 @@ final class URLSessionWebDAVTransport: NSObject, WebDAVHTTPTransport, @unchecked
         return (session, delegate)
     }
 
-    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+    public func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let (session, _) = makeSession(timeoutForResource: 120)
         defer { session.finishTasksAndInvalidate() }
         do {
@@ -73,7 +70,7 @@ final class URLSessionWebDAVTransport: NSObject, WebDAVHTTPTransport, @unchecked
         }
     }
 
-    func upload(_ request: URLRequest, fromFile fileURL: URL) async throws -> (Data, HTTPURLResponse) {
+    public func upload(_ request: URLRequest, fromFile fileURL: URL) async throws -> (Data, HTTPURLResponse) {
         let (session, _) = makeSession(timeoutForResource: 3600)
         defer { session.finishTasksAndInvalidate() }
         do {
@@ -93,7 +90,7 @@ final class URLSessionWebDAVTransport: NSObject, WebDAVHTTPTransport, @unchecked
         }
     }
 
-    func download(
+    public func download(
         _ request: URLRequest,
         to destination: URL,
         progress: @escaping @Sendable (Int64, Int64?) -> Void
@@ -117,7 +114,7 @@ final class URLSessionWebDAVTransport: NSObject, WebDAVHTTPTransport, @unchecked
     }
 
     /// 跨 Host 重定向剥离 `Authorization` 头（供单测直接验证安全逻辑）。
-    static func redirectedRequest(
+    public static func redirectedRequest(
         proposed: URLRequest,
         originalHost: String?
     ) -> URLRequest {
@@ -353,8 +350,8 @@ final class URLSessionWebDAVTransport: NSObject, WebDAVHTTPTransport, @unchecked
 }
 
 /// 纯 Swift WebDAV 客户端（RFC 4918）：支持目录列举、连通测试、递归建目录、流式上传/下载与 429 退避重试。
-final class WebDAVClient: Sendable {
-    let server: WebDAVServer
+public final class WebDAVClient: Sendable {
+    public let server: WebDAVServer
     private let baseURL: URL
     private let authHeader: String?
     private let transport: WebDAVHTTPTransport
@@ -372,7 +369,7 @@ final class WebDAVClient: Sendable {
     </d:propfind>
     """.utf8)
 
-    init(
+    public init(
         server: WebDAVServer,
         password: String,
         transport: WebDAVHTTPTransport? = nil
@@ -396,7 +393,7 @@ final class WebDAVClient: Sendable {
         )
     }
 
-    func url(forPath path: String, trailingSlash: Bool = false) throws -> URL {
+    public func url(forPath path: String, trailingSlash: Bool = false) throws -> URL {
         let normalized = WebDAVServer.normalizePath(path, defaultPath: "/")
         var result = baseURL
         let segments = normalized.split(separator: "/").map(String.init)
@@ -411,7 +408,7 @@ final class WebDAVClient: Sendable {
         return result
     }
 
-    func makeRequest(method: String, path: String, trailingSlash: Bool = false) throws -> URLRequest {
+    public func makeRequest(method: String, path: String, trailingSlash: Bool = false) throws -> URLRequest {
         var request = URLRequest(url: try url(forPath: path, trailingSlash: trailingSlash))
         request.httpMethod = method
         if let authHeader {
@@ -421,7 +418,7 @@ final class WebDAVClient: Sendable {
     }
 
     /// 测试服务器连通性与鉴权（对起始目录发 `PROPFIND Depth: 0`）。
-    func testConnection() async throws {
+    public func testConnection() async throws {
         let root = server.normalizedRootPath
         var request = try makeRequest(method: "PROPFIND", path: root, trailingSlash: true)
         request.setValue("0", forHTTPHeaderField: "Depth")
@@ -434,7 +431,7 @@ final class WebDAVClient: Sendable {
     }
 
     /// 列举指定目录下的子文件与子文件夹（`PROPFIND Depth: 1`）。
-    func listDirectory(at path: String) async throws -> [WebDAVEntry] {
+    public func listDirectory(at path: String) async throws -> [WebDAVEntry] {
         let normalized = WebDAVServer.normalizePath(path, defaultPath: "/")
         var request = try makeRequest(method: "PROPFIND", path: normalized, trailingSlash: true)
         request.setValue("1", forHTTPHeaderField: "Depth")
@@ -452,7 +449,7 @@ final class WebDAVClient: Sendable {
     }
 
     /// 逐级确保远端目录存在（405 Method Not Allowed / 201 / 200 / 204 均视为已就绪）。
-    func ensureDirectory(at path: String) async throws {
+    public func ensureDirectory(at path: String) async throws {
         let normalized = WebDAVServer.normalizePath(path, defaultPath: "/")
         guard normalized != "/" else { return }
         let segments = normalized.split(separator: "/").map(String.init)
@@ -470,7 +467,7 @@ final class WebDAVClient: Sendable {
     }
 
     /// 下载轻量数据文件（如 JSON 同步清单）；远端不存在（404）返回 nil。
-    func downloadDataIfPresent(at path: String) async throws -> Data? {
+    public func downloadDataIfPresent(at path: String) async throws -> Data? {
         let request = try makeRequest(method: "GET", path: path)
         let (data, http) = try await sendWithRateLimitRetry(request)
         if http.statusCode == 404 { return nil }
@@ -481,7 +478,7 @@ final class WebDAVClient: Sendable {
     }
 
     /// 上传轻量数据（如 JSON 同步清单）。
-    func uploadData(_ data: Data, to path: String, contentType: String = "application/json; charset=utf-8") async throws {
+    public func uploadData(_ data: Data, to path: String, contentType: String = "application/json; charset=utf-8") async throws {
         var request = try makeRequest(method: "PUT", path: path)
         request.setValue(contentType, forHTTPHeaderField: "Content-Type")
         request.httpBody = data
@@ -492,7 +489,7 @@ final class WebDAVClient: Sendable {
     }
 
     /// 流式上传本地大文件（原书/封面/字体），内存占用恒定。
-    func uploadFile(from fileURL: URL, to path: String, contentType: String = "application/octet-stream") async throws {
+    public func uploadFile(from fileURL: URL, to path: String, contentType: String = "application/octet-stream") async throws {
         var request = try makeRequest(method: "PUT", path: path)
         request.setValue(contentType, forHTTPHeaderField: "Content-Type")
         let (respData, http) = try await transport.upload(request, fromFile: fileURL)
@@ -502,7 +499,7 @@ final class WebDAVClient: Sendable {
     }
 
     /// 流式下载文件到本地目标路径并回报进度。
-    func downloadFile(
+    public func downloadFile(
         at path: String,
         to destination: URL,
         progress: @escaping @Sendable (Int64, Int64?) -> Void = { _, _ in }
@@ -528,7 +525,7 @@ final class WebDAVClient: Sendable {
         }
     }
 
-    static func mapHTTPStatus(_ code: Int, path: String, body: Data?) -> WebDAVError {
+    public static func mapHTTPStatus(_ code: Int, path: String, body: Data?) -> WebDAVError {
         let snippet = body
             .flatMap { String(data: $0.prefix(200), encoding: .utf8) }?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""

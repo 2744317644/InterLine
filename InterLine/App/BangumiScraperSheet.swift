@@ -4,6 +4,7 @@ import InterLineCore
 import CurlEngine
 import ComicFeature
 import EpubFeature
+import RemoteSources
 
 /// Bangumi 元数据刮削弹窗：若书籍所属文件夹已关联 Bangumi 系列，自动直连该系列单行本列表并置顶匹配卷号（规避译名差异）；也支持手动搜索或直接粘贴 Bangumi 链接/ID。
 struct BangumiScraperSheet: View {

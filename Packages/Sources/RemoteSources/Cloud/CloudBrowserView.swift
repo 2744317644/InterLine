@@ -1,25 +1,28 @@
 import SwiftData
 import SwiftUI
 import InterLineCore
-import CurlEngine
-import ComicFeature
-import EpubFeature
 
-struct CloudBrowserRequest: Identifiable, Equatable {
-    let id = UUID()
-    let section: ShelfSection
-    let provider: CloudProvider
+public struct CloudBrowserRequest: Identifiable, Equatable {
+    public let id = UUID()
+    public let section: ShelfSection
+    public let provider: CloudProvider
+
+    public init(section: ShelfSection, provider: CloudProvider) {
+        self.section = section
+        self.provider = provider
+    }
 }
 
 /// 「从网盘导入」浏览器：选平台 → 浏览目录 → 勾选可导入文件 → 下载到本机并走现有导入管线。
-struct CloudBrowserView: View {
+public struct CloudBrowserView: View {
     @EnvironmentObject private var cloud: CloudDriveStore
-    @EnvironmentObject private var shelf: ShelfModel
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    let section: ShelfSection
+    public let section: ShelfSection
+    /// 勾选完成后交给 App 壳层统一排队导入（避免远端模块反向依赖书架模型）。
+    public let onImport: ([CloudDownloadItem], ShelfSection, ModelContext) -> Void
     @State private var provider: CloudProvider
     @State private var path: [CloudFolder] = []
     @State private var selection: [CloudSelectionKey: CloudDownloadItem] = [:]
@@ -27,12 +30,17 @@ struct CloudBrowserView: View {
     @State private var showAuth = false
     @State private var showSelectionSummary = false
 
-    init(section: ShelfSection, initialProvider: CloudProvider) {
+    public init(
+        section: ShelfSection,
+        initialProvider: CloudProvider,
+        onImport: @escaping ([CloudDownloadItem], ShelfSection, ModelContext) -> Void
+    ) {
         self.section = section
+        self.onImport = onImport
         _provider = State(initialValue: initialProvider)
     }
 
-    var body: some View {
+    public var body: some View {
         NavigationStack(path: $path) {
             VStack(spacing: 0) {
                 Picker("网盘", selection: $provider) {
@@ -149,7 +157,7 @@ struct CloudBrowserView: View {
         }
         guard !items.isEmpty else { return }
         selection.removeAll()
-        shelf.enqueueCloud(items, in: section, context: context)
+        onImport(items, section, context)
         dismiss()
     }
 }
@@ -216,14 +224,14 @@ private struct CloudSelectionBar: View {
 }
 
 /// 网盘目录列表，支持分页加载更多、下拉刷新与勾选文件。
-struct CloudFolderListView: View {
+public struct CloudFolderListView: View {
     @EnvironmentObject private var cloud: CloudDriveStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let provider: CloudProvider
-    let folder: CloudFolder
-    let title: String
-    let section: ShelfSection
-    @Binding var selection: [CloudSelectionKey: CloudDownloadItem]
+    public let provider: CloudProvider
+    public let folder: CloudFolder
+    public let title: String
+    public let section: ShelfSection
+    @Binding public var selection: [CloudSelectionKey: CloudDownloadItem]
 
     @State private var entries: [CloudEntry] = []
     @State private var nextMarker: String?
@@ -248,7 +256,7 @@ struct CloudFolderListView: View {
         ].joined(separator: "|")
     }
 
-    var body: some View {
+    public var body: some View {
         Group {
             if isLoading && entries.isEmpty {
                 ProgressView("正在读取目录…")
@@ -505,29 +513,43 @@ struct CloudFolderListView: View {
             loadMoreError = mapped.localizedDescription
         }
     }
+
+    public init(
+        provider: CloudProvider,
+        folder: CloudFolder,
+        title: String,
+        section: ShelfSection,
+        selection: Binding<[CloudSelectionKey: CloudDownloadItem]>
+    ) {
+        self.provider = provider
+        self.folder = folder
+        self.title = title
+        self.section = section
+        self._selection = selection
+    }
 }
 
-struct CloudSelectionSize {
-    var known: Int64 = 0
-    var unknown = 0
+public struct CloudSelectionSize {
+    public var known: Int64 = 0
+    public var unknown = 0
 
-    init(sizes: [Int64]) {
+    public init(sizes: [Int64]) {
         for size in sizes {
             if size > 0 { known += min(size, Int64.max - known) }
             else { unknown += 1 }
         }
     }
 
-    var label: String {
+    public var label: String {
         let formatted = ByteCountFormatter.string(fromByteCount: known, countStyle: .file)
         return unknown == 0 ? "合计 \(formatted)" : "已知 \(formatted) · \(unknown) 项大小未知"
     }
 }
 
 /// 已选文件清单（可移除、清空）。
-struct CloudSelectionSummaryView: View {
+public struct CloudSelectionSummaryView: View {
     @Environment(\.dismiss) private var dismiss
-    @Binding var selection: [CloudSelectionKey: CloudDownloadItem]
+    @Binding public var selection: [CloudSelectionKey: CloudDownloadItem]
 
     private var items: [CloudDownloadItem] {
         selection.values.sorted { lhs, rhs in
@@ -538,7 +560,7 @@ struct CloudSelectionSummaryView: View {
         }
     }
 
-    var body: some View {
+    public var body: some View {
         NavigationStack {
             Group {
                 if items.isEmpty {
@@ -588,5 +610,11 @@ struct CloudSelectionSummaryView: View {
         }
         .adaptiveSheetDetents()
         .presentationDragIndicator(.visible)
+    }
+
+    public init(
+        selection: Binding<[CloudSelectionKey: CloudDownloadItem]>
+    ) {
+        self._selection = selection
     }
 }

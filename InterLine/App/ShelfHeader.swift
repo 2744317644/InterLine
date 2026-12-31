@@ -3,6 +3,7 @@ import InterLineCore
 import CurlEngine
 import ComicFeature
 import EpubFeature
+import RemoteSources
 
 enum ShelfSort: String, CaseIterable, Identifiable {
     case title = "书名"

@@ -2,17 +2,24 @@ import CryptoKit
 import Foundation
 import Security
 import InterLineCore
-import CurlEngine
-import ComicFeature
-import EpubFeature
 
-struct AliyunQRLogin: Equatable, Sendable {
-    let qrCodeURL: URL
-    let sid: String
-    let codeVerifier: String
+public struct AliyunQRLogin: Equatable, Sendable {
+    public let qrCodeURL: URL
+    public let sid: String
+    public let codeVerifier: String
+
+    public init(
+        qrCodeURL: URL,
+        sid: String,
+        codeVerifier: String
+    ) {
+        self.qrCodeURL = qrCodeURL
+        self.sid = sid
+        self.codeVerifier = codeVerifier
+    }
 }
 
-enum AliyunQRLoginStatus: Equatable, Sendable {
+public enum AliyunQRLoginStatus: Equatable, Sendable {
     case waitLogin
     case scanSuccess
     case loginSuccess(authCode: String)
@@ -20,53 +27,93 @@ enum AliyunQRLoginStatus: Equatable, Sendable {
     case unknown(String)
 }
 
-struct AliyunErrorBody: Decodable, Sendable {
-    let code: String?
-    let message: String?
-    let requestId: String?
+public struct AliyunErrorBody: Decodable, Sendable {
+    public let code: String?
+    public let message: String?
+    public let requestId: String?
 
-    enum CodingKeys: String, CodingKey {
+    public enum CodingKeys: String, CodingKey {
         case code
         case message
         case requestId = "request_id"
     }
+
+    public init(
+        code: String? = nil,
+        message: String? = nil,
+        requestId: String? = nil
+    ) {
+        self.code = code
+        self.message = message
+        self.requestId = requestId
+    }
 }
 
-struct AliyunTokenResponse: Decodable, Sendable {
-    let tokenType: String?
-    let accessToken: String
-    let refreshToken: String?
-    let expiresIn: TimeInterval?
-    let scope: String?
+public struct AliyunTokenResponse: Decodable, Sendable {
+    public let tokenType: String?
+    public let accessToken: String
+    public let refreshToken: String?
+    public let expiresIn: TimeInterval?
+    public let scope: String?
 
-    enum CodingKeys: String, CodingKey {
+    public enum CodingKeys: String, CodingKey {
         case tokenType = "token_type"
         case accessToken = "access_token"
         case refreshToken = "refresh_token"
         case expiresIn = "expires_in"
         case scope
     }
+
+    public init(
+        tokenType: String? = nil,
+        accessToken: String,
+        refreshToken: String? = nil,
+        expiresIn: TimeInterval? = nil,
+        scope: String? = nil
+    ) {
+        self.tokenType = tokenType
+        self.accessToken = accessToken
+        self.refreshToken = refreshToken
+        self.expiresIn = expiresIn
+        self.scope = scope
+    }
 }
 
-struct AliyunQRCodeResponse: Decodable, Sendable {
-    let qrCodeUrl: String
-    let sid: String
+public struct AliyunQRCodeResponse: Decodable, Sendable {
+    public let qrCodeUrl: String
+    public let sid: String
+
+    public init(
+        qrCodeUrl: String,
+        sid: String
+    ) {
+        self.qrCodeUrl = qrCodeUrl
+        self.sid = sid
+    }
 }
 
-struct AliyunQRStatusResponse: Decodable, Sendable {
-    let status: String
-    let authCode: String?
+public struct AliyunQRStatusResponse: Decodable, Sendable {
+    public let status: String
+    public let authCode: String?
+
+    public init(
+        status: String,
+        authCode: String? = nil
+    ) {
+        self.status = status
+        self.authCode = authCode
+    }
 }
 
-struct AliyunDriveInfoResponse: Decodable, Sendable {
-    let userId: String?
-    let name: String?
-    let avatar: String?
-    let defaultDriveId: String?
-    let resourceDriveId: String?
-    let backupDriveId: String?
+public struct AliyunDriveInfoResponse: Decodable, Sendable {
+    public let userId: String?
+    public let name: String?
+    public let avatar: String?
+    public let defaultDriveId: String?
+    public let resourceDriveId: String?
+    public let backupDriveId: String?
 
-    enum CodingKeys: String, CodingKey {
+    public enum CodingKeys: String, CodingKey {
         case userId = "user_id"
         case name
         case avatar
@@ -74,17 +121,33 @@ struct AliyunDriveInfoResponse: Decodable, Sendable {
         case resourceDriveId = "resource_drive_id"
         case backupDriveId = "backup_drive_id"
     }
+
+    public init(
+        userId: String? = nil,
+        name: String? = nil,
+        avatar: String? = nil,
+        defaultDriveId: String? = nil,
+        resourceDriveId: String? = nil,
+        backupDriveId: String? = nil
+    ) {
+        self.userId = userId
+        self.name = name
+        self.avatar = avatar
+        self.defaultDriveId = defaultDriveId
+        self.resourceDriveId = resourceDriveId
+        self.backupDriveId = backupDriveId
+    }
 }
 
-struct AliyunFileDTO: Decodable, Equatable, Sendable {
-    let fileId: String
-    let name: String
-    let type: String?
-    let size: Int64?
-    let updatedAt: String?
-    let fileExtension: String?
+public struct AliyunFileDTO: Decodable, Equatable, Sendable {
+    public let fileId: String
+    public let name: String
+    public let type: String?
+    public let size: Int64?
+    public let updatedAt: String?
+    public let fileExtension: String?
 
-    enum CodingKeys: String, CodingKey {
+    public enum CodingKeys: String, CodingKey {
         case fileId = "file_id"
         case name
         case type
@@ -92,35 +155,69 @@ struct AliyunFileDTO: Decodable, Equatable, Sendable {
         case updatedAt = "updated_at"
         case fileExtension = "file_extension"
     }
-}
 
-struct AliyunListResponse: Decodable, Sendable {
-    let items: [AliyunFileDTO]?
-    let nextMarker: String?
-
-    enum CodingKeys: String, CodingKey {
-        case items
-        case nextMarker = "next_marker"
+    public init(
+        fileId: String,
+        name: String,
+        type: String? = nil,
+        size: Int64? = nil,
+        updatedAt: String? = nil,
+        fileExtension: String? = nil
+    ) {
+        self.fileId = fileId
+        self.name = name
+        self.type = type
+        self.size = size
+        self.updatedAt = updatedAt
+        self.fileExtension = fileExtension
     }
 }
 
-struct AliyunDownloadURLResponse: Decodable, Sendable {
-    let url: URL
-    let expiration: String?
-    let method: String?
+public struct AliyunListResponse: Decodable, Sendable {
+    public let items: [AliyunFileDTO]?
+    public let nextMarker: String?
+
+    public enum CodingKeys: String, CodingKey {
+        case items
+        case nextMarker = "next_marker"
+    }
+
+    public init(
+        items: [AliyunFileDTO]? = nil,
+        nextMarker: String? = nil
+    ) {
+        self.items = items
+        self.nextMarker = nextMarker
+    }
 }
 
-struct AliyunTokenExpired: Error {}
+public struct AliyunDownloadURLResponse: Decodable, Sendable {
+    public let url: URL
+    public let expiration: String?
+    public let method: String?
+
+    public init(
+        url: URL,
+        expiration: String? = nil,
+        method: String? = nil
+    ) {
+        self.url = url
+        self.expiration = expiration
+        self.method = method
+    }
+}
+
+public struct AliyunTokenExpired: Error {}
 
 /// 阿里云盘开放平台客户端（扫码 PKCE 授权 + openFile 目录/下载接口）。
 /// 官方 iOS SDK 没有令牌刷新逻辑且把令牌存在 UserDefaults，因此这里直接实现 REST 层。
-actor AliyunPanClient: CloudDriveClient {
-    nonisolated let provider: CloudProvider = .aliyun
-    nonisolated let rootFolder: CloudFolder
+public actor AliyunPanClient: CloudDriveClient {
+    public nonisolated let provider: CloudProvider = .aliyun
+    public nonisolated let rootFolder: CloudFolder
 
-    static let baseURL = "https://openapi.alipan.com"
-    static let scopes = ["user:base", "file:all:read"]
-    static let pageSize = 100
+    public static let baseURL = "https://openapi.alipan.com"
+    public static let scopes = ["user:base", "file:all:read"]
+    public static let pageSize = 100
 
     private static let fractionFormatter: ISO8601DateFormatter = {
         let formatter = ISO8601DateFormatter()
@@ -140,7 +237,7 @@ actor AliyunPanClient: CloudDriveClient {
     private let now: @Sendable () -> Date
     private var refreshTask: Task<String, Error>?
 
-    init(
+    public init(
         credentials: CloudCredentials,
         store: CloudCredentialStore,
         transport: CloudHTTPTransport = URLSessionCloudTransport(),
@@ -161,7 +258,7 @@ actor AliyunPanClient: CloudDriveClient {
 
     // MARK: - PKCE（纯函数，便于测试）
 
-    static func base64URL(_ data: Data) -> String {
+    public static func base64URL(_ data: Data) -> String {
         data.base64EncodedString()
             .replacingOccurrences(of: "+", with: "-")
             .replacingOccurrences(of: "/", with: "_")
@@ -169,7 +266,7 @@ actor AliyunPanClient: CloudDriveClient {
     }
 
     /// RFC 7636：32 字节随机数做 base64url，得到 43 字符 verifier。
-    static func makeCodeVerifier() -> String {
+    public static func makeCodeVerifier() -> String {
         var bytes = [UInt8](repeating: 0, count: 32)
         let status = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
         if status != errSecSuccess {
@@ -178,14 +275,14 @@ actor AliyunPanClient: CloudDriveClient {
         return base64URL(Data(bytes))
     }
 
-    static func codeChallenge(for verifier: String) -> String {
+    public static func codeChallenge(for verifier: String) -> String {
         let digest = SHA256.hash(data: Data(verifier.utf8))
         return base64URL(Data(digest))
     }
 
     // MARK: - 请求构造（纯函数，便于测试）
 
-    static func url(path: String, query: [URLQueryItem] = []) -> URL {
+    public static func url(path: String, query: [URLQueryItem] = []) -> URL {
         var components = URLComponents(string: baseURL + path)!
         if !query.isEmpty {
             components.queryItems = query
@@ -193,7 +290,7 @@ actor AliyunPanClient: CloudDriveClient {
         return components.url!
     }
 
-    static func request(path: String, method: String = "POST", query: [URLQueryItem] = [], token: String? = nil, json: [String: Any]? = nil) -> URLRequest {
+    public static func request(path: String, method: String = "POST", query: [URLQueryItem] = [], token: String? = nil, json: [String: Any]? = nil) -> URLRequest {
         var request = URLRequest(url: url(path: path, query: query))
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -207,7 +304,7 @@ actor AliyunPanClient: CloudDriveClient {
         return request
     }
 
-    static func qrCodeRequest(clientId: String, codeChallenge: String) -> URLRequest {
+    public static func qrCodeRequest(clientId: String, codeChallenge: String) -> URLRequest {
         request(path: "/oauth/authorize/qrcode", json: [
             "client_id": clientId,
             "scopes": scopes,
@@ -216,7 +313,7 @@ actor AliyunPanClient: CloudDriveClient {
         ])
     }
 
-    static func tokenExchangeBody(clientId: String, clientSecret: String, authCode: String, codeVerifier: String) -> [String: Any] {
+    public static func tokenExchangeBody(clientId: String, clientSecret: String, authCode: String, codeVerifier: String) -> [String: Any] {
         var body: [String: Any] = [
             "client_id": clientId,
             "grant_type": "authorization_code",
@@ -229,7 +326,7 @@ actor AliyunPanClient: CloudDriveClient {
         return body
     }
 
-    static func refreshBody(clientId: String, clientSecret: String, refreshToken: String) -> [String: Any] {
+    public static func refreshBody(clientId: String, clientSecret: String, refreshToken: String) -> [String: Any] {
         var body: [String: Any] = [
             "client_id": clientId,
             "grant_type": "refresh_token",
@@ -243,13 +340,13 @@ actor AliyunPanClient: CloudDriveClient {
 
     // MARK: - 解析与错误映射（纯函数，便于测试）
 
-    static func parseDate(_ raw: String?) -> Date? {
+    public static func parseDate(_ raw: String?) -> Date? {
         guard let raw, !raw.isEmpty else { return nil }
         if let date = fractionFormatter.date(from: raw) { return date }
         return plainFormatter.date(from: raw)
     }
 
-    static func mapError(code: String, message: String) -> CloudDriveError {
+    public static func mapError(code: String, message: String) -> CloudDriveError {
         switch code {
         case "RefreshTokenExpired", "RefreshTokenInvalid", "InvalidParameter.RefreshToken":
             return .authorizationExpired("登录已过期，请重新授权阿里云盘。")
@@ -272,13 +369,13 @@ actor AliyunPanClient: CloudDriveClient {
         }
     }
 
-    static func error(forBody data: Data) -> CloudDriveError? {
+    public static func error(forBody data: Data) -> CloudDriveError? {
         guard let body = try? JSONDecoder().decode(AliyunErrorBody.self, from: data),
               let code = body.code, !code.isEmpty else { return nil }
         return mapError(code: code, message: body.message ?? code)
     }
 
-    static func parseQRCode(_ data: Data, codeVerifier: String) throws -> AliyunQRLogin {
+    public static func parseQRCode(_ data: Data, codeVerifier: String) throws -> AliyunQRLogin {
         guard let decoded = try? JSONDecoder().decode(AliyunQRCodeResponse.self, from: data),
               let url = URL(string: decoded.qrCodeUrl) else {
             throw CloudDriveError.invalidResponse
@@ -286,7 +383,7 @@ actor AliyunPanClient: CloudDriveClient {
         return AliyunQRLogin(qrCodeURL: url, sid: decoded.sid, codeVerifier: codeVerifier)
     }
 
-    static func parseQRStatus(_ data: Data) throws -> AliyunQRLoginStatus {
+    public static func parseQRStatus(_ data: Data) throws -> AliyunQRLoginStatus {
         guard let response = try? JSONDecoder().decode(AliyunQRStatusResponse.self, from: data) else {
             throw CloudDriveError.invalidResponse
         }
@@ -307,7 +404,7 @@ actor AliyunPanClient: CloudDriveClient {
         }
     }
 
-    static func driveOptions(from info: AliyunDriveInfoResponse) -> [CloudDriveOption] {
+    public static func driveOptions(from info: AliyunDriveInfoResponse) -> [CloudDriveOption] {
         var options: [CloudDriveOption] = []
         if let id = info.defaultDriveId, !id.isEmpty {
             options.append(CloudDriveOption(key: "default", name: "默认空间", driveId: id))
@@ -321,7 +418,7 @@ actor AliyunPanClient: CloudDriveClient {
         return options
     }
 
-    static func parseList(_ data: Data) throws -> CloudPage {
+    public static func parseList(_ data: Data) throws -> CloudPage {
         guard let response = try? JSONDecoder().decode(AliyunListResponse.self, from: data) else {
             throw CloudDriveError.invalidResponse
         }
@@ -344,7 +441,7 @@ actor AliyunPanClient: CloudDriveClient {
 
     // MARK: - 授权
 
-    func requestQRLogin() async throws -> AliyunQRLogin {
+    public func requestQRLogin() async throws -> AliyunQRLogin {
         let trimmed = credentials.trimmed
         guard !trimmed.clientId.isEmpty else { throw CloudDriveError.notConfigured }
         let verifier = Self.makeCodeVerifier()
@@ -361,7 +458,7 @@ actor AliyunPanClient: CloudDriveClient {
         return try Self.parseQRCode(data, codeVerifier: verifier)
     }
 
-    func pollQRCodeStatus(sid: String) async throws -> AliyunQRLoginStatus {
+    public func pollQRCodeStatus(sid: String) async throws -> AliyunQRLoginStatus {
         let request = Self.request(path: "/oauth/qrcode/\(sid)/status", method: "GET")
         let (data, response) = try await transport.send(request)
         if let body = try? JSONDecoder().decode(AliyunErrorBody.self, from: data),
@@ -379,7 +476,7 @@ actor AliyunPanClient: CloudDriveClient {
     }
 
     /// 用授权码换取令牌，保存会话后再读取账号与可用存储盘。
-    func completeLogin(authCode: String, codeVerifier: String) async throws {
+    public func completeLogin(authCode: String, codeVerifier: String) async throws {
         let trimmed = credentials.trimmed
         guard !trimmed.clientId.isEmpty else { throw CloudDriveError.notConfigured }
         do {
@@ -411,7 +508,7 @@ actor AliyunPanClient: CloudDriveClient {
         await refreshAccountInfo()
     }
 
-    func refreshAccountInfo() async {
+    public func refreshAccountInfo() async {
         _ = try? await loadDriveInfo()
     }
 
@@ -451,7 +548,7 @@ actor AliyunPanClient: CloudDriveClient {
 
     // MARK: - 目录与下载
 
-    func list(folder: CloudFolder, marker: String?) async throws -> CloudPage {
+    public func list(folder: CloudFolder, marker: String?) async throws -> CloudPage {
         let driveId = try await currentDriveId()
         let parent = (folder.id.isEmpty || folder.id == "root") ? "root" : folder.id
         var body: [String: Any] = [
@@ -469,7 +566,7 @@ actor AliyunPanClient: CloudDriveClient {
         return try Self.parseList(data)
     }
 
-    func downloadRequest(for entry: CloudEntry) async throws -> URLRequest {
+    public func downloadRequest(for entry: CloudEntry) async throws -> URLRequest {
         let driveId = try await currentDriveId()
         let data = try await authorizedRequest(path: "/adrive/v1.0/openFile/getDownloadUrl", json: [
             "drive_id": driveId,

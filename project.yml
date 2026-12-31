@@ -27,6 +27,8 @@ targets:
         product: ComicFeature
       - package: InterLinePackages
         product: EpubFeature
+      - package: InterLinePackages
+        product: RemoteSources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.interline
@@ -90,6 +92,8 @@ targets:
         product: ComicFeature
       - package: InterLinePackages
         product: EpubFeature
+      - package: InterLinePackages
+        product: RemoteSources
       - package: Readium
         product: ReadiumShared
       - package: Readium

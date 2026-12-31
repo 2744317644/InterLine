@@ -1,8 +1,5 @@
 import Foundation
 import InterLineCore
-import CurlEngine
-import ComicFeature
-import EpubFeature
 
 /// 维护者内置的开放平台应用凭证（可选）。
 ///
@@ -13,13 +10,13 @@ import EpubFeature
 ///
 /// 留空时保持「用户自行填写凭证」的默认行为。内置凭证会随安装包公开，请只使用你愿意公开的应用，
 /// 并在开放平台里限制其权限与使用场景。
-enum CloudBuiltInApps {
-    static let baiduClientId = ""
-    static let baiduClientSecret = ""
-    static let aliyunClientId = ""
-    static let aliyunClientSecret = ""
+public enum CloudBuiltInApps {
+    public static let baiduClientId = ""
+    public static let baiduClientSecret = ""
+    public static let aliyunClientId = ""
+    public static let aliyunClientSecret = ""
 
-    static func credentials(for provider: CloudProvider) -> CloudCredentials? {
+    public static func credentials(for provider: CloudProvider) -> CloudCredentials? {
         let value: CloudCredentials
         switch provider {
         case .baidu:
@@ -31,7 +28,7 @@ enum CloudBuiltInApps {
     }
 
     /// 所有已填写完整的内置应用，可在测试中替换为假数据。
-    static var all: [CloudProvider: CloudCredentials] {
+    public static var all: [CloudProvider: CloudCredentials] {
         var result: [CloudProvider: CloudCredentials] = [:]
         for provider in CloudProvider.allCases {
             if let value = credentials(for: provider) { result[provider] = value }
@@ -41,7 +38,7 @@ enum CloudBuiltInApps {
 
     /// 用户自己保存的凭证优先；没有或填写不完整时回退到内置应用。
     /// 仅填写了起始目录/根文件夹 ID 时，内置应用沿用该目录设置。
-    static func resolve(
+    public static func resolve(
         stored: CloudCredentials?,
         provider: CloudProvider,
         builtIn: [CloudProvider: CloudCredentials] = CloudBuiltInApps.all

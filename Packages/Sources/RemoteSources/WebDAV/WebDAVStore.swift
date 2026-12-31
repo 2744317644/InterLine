@@ -3,14 +3,19 @@ import SwiftData
 import SwiftUI
 import UIKit
 import InterLineCore
-import CurlEngine
-import ComicFeature
-import EpubFeature
 
 /// WebDAV 下载队列条目（供 ShelfModel 统一排队流式下载入库）。
-struct WebDAVDownloadItem: Hashable, Sendable {
-    let serverID: UUID
-    let entry: WebDAVEntry
+public struct WebDAVDownloadItem: Hashable, Sendable {
+    public let serverID: UUID
+    public let entry: WebDAVEntry
+
+    public init(
+        serverID: UUID,
+        entry: WebDAVEntry
+    ) {
+        self.serverID = serverID
+        self.entry = entry
+    }
 }
 
 /// WebDAV 全局状态与同步引擎：
@@ -18,21 +23,21 @@ struct WebDAVDownloadItem: Hashable, Sendable {
 /// - 提供轻量阅读进度/书签/阅读时长双向同步（支持退出阅读时后台静默自动同步）；
 /// - 提供复用 `LibraryBackup` 的 WebDAV 增量整库备份与恢复。
 @MainActor
-final class WebDAVStore: ObservableObject, ReadingSyncTriggering {
-    static let serversKey = "webdav.servers.v1"
-    static let syncConfigKey = "webdav.sync.v1"
-    static let syncFilename = "InterLine-sync.json"
-    static let backupManifestFilename = "InterLine.json"
+public final class WebDAVStore: ObservableObject, ReadingSyncTriggering {
+    public static let serversKey = "webdav.servers.v1"
+    public static let syncConfigKey = "webdav.sync.v1"
+    public static let syncFilename = "InterLine-sync.json"
+    public static let backupManifestFilename = "InterLine.json"
 
-    @Published private(set) var servers: [WebDAVServer] = []
-    @Published var syncConfig: WebDAVSyncConfig = WebDAVSyncConfig() {
+    @Published public private(set) var servers: [WebDAVServer] = []
+    @Published public var syncConfig: WebDAVSyncConfig = WebDAVSyncConfig() {
         didSet {
             guard !isReloading else { return }
             persistSyncConfig()
         }
     }
-    @Published private(set) var isSyncing = false
-    @Published private(set) var lastSyncError: String?
+    @Published public private(set) var isSyncing = false
+    @Published public private(set) var lastSyncError: String?
 
     private let defaults: UserDefaults
     private let secrets: CloudSecretStore
@@ -44,9 +49,9 @@ final class WebDAVStore: ObservableObject, ReadingSyncTriggering {
     private var lastForegroundSyncAt: Date = .distantPast
     private var activeBackgroundTaskID: UIBackgroundTaskIdentifier = .invalid
     /// 远端偏好写回 UserDefaults 后需要重新加载的仓库集合（由 App 壳层注入，避免反向依赖特性模块）。
-    var reloadDefaults: @MainActor () -> Void = {}
+    public var reloadDefaults: @MainActor () -> Void = {}
 
-    init(
+    public init(
         defaults: UserDefaults = .standard,
         secrets: CloudSecretStore = KeychainSecretStore(service: "com.interline.webdav"),
         transportFactory: ((WebDAVServer, String) -> WebDAVHTTPTransport)? = nil
@@ -57,7 +62,7 @@ final class WebDAVStore: ObservableObject, ReadingSyncTriggering {
         reload()
     }
 
-    func reload() {
+    public func reload() {
         isReloading = true
         defer { isReloading = false }
         if let data = defaults.data(forKey: Self.serversKey),
@@ -94,7 +99,7 @@ final class WebDAVStore: ObservableObject, ReadingSyncTriggering {
         "pwd.\(id.uuidString)"
     }
 
-    func password(for serverID: UUID) -> String {
+    public func password(for serverID: UUID) -> String {
         guard let data = secrets.data(forKey: passwordKey(for: serverID)),
               let value = String(data: data, encoding: .utf8) else {
             return ""
@@ -102,7 +107,7 @@ final class WebDAVStore: ObservableObject, ReadingSyncTriggering {
         return value
     }
 
-    func saveServer(_ raw: WebDAVServer, password: String) {
+    public func saveServer(_ raw: WebDAVServer, password: String) {
         let server = raw.trimmed
         if let idx = servers.firstIndex(where: { $0.id == server.id }) {
             servers[idx] = server
@@ -116,7 +121,7 @@ final class WebDAVStore: ObservableObject, ReadingSyncTriggering {
         }
     }
 
-    func deleteServer(id: UUID) {
+    public func deleteServer(id: UUID) {
         servers.removeAll { $0.id == id }
         secrets.set(nil, forKey: passwordKey(for: id))
         persistServers()
@@ -125,22 +130,22 @@ final class WebDAVStore: ObservableObject, ReadingSyncTriggering {
         }
     }
 
-    func server(for id: UUID) -> WebDAVServer? {
+    public func server(for id: UUID) -> WebDAVServer? {
         servers.first { $0.id == id }
     }
 
-    var selectedSyncServer: WebDAVServer? {
+    public var selectedSyncServer: WebDAVServer? {
         guard let id = syncConfig.serverID else { return nil }
         return server(for: id)
     }
 
-    func makeClient(for server: WebDAVServer, passwordOverride: String? = nil) throws -> WebDAVClient {
+    public func makeClient(for server: WebDAVServer, passwordOverride: String? = nil) throws -> WebDAVClient {
         let pwd = passwordOverride ?? password(for: server.id)
         let customTransport = transportFactory?(server.trimmed, pwd)
         return try WebDAVClient(server: server, password: pwd, transport: customTransport)
     }
 
-    func makeClient(serverID: UUID) throws -> WebDAVClient {
+    public func makeClient(serverID: UUID) throws -> WebDAVClient {
         guard let server = server(for: serverID) else {
             throw WebDAVError.serverNotFound
         }
@@ -158,7 +163,7 @@ final class WebDAVStore: ObservableObject, ReadingSyncTriggering {
 
     /// 退出书籍/漫画阅读器时触发（轻防抖 350ms，等退出保存与动画收尾后静默同步）。
     @discardableResult
-    func triggerAutoSyncOnExit(
+    public func triggerAutoSyncOnExit(
         container: ModelContainer
     ) -> Bool {
         guard syncConfig.autoSyncOnExit, selectedSyncServer != nil else { return false }
@@ -180,7 +185,7 @@ final class WebDAVStore: ObservableObject, ReadingSyncTriggering {
     /// 阅读中切进多任务卡片 / 退到后台 / 锁屏时立即抢同步（无延迟 + 申请系统后台任务续命，
     /// 尽量在用户划掉卡片前把几 KB 的进度清单发出）。
     @discardableResult
-    func triggerAutoSyncOnBackground(
+    public func triggerAutoSyncOnBackground(
         container: ModelContainer,
         minimumInterval: TimeInterval = 5,
         now: Date = Date()
@@ -212,7 +217,7 @@ final class WebDAVStore: ObservableObject, ReadingSyncTriggering {
     /// 冷启动或从后台切回前台时兜底同步（默认 60 秒冷却防抖）：
     /// 补传上次极速划掉或断网时未发出的本地进度，同时拉取其他设备最新进度。
     @discardableResult
-    func triggerAutoSyncOnForeground(
+    public func triggerAutoSyncOnForeground(
         container: ModelContainer,
         minimumInterval: TimeInterval = 60,
         now: Date = Date()
@@ -248,7 +253,7 @@ final class WebDAVStore: ObservableObject, ReadingSyncTriggering {
     // MARK: - 轻量双向同步（阅读进度、书签、阅读时长与可选全局设置）
 
     @discardableResult
-    func syncProgressNow(
+    public func syncProgressNow(
         container: ModelContainer
     ) async throws -> String {
         guard let server = selectedSyncServer else {
@@ -396,7 +401,7 @@ final class WebDAVStore: ObservableObject, ReadingSyncTriggering {
 
     // MARK: - WebDAV 增量整库备份与恢复（复用 LibraryBackup，按 SHA-256 跳过已存在原书）
 
-    func backupLibraryToWebDAV(
+    public func backupLibraryToWebDAV(
         container: ModelContainer,
         onStatus: @escaping @MainActor (String) -> Void
     ) async throws -> String {
@@ -487,7 +492,7 @@ final class WebDAVStore: ObservableObject, ReadingSyncTriggering {
         return summary
     }
 
-    func restoreLibraryFromWebDAV(
+    public func restoreLibraryFromWebDAV(
         container: ModelContainer,
         onStatus: @escaping @MainActor (String) -> Void
     ) async throws -> String {

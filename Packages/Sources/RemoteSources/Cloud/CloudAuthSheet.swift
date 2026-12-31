@@ -3,12 +3,9 @@ import CoreImage.CIFilterBuiltins
 import SwiftUI
 import UIKit
 import InterLineCore
-import CurlEngine
-import ComicFeature
-import EpubFeature
 
-enum CloudQRCode {
-    static func image(from string: String, scale: CGFloat = 8) -> UIImage? {
+public enum CloudQRCode {
+    public static func image(from string: String, scale: CGFloat = 8) -> UIImage? {
         let filter = CIFilter.qrCodeGenerator()
         filter.message = Data(string.utf8)
         filter.correctionLevel = "M"
@@ -21,10 +18,10 @@ enum CloudQRCode {
 }
 
 /// 扫码 / 设备码授权面板：百度和阿里云盘都只直连官方接口，授权结果写入本机钥匙串。
-struct CloudAuthSheet: View {
+public struct CloudAuthSheet: View {
     @EnvironmentObject private var cloud: CloudDriveStore
     @Environment(\.dismiss) private var dismiss
-    let provider: CloudProvider
+    public let provider: CloudProvider
 
     @State private var attempt = 0
     @State private var expired = false
@@ -37,7 +34,7 @@ struct CloudAuthSheet: View {
     @State private var copied = false
     @State private var succeeded = false
 
-    var body: some View {
+    public var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 20) {
@@ -330,5 +327,11 @@ struct CloudAuthSheet: View {
         succeeded = true
         try? await Task.sleep(for: .milliseconds(600))
         dismiss()
+    }
+
+    public init(
+        provider: CloudProvider
+    ) {
+        self.provider = provider
     }
 }

@@ -1,23 +1,20 @@
 import Foundation
 import Security
 import InterLineCore
-import CurlEngine
-import ComicFeature
-import EpubFeature
 
 /// 网络请求抽象，便于在单元测试中注入假响应。
-protocol CloudHTTPTransport: Sendable {
+public protocol CloudHTTPTransport: Sendable {
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse)
 }
 
-struct URLSessionCloudTransport: CloudHTTPTransport {
-    let session: URLSession
+public struct URLSessionCloudTransport: CloudHTTPTransport {
+    public let session: URLSession
 
-    init(session: URLSession = .shared) {
+    public init(session: URLSession = .shared) {
         self.session = session
     }
 
-    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+    public func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         do {
             let (data, response) = try await session.data(for: request)
             guard let http = response as? HTTPURLResponse else {
@@ -37,7 +34,7 @@ struct URLSessionCloudTransport: CloudHTTPTransport {
 }
 
 /// 网盘相关的客户端能力。
-protocol CloudDriveClient: Sendable {
+public protocol CloudDriveClient: Sendable {
     nonisolated var provider: CloudProvider { get }
     nonisolated var rootFolder: CloudFolder { get }
     func list(folder: CloudFolder, marker: String?) async throws -> CloudPage
@@ -45,19 +42,19 @@ protocol CloudDriveClient: Sendable {
 }
 
 /// 安全存储抽象：生产环境用钥匙串，测试用内存实现。
-protocol CloudSecretStore: Sendable {
+public protocol CloudSecretStore: Sendable {
     func data(forKey key: String) -> Data?
     func set(_ data: Data?, forKey key: String)
 }
 
-struct KeychainSecretStore: CloudSecretStore {
-    let service: String
+public struct KeychainSecretStore: CloudSecretStore {
+    public let service: String
 
-    init(service: String = "com.interline.clouddrive") {
+    public init(service: String = "com.interline.clouddrive") {
         self.service = service
     }
 
-    func data(forKey key: String) -> Data? {
+    public func data(forKey key: String) -> Data? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -71,7 +68,7 @@ struct KeychainSecretStore: CloudSecretStore {
         return item as? Data
     }
 
-    func set(_ data: Data?, forKey key: String) {
+    public func set(_ data: Data?, forKey key: String) {
         let base: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -93,10 +90,10 @@ struct KeychainSecretStore: CloudSecretStore {
 }
 
 /// 按平台读写凭证与会话，JSON 编码后交给 CloudSecretStore。
-final class CloudCredentialStore: @unchecked Sendable {
+public final class CloudCredentialStore: @unchecked Sendable {
     private let store: CloudSecretStore
 
-    init(store: CloudSecretStore = KeychainSecretStore()) {
+    public init(store: CloudSecretStore = KeychainSecretStore()) {
         self.store = store
     }
 
@@ -108,23 +105,23 @@ final class CloudCredentialStore: @unchecked Sendable {
         "cloud.session.\(provider.rawValue)"
     }
 
-    func credentials(for provider: CloudProvider) -> CloudCredentials? {
+    public func credentials(for provider: CloudProvider) -> CloudCredentials? {
         decode(CloudCredentials.self, from: store.data(forKey: credentialsKey(provider)))
     }
 
-    func saveCredentials(_ credentials: CloudCredentials?, for provider: CloudProvider) {
+    public func saveCredentials(_ credentials: CloudCredentials?, for provider: CloudProvider) {
         encode(credentials, key: credentialsKey(provider))
     }
 
-    func session(for provider: CloudProvider) -> CloudSession? {
+    public func session(for provider: CloudProvider) -> CloudSession? {
         decode(CloudSession.self, from: store.data(forKey: sessionKey(provider)))
     }
 
-    func saveSession(_ session: CloudSession?, for provider: CloudProvider) {
+    public func saveSession(_ session: CloudSession?, for provider: CloudProvider) {
         encode(session, key: sessionKey(provider))
     }
 
-    func clearSession(for provider: CloudProvider) {
+    public func clearSession(for provider: CloudProvider) {
         store.set(nil, forKey: sessionKey(provider))
     }
 

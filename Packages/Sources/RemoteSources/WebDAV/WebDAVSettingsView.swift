@@ -1,12 +1,9 @@
 import SwiftData
 import SwiftUI
 import InterLineCore
-import CurlEngine
-import ComicFeature
-import EpubFeature
 
 /// 「设置 → WebDAV」管理页：多服务器增删改查、连通测试、退出阅读自动同步与增量整库备份/恢复。
-struct WebDAVSettingsView: View {
+public struct WebDAVSettingsView: View {
     @Environment(\.modelContext) private var context
     @EnvironmentObject private var webdav: WebDAVStore
 
@@ -23,7 +20,7 @@ struct WebDAVSettingsView: View {
         )
     }
 
-    var body: some View {
+    public var body: some View {
         Form {
             Section {
                 if webdav.servers.isEmpty {
@@ -195,14 +192,17 @@ struct WebDAVSettingsView: View {
             }
         }
     }
+
+    public init() {
+    }
 }
 
 /// 添加 / 编辑单台 WebDAV 服务器配置弹窗（带实时连接测试）。
-struct WebDAVServerEditorSheet: View {
+public struct WebDAVServerEditorSheet: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var webdav: WebDAVStore
 
-    let existing: WebDAVServer?
+    public let existing: WebDAVServer?
 
     @State private var name: String
     @State private var baseURL: String
@@ -215,7 +215,7 @@ struct WebDAVServerEditorSheet: View {
     @State private var testFeedback: (ok: Bool, message: String)?
     @State private var confirmDelete = false
 
-    init(server: WebDAVServer?) {
+    public init(server: WebDAVServer?) {
         self.existing = server
         _name = State(initialValue: server?.name ?? "")
         _baseURL = State(initialValue: server?.baseURL ?? "")
@@ -242,7 +242,7 @@ struct WebDAVServerEditorSheet: View {
         draftServer.normalizedBaseURL() != nil
     }
 
-    var body: some View {
+    public var body: some View {
         NavigationStack {
             Form {
                 Section {

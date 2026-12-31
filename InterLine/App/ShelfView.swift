@@ -6,6 +6,7 @@ import InterLineCore
 import CurlEngine
 import ComicFeature
 import EpubFeature
+import RemoteSources
 
 /// 同一次导入任务内复用的网盘客户端缓存，避免每个文件都重新创建客户端。
 private final class CloudClientCache {
@@ -449,10 +450,14 @@ struct ShelfView: View {
                 .frame(width: 0, height: 0)
             }
             .sheet(item: $shelf.cloudBrowser) { request in
-                CloudBrowserView(section: request.section, initialProvider: request.provider)
+                CloudBrowserView(section: request.section, initialProvider: request.provider) { items, section, context in
+                    shelf.enqueueCloud(items, in: section, context: context)
+                }
             }
             .sheet(item: $shelf.webdavBrowser) { request in
-                WebDAVBrowserView(section: request.section)
+                WebDAVBrowserView(section: request.section) { items, store, section, context in
+                    shelf.enqueueWebDAV(items, store: store, in: section, context: context)
+                }
             }
             .overlay(alignment: .bottom) {
                 if shelf.toast != nil || pendingDeletion.message != nil {

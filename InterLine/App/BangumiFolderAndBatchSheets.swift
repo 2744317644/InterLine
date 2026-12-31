@@ -4,6 +4,7 @@ import InterLineCore
 import CurlEngine
 import ComicFeature
 import EpubFeature
+import RemoteSources
 
 /// 文件夹（系列）Bangumi 刮削弹窗：优先搜索并置顶「系列主条目」，支持直接粘贴 Bangumi 链接/ID，勾选写入系列简介、作者、出版社、类型与评分。
 struct BangumiFolderScraperSheet: View {

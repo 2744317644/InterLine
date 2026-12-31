@@ -4,6 +4,7 @@ import XCTest
 @testable import CurlEngine
 @testable import ComicFeature
 @testable import EpubFeature
+@testable import RemoteSources
 
 /// 内存实现，替代钥匙串。
 private final class InMemorySecretStore: CloudSecretStore, @unchecked Sendable {

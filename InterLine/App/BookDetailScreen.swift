@@ -4,6 +4,7 @@ import InterLineCore
 import CurlEngine
 import ComicFeature
 import EpubFeature
+import RemoteSources
 
 /// 直接进入阅读器（电子书或漫画）的统一分发视图。
 struct BookReaderDestination: View {

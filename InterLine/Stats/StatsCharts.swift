@@ -5,6 +5,7 @@ import InterLineCore
 import CurlEngine
 import ComicFeature
 import EpubFeature
+import RemoteSources
 
 struct ReadingChartPoint: Identifiable {
     let day: Date

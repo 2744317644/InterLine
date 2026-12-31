@@ -1,24 +1,21 @@
 import Foundation
 import SwiftData
 import InterLineCore
-import CurlEngine
-import ComicFeature
-import EpubFeature
 
 /// WebDAV 服务器配置（密码独立保存在 iOS Keychain，绝不落盘到 UserDefaults 或备份清单）。
-struct WebDAVServer: Identifiable, Codable, Equatable, Hashable, Sendable {
-    var id: UUID = UUID()
-    var name: String
-    var baseURL: String
-    var username: String
+public struct WebDAVServer: Identifiable, Codable, Equatable, Hashable, Sendable {
+    public var id: UUID = UUID()
+    public var name: String
+    public var baseURL: String
+    public var username: String
     /// 浏览导入时的起始子目录（如 "/Books" 或 "/"）。
-    var rootPath: String = "/"
+    public var rootPath: String = "/"
     /// 进度同步与整库备份存放目录（默认 "/InterLine"）。
-    var syncPath: String = "/InterLine"
+    public var syncPath: String = "/InterLine"
     /// 是否允许连接局域网自签名 HTTPS 证书（默认关闭，仅用户显式开启）。
-    var allowUntrustedCertificate: Bool = false
+    public var allowUntrustedCertificate: Bool = false
 
-    var trimmed: WebDAVServer {
+    public var trimmed: WebDAVServer {
         WebDAVServer(
             id: id,
             name: name.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -31,7 +28,7 @@ struct WebDAVServer: Identifiable, Codable, Equatable, Hashable, Sendable {
     }
 
     /// 解析规范化后的基础 URL（自动去掉末尾多余斜杠；仅允许 http/https）。
-    func normalizedBaseURL() -> URL? {
+    public func normalizedBaseURL() -> URL? {
         var raw = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !raw.isEmpty else { return nil }
         if !raw.contains("://") {
@@ -49,25 +46,25 @@ struct WebDAVServer: Identifiable, Codable, Equatable, Hashable, Sendable {
         return url
     }
 
-    var displayName: String {
+    public var displayName: String {
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedName.isEmpty { return trimmedName }
         return normalizedBaseURL()?.host ?? "WebDAV"
     }
 
-    var displayHost: String {
+    public var displayHost: String {
         normalizedBaseURL()?.host ?? baseURL
     }
 
-    var normalizedRootPath: String {
+    public var normalizedRootPath: String {
         Self.normalizePath(rootPath, defaultPath: "/")
     }
 
-    var normalizedSyncPath: String {
+    public var normalizedSyncPath: String {
         Self.normalizePath(syncPath, defaultPath: "/InterLine")
     }
 
-    static func normalizePath(_ raw: String, defaultPath: String = "/") -> String {
+    public static func normalizePath(_ raw: String, defaultPath: String = "/") -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "\\", with: "/")
         guard !trimmed.isEmpty, trimmed != "/" else { return defaultPath }
@@ -76,38 +73,86 @@ struct WebDAVServer: Identifiable, Codable, Equatable, Hashable, Sendable {
         return "/" + segments.joined(separator: "/")
     }
 
-    static func joinPath(_ base: String, child: String) -> String {
+    public static func joinPath(_ base: String, child: String) -> String {
         let cleanBase = normalizePath(base, defaultPath: "/")
         let cleanChild = child.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         guard !cleanChild.isEmpty else { return cleanBase }
         return cleanBase == "/" ? "/\(cleanChild)" : "\(cleanBase)/\(cleanChild)"
     }
+
+    public init(
+        id: UUID = UUID(),
+        name: String,
+        baseURL: String,
+        username: String,
+        rootPath: String = "/",
+        syncPath: String = "/InterLine",
+        allowUntrustedCertificate: Bool = false
+    ) {
+        self.id = id
+        self.name = name
+        self.baseURL = baseURL
+        self.username = username
+        self.rootPath = rootPath
+        self.syncPath = syncPath
+        self.allowUntrustedCertificate = allowUntrustedCertificate
+    }
 }
 
 /// WebDAV 目录条目（文件或文件夹）。
-struct WebDAVEntry: Identifiable, Hashable, Sendable {
-    let path: String
-    let name: String
-    let isDirectory: Bool
-    let size: Int64
-    let modifiedAt: Date?
-    let etag: String?
+public struct WebDAVEntry: Identifiable, Hashable, Sendable {
+    public let path: String
+    public let name: String
+    public let isDirectory: Bool
+    public let size: Int64
+    public let modifiedAt: Date?
+    public let etag: String?
 
-    var id: String { path }
+    public var id: String { path }
+
+    public init(
+        path: String,
+        name: String,
+        isDirectory: Bool,
+        size: Int64,
+        modifiedAt: Date? = nil,
+        etag: String? = nil
+    ) {
+        self.path = path
+        self.name = name
+        self.isDirectory = isDirectory
+        self.size = size
+        self.modifiedAt = modifiedAt
+        self.etag = etag
+    }
 }
 
 /// WebDAV 同步设置（存在 UserDefaults，不含任何密码）。
-struct WebDAVSyncConfig: Codable, Equatable, Sendable {
-    var serverID: UUID?
+public struct WebDAVSyncConfig: Codable, Equatable, Sendable {
+    public var serverID: UUID?
     /// 退出书籍/漫画阅读器时在后台静默同步进度、书签与阅读记录。
-    var autoSyncOnExit: Bool = false
+    public var autoSyncOnExit: Bool = false
     /// 是否将全局阅读偏好（字号/主题/手势等）一并纳入轻量同步。
-    var syncPreferences: Bool = false
-    var lastSyncedAt: Date?
-    var lastSyncSummary: String?
+    public var syncPreferences: Bool = false
+    public var lastSyncedAt: Date?
+    public var lastSyncSummary: String?
+
+    public init(
+        serverID: UUID? = nil,
+        autoSyncOnExit: Bool = false,
+        syncPreferences: Bool = false,
+        lastSyncedAt: Date? = nil,
+        lastSyncSummary: String? = nil
+    ) {
+        self.serverID = serverID
+        self.autoSyncOnExit = autoSyncOnExit
+        self.syncPreferences = syncPreferences
+        self.lastSyncedAt = lastSyncedAt
+        self.lastSyncSummary = lastSyncSummary
+    }
 }
 
-enum WebDAVError: LocalizedError, Equatable, Sendable {
+public enum WebDAVError: LocalizedError, Equatable, Sendable {
     case invalidURL
     case serverNotFound
     case authenticationFailed
@@ -121,7 +166,7 @@ enum WebDAVError: LocalizedError, Equatable, Sendable {
     case invalidBackup(String)
     case cancelled
 
-    var errorDescription: String? {
+    public var errorDescription: String? {
         switch self {
         case .invalidURL:
             return "WebDAV 服务器地址格式无效，请检查 http:// 或 https:// 地址。"
@@ -153,41 +198,101 @@ enum WebDAVError: LocalizedError, Equatable, Sendable {
 
 /// 轻量跨设备同步清单（存为 `<syncPath>/InterLine-sync.json`）：
 /// 仅包含阅读进度、书签、单书偏好、阅读时长记录与可选全局设置，通常仅数 KB，退出阅读时秒级完成。
-struct WebDAVSyncSnapshot: Codable, Equatable, Sendable {
-    struct BookProgress: Codable, Equatable, Sendable {
-        let key: String
-        let kind: String
-        let hash: String
-        let title: String
-        let progress: Double
-        let page: Int
-        let count: Int
-        let openedAt: Date?
-        let finishedAt: Date?
-        let locatorJSON: Data?
-        let bookmarkData: Data?
-        let readingPreferences: Data?
+public struct WebDAVSyncSnapshot: Codable, Equatable, Sendable {
+    public struct BookProgress: Codable, Equatable, Sendable {
+        public let key: String
+        public let kind: String
+        public let hash: String
+        public let title: String
+        public let progress: Double
+        public let page: Int
+        public let count: Int
+        public let openedAt: Date?
+        public let finishedAt: Date?
+        public let locatorJSON: Data?
+        public let bookmarkData: Data?
+        public let readingPreferences: Data?
+
+    public init(
+        key: String,
+        kind: String,
+        hash: String,
+        title: String,
+        progress: Double,
+        page: Int,
+        count: Int,
+        openedAt: Date? = nil,
+        finishedAt: Date? = nil,
+        locatorJSON: Data? = nil,
+        bookmarkData: Data? = nil,
+        readingPreferences: Data? = nil
+    ) {
+        self.key = key
+        self.kind = kind
+        self.hash = hash
+        self.title = title
+        self.progress = progress
+        self.page = page
+        self.count = count
+        self.openedAt = openedAt
+        self.finishedAt = finishedAt
+        self.locatorJSON = locatorJSON
+        self.bookmarkData = bookmarkData
+        self.readingPreferences = readingPreferences
+    }
     }
 
-    struct ReadingDayRecord: Codable, Equatable, Sendable {
-        let id: UUID
-        let bookKey: String
-        let bookTitle: String
-        let bookAuthor: String
-        let day: Date
-        let updatedAt: Date
-        let duration: Double
+    public struct ReadingDayRecord: Codable, Equatable, Sendable {
+        public let id: UUID
+        public let bookKey: String
+        public let bookTitle: String
+        public let bookAuthor: String
+        public let day: Date
+        public let updatedAt: Date
+        public let duration: Double
+
+    public init(
+        id: UUID,
+        bookKey: String,
+        bookTitle: String,
+        bookAuthor: String,
+        day: Date,
+        updatedAt: Date,
+        duration: Double
+    ) {
+        self.id = id
+        self.bookKey = bookKey
+        self.bookTitle = bookTitle
+        self.bookAuthor = bookAuthor
+        self.day = day
+        self.updatedAt = updatedAt
+        self.duration = duration
+    }
     }
 
-    var version: Int = 1
-    var updatedAt: Date = Date()
-    var books: [BookProgress]
-    var records: [ReadingDayRecord]
-    var preferences: LibraryBackup.PreferencesSnapshot?
+    public var version: Int = 1
+    public var updatedAt: Date = Date()
+    public var books: [BookProgress]
+    public var records: [ReadingDayRecord]
+    public var preferences: LibraryBackup.PreferencesSnapshot?
+
+    public init(
+        version: Int = 1,
+        updatedAt: Date = Date(),
+        books: [BookProgress],
+        records: [ReadingDayRecord],
+        preferences: LibraryBackup.PreferencesSnapshot? = nil
+    ) {
+        self.version = version
+        self.updatedAt = updatedAt
+        self.books = books
+        self.records = records
+        self.preferences = preferences
+    }
 }
 
 extension WebDAVSyncSnapshot.BookProgress {
-    @MainActor init(_ book: Book) {
+    @MainActor public init(_ book: Book) {
         self.init(
             key: "\(book.contentKind):\(book.fileHash)",
             kind: book.contentKind,
@@ -206,20 +311,34 @@ extension WebDAVSyncSnapshot.BookProgress {
 }
 
 /// 跨设备同步合并结果与纯函数合并器（无外部副作用，便于单元测试完整覆盖冲突策略）。
-enum WebDAVSyncMerger {
-    struct MergeResult: Equatable, Sendable {
-        let mergedSnapshot: WebDAVSyncSnapshot
+public enum WebDAVSyncMerger {
+    public struct MergeResult: Equatable, Sendable {
+        public let mergedSnapshot: WebDAVSyncSnapshot
         /// 需要写回本机数据库的书籍进度条目（key -> 胜出的远端条目）。
-        let localBookUpdates: [WebDAVSyncSnapshot.BookProgress]
+        public let localBookUpdates: [WebDAVSyncSnapshot.BookProgress]
         /// 需要新增或更新时长的本机阅读记录。
-        let localRecordUpdates: [WebDAVSyncSnapshot.ReadingDayRecord]
+        public let localRecordUpdates: [WebDAVSyncSnapshot.ReadingDayRecord]
         /// 是否需要把合并后的清单回传至 WebDAV。
-        let shouldUpload: Bool
+        public let shouldUpload: Bool
         /// 是否需要应用远端全局偏好。
-        let applyRemotePreferences: Bool
+        public let applyRemotePreferences: Bool
+
+    public init(
+        mergedSnapshot: WebDAVSyncSnapshot,
+        localBookUpdates: [WebDAVSyncSnapshot.BookProgress],
+        localRecordUpdates: [WebDAVSyncSnapshot.ReadingDayRecord],
+        shouldUpload: Bool,
+        applyRemotePreferences: Bool
+    ) {
+        self.mergedSnapshot = mergedSnapshot
+        self.localBookUpdates = localBookUpdates
+        self.localRecordUpdates = localRecordUpdates
+        self.shouldUpload = shouldUpload
+        self.applyRemotePreferences = applyRemotePreferences
+    }
     }
 
-    static func merge(
+    public static func merge(
         local: WebDAVSyncSnapshot,
         remote: WebDAVSyncSnapshot?,
         syncPreferences: Bool,

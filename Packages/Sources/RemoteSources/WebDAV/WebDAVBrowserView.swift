@@ -1,24 +1,26 @@
 import SwiftData
 import SwiftUI
 import InterLineCore
-import CurlEngine
-import ComicFeature
-import EpubFeature
 
-struct WebDAVBrowserRequest: Identifiable, Equatable {
-    let id = UUID()
-    let section: ShelfSection
+public struct WebDAVBrowserRequest: Identifiable, Equatable {
+    public let id = UUID()
+    public let section: ShelfSection
+
+    public init(section: ShelfSection) {
+        self.section = section
+    }
 }
 
 /// 独立的「从 WebDAV 导入」浏览器：选择服务器 → 浏览目录 → 勾选可导入 EPUB/PDF/MOBI → 流式下载入库。
-struct WebDAVBrowserView: View {
+public struct WebDAVBrowserView: View {
     @EnvironmentObject private var webdav: WebDAVStore
-    @EnvironmentObject private var shelf: ShelfModel
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    let section: ShelfSection
+    public let section: ShelfSection
+    /// 勾选完成后交给 App 壳层统一排队导入（避免远端模块反向依赖书架模型）。
+    public let onImport: ([WebDAVDownloadItem], WebDAVStore, ShelfSection, ModelContext) -> Void
     @State private var selectedServerID: UUID?
     @State private var path: [WebDAVFolderRoute] = []
     @State private var selection: [WebDAVSelectionKey: WebDAVDownloadItem] = [:]
@@ -43,7 +45,7 @@ struct WebDAVBrowserView: View {
         return webdav.servers.first
     }
 
-    var body: some View {
+    public var body: some View {
         NavigationStack(path: $path) {
             VStack(spacing: 0) {
                 if webdav.servers.count > 1, let active = activeServer {
@@ -205,8 +207,16 @@ struct WebDAVBrowserView: View {
         }
         guard !items.isEmpty else { return }
         selection.removeAll()
-        shelf.enqueueWebDAV(items, store: webdav, in: section, context: context)
+        onImport(items, webdav, section, context)
         dismiss()
+    }
+
+    public init(
+        section: ShelfSection,
+        onImport: @escaping ([WebDAVDownloadItem], WebDAVStore, ShelfSection, ModelContext) -> Void
+    ) {
+        self.section = section
+        self.onImport = onImport
     }
 }
 

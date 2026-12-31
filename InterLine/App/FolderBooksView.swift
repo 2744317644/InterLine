@@ -6,6 +6,7 @@ import InterLineCore
 import CurlEngine
 import ComicFeature
 import EpubFeature
+import RemoteSources
 
 /// 系列详情页：顶部扇形封面与开始阅读，下方网格展示系列内书籍。
 struct FolderBooksView: View {

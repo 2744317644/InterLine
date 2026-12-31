@@ -1,13 +1,10 @@
 import Foundation
 import InterLineCore
-import CurlEngine
-import ComicFeature
-import EpubFeature
 
 /// RFC 4918 WebDAV `PROPFIND` 多状态 XML 解析器（基于系统 Foundation `XMLParser`，零第三方依赖）。
 /// 自动忽略不同服务端的命名空间前缀（`D:` / `d:` / `lp1:` / 无前缀），并过滤当前目录自身避免无限套娃。
-enum WebDAVXMLParser {
-    static func parseEntries(
+public enum WebDAVXMLParser {
+    public static func parseEntries(
         from data: Data,
         baseURL: URL,
         requestedDirectoryPath: String
@@ -29,7 +26,7 @@ enum WebDAVXMLParser {
     }
 
     /// 把服务端返回的 `href`（可能带完整域名、基础路径前缀、尾随 `/` 或多重百分号编码）转为相对 `baseURL` 的规范化路径。
-    static func relativePath(fromHref rawHref: String, baseURL: URL) -> String {
+    public static func relativePath(fromHref rawHref: String, baseURL: URL) -> String {
         let trimmed = rawHref.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "/" }
 

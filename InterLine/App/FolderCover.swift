@@ -4,6 +4,7 @@ import InterLineCore
 import CurlEngine
 import ComicFeature
 import EpubFeature
+import RemoteSources
 
 /// 只保存封面标识，不把 SwiftData 模型传给后台读图任务。
 struct FolderCoverCycle {

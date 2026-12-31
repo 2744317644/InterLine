@@ -4,6 +4,7 @@ import Compression
 @testable import CurlEngine
 @testable import ComicFeature
 @testable import EpubFeature
+@testable import RemoteSources
 
 enum EPUBFixture {
     static let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGOQC7gjF3CHAUIBACEuBSle9OYpAAAAAElFTkSuQmCC")!

@@ -1,11 +1,8 @@
 import Foundation
 import InterLineCore
-import CurlEngine
-import ComicFeature
-import EpubFeature
 
 /// 流式下载到临时文件：内存占用恒定、支持进度回调与任务取消。
-final class CloudFileDownloader: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+public final class CloudFileDownloader: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
     private let request: URLRequest
     private let destination: URL
     private let progressHandler: @Sendable (Int64, Int64?) -> Void
@@ -27,7 +24,7 @@ final class CloudFileDownloader: NSObject, URLSessionDownloadDelegate, @unchecke
         self.progressHandler = progress
     }
 
-    static func download(
+    public static func download(
         _ request: URLRequest,
         to destination: URL,
         progress: @escaping @Sendable (Int64, Int64?) -> Void
@@ -89,7 +86,7 @@ final class CloudFileDownloader: NSObject, URLSessionDownloadDelegate, @unchecke
         session?.finishTasksAndInvalidate()
     }
 
-    func urlSession(
+    public func urlSession(
         _ session: URLSession,
         downloadTask: URLSessionDownloadTask,
         didWriteData bytesWritten: Int64,
@@ -108,7 +105,7 @@ final class CloudFileDownloader: NSObject, URLSessionDownloadDelegate, @unchecke
         }
     }
 
-    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
+    public func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
         guard let response = downloadTask.response as? HTTPURLResponse else {
             finish(.failure(CloudDriveError.invalidResponse))
             return
@@ -133,7 +130,7 @@ final class CloudFileDownloader: NSObject, URLSessionDownloadDelegate, @unchecke
         }
     }
 
-    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+    public func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard let error else {
             finish(.failure(CloudDriveError.invalidResponse))
             return
@@ -150,12 +147,12 @@ final class CloudFileDownloader: NSObject, URLSessionDownloadDelegate, @unchecke
 }
 
 /// 网盘下载速率平滑估算器：按时间窗采样并用指数滑动平均抑制瞬时抖动。
-struct DownloadSpeedTracker {
+public struct DownloadSpeedTracker {
     private var lastTime: TimeInterval?
     private var lastBytes: Int64 = 0
-    private(set) var bytesPerSecond: Double?
+    public private(set) var bytesPerSecond: Double?
 
-    mutating func sample(totalBytes: Int64, at timestamp: TimeInterval) -> Double? {
+    public mutating func sample(totalBytes: Int64, at timestamp: TimeInterval) -> Double? {
         guard totalBytes >= 0 else { return bytesPerSecond }
         guard let previousTime = lastTime else {
             lastTime = timestamp
@@ -176,7 +173,7 @@ struct DownloadSpeedTracker {
         return bytesPerSecond
     }
 
-    static func format(_ bytesPerSecond: Double) -> String {
+    public static func format(_ bytesPerSecond: Double) -> String {
         let rate = max(0, bytesPerSecond)
         if rate < 1024 {
             return "\(Int(rate.rounded())) B/s"
@@ -191,5 +188,8 @@ struct DownloadSpeedTracker {
         }
         let gb = mb / 1024
         return String(format: "%.2f GB/s", gb)
+    }
+
+    public init() {
     }
 }
