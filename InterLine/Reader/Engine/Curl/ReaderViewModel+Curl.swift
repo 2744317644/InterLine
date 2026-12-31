@@ -19,6 +19,7 @@ extension ReaderViewModel {
             isCurlCapturing = false
             isDeferringCurlMaskForResync = false
             isFinishingCurlPrefetch = false
+            curlSkippedNextForRapid = false
             curlPrefetch = nil
             curlCommitNeedsResync = false
             curlSettlingTurnUntil = 0
@@ -137,6 +138,7 @@ extension ReaderViewModel {
             self.curlCaptureTask = nil
             self.isCurlCapturing = false
             self.isDeferringCurlMaskForResync = false
+            self.curlSkippedNextForRapid = false
             self.curlSnapshotLocator = nil
             self.curlSettlingTurnUntil = 0
             self.syncCurlMaskingState()
@@ -232,6 +234,7 @@ extension ReaderViewModel {
         isCurlCapturing = false
         isDeferringCurlMaskForResync = false
         isFinishingCurlPrefetch = false
+        curlSkippedNextForRapid = false
         curlPrefetch = nil
         curlSnapshotLocator = nil
         curlSettlingTurnUntil = 0
@@ -409,15 +412,21 @@ extension ReaderViewModel {
                 }
                 if let rapidCurrent = result.rapidCurrentView {
                     pager.applyRapidCurrentIfNeeded(rapidCurrent)
+                    self.curlSkippedNextForRapid = prefetch.forward && !self.isAtLastPageOfBook()
                 } else if !result.skippedNeighborForRapid {
                     if prefetch.forward {
                         pager.setNext(result.neighborView)
+                        self.curlSkippedNextForRapid = false
                     } else {
                         pager.setPrevious(result.neighborView)
                     }
+                } else if prefetch.forward {
+                    self.curlSkippedNextForRapid = !self.isAtLastPageOfBook()
                 }
             } else {
-                // 翻页失败或锚点未移动时快照已轮转，按真实画面重新同步。
+                // 翻页失败（已到书首/书尾边界）或锚点未移动：清除占位放行与剩余排队点击，按真实画面重同步。
+                self.curlSkippedNextForRapid = false
+                self.pendingTurns.removeAll()
                 self.curlSettlingTurnUntil = 0
                 self.refreshCurlSnapshots(resyncCurrent: true)
             }
@@ -556,6 +565,9 @@ extension ReaderViewModel {
             // 仅写回本次挂起并重捕的一侧；未重捕的一侧全程保持温热可用，不再覆写。
             if needNext {
                 pager.setNext(!degraded ? nextView : retained.next)
+                if !degraded {
+                    self.curlSkippedNextForRapid = false
+                }
             }
             if needPrevious {
                 pager.setPrevious(!degraded ? previousView : retained.previous)
@@ -701,6 +713,37 @@ extension ReaderViewModel {
         }
         CurlLog.log("neighbor: forward=\(forward) view=\(view != nil) returned=\(returned) restored=\(anchorRestored) fast=\(sameChapter)")
         return (view, !returned || !anchorRestored)
+    }
+
+    /// 判断当前是否已停在全书最后一页（处于 readingOrder 最后一项资源且主可见 WKWebView 已到达水平最末端）。
+    /// 零 JS IPC 同步判定，用于在快翻连点冲向书尾时精准拦截，杜绝末页继续播纯白占位翻页动画。
+    func isAtLastPageOfBook() -> Bool {
+        guard let lastResourceHref = publication.readingOrder.last?.url().string else { return false }
+        let normalizedLast = PublisherPanel.normalizedHref(lastResourceHref)
+        guard let loc = navigator.currentLocation ?? currentLocator else { return false }
+        guard PublisherPanel.normalizedHref(loc.href.string) == normalizedLast else { return false }
+        guard let root = navigator.view else { return false }
+        let webViews = Self.collectWebViews(in: root)
+        var primary: WKWebView?
+        var bestArea: CGFloat = 0
+        for webView in webViews {
+            let intersection = root.bounds.intersection(webView.convert(webView.bounds, to: root))
+            guard !intersection.isNull, !intersection.isEmpty else { continue }
+            let area = intersection.width * intersection.height
+            if area > bestArea {
+                bestArea = area
+                primary = webView
+            }
+        }
+        guard let webView = primary, !webView.isLoading else { return false }
+        let sv = webView.scrollView
+        guard sv.bounds.width > 1, sv.contentSize.width >= sv.bounds.width - 1 else { return false }
+        let isRTL = navigator.presentation.readingProgression == .rtl
+        if isRTL {
+            return sv.contentOffset.x <= 2
+        } else {
+            return sv.contentOffset.x + sv.bounds.width >= sv.contentSize.width - 2
+        }
     }
 
     /// 读取当前屏幕主体可见 WKWebView（按交集面积最大选取，避免被边缘 1px 邻章干扰）的滚动偏移与定位键。

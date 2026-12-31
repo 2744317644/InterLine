@@ -142,6 +142,9 @@ final class ReaderViewModel: ObservableObject {
         /// 快翻连点时跳过邻页往返预捕获的标记（停手后由后台补齐）。
         var skippedNeighborForRapid = false
     }
+    /// 预取或连点跳过邻页往返捕获导致 nextTexture 暂缺（而非到达书尾）：
+    /// 仅在此标记为 true 且尚未到达全书末页时才允许快翻纯白占位起飞，彻底杜绝末页空播翻页动画。
+    var curlSkippedNextForRapid = false
     /// 每次卷页提交递增：预取结果落地前若已有新的交互式卷页接管，丢弃过期结果。
     var curlTurnGeneration = 0
     /// 程序化卷页 continuation 的归属次号：迟到的预取收尾只能恢复自己那一轮。

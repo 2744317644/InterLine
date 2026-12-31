@@ -630,7 +630,9 @@ final class ComicPagerHostController: UIViewController,
         if let pager = curlPager {
             pager.transitionMode = mode
             pager.isRTL = config.rtl
-            pager.canvasColor = config.background.uiColor.resolvedColor(with: traitCollection)
+            let resolvedBG = config.background.uiColor.resolvedColor(with: traitCollection)
+            pager.themePaperColor = resolvedBG
+            pager.canvasColor = resolvedBG
             return
         }
         guard let pager = MetalCurlPager.make() else {
@@ -639,7 +641,9 @@ final class ComicPagerHostController: UIViewController,
         }
         pager.transitionMode = mode
         pager.isRTL = config.rtl
-        pager.canvasColor = config.background.uiColor.resolvedColor(with: traitCollection)
+        let resolvedBG = config.background.uiColor.resolvedColor(with: traitCollection)
+        pager.themePaperColor = resolvedBG
+        pager.canvasColor = resolvedBG
         pager.canBeginDrag = { [weak self] in
             self?.currentSpreadController?.isZoomed != true
         }

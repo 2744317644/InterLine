@@ -134,6 +134,7 @@ extension ReaderViewModel {
         isCurlCapturing = false
         isDeferringCurlMaskForResync = false
         isFinishingCurlPrefetch = false
+        curlSkippedNextForRapid = false
         curlPrefetch = nil
         curlCommitNeedsResync = false
         syncCurlMaskingState()
@@ -158,11 +159,20 @@ extension ReaderViewModel {
             await curlCommitTask?.value
             await curlCaptureTask?.value
             guard !Task.isCancelled else { return false }
+            // 仅在「上次快翻确实跳过了邻页捕获」且「未到达全书末页」时才允许纯白占位起飞；
+            // 真正停在最后一页时（nextTexture == nil）绝不空播任何翻页动画。
+            let atEnd = forward && isAtLastPageOfBook()
+            if atEnd {
+                curlSkippedNextForRapid = false
+                pendingTurns.removeAll()
+            }
             let allowRapidPlaceholder = style == .curl
                 && forward
+                && !atEnd
+                && curlSkippedNextForRapid
                 && !pager.needsCurrent
                 && (pace.factor < 0.78 || !pendingTurns.isEmpty)
-            if curlPager === pager, (pager.canAnimateTurn(forward: forward) || allowRapidPlaceholder) {
+            if curlPager === pager, !atEnd, (pager.canAnimateTurn(forward: forward) || allowRapidPlaceholder) {
                 let usingPlaceholder = !pager.canAnimateTurn(forward: forward) && allowRapidPlaceholder
                 resumeCurlTurnContinuation(false)
                 curlTurnTicket += 1

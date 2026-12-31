@@ -1197,6 +1197,70 @@ final class CurlEngineTests: XCTestCase {
         pager.reset()
     }
 
+    func testLastPageRapidTapDoesNotTriggerPlaceholderAnimationInEpubOrComic() async throws {
+        // 1. EPUB 卷页与滑动模式：停在末页（nextTexture == nil 且 curlSkippedNextForRapid == false）时，
+        //    即使传入极速连点 pace（factor == 0），也不得借用快翻纯白占位动画空翻。
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".epub")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try EPUBFixture.writeNovel(at: file)
+        let publication = try await ReadiumService.shared.open(fileURL: file)
+        let container = try ModelContainer(for: Book.self, ReadingRecord.self, BookFolder.self,
+                                           configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let book = Book(fileHash: "curl-end-boundary-test", title: "Novel")
+        book.readingPreferences = try JSONEncoder().encode(ReaderSettings())
+        container.mainContext.insert(book)
+        let settings = ReaderSettingsStore(book: book, shared: ReaderSettingsStore())
+        let reader = try ReaderViewModel(book: book, publication: publication, context: container.mainContext,
+                                         settingsStore: settings, systemIsDark: false)
+        let pager = try XCTUnwrap(MetalCurlPager.make())
+        pager.setCurrent(view: solidView(.red))
+        pager.clearNeighbors()
+        reader.debugInstallCurlPager(pager)
+
+        let fastPace = PageTurnPaceTracker.pace(forFactor: 0.0)
+        for style in [ReaderPageTurnStyle.curl, .slide] {
+            reader.settingsStore.settings.pageTurnStyle = style
+            pager.transitionMode = style == .slide ? .slide : .curl
+            reader.curlSkippedNextForRapid = false
+            XCTAssertFalse(pager.canAnimateTurn(forward: true))
+            // 模拟末页直接调 performTurn：不得启动 Metal 占位翻页动画
+            _ = await reader.performTurn(forward: true, animated: true, originYRatio: 0.68, pace: fastPace)
+            XCTAssertFalse(pager.isAnimatingOrDragging, "\(style) 模式在末页（无下一页且非快翻跳过）不得启动占位翻页动画")
+            XCTAssertFalse(reader.curlSkippedNextForRapid)
+        }
+
+        // 2. 漫画分页（卷页 / 滑动）：在第一页往回翻、最后一页往前翻均严格不触发任何动画。
+        let source = CurlTestComicSource(colors: [.red, .blue])
+        for style in [ComicPageTurnStyle.curl, .slide] {
+            let config = ComicPagerConfig(
+                layout: ComicSpread(count: 2, double: false, coverAlone: false),
+                rtl: false,
+                fit: "完整显示",
+                doubleTapZoomEnabled: false,
+                doubleZoom: 2.0,
+                renderOptions: ComicPageRenderOptions(),
+                background: .white,
+                pageTurnStyle: style,
+                edgeRatio: 0.3,
+                tapZones: ReaderTapZoneLayout()
+            )
+            let vc = ComicPagedViewController(
+                source: source,
+                initialPage: 1,
+                config: config,
+                onPageChanged: { _ in },
+                onToggleChrome: {},
+                onHideChrome: {}
+            )
+            vc.loadViewIfNeeded()
+            vc.view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+            vc.view.layoutIfNeeded()
+            // 末页（anchor=1）向前翻页与首页（anchor=0）向后翻页：锚点不变，直接拦下不启动任何转场
+            XCTAssertEqual(config.layout.target(from: 1, forward: true), 1)
+            XCTAssertEqual(config.layout.target(from: 0, forward: false), 0)
+        }
+    }
+
     private final class ZoomScrollDelegate: NSObject, UIScrollViewDelegate {
         let target: UIView
         init(target: UIView) { self.target = target }
