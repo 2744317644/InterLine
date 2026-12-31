@@ -65,6 +65,7 @@ flowchart LR
 | 文件 | 职责说明 |
 | --- | --- |
 | `Engine/Curl/CurlGeometry.swift` | 纯几何数学、坐标/速度归一化、实体书脊前/后翻与卡片推叠进度映射、Apple Books 卷页/推叠响应曲线、锥化参数与内嵌 Metal Shader 源码（无状态，便于单测直接验证）。 |
+| `Engine/Curl/CurlPhysicsState.swift` | 纯 Swift 卷页物理步进器（无 UIKit 依赖）：封装提交/回弹阻尼弹簧刚度/阻尼计算、状态积分（`CurlSpringPhysicsState`）与退场叠页惯性步进（`CurlRetiringPhysicsState`），便于确定性单元测试。 |
 | `Engine/Curl/CurlMetalRenderer.swift` | Metal 渲染管线、动态 4x/2x/1x MSAA（Apple GPU `.memoryless` 零显存）、Mipmap + 8x 各向异性过滤采样器、72×96 卷曲网格与 2 三角形静止/推叠平面缓冲、后台执行守卫（`MetalExecutionGuard`）、温控/低电量/高刷自适应档位（`CurlQualityProfile`）、非阻塞三缓冲信号量与离屏回归渲染钩子（电子书与漫画共用）。 |
 | `Engine/Curl/MetalCurlPager.swift` | 自研 Metal 交互式翻页控制器（支持 `.curl` 卷页与 `.slide` Apple Books 卡片推叠无缝热切换）：手势状态机（支持 `canBeginDrag` 缩放拦截与选字手柄放行）、实体书脊与卡片推叠双模式调度、空闲透传显隐管理、120Hz `CADisplayLink` 弹簧/定时动画与边界软弹簧回弹。 |
 | `Engine/Curl/CurlSyncCoordinator.swift` | 卷页同步与预捕获状态机：独占管理取消令牌 `captureToken`、代次 `turnGeneration`、票据 `turnTicket`、预取任务、遮罩守卫与退避自愈计数。 |

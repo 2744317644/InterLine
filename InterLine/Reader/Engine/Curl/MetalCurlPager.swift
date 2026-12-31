@@ -1130,16 +1130,14 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
         }
     }
 
-    /// 优雅从容的手势提交弹簧刚度：配合退场叠页无需强行急刹，
-    /// 轻拉 ~355ms 柔缓飘落，快甩 ~275ms 顺滑收尾；中途再滑即刻零等待接管下一页。
+    /// 优雅从容的手势提交弹簧刚度（委托至纯值类型 `CurlPhysicsMath`）。
     static func springStiffness(forVelocity vx: Float) -> Float {
-        min(540, max(220, 240 + max(0, abs(vx) - 0.3) * 58))
+        CurlPhysicsMath.springStiffness(forVelocity: vx)
     }
 
-    /// 弹簧阻尼系数：提交态（target=1）采用接近临界阻尼的 1.90×√k（保留细腻舒缓的减速尾巴、零超调），
-    /// 取消回弹（target=0）维持临界阻尼 2.0×√k。
+    /// 弹簧阻尼系数（委托至纯值类型 `CurlPhysicsMath`）。
     static func springDamping(stiffness: Float, target: Float) -> Float {
-        (target == 1 ? 1.90 : 2.0) * sqrt(stiffness)
+        CurlPhysicsMath.springDamping(stiffness: stiffness, target: target)
     }
 
     private func timedCurve(_ t: Float) -> Float {
@@ -1160,25 +1158,20 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
         var remaining: [RetiringSheet] = []
         remaining.reserveCapacity(retiringSheets.count)
         for var sheet in retiringSheets {
-            let damping = Self.springDamping(stiffness: sheet.stiffness, target: 1)
-            let acceleration = sheet.stiffness * (1 - sheet.progress) - damping * sheet.velocity
-            sheet.velocity += acceleration * dt
-            // 右半屏与中段（0...0.72）保持从容自然滑行，使多层白纸在屏幕大面积优雅叠飞；
-            // 越过 72% 进入最左四分之一后启用保底离屏巡航速，干脆飞出左边缘不拖尾。
-            let minExitSpeed: Float = sheet.mode == .curl ? 1.25 : 1.15
-            if sheet.progress > 0.72, sheet.velocity < minExitSpeed {
-                sheet.velocity = minExitSpeed
-            }
-            sheet.progress += sheet.velocity * dt
-            if sheet.progress > 1 {
-                sheet.progress = 1
-                if sheet.velocity > 0 { sheet.velocity = 0 }
-            }
-            // 保持优雅微斜的卷脊姿态贯通全屏，不再在 150ms 内迅速僵直成纯竖条。
-            sheet.tilt *= exp(-1.2 * dt)
-            sheet.dragConeFactor *= exp(-4.0 * dt)
-            let finishThreshold: Float = sheet.mode == .curl ? 0.985 : 0.992
-            if sheet.progress < finishThreshold {
+            var physics = CurlRetiringPhysicsState(
+                progress: sheet.progress,
+                velocity: sheet.velocity,
+                stiffness: sheet.stiffness,
+                tilt: sheet.tilt,
+                dragConeFactor: sheet.dragConeFactor,
+                isCurlMode: sheet.mode == .curl
+            )
+            let stillInFlight = physics.step(dt: dt)
+            sheet.progress = physics.progress
+            sheet.velocity = physics.velocity
+            sheet.tilt = physics.tilt
+            sheet.dragConeFactor = physics.dragConeFactor
+            if stillInFlight {
                 remaining.append(sheet)
             }
         }
@@ -1192,31 +1185,22 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
         stiffness: Float,
         commit: Bool?
     ) -> Bool {
-        var velocity = initialVelocity
-        let damping = Self.springDamping(stiffness: stiffness, target: target)
-        let acceleration = stiffness * (target - progress) - damping * velocity
-        velocity += acceleration * dt
-        progress += velocity * dt
-        // 防止较大初速度超调出 [0, 1]，把虚拟手指推出屏幕边界引发异常卷角。
-        if progress < 0 {
-            progress = 0
-            if velocity < 0 { velocity = 0 }
-        } else if progress > 1 {
-            progress = 1
-            if velocity > 0 { velocity = 0 }
-        }
-        // 提交态（target == 1）：书页在 progress >= 0.992 时已完全离屏，
-        // 优雅收尾提交；取消回弹（target == 0）保持临界阻尼平滑贴合回原页。
-        let reachedTarget: Bool = (target == 1)
-            ? (progress >= 0.992)
-            : (abs(target - progress) < 0.004 && abs(velocity) < 0.06)
+        var physics = CurlSpringPhysicsState(
+            progress: progress,
+            velocity: initialVelocity,
+            tilt: curlTilt,
+            dragConeFactor: dragConeFactor,
+            target: target,
+            stiffness: stiffness
+        )
+        let reachedTarget = physics.step(dt: dt)
+        progress = physics.progress
+        curlTilt = physics.tilt
+        dragConeFactor = physics.dragConeFactor
         if reachedTarget {
-            progress = target
             self.animation = nil
             stopDisplayLinkIfIdle()
             logAnimationStats(kind: "spring")
-            curlTilt = 0
-            dragConeFactor = 0
             isBoundaryTug = false
             if target == 1, let commit {
                 curlForward = nil
@@ -1234,12 +1218,7 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
             }
             return true
         }
-        // 松手后按目标态区分惯性衰减：提交离屏（target=1）保留优雅斜角惯性顺势飞出；取消回弹（target=0）干脆归正。
-        let tiltDecay: Float = (target == 1) ? 2.2 : 6.5
-        let coneDecay: Float = (target == 1) ? 2.6 : 4.5
-        curlTilt *= exp(-tiltDecay * dt)
-        dragConeFactor *= exp(-coneDecay * dt)
-        self.animation = .spring(target: target, velocity: velocity, stiffness: stiffness, commit: commit)
+        self.animation = .spring(target: target, velocity: physics.velocity, stiffness: stiffness, commit: commit)
         return false
     }
 

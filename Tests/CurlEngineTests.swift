@@ -1458,6 +1458,66 @@ final class CurlEngineTests: XCTestCase {
         XCTAssertEqual(sync.settlingTurnUntil, 0)
     }
 
+    func testCurlPhysicsStateDeterministicSpringAndRetiringInertia() {
+        // 1. 提交态弹簧（target=1）：保留低阻尼斜角惯性顺势飞出且零超调落定。
+        var commitSpring = CurlSpringPhysicsState(
+            progress: 0.45,
+            velocity: 2.2,
+            tilt: 0.50,
+            dragConeFactor: 0.80,
+            target: 1,
+            stiffness: CurlPhysicsMath.springStiffness(forVelocity: 2.2)
+        )
+        var commitFrames = 0
+        var settled = false
+        var midTilt: Float = 0
+        while commitFrames < 80 {
+            commitFrames += 1
+            settled = commitSpring.step(dt: 1.0 / 120.0)
+            if commitFrames == 12 { midTilt = commitSpring.tilt }
+            XCTAssertGreaterThanOrEqual(commitSpring.progress, 0)
+            XCTAssertLessThanOrEqual(commitSpring.progress, 1)
+            if settled { break }
+        }
+        XCTAssertTrue(settled)
+        XCTAssertEqual(commitSpring.progress, 1, accuracy: 1e-4)
+        XCTAssertGreaterThan(midTilt, 0.35, "提交离屏前 100ms 应以低阻尼（2.2）保持优雅斜角惯性")
+
+        // 2. 取消回弹态（target=0）：倾角更快回正（6.5）且平稳贴合归零。
+        var cancelSpring = CurlSpringPhysicsState(
+            progress: 0.25,
+            velocity: -0.5,
+            tilt: 0.50,
+            dragConeFactor: 0.80,
+            target: 0,
+            stiffness: 280
+        )
+        var cancelMidTilt: Float = 0
+        for frame in 1...12 {
+            _ = cancelSpring.step(dt: 1.0 / 120.0)
+            if frame == 12 { cancelMidTilt = cancelSpring.tilt }
+        }
+        XCTAssertLessThan(cancelMidTilt, midTilt, "取消回弹态倾角回正速度应显著快于提交离屏态")
+
+        // 3. 退场叠页：过 72% 后启用保底巡航速干脆离屏，同时保持微斜卷脊不僵直。
+        var retiring = CurlRetiringPhysicsState(
+            progress: 0.24,
+            velocity: 1.1,
+            stiffness: 230,
+            tilt: 0.14,
+            dragConeFactor: 0.25,
+            isCurlMode: true
+        )
+        var stillFlying = true
+        var frames = 0
+        while stillFlying && frames < 120 {
+            frames += 1
+            stillFlying = retiring.step(dt: 1.0 / 120.0)
+        }
+        XCTAssertFalse(stillFlying, "退场叠页应在 1 秒内顺滑离屏释放")
+        XCTAssertGreaterThan(retiring.tilt, 0.05, "退场叠页离屏前仍应保持柔和微斜卷脊")
+    }
+
     private final class ZoomScrollDelegate: NSObject, UIScrollViewDelegate {
         let target: UIView
         init(target: UIView) { self.target = target }
