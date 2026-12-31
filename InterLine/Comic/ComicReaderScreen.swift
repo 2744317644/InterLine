@@ -1,6 +1,7 @@
 import SwiftData
 import SwiftUI
 import UIKit
+import InterLineCore
 
 /// 漫画阅读入口：按格式构建 ComicPageSource（PDF / MOBI / EPUB 图片包），失败展示原因。
 struct ComicReaderScreen: View {

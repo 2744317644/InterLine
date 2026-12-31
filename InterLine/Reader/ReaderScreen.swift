@@ -1,6 +1,7 @@
 import ReadiumShared
 import SwiftData
 import SwiftUI
+import InterLineCore
 
 /// 阅读入口：异步打开 EPUB，成功后展示 ReaderContent。
 struct ReaderScreen: View {

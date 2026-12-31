@@ -1,5 +1,6 @@
 import Compression
 import Foundation
+import InterLineCore
 
 /// 导入时统计 EPUB 正文字数：按 OPF spine 顺序读取章节，剥离标签后统计
 /// CJK 字符数与非 CJK 词数之和。图片包几乎没有文字，结果接近 0；解析失败返回 0，不影响导入。

@@ -3,6 +3,7 @@ build/
 DerivedData/
 *.xcodeproj
 .spm/
+.build/
 xcuserdata/
 # 由 XcodeGen 从 project.yml 生成
 InterLine/Info.plist__pycache__/

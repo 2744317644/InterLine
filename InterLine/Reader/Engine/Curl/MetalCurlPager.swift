@@ -2,6 +2,7 @@ import UIKit
 import Metal
 import QuartzCore
 import simd
+import InterLineCore
 
 /// 自研 Metal 交互式翻页控制器：支持两种物理渲染模式——
 /// - `.curl`：实体书脊锥形卷曲（前翻从自由边掀走当前页，后翻从书脊边把上一页盖回）；

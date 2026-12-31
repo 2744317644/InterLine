@@ -1,5 +1,6 @@
 import UIKit
 import WebKit
+import InterLineCore
 
 /// 书内单页声明的整页底色（如简介红底、扉页黑底），用于把底色延伸到安全区与上下 HUD 区域。
 struct PageCanvasBackground: Equatable {

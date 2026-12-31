@@ -1,6 +1,7 @@
 import Charts
 import SwiftUI
 import UIKit
+import InterLineCore
 
 struct ReadingChartPoint: Identifiable {
     let day: Date

@@ -2,6 +2,7 @@ import Foundation
 import ReadiumNavigator
 import ReadiumShared
 import UIKit
+import InterLineCore
 
 enum ReaderTheme: String, Codable, CaseIterable, Identifiable {
     case auto, light, sepia, dark

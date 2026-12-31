@@ -1,4 +1,5 @@
 import SwiftUI
+import InterLineCore
 
 protocol ReadingOption: CaseIterable, Hashable {
     var displayName: String { get }

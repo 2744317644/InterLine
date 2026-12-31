@@ -2,6 +2,7 @@ import Foundation
 import PDFKit
 import SwiftData
 import UIKit
+import InterLineCore
 
 enum ComicImportError: LocalizedError {
     case unsupportedFormat

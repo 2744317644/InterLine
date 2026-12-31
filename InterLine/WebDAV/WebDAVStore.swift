@@ -2,6 +2,7 @@ import Foundation
 import SwiftData
 import SwiftUI
 import UIKit
+import InterLineCore
 
 /// WebDAV 下载队列条目（供 ShelfModel 统一排队流式下载入库）。
 struct WebDAVDownloadItem: Hashable, Sendable {
@@ -629,10 +630,12 @@ final class WebDAVStore: ObservableObject {
             from: stagingDir,
             container: container,
             defaults: defaults,
-            readerStore: readerStore,
-            comicStore: comicStore,
-            interactionStore: interactionStore,
-            highRefreshManager: highRefreshManager
+            reloadDefaults: {
+                readerStore?.reloadFromDefaults()
+                comicStore?.reloadFromDefaults()
+                interactionStore?.reloadFromDefaults()
+                highRefreshManager?.reloadFromDefaults()
+            }
         )
         syncConfig.lastSyncedAt = Date()
         syncConfig.lastSyncSummary = summary

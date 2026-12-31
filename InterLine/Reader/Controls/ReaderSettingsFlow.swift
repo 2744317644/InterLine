@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
+import InterLineCore
 
 enum ReaderSettingsCategory: String, CaseIterable, Hashable {
     case appearance, typography, page, gesture

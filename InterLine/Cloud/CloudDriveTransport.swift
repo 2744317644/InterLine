@@ -1,5 +1,6 @@
 import Foundation
 import Security
+import InterLineCore
 
 /// 网络请求抽象，便于在单元测试中注入假响应。
 protocol CloudHTTPTransport: Sendable {

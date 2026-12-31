@@ -1,6 +1,7 @@
 import SwiftData
 import SwiftUI
 import UIKit
+import InterLineCore
 
 @main
 struct InterLineApp: App {

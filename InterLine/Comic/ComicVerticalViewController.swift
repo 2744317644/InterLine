@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import InterLineCore
 
 /// 连续纵向（条漫）模式的不可变配置快照。
 struct ComicVerticalConfig: Equatable {

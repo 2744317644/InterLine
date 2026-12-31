@@ -2,16 +2,7 @@ import SwiftData
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
-
-enum ShelfSection: String, Identifiable {
-    case books = "书库"
-    case comics = "漫画"
-
-    var id: Self { self }
-    var contentKind: String { self == .books ? "book" : "comic" }
-    var folderLabel: String { "系列" }
-    var contentTypes: [UTType] { self == .books ? [.epub, .data] : [.epub, .pdf, .mobiComic, .data] }
-}
+import InterLineCore
 
 /// 同一次导入任务内复用的网盘客户端缓存，避免每个文件都重新创建客户端。
 private final class CloudClientCache {

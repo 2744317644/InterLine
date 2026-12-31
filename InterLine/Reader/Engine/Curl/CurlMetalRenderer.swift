@@ -2,6 +2,7 @@ import Metal
 import QuartzCore
 import UIKit
 import simd
+import InterLineCore
 
 /// 携带预上传 GPU 纹理的快照视图：
 /// 在后台线程完成整屏合成、纯白检测与 `MTLTexture` 上传后传入 `MetalCurlPager`，

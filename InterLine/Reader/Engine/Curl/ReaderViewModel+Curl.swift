@@ -4,6 +4,7 @@ import ReadiumNavigator
 import ReadiumShared
 import UIKit
 import WebKit
+import InterLineCore
 
 // MARK: - 交互式横向卷页协同
 

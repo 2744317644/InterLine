@@ -2,6 +2,7 @@ import Foundation
 import Observation
 import SwiftData
 import SwiftUI
+import InterLineCore
 
 struct ComicSpread: Equatable {
     let count: Int

@@ -1,4 +1,5 @@
 import Foundation
+import InterLineCore
 
 /// 卷页诊断日志薄封装：事件转发至全局 `DiagnosticsLog` 环形缓冲与导出系统。
 enum CurlLog {

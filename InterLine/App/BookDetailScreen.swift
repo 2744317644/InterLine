@@ -1,5 +1,6 @@
 import SwiftData
 import SwiftUI
+import InterLineCore
 
 extension EnvironmentValues {
     /// 退出阅读器时的统一收尾回调：由外层书架/文件夹的 `bookOpenPresenter` 注入，

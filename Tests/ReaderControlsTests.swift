@@ -3,6 +3,7 @@ import SwiftUI
 import UIKit
 import XCTest
 @testable import InterLine
+@testable import InterLineCore
 
 /// EPUB 阅读设置模型、主题预设、HUD 留白与 Apple Books 风格阅读面板测试（对应 InterLine/Reader/Controls/）。
 @MainActor

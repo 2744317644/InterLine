@@ -1,4 +1,5 @@
 import SwiftUI
+import InterLineCore
 
 struct SettingsView: View {
     @EnvironmentObject private var comics: ComicSettingsStore

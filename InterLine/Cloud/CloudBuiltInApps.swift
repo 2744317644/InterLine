@@ -1,4 +1,5 @@
 import Foundation
+import InterLineCore
 
 /// 维护者内置的开放平台应用凭证（可选）。
 ///

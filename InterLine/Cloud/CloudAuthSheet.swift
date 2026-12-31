@@ -2,6 +2,7 @@ import CoreImage
 import CoreImage.CIFilterBuiltins
 import SwiftUI
 import UIKit
+import InterLineCore
 
 enum CloudQRCode {
     static func image(from string: String, scale: CGFloat = 8) -> UIImage? {

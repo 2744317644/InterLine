@@ -1,4 +1,5 @@
 import Foundation
+import InterLineCore
 
 struct BaiduDeviceCode: Equatable, Sendable {
     let deviceCode: String

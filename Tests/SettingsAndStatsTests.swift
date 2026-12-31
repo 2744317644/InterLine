@@ -3,6 +3,7 @@ import SwiftData
 import UIKit
 import XCTest
 @testable import InterLine
+@testable import InterLineCore
 
 /// 全局设置搜索、整库备份恢复、EPUB 元数据导出与阅读时长统计测试（对应 InterLine/Settings/ & InterLine/Stats/）。
 @MainActor

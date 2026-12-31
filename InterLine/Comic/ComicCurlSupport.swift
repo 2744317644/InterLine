@@ -1,5 +1,6 @@
 import Metal
 import UIKit
+import InterLineCore
 
 /// 漫画分页模式的 Metal 卷页快照合成器：
 /// 直接从 `ComicPageSource` 异步解码单页或双页对开位图并在后台线程完成整屏合成与 `MTLTexture` 上传，

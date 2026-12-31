@@ -1,6 +1,7 @@
 import Foundation
 import ReadiumShared
 import ReadiumStreamer
+import InterLineCore
 
 enum ReadiumServiceError: LocalizedError {
     case invalidFileURL

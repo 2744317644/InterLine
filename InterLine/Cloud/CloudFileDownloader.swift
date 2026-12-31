@@ -1,4 +1,5 @@
 import Foundation
+import InterLineCore
 
 /// 流式下载到临时文件：内存占用恒定、支持进度回调与任务取消。
 final class CloudFileDownloader: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {

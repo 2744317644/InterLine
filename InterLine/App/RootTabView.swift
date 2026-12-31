@@ -1,10 +1,7 @@
 import SwiftData
 import SwiftUI
 import UniformTypeIdentifiers
-
-extension UTType {
-    static let mobiComic = UTType(importedAs: "com.interline.mobi")
-}
+import InterLineCore
 
 enum RootTab: Hashable {
     case library, stats, settings, search

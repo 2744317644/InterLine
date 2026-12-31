@@ -1,5 +1,6 @@
 import SwiftUI
 import WebKit
+import InterLineCore
 
 /// 弹窗式脚注骨架：展示 Readium 提取的注释 HTML，可一键跳转到注释原文位置。
 struct FootnotePopupView: View {

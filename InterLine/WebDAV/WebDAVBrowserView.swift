@@ -1,5 +1,6 @@
 import SwiftData
 import SwiftUI
+import InterLineCore
 
 struct WebDAVBrowserRequest: Identifiable, Equatable {
     let id = UUID()

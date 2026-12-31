@@ -6,6 +6,8 @@ options:
   createIntermediateGroups: true
 
 packages:
+  InterLinePackages:
+    path: Packages
   Readium:
     url: https://github.com/readium/swift-toolkit
     exactVersion: 3.11.1
@@ -17,6 +19,8 @@ targets:
     sources:
       - InterLine
     dependencies:
+      - package: InterLinePackages
+        product: InterLineCore
       - package: Readium
         product: ReadiumShared
       - package: Readium
@@ -78,6 +82,8 @@ targets:
       - Tests
     dependencies:
       - target: InterLine
+      - package: InterLinePackages
+        product: InterLineCore
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES

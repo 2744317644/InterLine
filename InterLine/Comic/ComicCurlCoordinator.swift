@@ -1,4 +1,5 @@
 import UIKit
+import InterLineCore
 
 /// 漫画分页模式的 Metal 卷页 / 推叠滑页协同调度器（从 `ComicPagerHostController` 抽离）：
 /// 独占管理 `MetalCurlPager` 生命周期、后台快照同步令牌与取消任务、单槽最新待播队列以及翻页节奏追踪器，

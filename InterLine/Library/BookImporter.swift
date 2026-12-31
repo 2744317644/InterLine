@@ -2,6 +2,7 @@ import Foundation
 import ReadiumShared
 import SwiftData
 import UIKit
+import InterLineCore
 
 enum BookImportError: LocalizedError {
     case notEPUBExtension
@@ -11,12 +12,6 @@ enum BookImportError: LocalizedError {
         case .notEPUBExtension: return "只支持导入 .epub 文件。"
         }
     }
-}
-
-enum BookImportOutcome {
-    case imported(Book)
-    case repaired(Book)
-    case alreadyInLibrary(Book)
 }
 
 /// 本地导入管线：

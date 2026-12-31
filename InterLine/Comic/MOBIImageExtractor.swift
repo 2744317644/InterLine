@@ -1,4 +1,5 @@
 import Foundation
+import InterLineCore
 
 enum MOBIError: LocalizedError {
     case invalidFile

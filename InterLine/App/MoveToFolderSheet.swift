@@ -1,4 +1,5 @@
 import SwiftUI
+import InterLineCore
 
 /// 把选中的书籍移入已有系列或新建系列。
 struct MoveToFolderSheet: View {

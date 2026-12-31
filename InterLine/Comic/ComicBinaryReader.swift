@@ -1,4 +1,5 @@
 import Foundation
+import InterLineCore
 
 /// ZIP 使用小端，MOBI 使用大端。
 extension Data {

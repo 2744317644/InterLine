@@ -1,4 +1,5 @@
 import Foundation
+import InterLineCore
 
 /// RFC 4918 WebDAV `PROPFIND` 多状态 XML 解析器（基于系统 Foundation `XMLParser`，零第三方依赖）。
 /// 自动忽略不同服务端的命名空间前缀（`D:` / `d:` / `lp1:` / 无前缀），并过滤当前目录自身避免无限套娃。

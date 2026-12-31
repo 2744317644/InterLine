@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import InterLineCore
 
 enum ComicSettingsCategory: String, CaseIterable, Hashable {
     case image, page

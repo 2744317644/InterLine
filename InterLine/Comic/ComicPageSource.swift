@@ -1,4 +1,5 @@
 import UIKit
+import InterLineCore
 
 /// 单页解码选项：清晰度与白边裁剪。
 struct ComicPageRenderOptions: Equatable, Hashable {

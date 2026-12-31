@@ -1,5 +1,6 @@
 import SwiftData
 import SwiftUI
+import InterLineCore
 
 /// 「设置 → WebDAV」管理页：多服务器增删改查、连通测试、退出阅读自动同步与增量整库备份/恢复。
 struct WebDAVSettingsView: View {

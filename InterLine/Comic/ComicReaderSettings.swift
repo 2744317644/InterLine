@@ -2,6 +2,7 @@ import Combine
 import Foundation
 import SwiftUI
 import UIKit
+import InterLineCore
 
 enum ComicLayoutMode: String, Codable, CaseIterable, Identifiable {
     case single

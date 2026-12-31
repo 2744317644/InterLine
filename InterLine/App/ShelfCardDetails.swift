@@ -1,4 +1,5 @@
 import SwiftUI
+import InterLineCore
 
 /// 书架列表模式的右侧标题、副标题与进度条布局。
 struct ShelfCardDetails: View {

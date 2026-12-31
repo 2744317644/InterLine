@@ -2,6 +2,7 @@ import Foundation
 import QuartzCore
 import ReadiumShared
 import UIKit
+import InterLineCore
 
 /// 卷页引擎同步与预捕获状态机（从 `ReaderViewModel` 抽离）：
 /// 独占管理 20+ 个卷页并发字段（取消令牌 `captureToken`、翻页代次 `turnGeneration`、

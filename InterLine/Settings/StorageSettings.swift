@@ -1,6 +1,7 @@
 import SwiftData
 import SwiftUI
 import UniformTypeIdentifiers
+import InterLineCore
 
 struct StorageSettings: View {
     @Environment(\.modelContext) private var context
@@ -140,10 +141,12 @@ struct StorageSettings: View {
                 message = try await LibraryBackup.restore(
                     from: url,
                     container: context.container,
-                    readerStore: reader,
-                    comicStore: comics,
-                    interactionStore: interaction,
-                    highRefreshManager: highRefresh
+                    reloadDefaults: {
+                        reader.reloadFromDefaults()
+                        comics.reloadFromDefaults()
+                        interaction.reloadFromDefaults()
+                        highRefresh.reloadFromDefaults()
+                    }
                 )
             }
         }

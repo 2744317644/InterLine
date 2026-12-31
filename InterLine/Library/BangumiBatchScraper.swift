@@ -1,6 +1,7 @@
 import Combine
 import Foundation
 import SwiftData
+import InterLineCore
 
 /// 批量刮削的纯匹配与合并逻辑（独立抽取以便单元测试）。
 enum BangumiVolumeMatcher {

@@ -5,6 +5,7 @@ import ReadiumShared
 import SwiftData
 import UIKit
 import WebKit
+import InterLineCore
 
 struct TOCEntry: Identifiable {
     let id = UUID()
