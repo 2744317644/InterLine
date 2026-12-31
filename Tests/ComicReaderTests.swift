@@ -4,6 +4,7 @@ import UIKit
 import XCTest
 @testable import InterLine
 @testable import InterLineCore
+@testable import CurlEngine
 
 /// 漫画多格式解析（PDF/MOBI/EPUB）、自动裁白边、分页/条漫/目录网格几何与漫画设置测试（对应 InterLine/Comic/）。
 @MainActor

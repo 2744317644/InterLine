@@ -1,5 +1,6 @@
 import Foundation
 import InterLineCore
+import CurlEngine
 
 /// 支持从本机浏览并下载书籍的网盘平台。
 enum CloudProvider: String, CaseIterable, Identifiable, Codable, Sendable {

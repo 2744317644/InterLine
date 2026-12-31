@@ -6,6 +6,7 @@ import SwiftData
 import UIKit
 import WebKit
 import InterLineCore
+import CurlEngine
 
 struct TOCEntry: Identifiable {
     let id = UUID()

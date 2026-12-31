@@ -4,6 +4,7 @@ import ReadiumShared
 import UIKit
 import WebKit
 import InterLineCore
+import CurlEngine
 
 /// 下滑阅读模式（`scroll = true`）触底/触顶越界拉动状态，用于驱动底部/顶部原生切章提示胶囊。
 struct ScrollChapterPullState: Equatable {

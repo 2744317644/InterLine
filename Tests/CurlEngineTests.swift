@@ -5,6 +5,7 @@ import XCTest
 import simd
 @testable import InterLine
 @testable import InterLineCore
+@testable import CurlEngine
 
 /// 卷页引擎标准回归测试（CI iOS 模拟器可跑 Metal 与 WKWebView）：
 /// shader 编译、纯白检测、离屏卷页渲染帧、捕获时序门（加载中不得产出有效快照）。

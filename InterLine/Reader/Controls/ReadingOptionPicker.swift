@@ -1,5 +1,6 @@
 import SwiftUI
 import InterLineCore
+import CurlEngine
 
 protocol ReadingOption: CaseIterable, Hashable {
     var displayName: String { get }

@@ -1,6 +1,7 @@
 import Foundation
 import SwiftData
 import InterLineCore
+import CurlEngine
 
 /// WebDAV 服务器配置（密码独立保存在 iOS Keychain，绝不落盘到 UserDefaults 或备份清单）。
 struct WebDAVServer: Identifiable, Codable, Equatable, Hashable, Sendable {

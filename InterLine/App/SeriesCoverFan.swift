@@ -1,5 +1,6 @@
 import SwiftUI
 import InterLineCore
+import CurlEngine
 
 /// 系列详情页顶部可左右滑动轮换的扇形封面堆叠。
 struct SeriesCoverFan: View {

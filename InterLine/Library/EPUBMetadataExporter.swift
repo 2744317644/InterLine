@@ -3,6 +3,7 @@ import Foundation
 import SwiftData
 import UIKit
 import InterLineCore
+import CurlEngine
 
 /// 写入 EPUB `.opf` 的元数据快照（线程安全，供后台导出任务使用）。
 struct EPUBExportMetadata: Equatable, Sendable {

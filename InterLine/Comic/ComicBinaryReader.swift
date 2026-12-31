@@ -1,5 +1,6 @@
 import Foundation
 import InterLineCore
+import CurlEngine
 
 /// ZIP 使用小端，MOBI 使用大端。
 extension Data {

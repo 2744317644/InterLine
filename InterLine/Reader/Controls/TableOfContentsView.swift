@@ -1,6 +1,7 @@
 import ReadiumShared
 import SwiftUI
 import InterLineCore
+import CurlEngine
 
 /// 小说目录与书签弹窗：1:1 复刻 Apple Books 样式——
 /// 顶部左玻璃 `×` + 居中书名与页码副标题、原生胶囊分段控件（章节 / 书签）、

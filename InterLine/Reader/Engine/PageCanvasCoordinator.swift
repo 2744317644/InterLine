@@ -4,6 +4,7 @@ import ReadiumShared
 import UIKit
 import WebKit
 import InterLineCore
+import CurlEngine
 
 /// 整页装帧底色与章节分页查询协调器：
 /// 从 `ReaderViewModel` 抽离，独占管理全书章节路径规范化缓存、出版商彩底/黑底映射、

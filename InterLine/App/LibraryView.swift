@@ -2,6 +2,7 @@ import SwiftData
 import SwiftUI
 import UIKit
 import InterLineCore
+import CurlEngine
 
 struct FolderRoute: Hashable {
     let id: UUID

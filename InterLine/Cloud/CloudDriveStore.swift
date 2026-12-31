@@ -1,6 +1,7 @@
 import Foundation
 import SwiftUI
 import InterLineCore
+import CurlEngine
 
 enum CloudClientFactory {
     static func make(

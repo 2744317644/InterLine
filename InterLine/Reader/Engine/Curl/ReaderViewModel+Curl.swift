@@ -5,6 +5,7 @@ import ReadiumShared
 import UIKit
 import WebKit
 import InterLineCore
+import CurlEngine
 
 // MARK: - 交互式横向卷页协同
 

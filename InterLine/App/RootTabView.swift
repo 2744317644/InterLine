@@ -2,6 +2,7 @@ import SwiftData
 import SwiftUI
 import UniformTypeIdentifiers
 import InterLineCore
+import CurlEngine
 
 enum RootTab: Hashable {
     case library, stats, settings, search

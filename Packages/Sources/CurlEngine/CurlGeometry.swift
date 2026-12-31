@@ -3,40 +3,70 @@ import simd
 import InterLineCore
 
 /// 传给 Metal 卷页着色器的统一参数块（与 Metal `CurlUniforms` 内存布局 1:1 对齐，总长 80 字节）。
-struct CurlUniforms {
-    var viewport: SIMD2<Float>
-    var progress: Float
-    var radius: Float
-    var origin: SIMD2<Float>
-    var nDir: SIMD2<Float>
-    var paper: SIMD4<Float>
+public struct CurlUniforms {
+    public var viewport: SIMD2<Float>
+    public var progress: Float
+    public var radius: Float
+    public var origin: SIMD2<Float>
+    public var nDir: SIMD2<Float>
+    public var paper: SIMD4<Float>
     /// 真实卷曲抬升系数（0...1）：底层页与卷曲页共用，保证三层阴影在起卷与收尾都平滑渐入渐出。
-    var lift: Float
+    public var lift: Float
     /// 0 = 正在卷曲的纸页，1 = 静止平铺的底层页。
-    var isUnderlying: Float
+    public var isUnderlying: Float
     /// 滑动推叠模式下 > 0.5 标记边界橡皮筋微拉；卷页模式下（0...1）控制快翻过渡页正面淡为洁净纯纸面（对齐 Apple Books）。
-    var taper: Float
+    public var taper: Float
     /// 渲染模式：0 = 3D 圆锥纸张卷页，1 = Apple Books 卡片推叠滑动。
-    var mode: Float = 0
+    public var mode: Float = 0
     /// 3D 圆锥顶点在像素空间的坐标（位于折痕延长线上、严格在视口四角之外）。
-    var apex: SIMD2<Float> = .zero
+    public var apex: SIMD2<Float> = .zero
     /// 3D 圆锥半顶角正弦 sin(theta)（0 = 退化为纯圆柱，0.01...0.16 = 真实可展圆锥面）。
-    var sinTheta: Float = 0
+    public var sinTheta: Float = 0
     /// 纸背镜像透墨强度：单页慢拖与常规点击翻页为 ~0.16，快速甩页/连续翻页/退场叠页自动归 0 呈洁净纯纸背。
-    var backBleed: Float = 0.16
+    public var backBleed: Float = 0.16
+
+    public init(
+        viewport: SIMD2<Float>,
+        progress: Float,
+        radius: Float,
+        origin: SIMD2<Float>,
+        nDir: SIMD2<Float>,
+        paper: SIMD4<Float>,
+        lift: Float,
+        isUnderlying: Float,
+        taper: Float,
+        mode: Float = 0,
+        apex: SIMD2<Float> = .zero,
+        sinTheta: Float = 0,
+        backBleed: Float = 0.16
+    ) {
+        self.viewport = viewport
+        self.progress = progress
+        self.radius = radius
+        self.origin = origin
+        self.nDir = nDir
+        self.paper = paper
+        self.lift = lift
+        self.isUnderlying = isUnderlying
+        self.taper = taper
+        self.mode = mode
+        self.apex = apex
+        self.sinTheta = sinTheta
+        self.backBleed = backBleed
+    }
 }
 
 /// 卷页引擎的纯几何、坐标换算与 Metal Shader 定义（无状态，便于单测直接验证）。
-enum CurlGeometry {
+public enum CurlGeometry {
     /// 将 MetalView 逻辑点坐标（pt）换算为 Drawable 物理像素坐标（px）。
-    static func pixelPoint(_ point: CGPoint, bounds: CGSize, drawableSize: SIMD2<Float>) -> SIMD2<Float> {
+    public static func pixelPoint(_ point: CGPoint, bounds: CGSize, drawableSize: SIMD2<Float>) -> SIMD2<Float> {
         let scaleX = bounds.width > 0 ? drawableSize.x / Float(bounds.width) : 1
         let scaleY = bounds.height > 0 ? drawableSize.y / Float(bounds.height) : 1
         return SIMD2(Float(point.x) * scaleX, Float(point.y) * scaleY)
     }
 
     /// 计算沿卷曲法向的归一化甩页速度（屏宽/秒），在 1x/2x/3x 屏下保持一致。
-    static func normalizedSwipeVelocity(
+    public static func normalizedSwipeVelocity(
         _ velocity: CGPoint,
         normal: SIMD2<Float>,
         bounds: CGSize,
@@ -51,7 +81,7 @@ enum CurlGeometry {
     }
 
     /// 统一提取 sRGB RGBA，兼容灰度色（UIColor.white/black）与 Display P3。
-    static func rgbaComponents(of color: UIColor) -> SIMD4<Float> {
+    public static func rgbaComponents(of color: UIColor) -> SIMD4<Float> {
         var r: CGFloat = 1, g: CGFloat = 1, b: CGFloat = 1, a: CGFloat = 1
         if color.getRed(&r, green: &g, blue: &b, alpha: &a) {
             return SIMD4(Float(r), Float(g), Float(b), Float(a))
@@ -65,7 +95,7 @@ enum CurlGeometry {
     }
 
     /// 纤薄真纸卷筒半径（对标 Apple Books）：收紧至 0.050×屏宽，起止柔和收紧，中段纤薄精致立体。
-    static func curlRadius(progress: Float, width: Float) -> Float {
+    public static func curlRadius(progress: Float, width: Float) -> Float {
         let p = min(max(progress, 0), 1)
         let base = max(width * 0.050, 1)
         return base * (0.48 + 0.52 * sin(p * .pi * 0.88))
@@ -74,7 +104,7 @@ enum CurlGeometry {
     /// Apple Books 风格真纸惯性程序化卷页曲线（cubic-bezier(0.34, 0.12, 0.54, 1.00)）：
     /// 前段带真实纸张掀角起手惯性（前 45% 时间卷脊从容停留在右半屏，单页更优雅、快翻大半屏呈洁白覆盖），
     /// 过中线后顺势加速利落甩出左边缘，尾段干脆收尾不拖尾。
-    static func programmaticEase(_ rawT: Float) -> Float {
+    public static func programmaticEase(_ rawT: Float) -> Float {
         let t = min(max(rawT, 0), 1)
         if t <= 0 { return 0 }
         if t >= 1 { return 1 }
@@ -98,7 +128,7 @@ enum CurlGeometry {
 
     /// Apple Books 卡片推叠滑动时间曲线（归一化临界阻尼弹簧 ω = 5.4）：
     /// 零突跳顺滑起步、中段沉稳推进、尾段柔缓浮落卡位，优雅不发冲。
-    static func slideEase(_ rawT: Float) -> Float {
+    public static func slideEase(_ rawT: Float) -> Float {
         let t = min(max(rawT, 0), 1)
         if t <= 0 { return 0 }
         if t >= 1 { return 1 }
@@ -112,14 +142,14 @@ enum CurlGeometry {
     /// - 前翻（forward=true）：上层当前页向左划走露出底层下一页，`deckProgress = 0 → 1`；
     /// - 后翻（forward=false）：上层上一页从左侧向右拉回盖住当前页，`deckProgress = 1 → 0`；
     /// - 边界微拉：直接保留轻拉阻尼位移。
-    static func slideDeckProgress(userProgress: Float, forward: Bool, isBoundaryTug: Bool) -> Float {
+    public static func slideDeckProgress(userProgress: Float, forward: Bool, isBoundaryTug: Bool) -> Float {
         let p = min(max(userProgress, 0), 1)
         if isBoundaryTug || forward { return p }
         return 1 - p
     }
 
     /// 卡片推叠边缘投影渐入渐出系数：起止 6% 平滑归零，消除首尾硬边跳变。
-    static func slideShadowLift(deckProgress: Float) -> Float {
+    public static func slideShadowLift(deckProgress: Float) -> Float {
         let p = min(max(deckProgress, 0), 1)
         let rise = smoothstep(0.0, 0.06, p)
         let fall = smoothstep(0.0, 0.06, 1.0 - p)
@@ -127,7 +157,7 @@ enum CurlGeometry {
     }
 
     /// 推叠滑动模式的上层卡片圆角半径（物理像素），自动贴合设备屏幕圆角（全面屏 iPhone 52pt / 全面屏 iPad 18pt / 直角屏 0pt）。
-    static func slideCornerRadius(size: SIMD2<Float>, scale: Float, hasRoundedBezel: Bool, isPad: Bool) -> Float {
+    public static func slideCornerRadius(size: SIMD2<Float>, scale: Float, hasRoundedBezel: Bool, isPad: Bool) -> Float {
         guard hasRoundedBezel else { return 0 }
         let basePt: Float = isPad ? 18 : 52
         let px = basePt * max(scale, 1)
@@ -136,7 +166,7 @@ enum CurlGeometry {
     }
 
     /// 根据自由页边侧与折痕倾角计算指向卷起侧的单位法向（手动抓角支持 ±54° 大幅偏折）。
-    static func creaseNormal(rightSide: Bool, tilt: Float) -> SIMD2<Float> {
+    public static func creaseNormal(rightSide: Bool, tilt: Float) -> SIMD2<Float> {
         let clamped = min(max(tilt, -0.95), 0.95)
         return rightSide
             ? SIMD2(cos(clamped), sin(clamped))
@@ -145,7 +175,7 @@ enum CurlGeometry {
 
     /// 计算折痕基准点：progress=0 紧贴起手边，progress=1 超程移出对侧边缘 1.85r，
     /// 即使在 3D 透视放大与圆锥展开下也彻底清除对侧残留卷边。
-    static func creaseOrigin(progress: Float, rightSide: Bool, anchorY: Float, size: SIMD2<Float>, radius: Float) -> SIMD2<Float> {
+    public static func creaseOrigin(progress: Float, rightSide: Bool, anchorY: Float, size: SIMD2<Float>, radius: Float) -> SIMD2<Float> {
         let p = min(max(progress, 0), 1)
         let overshoot = radius * 1.85
         let startX: Float = rightSide ? size.x : 0
@@ -158,7 +188,7 @@ enum CurlGeometry {
     /// - 水平有效位移驱动 progress（0...1），屏幕中部水平起手平滑线性推进；
     /// - 抓页角斜向拖拽（如右下角往左上拉）自然解锁 ±53°（±0.92 rad）大幅偏折，
     ///   且纵向位移方向与真实翻角物理一致（往上拉增大正倾角、往下拉增大负倾角）。
-    static func dragMetrics(
+    public static func dragMetrics(
         from start: SIMD2<Float>,
         to current: SIMD2<Float>,
         rightSide: Bool,
@@ -181,13 +211,13 @@ enum CurlGeometry {
 
     /// 根据点击高度估算常规程序化翻页中段的克制自然倾角（参考 Apple Books 常规点击翻页，
     /// 拇指热区约 6°–9° 灵动微斜，大幅偏折留给手动抓角拖拽）。
-    static func programmaticPeakTilt(originYRatio: Float) -> Float {
+    public static func programmaticPeakTilt(originYRatio: Float) -> Float {
         let clamped = min(max(originYRatio, 0.15), 0.85)
         return min(max((clamped - 0.5) * 0.50, -0.20), 0.20)
     }
 
     /// 阴影与透视抬升系数：在 meshProgress 接近 0 或 1 时平滑归零，消除首尾硬跳变。
-    static func shadowLift(meshProgress: Float) -> Float {
+    public static func shadowLift(meshProgress: Float) -> Float {
         let p = min(max(meshProgress, 0), 1)
         let rise = smoothstep(0.0, 0.18, p)
         let fall = smoothstep(0.0, 0.12, 1.0 - p)
@@ -195,7 +225,7 @@ enum CurlGeometry {
     }
 
     /// 沿折痕轴向的轻量锥化强度参考值（兼容既有调用方）。
-    static func coneTaper(anchorY: Float, height: Float, rightSide: Bool) -> Float {
+    public static func coneTaper(anchorY: Float, height: Float, rightSide: Bool) -> Float {
         let normY = min(max(anchorY / max(height, 1), 0), 1) - 0.5
         let sign: Float = rightSide ? -1 : 1
         return min(max(normY * 0.24 * sign, -0.12), 0.12)
@@ -205,7 +235,7 @@ enum CurlGeometry {
     /// - `dragConeFactor` = 1（手动拖拽）时允许锥顶贴近边界，形成「一端尖细、另一端舒展甩出」的强烈圆锥扭转；
     /// - `dragConeFactor` = 0（常规点击翻页）时保持克制微锥，与 Apple Books 正常点击翻页一致；
     /// - 锥顶严格置于视口四角之外，任意角度（±54°）下均无奇点与撕裂，且 `sinTheta → 0` 连续退化为圆柱。
-    static func coneGeometry(
+    public static func coneGeometry(
         origin: SIMD2<Float>,
         normal: SIMD2<Float>,
         anchorY: Float,
@@ -261,12 +291,12 @@ enum CurlGeometry {
     }
 
     /// 纸背镜像透墨默认强度（常规单页翻页与手拖）。
-    static let standardBackBleed: Float = 0.16
+    public static let standardBackBleed: Float = 0.16
 
     /// 实体书脊映射：
     /// - 前翻（forward=true）：卷起当前页从自由边（LTR 右侧 / RTL 左侧）掀走，露出底层下一页，`meshProgress = progress`；
     /// - 后翻（forward=false）：从书脊边把上一页拉回盖在当前页上，底层静止为当前页，`meshProgress = 1 - progress`。
-    static func sheetProgress(userProgress: Float, forward: Bool, isBoundaryTug: Bool) -> Float {
+    public static func sheetProgress(userProgress: Float, forward: Bool, isBoundaryTug: Bool) -> Float {
         let p = min(max(userProgress, 0), 1)
         if isBoundaryTug || forward { return p }
         return 1 - p
@@ -279,7 +309,7 @@ enum CurlGeometry {
 
     // MARK: - Metal Shader 源码
 
-    static let shaderSource = """
+    public static let shaderSource = """
     #include <metal_stdlib>
     using namespace metal;
 
@@ -289,7 +319,7 @@ enum CurlGeometry {
     // - 真实透视相机投影呈现上下拱形开口立体感；
     // - 纸背洁白通透、透墨强度随单页/连翻动态控制；三层软阴影随局部锥径自然扩散。
 
-    struct CurlUniforms {
+    public struct CurlUniforms {
         float2 viewport;
         float progress;
         float radius;
@@ -305,11 +335,11 @@ enum CurlGeometry {
         float backBleed;
     };
 
-    struct VertexIn {
+    public struct VertexIn {
         float2 position [[attribute(0)]];
     };
 
-    struct VertexOut {
+    public struct VertexOut {
         float4 position [[position]];
         float2 uv;
         float3 normal;

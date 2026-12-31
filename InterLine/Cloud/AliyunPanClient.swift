@@ -2,6 +2,7 @@ import CryptoKit
 import Foundation
 import Security
 import InterLineCore
+import CurlEngine
 
 struct AliyunQRLogin: Equatable, Sendable {
     let qrCodeURL: URL

@@ -1,5 +1,6 @@
 import Foundation
 import InterLineCore
+import CurlEngine
 
 enum MOBIError: LocalizedError {
     case invalidFile

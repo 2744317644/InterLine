@@ -1,6 +1,7 @@
 import InterLineCore
 import ReadiumNavigator
 import ReadiumShared
+import CurlEngine
 
 extension ReaderSettings {
     var fontDeclarations: [AnyHTMLFontFamilyDeclaration] {

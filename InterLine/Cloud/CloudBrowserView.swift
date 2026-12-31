@@ -1,6 +1,7 @@
 import SwiftData
 import SwiftUI
 import InterLineCore
+import CurlEngine
 
 struct CloudBrowserRequest: Identifiable, Equatable {
     let id = UUID()

@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import InterLineCore
+import CurlEngine
 
 /// 漫画目录网格的数据分组模型（纯函数，支持单元测试）。
 struct ComicGridSpread: Identifiable, Hashable {

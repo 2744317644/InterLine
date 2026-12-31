@@ -1,6 +1,7 @@
 import ImageIO
 import UIKit
 import InterLineCore
+import CurlEngine
 
 /// 从缓存目录按文件名顺序读取解包后的漫画图片（MOBI / EPUB 图片包）。
 /// 按展示尺寸用 ImageIO 下采样解码，显著降低单页解码耗时与内存，滚动更顺滑。

@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import InterLineCore
+import CurlEngine
 
 /// 漫画分页模式的尺寸与解码目标像素计算，确保页面渲染与预取命中同一缓存键。
 enum ComicPagedSizing {

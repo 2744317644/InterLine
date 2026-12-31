@@ -2,6 +2,7 @@ import SwiftData
 import SwiftUI
 import UIKit
 import InterLineCore
+import CurlEngine
 
 @main
 struct InterLineApp: App {

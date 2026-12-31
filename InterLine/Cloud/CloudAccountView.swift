@@ -1,5 +1,6 @@
 import SwiftUI
 import InterLineCore
+import CurlEngine
 
 extension CloudProvider {
     var symbolName: String {

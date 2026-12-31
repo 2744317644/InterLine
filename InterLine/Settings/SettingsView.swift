@@ -1,5 +1,6 @@
 import SwiftUI
 import InterLineCore
+import CurlEngine
 
 struct SettingsView: View {
     @EnvironmentObject private var comics: ComicSettingsStore

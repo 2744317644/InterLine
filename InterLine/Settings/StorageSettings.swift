@@ -2,6 +2,7 @@ import SwiftData
 import SwiftUI
 import UniformTypeIdentifiers
 import InterLineCore
+import CurlEngine
 
 struct StorageSettings: View {
     @Environment(\.modelContext) private var context

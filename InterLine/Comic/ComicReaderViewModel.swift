@@ -3,6 +3,7 @@ import Observation
 import SwiftData
 import SwiftUI
 import InterLineCore
+import CurlEngine
 
 struct ComicSpread: Equatable {
     let count: Int

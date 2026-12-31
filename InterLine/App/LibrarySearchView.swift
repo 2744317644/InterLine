@@ -1,6 +1,7 @@
 import SwiftData
 import SwiftUI
 import InterLineCore
+import CurlEngine
 
 /// 底部「搜索」页签：跨书库与漫画检索书名、作者与系列，支持直接打开阅读或进入系列详情。
 struct LibrarySearchView: View {

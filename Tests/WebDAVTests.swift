@@ -3,6 +3,7 @@ import SwiftData
 import XCTest
 @testable import InterLine
 @testable import InterLineCore
+@testable import CurlEngine
 
 private final class InMemoryWebDAVSecretStore: CloudSecretStore, @unchecked Sendable {
     private let lock = NSLock()

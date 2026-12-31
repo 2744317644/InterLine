@@ -2,6 +2,7 @@ import Charts
 import SwiftUI
 import UIKit
 import InterLineCore
+import CurlEngine
 
 struct ReadingChartPoint: Identifiable {
     let day: Date

@@ -21,6 +21,8 @@ targets:
     dependencies:
       - package: InterLinePackages
         product: InterLineCore
+      - package: InterLinePackages
+        product: CurlEngine
       - package: Readium
         product: ReadiumShared
       - package: Readium
@@ -84,6 +86,8 @@ targets:
       - target: InterLine
       - package: InterLinePackages
         product: InterLineCore
+      - package: InterLinePackages
+        product: CurlEngine
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES

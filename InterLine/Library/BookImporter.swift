@@ -3,6 +3,7 @@ import ReadiumShared
 import SwiftData
 import UIKit
 import InterLineCore
+import CurlEngine
 
 enum BookImportError: LocalizedError {
     case notEPUBExtension

@@ -2,32 +2,32 @@ import Foundation
 import InterLineCore
 
 /// 脱离 UIKit 与 Metal 的纯卷页物理数值核心（可直接在毫秒级纯 Swift 单元测试中确定性验证）。
-enum CurlPhysicsMath {
+public enum CurlPhysicsMath {
     /// 优雅从容的手势提交弹簧刚度：配合退场叠页无需强行急刹，
     /// 轻拉 ~355ms 柔缓飘落，快甩 ~275ms 顺滑收尾；中途再滑即刻零等待接管下一页。
-    static func springStiffness(forVelocity vx: Float) -> Float {
+    public static func springStiffness(forVelocity vx: Float) -> Float {
         min(540, max(220, 240 + max(0, abs(vx) - 0.3) * 58))
     }
 
     /// 弹簧阻尼系数：提交态（target=1）采用接近临界阻尼的 1.90×√k（保留细腻舒缓的减速尾巴、零超调），
     /// 取消回弹（target=0）维持临界阻尼 2.0×√k。
-    static func springDamping(stiffness: Float, target: Float) -> Float {
+    public static func springDamping(stiffness: Float, target: Float) -> Float {
         (target == 1 ? 1.90 : 2.0) * sqrt(stiffness)
     }
 }
 
 /// 单页手势松手弹簧的纯值类型物理状态机（零 UIKit / Metal 依赖）。
-struct CurlSpringPhysicsState: Equatable, Sendable {
-    var progress: Float
-    var velocity: Float
-    var tilt: Float
-    var dragConeFactor: Float
-    let target: Float
-    let stiffness: Float
+public struct CurlSpringPhysicsState: Equatable, Sendable {
+    public var progress: Float
+    public var velocity: Float
+    public var tilt: Float
+    public var dragConeFactor: Float
+    public let target: Float
+    public let stiffness: Float
 
     /// 推进单步弹簧积分；返回 `true` 表示已落定到达目标态（提交离屏或回弹归零）。
     @discardableResult
-    mutating func step(dt: Float) -> Bool {
+    public mutating func step(dt: Float) -> Bool {
         let damping = CurlPhysicsMath.springDamping(stiffness: stiffness, target: target)
         let acceleration = stiffness * (target - progress) - damping * velocity
         velocity += acceleration * dt
@@ -56,20 +56,36 @@ struct CurlSpringPhysicsState: Equatable, Sendable {
         dragConeFactor *= exp(-coneDecay * dt)
         return false
     }
+
+    public init(
+        progress: Float,
+        velocity: Float,
+        tilt: Float,
+        dragConeFactor: Float,
+        target: Float,
+        stiffness: Float
+    ) {
+        self.progress = progress
+        self.velocity = velocity
+        self.tilt = tilt
+        self.dragConeFactor = dragConeFactor
+        self.target = target
+        self.stiffness = stiffness
+    }
 }
 
 /// 退场叠页（RetiringSheet）的纯值类型物理状态机（零 UIKit / Metal 依赖）。
-struct CurlRetiringPhysicsState: Equatable, Sendable {
-    var progress: Float
-    var velocity: Float
-    let stiffness: Float
-    var tilt: Float
-    var dragConeFactor: Float
-    let isCurlMode: Bool
+public struct CurlRetiringPhysicsState: Equatable, Sendable {
+    public var progress: Float
+    public var velocity: Float
+    public let stiffness: Float
+    public var tilt: Float
+    public var dragConeFactor: Float
+    public let isCurlMode: Bool
 
     /// 推进单步退场积分；返回 `true` 表示仍在屏内飞行，`false` 表示已完全离屏可释放。
     @discardableResult
-    mutating func step(dt: Float) -> Bool {
+    public mutating func step(dt: Float) -> Bool {
         let damping = CurlPhysicsMath.springDamping(stiffness: stiffness, target: 1)
         let acceleration = stiffness * (1 - progress) - damping * velocity
         velocity += acceleration * dt
@@ -89,5 +105,21 @@ struct CurlRetiringPhysicsState: Equatable, Sendable {
         dragConeFactor *= exp(-4.0 * dt)
         let finishThreshold: Float = isCurlMode ? 0.985 : 0.992
         return progress < finishThreshold
+    }
+
+    public init(
+        progress: Float,
+        velocity: Float,
+        stiffness: Float,
+        tilt: Float,
+        dragConeFactor: Float,
+        isCurlMode: Bool
+    ) {
+        self.progress = progress
+        self.velocity = velocity
+        self.stiffness = stiffness
+        self.tilt = tilt
+        self.dragConeFactor = dragConeFactor
+        self.isCurlMode = isCurlMode
     }
 }

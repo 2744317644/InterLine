@@ -7,11 +7,11 @@ import InterLineCore
 /// 携带预上传 GPU 纹理的快照视图：
 /// 在后台线程完成整屏合成、纯白检测与 `MTLTexture` 上传后传入 `MetalCurlPager`，
 /// 避免在 120Hz 卷页动画期间于主线程阻塞 15–30ms 做 CPU 光栅化。
-final class CurlSnapshotView: UIImageView {
-    let prebuiltTexture: MTLTexture?
-    let isBlankRejected: Bool
+public final class CurlSnapshotView: UIImageView {
+    public let prebuiltTexture: MTLTexture?
+    public let isBlankRejected: Bool
 
-    init(image: UIImage?, frame: CGRect, prebuiltTexture: MTLTexture?, isBlankRejected: Bool = false) {
+    public init(image: UIImage?, frame: CGRect, prebuiltTexture: MTLTexture?, isBlankRejected: Bool = false) {
         self.prebuiltTexture = prebuiltTexture
         self.isBlankRejected = isBlankRejected
         super.init(image: image)
@@ -20,40 +20,58 @@ final class CurlSnapshotView: UIImageView {
     }
 
     @available(*, unavailable)
-    required init?(coder: NSCoder) {
+    public required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
 }
 
 /// 离主线程整屏快照合成的单项绘制描述（值类型，可安全跨并发域传递）。
-struct CurlCompositeItem: @unchecked Sendable {
-    let frame: CGRect
-    let cgImage: CGImage
-    let bgColor: SIMD4<Float>
+public struct CurlCompositeItem: @unchecked Sendable {
+    public let frame: CGRect
+    public let cgImage: CGImage
+    public let bgColor: SIMD4<Float>
+
+    public init(
+        frame: CGRect,
+        cgImage: CGImage,
+        bgColor: SIMD4<Float>
+    ) {
+        self.frame = frame
+        self.cgImage = cgImage
+        self.bgColor = bgColor
+    }
 }
 
 /// 单张活动纸页的 Metal 绘制描述（用于支持单页及 Apple Books 风格多层退场叠层渲染）。
-struct CurlSheetDraw {
-    var uniforms: CurlUniforms
-    let texture: MTLTexture
+public struct CurlSheetDraw {
+    public var uniforms: CurlUniforms
+    public let texture: MTLTexture
+
+    public init(
+        uniforms: CurlUniforms,
+        texture: MTLTexture
+    ) {
+        self.uniforms = uniforms
+        self.texture = texture
+    }
 }
 
 /// 线程安全的前后台 Metal 命令执行守卫：
 /// 退后台时立即拦截新的 Render / Blit 命令提交，并排空当前在飞的 `MTLCommandBuffer`，
 /// 彻底杜绝 `kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted` 强杀崩溃。
-final class MetalExecutionGuard: @unchecked Sendable {
+public final class MetalExecutionGuard: @unchecked Sendable {
     private let lock = NSLock()
     private var _isBackgrounded = false
     private let inFlightGroup = DispatchGroup()
 
-    var isBackgrounded: Bool {
+    public var isBackgrounded: Bool {
         lock.lock()
         defer { lock.unlock() }
         return _isBackgrounded
     }
 
     /// 申请提交一次 GPU 命令；若已进入后台返回 `false`，调用方必须跳过本次提交。
-    func beginGPUWork() -> Bool {
+    public func beginGPUWork() -> Bool {
         lock.lock()
         defer { lock.unlock() }
         guard !_isBackgrounded else { return false }
@@ -61,19 +79,19 @@ final class MetalExecutionGuard: @unchecked Sendable {
         return true
     }
 
-    func endGPUWork() {
+    public func endGPUWork() {
         inFlightGroup.leave()
     }
 
     /// 切入后台 / 锁屏时调用：阻止新命令提交并等待在飞 GPU 任务排空（带超时保护防主线程死锁）。
-    func enterBackground(drainTimeout: TimeInterval = 0.25) {
+    public func enterBackground(drainTimeout: TimeInterval = 0.25) {
         lock.lock()
         _isBackgrounded = true
         lock.unlock()
         _ = inFlightGroup.wait(timeout: .now() + drainTimeout)
     }
 
-    func enterForeground() {
+    public func enterForeground() {
         lock.lock()
         _isBackgrounded = false
         lock.unlock()
@@ -83,19 +101,19 @@ final class MetalExecutionGuard: @unchecked Sendable {
 /// 温控、低电量与全局高刷开关自适应渲染画质档位：
 /// 正常态按高刷开关提供 120Hz/60Hz + 4x MSAA + 3 层叠飞；
 /// 微热/低电量降档 60Hz + 2x MSAA；过热自动降至 1x 保稳帧。
-struct CurlQualityProfile: Equatable {
-    let preferredFPS: Int
-    let sampleCount: Int
-    let maxRetiringSheets: Int
+public struct CurlQualityProfile: Equatable {
+    public let preferredFPS: Int
+    public let sampleCount: Int
+    public let maxRetiringSheets: Int
 
-    static var isHighRefreshEnabledInDefaults: Bool {
+    public static var isHighRefreshEnabledInDefaults: Bool {
         if UserDefaults.standard.object(forKey: HighRefreshManager.defaultsKey) == nil {
             return true
         }
         return UserDefaults.standard.bool(forKey: HighRefreshManager.defaultsKey)
     }
 
-    static func resolve(
+    public static func resolve(
         thermalState: ProcessInfo.ThermalState,
         isLowPowerMode: Bool,
         highRefreshEnabled: Bool = isHighRefreshEnabledInDefaults,
@@ -136,14 +154,24 @@ struct CurlQualityProfile: Equatable {
             )
         }
     }
+
+    public init(
+        preferredFPS: Int,
+        sampleCount: Int,
+        maxRetiringSheets: Int
+    ) {
+        self.preferredFPS = preferredFPS
+        self.sampleCount = sampleCount
+        self.maxRetiringSheets = maxRetiringSheets
+    }
 }
 
 /// Metal 卷页渲染管线与纹理光栅化器（无手势状态，专责 GPU 管线、MSAA、网格、纹理上传、三缓冲与帧提交）。
 @MainActor
-final class CurlMetalRenderer {
-    let device: MTLDevice
-    let queue: MTLCommandQueue
-    let executionGuard = MetalExecutionGuard()
+public final class CurlMetalRenderer {
+    public let device: MTLDevice
+    public let queue: MTLCommandQueue
+    public let executionGuard = MetalExecutionGuard()
 
     private let pipelinesBySampleCount: [Int: MTLRenderPipelineState]
     private let samplerState: MTLSamplerState
@@ -157,9 +185,9 @@ final class CurlMetalRenderer {
     private let flatIndexBuffer: MTLBuffer
     /// 三缓冲信号量：限制最多 3 帧同时在飞，避免 `nextDrawable()` 抢占阻塞主线程。
     private let inFlightSemaphore = DispatchSemaphore(value: 3)
-    private(set) var skippedInFlightFrames: Int = 0
+    public private(set) var skippedInFlightFrames: Int = 0
 
-    var qualityProfile: CurlQualityProfile
+    public var qualityProfile: CurlQualityProfile
 
     private init(
         device: MTLDevice,
@@ -189,7 +217,7 @@ final class CurlMetalRenderer {
         self.qualityProfile = qualityProfile
     }
 
-    static func make() -> CurlMetalRenderer? {
+    public static func make() -> CurlMetalRenderer? {
         guard let device = MTLCreateSystemDefaultDevice(),
               let queue = device.makeCommandQueue() else { return nil }
 
@@ -330,18 +358,18 @@ final class CurlMetalRenderer {
         )
     }
 
-    func supportsSampleCount(_ sampleCount: Int) -> Bool {
+    public func supportsSampleCount(_ sampleCount: Int) -> Bool {
         pipelinesBySampleCount[sampleCount] != nil
     }
 
-    func resolvedSampleCount(for requested: Int) -> Int {
+    public func resolvedSampleCount(for requested: Int) -> Int {
         if pipelinesBySampleCount[requested] != nil { return requested }
         return 1
     }
 
     // MARK: - 纹理上传与纯白检测
 
-    func makeTexture(from view: UIView?) -> MTLTexture? {
+    public func makeTexture(from view: UIView?) -> MTLTexture? {
         guard let view, view.bounds.width > 1, view.bounds.height > 1 else { return nil }
         if let snapshot = view as? CurlSnapshotView {
             if snapshot.isBlankRejected {
@@ -462,7 +490,7 @@ final class CurlMetalRenderer {
 
     /// 线程安全的 GPU 纹理上传：当 `CGImage` 已是 32 位 BGRA 小端格式时直接零拷贝读取像素缓冲，
     /// 省去 12MB 临时缓冲分配与全屏 CPU `CGContext.draw`；前台提供 `commandQueue` 时自动生成 Mipmap 链。
-    nonisolated static func uploadTexture(
+    public nonisolated static func uploadTexture(
         device: MTLDevice,
         cgImage: CGImage,
         commandQueue: MTLCommandQueue? = nil,
@@ -532,7 +560,7 @@ final class CurlMetalRenderer {
     /// 线程安全的整屏快照合成 + 纯白检测 + Metal 纹理直传（可选 GPU Blit Mipmap）：
     /// 在单次 BGRA32 `CGContext` 像素缓冲内完成整页合成，并直接将该缓冲 `texture.replace` 到 GPU，
     /// 主线程耗时从 25–40ms 降至 <0.1ms，彻底消除 120Hz 卷页动画中的主线程掉帧。
-    nonisolated static func buildCompositeSnapshot(
+    public nonisolated static func buildCompositeSnapshot(
         device: MTLDevice?,
         bounds: CGRect,
         scale: CGFloat,
@@ -613,7 +641,7 @@ final class CurlMetalRenderer {
     /// 纯白/纯色图检测：截到未渲染画面时宁可隐藏 Metal 层露出真实页面，也不盖白图。
     /// 用 64×64 面积平均降采样：最近邻点采样（.none + 32×32）只取 1024 个像素点，
     /// 一整页只有一行短标题时可能全部落在留白上，把真实内容误判成空白。
-    nonisolated static func isBlank(_ cgImage: CGImage) -> Bool {
+    public nonisolated static func isBlank(_ cgImage: CGImage) -> Bool {
         let n = 64
         var data = [UInt8](repeating: 0, count: n * n * 4)
         guard let context = CGContext(
@@ -737,7 +765,7 @@ final class CurlMetalRenderer {
     }
 
     /// 呈现到宿主 MetalView；返回非空字符串表示被前置条件阻断的原因（绝不在跳过前取 drawable）。
-    func render(
+    public func render(
         to metalView: CurlMetalView,
         viewportSize: SIMD2<Float>,
         underlying: CurlSheetDraw?,
@@ -818,7 +846,7 @@ final class CurlMetalRenderer {
 
     #if DEBUG
     /// 离屏渲染单帧卷页画面（支持单页及双页退场叠层），供 CI 单测断言与截图导出。
-    func renderOffscreen(
+    public func renderOffscreen(
         width: Int,
         height: Int,
         underlying: CurlSheetDraw?,
@@ -882,20 +910,20 @@ final class CurlMetalRenderer {
 }
 
 /// CAMetalLayer 宿主视图：按需渲染（手势 / 动画驱动），支持 Apple GPU `.memoryless` 零显存 MSAA 与深度附件。
-final class CurlMetalView: UIView {
-    override class var layerClass: AnyClass { CAMetalLayer.self }
-    var metalLayer: CAMetalLayer { layer as! CAMetalLayer }
-    var depthTexture: MTLTexture?
-    var msaaColorTexture: MTLTexture?
+public final class CurlMetalView: UIView {
+    public override class var layerClass: AnyClass { CAMetalLayer.self }
+    public var metalLayer: CAMetalLayer { layer as! CAMetalLayer }
+    public var depthTexture: MTLTexture?
+    public var msaaColorTexture: MTLTexture?
     /// 尺寸变化后通知外部重绘：否则旋转 / 边距变化后会一直显示拉伸的旧帧。
-    var onDrawableSizeChanged: (() -> Void)?
+    public var onDrawableSizeChanged: (() -> Void)?
     private var lastDrawableSize: CGSize = .zero
     private var activeSampleCount: Int = 1
-    var canvasColor: UIColor = .white {
+    public var canvasColor: UIColor = .white {
         didSet { backgroundColor = canvasColor }
     }
 
-    init(device: MTLDevice) {
+    public init(device: MTLDevice) {
         super.init(frame: .zero)
         metalLayer.device = device
         metalLayer.pixelFormat = .bgra8Unorm
@@ -904,9 +932,9 @@ final class CurlMetalView: UIView {
         backgroundColor = .white
     }
 
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    public required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    override func layoutSubviews() {
+    public override func layoutSubviews() {
         super.layoutSubviews()
         let scale = window?.screen.scale ?? UIScreen.main.scale
         let size = bounds.size
@@ -922,7 +950,7 @@ final class CurlMetalView: UIView {
         }
     }
 
-    func ensureAttachments(sampleCount: Int) {
+    public func ensureAttachments(sampleCount: Int) {
         let clampedSamples = max(1, sampleCount)
         activeSampleCount = clampedSamples
         let size = metalLayer.drawableSize
@@ -986,7 +1014,7 @@ final class CurlMetalView: UIView {
         }
     }
 
-    func nextDrawable() -> CAMetalDrawable? {
+    public func nextDrawable() -> CAMetalDrawable? {
         metalLayer.nextDrawable()
     }
 }

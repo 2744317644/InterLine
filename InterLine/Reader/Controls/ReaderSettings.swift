@@ -3,6 +3,7 @@ import ReadiumNavigator
 import ReadiumShared
 import UIKit
 import InterLineCore
+import CurlEngine
 
 enum ReaderTheme: String, Codable, CaseIterable, Identifiable {
     case auto, light, sepia, dark

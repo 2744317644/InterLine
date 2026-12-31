@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import InterLineCore
+import CurlEngine
 
 /// 漫画底部缩略图胶片进度条：均匀采样整本漫画页面作为背景胶片，当前页以高亮缩略图浮于其上；
 /// 支持左右拖动实时预览跳转、点按胶片任意位置直达、轻点当前高亮缩略图输入目标页码。

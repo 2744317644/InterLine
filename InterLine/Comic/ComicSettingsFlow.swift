@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import InterLineCore
+import CurlEngine
 
 enum ComicSettingsCategory: String, CaseIterable, Hashable {
     case image, page
