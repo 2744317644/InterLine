@@ -547,4 +547,70 @@ final class WebDAVTests: XCTestCase {
         XCTAssertEqual(SettingsSearchIndex.search("nas").first?.destination, .webdav)
         XCTAssertEqual(SettingsSearchIndex.search("备份").first?.destination, .storage)
     }
+
+    // MARK: - 统一远端书籍来源协议适配器（RemoteBookSource）
+
+    func testRemoteBookSourceAdaptersUnifyWebDAVAndCloudListingAndDownload() async throws {
+        // 1. WebDAVRemoteBookSource
+        let xml = """
+        <?xml version="1.0" encoding="utf-8"?>
+        <d:multistatus xmlns:d="DAV:">
+          <d:response>
+            <d:href>/dav/Books/</d:href>
+            <d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat>
+          </d:response>
+          <d:response>
+            <d:href>/dav/Books/Novel.epub</d:href>
+            <d:propstat><d:prop><d:getcontentlength>4096</d:getcontentlength><d:resourcetype/></d:prop></d:propstat>
+          </d:response>
+        </d:multistatus>
+        """
+        let transport = MockWebDAVTransport([.init(status: 207, body: Data(xml.utf8))])
+        let server = WebDAVServer(name: "NAS", baseURL: "https://dav.example.com/dav", username: "u", rootPath: "/Books")
+        let client = try WebDAVClient(server: server, password: "p", transport: transport)
+        let webdavSource: any RemoteBookSource = WebDAVRemoteBookSource(client: client)
+
+        XCTAssertEqual(webdavSource.displayName, "NAS")
+        XCTAssertEqual(webdavSource.rootPath, "/Books")
+        let webdavPage = try await webdavSource.listItems(at: webdavSource.rootPath)
+        XCTAssertNil(webdavPage.nextCursor)
+        XCTAssertEqual(webdavPage.items.map(\.name), ["Novel.epub"])
+        XCTAssertEqual(webdavPage.items.first?.size, 4096)
+
+        // 2. CloudRemoteBookSource
+        struct StubCloudClient: CloudDriveClient {
+            let provider: CloudProvider = .baidu
+            let rootFolder = CloudFolder(id: "/Books", name: "Books", path: "/Books")
+            func list(folder: CloudFolder, marker: String?) async throws -> CloudPage {
+                CloudPage(
+                    entries: [
+                        CloudEntry(id: "f1", name: "Comic.pdf", isDirectory: false, size: 8192, modifiedAt: nil, path: "/Books/Comic.pdf")
+                    ],
+                    nextMarker: "cursor-2"
+                )
+            }
+            func downloadRequest(for entry: CloudEntry) async throws -> URLRequest {
+                URLRequest(url: URL(string: "https://download.example.com/\(entry.id)")!)
+            }
+        }
+
+        let tmpDest = FileManager.default.temporaryDirectory.appendingPathComponent("remote-source-\(UUID().uuidString).pdf")
+        defer { try? FileManager.default.removeItem(at: tmpDest) }
+
+        let cloudSource: any RemoteBookSource = CloudRemoteBookSource(
+            client: StubCloudClient(),
+            downloader: { request, dest, progress in
+                let payload = Data(request.url!.absoluteString.utf8)
+                try payload.write(to: dest)
+                progress(Int64(payload.count), Int64(payload.count))
+            }
+        )
+        XCTAssertEqual(cloudSource.sourceID, "cloud.baidu")
+        let cloudPage = try await cloudSource.listItems(at: cloudSource.rootPath)
+        XCTAssertEqual(cloudPage.nextCursor, "cursor-2")
+        let item = try XCTUnwrap(cloudPage.items.first)
+        XCTAssertEqual(item.path, "/Books/Comic.pdf")
+        try await cloudSource.download(item: item, to: tmpDest) { _, _ in }
+        XCTAssertEqual(try String(contentsOf: tmpDest, encoding: .utf8), "https://download.example.com/f1")
+    }
 }

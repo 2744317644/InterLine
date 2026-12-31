@@ -7,6 +7,7 @@ import SwiftData
 @MainActor
 final class AppDependencies {
     let modelContainer: ModelContainer
+    let configStore: AppConfigStore
     let settingsStore: ReaderSettingsStore
     let comics: ComicSettingsStore
     let highRefresh: HighRefreshManager
@@ -16,6 +17,7 @@ final class AppDependencies {
 
     init(
         modelContainer: ModelContainer,
+        configStore: AppConfigStore? = nil,
         settingsStore: ReaderSettingsStore? = nil,
         comics: ComicSettingsStore? = nil,
         highRefresh: HighRefreshManager? = nil,
@@ -24,6 +26,7 @@ final class AppDependencies {
         cloud: CloudDriveStore? = nil
     ) {
         self.modelContainer = modelContainer
+        self.configStore = configStore ?? AppConfigStore()
         self.settingsStore = settingsStore ?? ReaderSettingsStore()
         self.comics = comics ?? ComicSettingsStore()
         self.highRefresh = highRefresh ?? HighRefreshManager()

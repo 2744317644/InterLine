@@ -233,4 +233,43 @@ final class UIToolkitTests: XCTestCase {
         XCTAssertEqual(resumed.factor, 1.0, accuracy: 0.001)
         XCTAssertEqual(resumed.curlDuration, 0.42, accuracy: 0.001)
     }
+
+    // MARK: - 类型安全配置仓库（AppConfigStore）
+
+    @MainActor
+    func testAppConfigStoreTypedDefaultsPersistenceAndReset() {
+        let suiteName = "com.interline.tests.configstore.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = AppConfigStore(defaults: defaults)
+
+        // 未写入时严格返回默认值（包括 Bool=true / Double=-1.0 / String 等非零默认值）
+        XCTAssertFalse(store.contains(AppConfigKeys.appHaptics))
+        XCTAssertTrue(store[AppConfigKeys.appHaptics])
+        XCTAssertEqual(store[AppConfigKeys.readingEdge], 0.3, accuracy: 0.0001)
+        XCTAssertEqual(store[AppConfigKeys.readingBrightness], -1.0, accuracy: 0.0001)
+        XCTAssertEqual(store[AppConfigKeys.comicFit], "完整显示")
+        XCTAssertEqual(store[AppConfigKeys.dailyGoalMinutes], 0)
+
+        // 写入覆盖后持久化到原始 UserDefaults 键并可跨实例读取
+        store[AppConfigKeys.appHaptics] = false
+        store[AppConfigKeys.readingEdge] = 0.25
+        store[AppConfigKeys.comicFit] = "适宽"
+        store[AppConfigKeys.dailyGoalMinutes] = 45
+        XCTAssertTrue(store.contains(AppConfigKeys.appHaptics))
+        XCTAssertEqual(defaults.object(forKey: "app.haptics") as? Bool, false)
+        XCTAssertEqual(defaults.double(forKey: "reading.edge"), 0.25, accuracy: 0.0001)
+
+        let reloaded = AppConfigStore(defaults: defaults)
+        XCTAssertFalse(reloaded[AppConfigKeys.appHaptics])
+        XCTAssertEqual(reloaded[AppConfigKeys.readingEdge], 0.25, accuracy: 0.0001)
+        XCTAssertEqual(reloaded[AppConfigKeys.comicFit], "适宽")
+        XCTAssertEqual(reloaded[AppConfigKeys.dailyGoalMinutes], 45)
+
+        // 重置单键后恢复默认值
+        reloaded.reset(AppConfigKeys.appHaptics)
+        XCTAssertFalse(reloaded.contains(AppConfigKeys.appHaptics))
+        XCTAssertTrue(reloaded[AppConfigKeys.appHaptics])
+    }
 }
