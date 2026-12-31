@@ -20,7 +20,7 @@ flowchart LR
 
 - **二级目录分层**：
   - `InterLine/Reader/ReaderScreen.swift`：全屏阅读入口，协调引擎视口、HUD 与设置弹窗。
-  - `InterLine/Reader/Engine/`：Readium 托管（`NavigatorContainer.swift`）、核心状态与生命周期（`ReaderViewModel.swift`）、整页底色与章节分页协调器（`PageCanvasCoordinator.swift`）、翻页/目录/书签/预览文本（`ReaderViewModel+Navigation.swift`）、下滑阅读越界垂直切章（`ScrollChapterTransition.swift`）、样式与排版注入（`EastAsianCSS.swift`、`PublisherPanel.swift`、`ImageCentering.swift`、`ImportedFont.swift`、`ReaderContentsIndex.swift`）以及卷页引擎子目录 `Engine/Curl/`。
+  - `InterLine/Reader/Engine/`：Readium 托管（`NavigatorContainer.swift`）、核心状态与生命周期（`ReaderViewModel.swift`）、整页底色与章节分页协调器（`PageCanvasCoordinator.swift`）、连点翻页队列协调器（`TurnQueueCoordinator.swift`）、翻页/目录/书签/预览文本（`ReaderViewModel+Navigation.swift`）、下滑阅读越界垂直切章（`ScrollChapterTransition.swift`）、样式与排版注入（`EastAsianCSS.swift`、`PublisherPanel.swift`、`ImageCentering.swift`、`ImportedFont.swift`、`ReaderContentsIndex.swift`）以及卷页引擎子目录 `Engine/Curl/`。
   - `InterLine/Reader/Controls/`：偏好模型与 Apple Books 风格设置流（`ReaderSettings.swift`、`ReaderSettingsFlow.swift`、`ReaderCustomizeSheet.swift`、`ReaderSettingsComponents.swift`、`ReaderQuickSettings.swift`、`ReaderSettingsView.swift`、`ReadingOptionPicker.swift`）、HUD（`ReaderHUD.swift`、`ReadingHUDSettings.swift`）、目录（`TableOfContentsView.swift`）与脚注弹窗（`FootnotePopupView.swift`）。
 
 ---

@@ -41,7 +41,7 @@ extension ReaderViewModel {
         pager.onWillCommitTurn = { [weak self] forward in
             guard let self else { return }
             self.hideChrome()
-            let pace = self.pageTurnPace.recordTap()
+            let pace = self.turnQueue.recordTap()
             // 手势松手进入提交弹簧瞬间立即并行执行真实翻页与邻页预捕获，
             // 将 150–350ms 跨章加载与快照耗时藏进弹簧飞行窗口，消除松手后的邻页空窗；
             // 快速连滑时跳过邻页往返捕获，防止跨章阻塞。

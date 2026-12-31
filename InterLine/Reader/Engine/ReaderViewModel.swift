@@ -68,8 +68,6 @@ final class ReaderViewModel: ObservableObject {
     @Published private(set) var pageBackground: PageCanvasBackground?
     /// 整页装帧底色缓存与章节分页查询协调器（已从 ReaderViewModel 职责剥离）。
     let canvasCoordinator: PageCanvasCoordinator
-    /// 高频连点翻页期间推迟的非关键 UI 刷新（章节名 / 分页查询 / 剩余页数 / 进度防抖落盘）标记。
-    var hasDeferredRapidLocationUI = false
     var advancing = false
     /// 卷页 / 快速淡入淡出翻页时盖在阅读视图上的旧页快照，用于在翻页完成后做真实过渡。
     weak var pageTurnOverlay: UIView?
@@ -95,13 +93,35 @@ final class ReaderViewModel: ObservableObject {
         set { curlSync.skippedPreviousForRapid = newValue }
     }
 
-    // MARK: - 翻页与书签索引状态（由 ReaderViewModel+Navigation 维护）
+    // MARK: - 翻页队列与书签索引状态（连点队列由 TurnQueueCoordinator 独占维护）
 
-    /// 当前进行中的翻页任务与连点队列（按点击节奏无级调整动画时长，跳转时整体清空取消）。
-    var turnTask: Task<Bool, Never>?
-    var pendingTurns: [(forward: Bool, animated: Bool?, originYRatio: Float?, pace: PageTurnPaceTracker.Pace)] = []
-    /// 连续点击翻页节奏跟踪器：无级映射卷页/滑动/淡入动画时长。
-    var pageTurnPace = PageTurnPaceTracker()
+    let turnQueue = TurnQueueCoordinator()
+
+    var turnTask: Task<Bool, Never>? {
+        get { turnQueue.activeTask }
+        set { turnQueue.activeTask = newValue }
+    }
+    var pendingTurns: [(forward: Bool, animated: Bool?, originYRatio: Float?, pace: PageTurnPaceTracker.Pace)] {
+        get {
+            turnQueue.pending.map {
+                (forward: $0.forward, animated: $0.animated, originYRatio: $0.originYRatio, pace: $0.pace)
+            }
+        }
+        set {
+            turnQueue.pending = newValue.map {
+                TurnQueueCoordinator.Request(
+                    forward: $0.forward,
+                    animated: $0.animated,
+                    originYRatio: $0.originYRatio,
+                    pace: $0.pace
+                )
+            }
+        }
+    }
+    var hasDeferredRapidLocationUI: Bool {
+        get { turnQueue.hasDeferredRapidLocationUI }
+        set { turnQueue.hasDeferredRapidLocationUI = newValue }
+    }
     /// 可控时长滑动翻页动画器（支持连点中途无级单调加速，避免 UIViewPropertyAnimator 换曲线倒退回跳）。
     var slideAnimator: UIViewPropertyAnimator?
     var slideTransitionContinuation: CheckedContinuation<Void, Never>?
@@ -204,7 +224,6 @@ final class ReaderViewModel: ObservableObject {
         saveTask?.cancel()
         navigationTask?.cancel()
         scrollNavigationTask?.cancel()
-        turnTask?.cancel()
         jumpBackTask?.cancel()
         slideTransitionContinuation?.resume()
     }

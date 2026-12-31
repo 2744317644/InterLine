@@ -726,4 +726,36 @@ final class EpubReaderTests: XCTestCase, WKNavigationDelegate {
         XCTAssertNil(coordinator.currentBackground)
         XCTAssertFalse(coordinator.hasDeferredBackgroundSync)
     }
+
+    func testTurnQueueCoordinatorSingleSlotOverwriteAndAppDependenciesAssembly() throws {
+        // 1. 单槽最新覆盖：连点排队至多保留最新 1 击，确保停手即停、不积压拖尾。
+        let queue = TurnQueueCoordinator()
+        XCTAssertFalse(queue.isActive)
+        XCTAssertFalse(queue.hasPendingTurns)
+
+        let p1 = queue.recordTap()
+        let firstReplaced = queue.replacePending(.init(forward: true, animated: true, originYRatio: 0.7, pace: p1))
+        XCTAssertFalse(firstReplaced)
+        XCTAssertEqual(queue.pending.count, 1)
+
+        let p2 = queue.recordTap()
+        let secondReplaced = queue.replacePending(.init(forward: false, animated: true, originYRatio: 0.3, pace: p2))
+        XCTAssertTrue(secondReplaced, "再次排队必须覆盖旧待播槽位而非无限堆积")
+        XCTAssertEqual(queue.pending.count, 1)
+
+        let popped = try XCTUnwrap(queue.popNextPending())
+        XCTAssertFalse(popped.forward)
+        XCTAssertEqual(popped.originYRatio ?? 0, 0.3, accuracy: 1e-4)
+        XCTAssertFalse(queue.hasPendingTurns)
+
+        queue.replacePending(.init(forward: true, animated: true, originYRatio: nil, pace: p1))
+        queue.cancelAll()
+        XCTAssertFalse(queue.hasPendingTurns)
+        XCTAssertFalse(queue.isActive)
+
+        // 2. 根装配容器 AppDependencies 内存工厂可一次性装配全部 Store 与版本化 SwiftData 容器。
+        let deps = try AppDependencies.makeInMemory()
+        XCTAssertNotNil(deps.modelContainer)
+        XCTAssertTrue(deps.highRefresh.isEnabled)
+    }
 }

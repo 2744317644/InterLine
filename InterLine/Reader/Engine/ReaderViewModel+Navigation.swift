@@ -49,25 +49,29 @@ extension ReaderViewModel {
         return true
     }
 
-    /// 连续点击翻页保留的最大待执行槽位数：
-    /// 始终至多保留「最新 1 次」待翻页，连点时即时加速当前在飞动画并用最新点击覆盖未起播的旧排队，
-    /// 彻底杜绝「手已经停了还在连续自动翻好几页」的拖尾积压，同时保证每一次翻页都有跟手动画不降级。
-    static let maxPendingTurns = 1
+    /// 连续点击翻页保留的最大待执行槽位数（委托至 `TurnQueueCoordinator`）。
+    static let maxPendingTurns = TurnQueueCoordinator.maxPendingTurns
 
     @discardableResult
     func turnPage(forward: Bool, animated: Bool? = nil, originYRatio: Float? = nil) async -> Bool {
-        let pace = pageTurnPace.recordTap()
+        let pace = turnQueue.recordTap()
         // 串行化 + 单槽覆盖：
         // - 动画时长严格短于点击间隔（卷页 0.36s→0.085s / 滑动 0.30s→0.085s），正常至快速连点几乎零积压；
         // - 若恰逢前一次尚未落定（或跨章加载），立刻把在飞动画无级加速到 45–100ms 收尾，
         //   且待播槽位只保留最新 1 击，确保「最后按下的那一刻就是最后一次翻页」。
-        if let active = turnTask {
-            let replaced = !pendingTurns.isEmpty
-            pendingTurns = [(forward: forward, animated: animated, originYRatio: originYRatio, pace: pace)]
+        if let active = turnQueue.activeTask {
+            let replaced = turnQueue.replacePending(
+                TurnQueueCoordinator.Request(
+                    forward: forward,
+                    animated: animated,
+                    originYRatio: originYRatio,
+                    pace: pace
+                )
+            )
             let style = settingsStore.settings.resolvedPageTurnStyle
             DiagnosticsLog.log(
                 .turn,
-                "queue: forward=\(forward) pending=\(pendingTurns.count) replaced=\(replaced) style=\(style) pace=\(String(format: "%.2f", pace.factor))"
+                "queue: forward=\(forward) pending=\(turnQueue.pending.count) replaced=\(replaced) style=\(style) pace=\(String(format: "%.2f", pace.factor))"
             )
             if !settingsStore.settings.scroll {
                 if (style == .curl || style == .slide), let pager = curlPager {
@@ -90,8 +94,7 @@ extension ReaderViewModel {
                 originYRatio: originYRatio,
                 pace: pace
             )
-            while !Task.isCancelled, !self.pendingTurns.isEmpty {
-                let next = self.pendingTurns.removeFirst()
+            while !Task.isCancelled, let next = self.turnQueue.popNextPending() {
                 // 直接使用该次点击记录的 pace，避免跨章稍慢时平滑节奏超时回退到 0.36s 导致最后一页突然变慢。
                 moved = await self.performTurn(
                     forward: next.forward,
@@ -100,7 +103,7 @@ extension ReaderViewModel {
                     pace: next.pace
                 )
             }
-            self.turnTask = nil
+            self.turnQueue.activeTask = nil
             self.flushDeferredRapidLocationUIIfNeeded()
             self.flushDeferredPageBackgroundSyncIfIdle()
             // 快翻连点或跨章单页翻页停手后若邻页纹理空缺，立即在后台静默补齐，确保下一次单点或手动拖页 0 延迟起手。
@@ -112,15 +115,12 @@ extension ReaderViewModel {
             }
             return moved
         }
-        turnTask = task
+        turnQueue.activeTask = task
         return await task.value
     }
 
     func cancelPendingTurns() {
-        pendingTurns.removeAll()
-        pageTurnPace.reset()
-        turnTask?.cancel()
-        turnTask = nil
+        turnQueue.cancelAll()
         stopActiveSlideTransition()
         pageTurnOverlay?.removeFromSuperview()
         pageTurnOverlay = nil
