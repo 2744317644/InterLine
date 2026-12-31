@@ -248,13 +248,15 @@ extension ReaderViewModel {
     }
 
     /// 程序化卷页开始播放时调用：动画期间下层 navigator 被快照页盖住，
-    /// 立即并行执行真实翻页并预捕获同方向下一侧快照，动画结束时结果基本就绪，
-    /// 连点或下一次点击不再排队等捕获完成。
-    func beginCurlProgrammaticPrefetch(forward: Bool, ticket: Int) {
+    /// 立即并行执行真实翻页并预捕获同方向下一侧快照，动画结束时结果基本就绪；
+    /// 高频连点期间跳过 200ms 邻页往返捕获（快翻占位模式改用单向快照热切底层页），
+    /// 让多张纯白过渡页在屏幕中段紧密接力飞过，停手后再静默补齐邻页缓存。
+    func beginCurlProgrammaticPrefetch(forward: Bool, ticket: Int, rapidPlaceholder: Bool = false) {
         let token = curlCaptureToken
+        let startGeneration = curlTurnGeneration
         isCurlCapturing = true
         isDeferringCurlMaskForResync = false
-        let prefetch = CurlPrefetch(forward: forward, token: token, ticket: ticket)
+        let prefetch = CurlPrefetch(forward: forward, token: token, ticket: ticket, rapidPlaceholder: rapidPlaceholder)
         let task = Task { @MainActor [weak self, weak prefetch] in
             var result = CurlPrefetchResult()
             defer {
@@ -276,7 +278,7 @@ extension ReaderViewModel {
                 : await self.navigator.goBackward(options: options)
             result.moved = moved
             guard moved, token == self.curlCaptureToken else { return }
-            // 先确认本次真实翻页（N → N+1）已经在 WKWebView 滚动偏移上落稳，再发起邻页往返探测：
+            // 先确认本次真实翻页（N → N+1）已经在 WKWebView 滚动偏移上落稳，再发起后续快照：
             // 否则两次连续 goForward 撞在同一渲染帧时，第二次没离开 N+1，随后的返程 goBackward 会把真实页面退回原页 N！
             if self.hasLoadingVisibleWebView() {
                 await self.waitCurlRender(sameChapterFast: false)
@@ -301,6 +303,33 @@ extension ReaderViewModel {
                 committed = nil
             }
             result.committedLocator = committed
+
+            // 路径 A：快翻纯白占位模式 — 单向拍下刚刚落定的目标页（~30ms，无往返导航），
+            // 趁纯白纸卷还在飞行时热切进 pager 底层页，彻底解除 200ms 往返阻塞。
+            if rapidPlaceholder {
+                let rapidSnap = await self.captureCurlPageView()
+                guard token == self.curlCaptureToken else { return }
+                result.rapidCurrentView = rapidSnap
+                result.skippedNeighborForRapid = true
+                if let rapidSnap,
+                   let pager = self.curlPager,
+                   self.curlTurnGeneration == startGeneration {
+                    if forward {
+                        pager.setNext(rapidSnap)
+                    } else {
+                        pager.setPrevious(rapidSnap)
+                    }
+                }
+                return
+            }
+
+            // 路径 B：普通预取中途已有新一击排队连点 — 直接跳过 200ms 邻页往返捕获，
+            // 立刻交接给下一张纯白过渡页在屏幕中段紧密叠飞。
+            if !self.pendingTurns.isEmpty, self.settingsStore.settings.resolvedPageTurnStyle == .curl {
+                result.skippedNeighborForRapid = true
+                return
+            }
+
             let neighbor = await self.captureCurlNeighbor(forward: forward, token: token)
             result.neighborView = neighbor.view
             result.displaced = neighbor.displaced
@@ -345,10 +374,14 @@ extension ReaderViewModel {
                     self.applyLocationChange(locator, allowCurlResync: false)
                     self.curlSnapshotLocator = locator
                 }
-                if prefetch.forward {
-                    pager.setNext(result.neighborView)
-                } else {
-                    pager.setPrevious(result.neighborView)
+                if let rapidCurrent = result.rapidCurrentView {
+                    pager.applyRapidCurrentIfNeeded(rapidCurrent)
+                } else if !result.skippedNeighborForRapid {
+                    if prefetch.forward {
+                        pager.setNext(result.neighborView)
+                    } else {
+                        pager.setPrevious(result.neighborView)
+                    }
                 }
             } else {
                 // 翻页失败或锚点未移动时快照已轮转，按真实画面重新同步。

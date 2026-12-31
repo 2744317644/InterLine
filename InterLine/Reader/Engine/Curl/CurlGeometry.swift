@@ -13,7 +13,7 @@ struct CurlUniforms {
     var lift: Float
     /// 0 = 正在卷曲的纸页，1 = 静止平铺的底层页。
     var isUnderlying: Float
-    /// 滑动推叠模式下 > 0.5 标记边界橡皮筋微拉；卷页模式保留用于兼容。
+    /// 滑动推叠模式下 > 0.5 标记边界橡皮筋微拉；卷页模式下（0...1）控制快翻过渡页正面淡为洁净纯纸面（对齐 Apple Books）。
     var taper: Float
     /// 渲染模式：0 = 3D 圆锥纸张卷页，1 = Apple Books 卡片推叠滑动。
     var mode: Float = 0
@@ -70,14 +70,14 @@ enum CurlGeometry {
         return base * (0.48 + 0.52 * sin(p * .pi * 0.88))
     }
 
-    /// Apple Books 风格程序化卷页时间曲线（cubic-bezier(0.32, 0.24, 0.24, 1.00)）：
-    /// 带有克制的真纸惯性缓入，中段轻盈掠过屏幕，尾段舒缓减速轻柔落定。
+    /// Apple Books 风格程序化卷页时间曲线（cubic-bezier(0.22, 0.36, 0.55, 1.00)）：
+    /// 起步干脆利落，中段（25%–80%）在屏幕中部有充沛优雅的扫过时间，尾段干脆收尾不再在最左边缘长时间拖尾。
     static func programmaticEase(_ rawT: Float) -> Float {
         let t = min(max(rawT, 0), 1)
         if t <= 0 { return 0 }
         if t >= 1 { return 1 }
-        let x1: Float = 0.32, y1: Float = 0.24
-        let x2: Float = 0.24, y2: Float = 1.00
+        let x1: Float = 0.22, y1: Float = 0.36
+        let x2: Float = 0.55, y2: Float = 1.00
         let cx = 3 * x1
         let bx = 3 * (x2 - x1) - cx
         let ax = 1 - cx - bx
@@ -553,8 +553,17 @@ enum CurlGeometry {
             return float4(clamp(base, 0.0, 1.0), 1.0);
         }
 
-        // 第三层：卷曲页正面（平铺区接收翻起纸背前缘的悬空软投影；卷曲段保持轻盈亮洁真纸过渡）
-        float4 color = frontTex.sample(s, in.uv);
+        // 第三层：卷曲页正面（常规单页显示完整正文；高频快翻/退场叠页平滑淡为洁净纯纸面，对齐 Apple Books；
+        // 平铺区接收翻起纸背前缘的悬空软投影；卷曲段保持轻盈亮洁真纸过渡）
+        float frontBlank = clamp(u.taper, 0.0, 1.0);
+        float4 color;
+        if (frontBlank >= 0.999) {
+            color = float4(u.paper.rgb, 1.0);
+        } else if (frontBlank > 0.001) {
+            color = mix(frontTex.sample(s, in.uv), float4(u.paper.rgb, 1.0), frontBlank);
+        } else {
+            color = frontTex.sample(s, in.uv);
+        }
         if (u.progress <= 0.0001) {
             return color;
         }

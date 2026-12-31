@@ -1125,6 +1125,26 @@ final class CurlEngineTests: XCTestCase {
         XCTAssertGreaterThan(cCone.blue, 0.1, "大角度斜折半程右下区应露出下一页（蓝）")
         XCTAssertGreaterThan(cRapid.paper, 0.02, "快速翻页零透墨纸背应呈现清晰白纸区")
         XCTAssertGreaterThan(peakPaperLuminance(rapidFrame), 235, "快速翻页零透墨纸背应呈现高亮度纯白纸面")
+
+        // 6. 验证快翻纯白过渡页（frontBlank=1, backBleed=0）整片左侧呈洁净纯白、仅右侧露出下一页（蓝），
+        //    以及快翻占位起飞（nextTexture == nil）与安全轮转不丢失 currentTexture
+        let blankFrontFrame = try XCTUnwrap(pager.debugRenderFrame(
+            progress: 0.35, forward: true, anchorYRatio: 0.68, tilt: 0.08, dragConeFactor: 0.0, backBleed: 0.0, frontBlank: 1.0
+        ))
+        let cBlank = colorRatios(blankFrontFrame)
+        XCTAssertLessThan(cBlank.red, 0.02, "快翻纯白过渡页正面不应残留上一页文字/红底，整片左侧应为洁净纯纸")
+        XCTAssertGreaterThan(cBlank.paper, 0.45, "快翻纯白过渡页在 progress=0.35 时左侧大片应为洁净白纸")
+        XCTAssertGreaterThan(cBlank.blue, 0.20, "快翻纯白过渡页右侧应清晰露出底层下一页（蓝）")
+
+        // 验证无 nextTexture 时的快翻占位起飞与安全轮转
+        pager.clearNeighbors()
+        XCTAssertFalse(pager.canAnimateTurn(forward: true))
+        XCTAssertTrue(pager.animateTurn(forward: true, duration: 0.24, allowRapidPlaceholder: true))
+        XCTAssertEqual(pager.debugActiveFrontBlank, 1, accuracy: 1e-4)
+        XCTAssertEqual(pager.debugActiveBackBleed, 0, accuracy: 1e-4)
+        pager.rotate(forward: true)
+        XCTAssertFalse(pager.needsCurrent, "快翻占位轮转若目标纹理尚未到达，应保留原纹理兜底不让 Metal 层骤空")
+        pager.reset()
     }
 
     private final class ZoomScrollDelegate: NSObject, UIScrollViewDelegate {

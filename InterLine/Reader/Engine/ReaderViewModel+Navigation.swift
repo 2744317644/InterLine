@@ -98,6 +98,13 @@ extension ReaderViewModel {
                 )
             }
             self.turnTask = nil
+            // 快翻连点停手后若邻页纹理因跳过往返而空缺，立即在后台静默补齐，确保下一次单点或手动拖页 0 延迟起手。
+            if let pager = self.curlPager,
+               self.settingsStore.settings.resolvedPageTurnStyle == .curl,
+               !self.settingsStore.settings.scroll,
+               (pager.needsNext || pager.needsPrevious) {
+                self.refreshCurlSnapshots(resyncCurrent: false)
+            }
             return moved
         }
         turnTask = task
@@ -146,7 +153,12 @@ extension ReaderViewModel {
             await curlCommitTask?.value
             await curlCaptureTask?.value
             guard !Task.isCancelled else { return false }
-            if curlPager === pager, pager.canAnimateTurn(forward: forward) {
+            let allowRapidPlaceholder = style == .curl
+                && forward
+                && !pager.needsCurrent
+                && (pace.factor < 0.78 || !pendingTurns.isEmpty)
+            if curlPager === pager, (pager.canAnimateTurn(forward: forward) || allowRapidPlaceholder) {
+                let usingPlaceholder = !pager.canAnimateTurn(forward: forward) && allowRapidPlaceholder
                 resumeCurlTurnContinuation(false)
                 curlTurnTicket += 1
                 let ticket = curlTurnTicket
@@ -155,9 +167,18 @@ extension ReaderViewModel {
                 let duration = style == .slide ? pace.slideDuration : pace.curlDuration
                 let moved = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
                     curlTurnContinuation = continuation
-                    if pager.animateTurn(forward: forward, duration: duration, originYRatio: originYRatio) {
+                    if pager.animateTurn(
+                        forward: forward,
+                        duration: duration,
+                        originYRatio: originYRatio,
+                        allowRapidPlaceholder: usingPlaceholder
+                    ) {
                         animatedTurn = true
-                        beginCurlProgrammaticPrefetch(forward: forward, ticket: ticket)
+                        beginCurlProgrammaticPrefetch(
+                            forward: forward,
+                            ticket: ticket,
+                            rapidPlaceholder: usingPlaceholder
+                        )
                     } else {
                         resumeCurlTurnContinuation(false, ticket: ticket)
                     }

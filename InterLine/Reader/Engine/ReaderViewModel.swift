@@ -118,12 +118,15 @@ final class ReaderViewModel: ObservableObject {
         let token: Int
         /// 对应的程序化翻页次号：过期预取收尾时不得误恢复下一轮的 continuation。
         let ticket: Int
+        /// 是否由快翻纯白占位模式发起（单向捕获目标页并热切底层页，跳过 200ms 邻页往返）。
+        let rapidPlaceholder: Bool
         var result = CurlPrefetchResult()
         var task: Task<Void, Never>?
-        init(forward: Bool, token: Int, ticket: Int) {
+        init(forward: Bool, token: Int, ticket: Int, rapidPlaceholder: Bool = false) {
             self.forward = forward
             self.token = token
             self.ticket = ticket
+            self.rapidPlaceholder = rapidPlaceholder
         }
     }
     struct CurlPrefetchResult {
@@ -132,6 +135,10 @@ final class ReaderViewModel: ObservableObject {
         var displaced = false
         /// 真实翻页落定后的位置（在邻页往返之前采集，避免返程延迟回报时误用邻章位置导致底色闪烁）。
         var committedLocator: Locator?
+        /// 快翻占位模式下单向捕获的新当前页快照。
+        var rapidCurrentView: UIView?
+        /// 快翻连点时跳过邻页往返预捕获的标记（停手后由后台补齐）。
+        var skippedNeighborForRapid = false
     }
     /// 每次卷页提交递增：预取结果落地前若已有新的交互式卷页接管，丢弃过期结果。
     var curlTurnGeneration = 0
