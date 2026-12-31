@@ -74,72 +74,26 @@ final class ReaderViewModel: ObservableObject {
     /// 卷页 / 快速淡入淡出翻页时盖在阅读视图上的旧页快照，用于在翻页完成后做真实过渡。
     weak var pageTurnOverlay: UIView?
 
-    // MARK: - 卷页协同状态（由 ReaderViewModel+Curl 维护）
+    // MARK: - 卷页协同状态（由 CurlSyncCoordinator 独占维护）
 
-    /// 交互式横向 Metal 卷页引擎（卷页模式且动画开启时挂载）。
-    var curlPager: MetalCurlPager?
-    var curlCaptureTask: Task<Void, Never>?
-    var isCurlCapturing = false
-    /// resyncCurrent 重捕当前页期间暂不亮起旧快照遮罩，待新当前页纹理就位后再遮罩邻页往返，避免闪出旧页文字。
-    var isDeferringCurlMaskForResync = false
-    /// 动画已结束轮转但程序化预取仍在落地收尾中：保持 Metal 遮罩覆盖，避免提前露出尚未返程落稳的底层 WebView。
-    var isFinishingCurlPrefetch = false
-    /// 跳转 / 重建 / 视觉变更会递增它：被这类取消打断的预捕获不再抢回导航。
-    var curlCaptureToken = 0
-    var curlTurnContinuation: CheckedContinuation<Bool, Never>?
-    /// 卷页提交后真实翻页（navigator.goForward/Backward）的进行中任务；后续翻页需等它落定。
-    var curlCommitTask: Task<Void, Never>?
-    var curlCommitID = 0
-    /// 连续手势提交队列中只要有任意一笔未移动，就在队尾汇总后重同步当前页快照。
-    var curlCommitNeedsResync = false
-    /// 最近一次预捕获任务（取消后也保留），新一轮预捕获先等它退出，避免两轮往返导航交错。
-    var lastCurlCaptureTask: Task<Void, Never>?
-    /// 当前快照对应的阅读位置；位置在卷页引擎之外变化（跳转 / 重排）时据此重新同步快照。
-    var curlSnapshotLocator: Locator?
-    /// 卷页提交后短窗口内吸收 Readium 异步回报的新位置，避免误判为外部跳转并触发 500ms 三页全量重捕。
-    var curlSettlingTurnUntil: CFTimeInterval = 0
-    var curlResyncTask: Task<Void, Never>?
-    /// 降级自愈重捕计数：成功截到当前页或用户翻页 / 回前台时清零。
-    var curlHealAttempts = 0
-    /// 程序化卷页（点击 / 音量键 / 自动）动画期间并行执行的提交预取；
-    /// 动画结束后由 onCommitTurn 应用，把真实翻页与下一侧捕获藏进动画时长。
-    var curlPrefetch: CurlPrefetch?
-    final class CurlPrefetch {
-        let forward: Bool
-        let token: Int
-        /// 对应的程序化翻页次号：过期预取收尾时不得误恢复下一轮的 continuation。
-        let ticket: Int
-        /// 是否由快翻纯白占位模式发起（单向捕获目标页并热切底层页，跳过 200ms 邻页往返）。
-        let rapidPlaceholder: Bool
-        var result = CurlPrefetchResult()
-        var task: Task<Void, Never>?
-        init(forward: Bool, token: Int, ticket: Int, rapidPlaceholder: Bool = false) {
-            self.forward = forward
-            self.token = token
-            self.ticket = ticket
-            self.rapidPlaceholder = rapidPlaceholder
-        }
+    let curlSync = CurlSyncCoordinator()
+
+    var curlPager: MetalCurlPager? {
+        get { curlSync.pager }
+        set { curlSync.pager = newValue }
     }
-    struct CurlPrefetchResult {
-        var moved = false
-        var neighborView: UIView?
-        var displaced = false
-        /// 真实翻页落定后的位置（在邻页往返之前采集，避免返程延迟回报时误用邻章位置导致底色闪烁）。
-        var committedLocator: Locator?
-        /// 快翻占位模式下单向捕获的新当前页快照。
-        var rapidCurrentView: UIView?
-        /// 快翻连点时跳过邻页往返预捕获的标记（停手后由后台补齐）。
-        var skippedNeighborForRapid = false
+    var isFinishingCurlPrefetch: Bool {
+        get { curlSync.isFinishingPrefetch }
+        set { curlSync.isFinishingPrefetch = newValue }
     }
-    /// 预取或连点跳过邻页往返捕获导致 next/previous 纹理暂缺（而非到达书首/书尾）：
-    /// 仅在对应方向标记为 true 且尚未到达全书首末页时才允许快翻占位起飞，彻底杜绝首末页空播翻页动画。
-    var curlSkippedNextForRapid = false
-    var curlSkippedPreviousForRapid = false
-    /// 每次卷页提交递增：预取结果落地前若已有新的交互式卷页接管，丢弃过期结果。
-    var curlTurnGeneration = 0
-    /// 程序化卷页 continuation 的归属次号：迟到的预取收尾只能恢复自己那一轮。
-    var curlTurnTicket = 0
-    var activeCurlTurnTicket: Int?
+    var curlSkippedNextForRapid: Bool {
+        get { curlSync.skippedNextForRapid }
+        set { curlSync.skippedNextForRapid = newValue }
+    }
+    var curlSkippedPreviousForRapid: Bool {
+        get { curlSync.skippedPreviousForRapid }
+        set { curlSync.skippedPreviousForRapid = newValue }
+    }
 
     // MARK: - 翻页与书签索引状态（由 ReaderViewModel+Navigation 维护）
 
@@ -252,10 +206,6 @@ final class ReaderViewModel: ObservableObject {
         scrollNavigationTask?.cancel()
         turnTask?.cancel()
         jumpBackTask?.cancel()
-        curlCaptureTask?.cancel()
-        curlCommitTask?.cancel()
-        curlResyncTask?.cancel()
-        curlTurnContinuation?.resume(returning: false)
         slideTransitionContinuation?.resume()
     }
 
@@ -394,7 +344,7 @@ final class ReaderViewModel: ObservableObject {
         // 视口尺寸变化后旧快照全部失效：清空并按真实画面重捕。
         if curlPager != nil {
             curlPager?.clearNeighbors()
-            curlSnapshotLocator = nil
+            curlSync.snapshotLocator = nil
             refreshCurlSnapshots(resyncCurrent: true)
         }
         guard landscape != isLandscape else { return }
@@ -475,7 +425,7 @@ final class ReaderViewModel: ObservableObject {
         if background { backgroundWindowSize = windowSize }
         isSceneActive = isActive
         guard isActive else {
-            curlCaptureTask?.cancel()
+            curlSync.captureTask?.cancel()
             flushProgress()
             return
         }
@@ -500,7 +450,7 @@ final class ReaderViewModel: ObservableObject {
         DispatchQueue.main.async { [weak self] in
             self?.recoverTerminatedWebViewsIfNeeded()
         }
-        curlHealAttempts = 0
+        curlSync.healAttempts = 0
         refreshCurlSnapshots()
     }
 
@@ -533,7 +483,7 @@ final class ReaderViewModel: ObservableObject {
     /// 通过 currentLocation 保留阅读位置。
     func rebuildNavigator() {
         // 预捕获期间 navigator 可能停在相邻页，真实位置以被抑制更新的 currentLocator 为准。
-        let location = isCurlCapturing ? currentLocator : (navigator.currentLocation ?? currentLocator)
+        let location = curlSync.isCapturing ? currentLocator : (navigator.currentLocation ?? currentLocator)
         guard let rebuilt = try? EPUBNavigatorViewController(
             publication: publication,
             initialLocation: location,
@@ -602,12 +552,12 @@ extension ReaderViewModel: EPUBNavigatorDelegate {
         guard (navigator as? EPUBNavigatorViewController) === self.navigator else { return }
         // 卷页预捕获往返、程序化预取在飞或收尾落定期间，屏蔽 Readium 异步回报的中间页/延迟位置，
         // 防止误改当前页底色、覆盖位置或触发整轮三页重捕。
-        guard !isCurlCapturing, curlPrefetch == nil, !isFinishingCurlPrefetch else { return }
-        if CACurrentMediaTime() < curlSettlingTurnUntil, turnTask == nil, curlCommitTask == nil {
+        guard !curlSync.isSuppressingLocationCallbacks else { return }
+        if curlSync.shouldAbsorbSettlingLocation(turnTaskActive: turnTask != nil) {
             // 程序化卷页刚提交后 Readium 异步 JS 回报的最终页位置：
             // 同步阅读位置与基准快照 locator，不再误触发整轮 500ms 三页重捕。
-            curlSettlingTurnUntil = 0
-            curlSnapshotLocator = locator
+            curlSync.settlingTurnUntil = 0
+            curlSync.snapshotLocator = locator
             applyLocationChange(locator, allowCurlResync: false)
             if let pager = curlPager, pager.needsNext || pager.needsPrevious {
                 refreshCurlSnapshots(resyncCurrent: false)

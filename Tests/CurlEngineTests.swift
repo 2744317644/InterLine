@@ -1415,6 +1415,49 @@ final class CurlEngineTests: XCTestCase {
         XCTAssertNotNil(darkFrame.cgImage)
     }
 
+    func testCurlSyncCoordinatorStateMachineTokenAndMaskInvariants() {
+        let sync = CurlSyncCoordinator()
+        XCTAssertFalse(sync.isSuppressingLocationCallbacks)
+        XCTAssertFalse(sync.shouldMaskLiveView)
+
+        // 1. resyncCurrent 延后遮罩：捕获已启动但 isDeferringMaskForResync=true 时不得提前盖住旧快照。
+        sync.isCapturing = true
+        sync.isDeferringMaskForResync = true
+        XCTAssertTrue(sync.isSuppressingLocationCallbacks)
+        XCTAssertFalse(sync.shouldMaskLiveView)
+
+        sync.isDeferringMaskForResync = false
+        XCTAssertTrue(sync.shouldMaskLiveView)
+
+        // 2. 票据递增与吸收窗口判定。
+        let t1 = sync.beginTurnTicket()
+        let t2 = sync.beginTurnTicket()
+        XCTAssertGreaterThan(t2, t1)
+        XCTAssertEqual(sync.activeTurnTicket, t2)
+
+        sync.settlingTurnUntil = 100.0
+        XCTAssertTrue(sync.shouldAbsorbSettlingLocation(turnTaskActive: false, now: 99.5))
+        XCTAssertFalse(sync.shouldAbsorbSettlingLocation(turnTaskActive: true, now: 99.5))
+        XCTAssertFalse(sync.shouldAbsorbSettlingLocation(turnTaskActive: false, now: 100.5))
+
+        // 3. invalidateInFlightState 必须递增 captureToken 并彻底清空全部并发标志。
+        let oldToken = sync.captureToken
+        sync.isFinishingPrefetch = true
+        sync.setSkippedForRapid(forward: true, skipped: true)
+        sync.setSkippedForRapid(forward: false, skipped: true)
+        sync.commitNeedsResync = true
+
+        sync.invalidateInFlightState(clearSnapshotLocator: true, resetCommitResync: true)
+        XCTAssertEqual(sync.captureToken, oldToken + 1)
+        XCTAssertFalse(sync.isCapturing)
+        XCTAssertFalse(sync.isFinishingPrefetch)
+        XCTAssertFalse(sync.skippedNextForRapid)
+        XCTAssertFalse(sync.skippedPreviousForRapid)
+        XCTAssertFalse(sync.commitNeedsResync)
+        XCTAssertFalse(sync.shouldMaskLiveView)
+        XCTAssertEqual(sync.settlingTurnUntil, 0)
+    }
+
     private final class ZoomScrollDelegate: NSObject, UIScrollViewDelegate {
         let target: UIView
         init(target: UIView) { self.target = target }

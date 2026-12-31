@@ -83,7 +83,7 @@ extension ReaderViewModel {
         }
         let task = Task { [weak self] () -> Bool in
             guard let self else { return false }
-            self.curlHealAttempts = 0
+            self.curlSync.healAttempts = 0
             var moved = await self.performTurn(
                 forward: forward,
                 animated: animated,
@@ -124,24 +124,11 @@ extension ReaderViewModel {
         stopActiveSlideTransition()
         pageTurnOverlay?.removeFromSuperview()
         pageTurnOverlay = nil
-        curlCaptureToken += 1
-        curlCaptureTask?.cancel()
-        curlCaptureTask = nil
-        curlResyncTask?.cancel()
-        curlResyncTask = nil
-        curlSnapshotLocator = nil
-        curlSettlingTurnUntil = 0
-        isCurlCapturing = false
-        isDeferringCurlMaskForResync = false
-        isFinishingCurlPrefetch = false
-        curlSkippedNextForRapid = false
-        curlSkippedPreviousForRapid = false
-        curlPrefetch = nil
-        curlCommitNeedsResync = false
+        curlSync.invalidateInFlightState(clearSnapshotLocator: true, resetCommitResync: true)
         syncCurlMaskingState()
         curlPager?.reset()
         curlPager?.clearNeighbors()
-        resumeCurlTurnContinuation(false)
+        curlSync.resumeTurnContinuation(false)
     }
 
     /// 判断当前翻页是否允许借用快翻纯白占位动画起飞：
@@ -176,14 +163,14 @@ extension ReaderViewModel {
 
         if shouldAnimate, !settingsStore.settings.scroll, (style == .curl || style == .slide), let pager = curlPager {
             // 先等上一次手势翻页的真实翻页落定（它结束时会启动新一轮预捕获），再等预捕获完成。
-            await curlCommitTask?.value
-            await curlCaptureTask?.value
+            await curlSync.commitTask?.value
+            await curlSync.captureTask?.value
             guard !Task.isCancelled else { return false }
             // 仅在「上次快翻/跨章确实跳过了对应侧邻页捕获」且「未到达全书首/末页」时才允许占位起飞；
             // 真正停在第一页往回翻或最后一页往前翻时绝不空播任何翻页动画。
             let atBoundary = forward ? isAtLastPageOfBook() : isAtFirstPageOfBook()
             if atBoundary {
-                if forward { curlSkippedNextForRapid = false } else { curlSkippedPreviousForRapid = false }
+                curlSync.setSkippedForRapid(forward: forward, skipped: false)
                 pendingTurns.removeAll()
             }
             let isRapidPace = pace.factor < 0.72 || !pendingTurns.isEmpty
@@ -195,14 +182,11 @@ extension ReaderViewModel {
             )
             if curlPager === pager, !atBoundary, (pager.canAnimateTurn(forward: forward) || allowRapidPlaceholder) {
                 let usingPlaceholder = !pager.canAnimateTurn(forward: forward) && allowRapidPlaceholder
-                resumeCurlTurnContinuation(false)
-                curlTurnTicket += 1
-                let ticket = curlTurnTicket
-                activeCurlTurnTicket = ticket
+                let ticket = curlSync.beginTurnTicket()
                 var animatedTurn = false
                 let duration = style == .slide ? pace.slideDuration : pace.curlDuration
                 let moved = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
-                    curlTurnContinuation = continuation
+                    curlSync.turnContinuation = continuation
                     if pager.animateTurn(
                         forward: forward,
                         duration: duration,
@@ -217,7 +201,7 @@ extension ReaderViewModel {
                             isRapidPace: isRapidPace
                         )
                     } else {
-                        resumeCurlTurnContinuation(false, ticket: ticket)
+                        curlSync.resumeTurnContinuation(false, ticket: ticket)
                     }
                 }
                 if animatedTurn {
