@@ -3,6 +3,7 @@ import XCTest
 @testable import InterLineCore
 @testable import CurlEngine
 @testable import ComicFeature
+@testable import EpubFeature
 
 /// 内存实现，替代钥匙串。
 private final class InMemorySecretStore: CloudSecretStore, @unchecked Sendable {

@@ -2,6 +2,7 @@ import Foundation
 import InterLineCore
 import CurlEngine
 import ComicFeature
+import EpubFeature
 
 extension RemoteFileItem {
     init(cloudEntry: CloudEntry, parentPath: String? = nil) {

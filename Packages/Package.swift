@@ -28,6 +28,7 @@ let package = Package(
                 .product(name: "ReadiumStreamer", package: "swift-toolkit"),
                 .product(name: "ReadiumNavigator", package: "swift-toolkit"),
             ],
+            resources: [.process("Resources")],
             swiftSettings: strictConcurrency
         ),
         .target(name: "ComicFeature", dependencies: ["InterLineCore", "CurlEngine"], swiftSettings: strictConcurrency),

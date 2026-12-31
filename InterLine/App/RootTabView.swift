@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 import InterLineCore
 import CurlEngine
 import ComicFeature
+import EpubFeature
 
 enum RootTab: Hashable {
     case library, stats, settings, search

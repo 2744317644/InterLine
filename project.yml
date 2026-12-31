@@ -25,12 +25,8 @@ targets:
         product: CurlEngine
       - package: InterLinePackages
         product: ComicFeature
-      - package: Readium
-        product: ReadiumShared
-      - package: Readium
-        product: ReadiumStreamer
-      - package: Readium
-        product: ReadiumNavigator
+      - package: InterLinePackages
+        product: EpubFeature
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.interline
@@ -92,6 +88,14 @@ targets:
         product: CurlEngine
       - package: InterLinePackages
         product: ComicFeature
+      - package: InterLinePackages
+        product: EpubFeature
+      - package: Readium
+        product: ReadiumShared
+      - package: Readium
+        product: ReadiumStreamer
+      - package: Readium
+        product: ReadiumNavigator
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES

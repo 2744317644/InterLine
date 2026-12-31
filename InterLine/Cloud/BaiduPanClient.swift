@@ -2,6 +2,7 @@ import Foundation
 import InterLineCore
 import CurlEngine
 import ComicFeature
+import EpubFeature
 
 struct BaiduDeviceCode: Equatable, Sendable {
     let deviceCode: String

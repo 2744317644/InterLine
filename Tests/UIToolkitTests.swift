@@ -4,6 +4,7 @@ import XCTest
 @testable import InterLineCore
 @testable import CurlEngine
 @testable import ComicFeature
+@testable import EpubFeature
 
 /// 通用交互基础设施测试：点击热区九宫格与比例条、全局 ProMotion 刷新率锁（对应 InterLine/UI/）。
 @MainActor

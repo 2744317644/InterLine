@@ -4,6 +4,7 @@ import Security
 import InterLineCore
 import CurlEngine
 import ComicFeature
+import EpubFeature
 
 struct AliyunQRLogin: Equatable, Sendable {
     let qrCodeURL: URL

@@ -3,6 +3,7 @@ import SwiftUI
 import InterLineCore
 import CurlEngine
 import ComicFeature
+import EpubFeature
 
 enum CloudClientFactory {
     static func make(

@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 import InterLineCore
 import CurlEngine
 import ComicFeature
+import EpubFeature
 
 /// 由当前窗口直接展示系统选择器，避免在 SwiftUI sheet 关闭时丢失回调。
 struct EpubDocumentPicker: UIViewControllerRepresentable {

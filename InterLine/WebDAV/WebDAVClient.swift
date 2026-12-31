@@ -2,6 +2,7 @@ import Foundation
 import InterLineCore
 import CurlEngine
 import ComicFeature
+import EpubFeature
 
 /// WebDAV 网络传输抽象（生产环境走 `URLSessionWebDAVTransport`，单测可注入 Mock）。
 protocol WebDAVHTTPTransport: Sendable {

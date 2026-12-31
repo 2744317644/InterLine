@@ -4,6 +4,7 @@ import UIKit
 import InterLineCore
 import CurlEngine
 import ComicFeature
+import EpubFeature
 
 struct FolderRoute: Hashable {
     let id: UUID

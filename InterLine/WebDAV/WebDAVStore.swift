@@ -5,6 +5,7 @@ import UIKit
 import InterLineCore
 import CurlEngine
 import ComicFeature
+import EpubFeature
 
 /// WebDAV 下载队列条目（供 ShelfModel 统一排队流式下载入库）。
 struct WebDAVDownloadItem: Hashable, Sendable {

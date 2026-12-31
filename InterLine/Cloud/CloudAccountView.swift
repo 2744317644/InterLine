@@ -2,6 +2,7 @@ import SwiftUI
 import InterLineCore
 import CurlEngine
 import ComicFeature
+import EpubFeature
 
 extension CloudProvider {
     var symbolName: String {

@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 import InterLineCore
 import CurlEngine
 import ComicFeature
+import EpubFeature
 
 /// 同一次导入任务内复用的网盘客户端缓存，避免每个文件都重新创建客户端。
 private final class CloudClientCache {

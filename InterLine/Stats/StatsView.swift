@@ -3,6 +3,7 @@ import SwiftUI
 import InterLineCore
 import CurlEngine
 import ComicFeature
+import EpubFeature
 
 /// 统计页：6 张统计卡片 + 按天记录阅读书籍的月历。
 struct StatsView: View {

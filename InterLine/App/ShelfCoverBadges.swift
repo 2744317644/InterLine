@@ -2,6 +2,7 @@ import SwiftUI
 import InterLineCore
 import CurlEngine
 import ComicFeature
+import EpubFeature
 
 /// 书架封面角标：左上格式，读完勾选；百分比角标可选（默认关闭，进度由卡片细进度条展示）。
 struct ShelfCoverBadges: View {
