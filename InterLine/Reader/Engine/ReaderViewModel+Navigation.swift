@@ -541,39 +541,21 @@ extension ReaderViewModel {
     }
 
     func refreshPagination() {
-        paginationTask?.cancel()
-        guard settingsStore.settings.resolvedProgressUnit == .chapterPage,
-              !settingsStore.settings.scroll, publication.metadata.layout != .fixed,
-              let current = currentLocator else {
-            if pagination != nil { pagination = nil }
-            paginationHref = nil
-            return
-        }
-        let href = current.href.string
-        // 同章翻页保留旧页码直到异步测量返回，避免 HUD 在“本章页码”和“位置”间闪烁。
-        if paginationHref != href, pagination != nil {
-            pagination = nil
-            paginationHref = nil
-        }
-        paginationTask = Task { [weak self, navigator] in
-            do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
-            let script = """
-            (() => {
-              const root = document.scrollingElement;
-              if (!root || getComputedStyle(document.documentElement)
-                  .getPropertyValue('--USER__view').trim() === 'readium-scroll-on') return [];
-              return [window.innerWidth, root.scrollWidth, Math.abs(window.scrollX)];
-            })()
-            """
-            guard case let .success(result) = await navigator.evaluateJavaScript(script),
-                  let values = result as? [NSNumber],
-                  values.count == 3, !Task.isCancelled, let self, self.navigator === navigator,
-                  navigator.viewport?.resources.first?.href == current.href else { return }
-            let computed = ChapterPagination(width: values[0].doubleValue, content: values[1].doubleValue,
-                                             offset: values[2].doubleValue)
-            self.pagination = computed
-            self.paginationHref = computed != nil ? href : nil
-        }
+        let enabled = settingsStore.settings.resolvedProgressUnit == .chapterPage
+            && !settingsStore.settings.scroll
+            && publication.metadata.layout != .fixed
+        canvasCoordinator.refreshPagination(
+            enabled: enabled,
+            navigator: navigator,
+            currentLocator: currentLocator,
+            isCurrentNavigator: { [weak self] nav in self?.navigator === nav },
+            onUpdate: { [weak self] computed in
+                guard let self else { return }
+                if self.pagination != computed {
+                    self.pagination = computed
+                }
+            }
+        )
     }
 
     /// 提取当前可见页面的正文片段，供「自定义主题」顶部预览区实时渲染（与 Apple Books 一致）。

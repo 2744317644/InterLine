@@ -682,4 +682,48 @@ final class EpubReaderTests: XCTestCase, WKNavigationDelegate {
         XCTAssertEqual(armedState?.progress ?? 0, 1.0, accuracy: 0.01)
         XCTAssertEqual(armedState?.forward, false)
     }
+
+    func testPageCanvasCoordinatorHrefMatchingDeferAndVisibleWebViewPriority() throws {
+        let coordinator = PageCanvasCoordinator(readingOrderHrefs: [
+            "OEBPS/Text/Section004.xhtml",
+            "OEBPS/Text/Section004-1.xhtml"
+        ])
+        let black = try XCTUnwrap(PageCanvasBackground(red: 0, green: 0, blue: 0))
+        let matched = coordinator.recordPublisherBackground(black, forWebViewPath: "/assets/OEBPS/Text/Section004.xhtml")
+        XCTAssertEqual(matched, "OEBPS/Text/Section004.xhtml")
+
+        let blackLocator = Locator(href: try XCTUnwrap(AnyURL(string: "OEBPS/Text/Section004.xhtml")), mediaType: .xhtml)
+
+        // 1. 动画期 deferSync=true 时必须推迟 currentBackground 变更，直到 forceImmediate=true。
+        XCTAssertFalse(coordinator.syncCurrentBackground(
+            visibleWebViewPath: "/assets/OEBPS/Text/Section004.xhtml",
+            currentLocator: blackLocator,
+            deferSync: true
+        ))
+        XCTAssertNil(coordinator.currentBackground)
+        XCTAssertTrue(coordinator.hasDeferredBackgroundSync)
+
+        XCTAssertTrue(coordinator.syncCurrentBackground(
+            visibleWebViewPath: "/assets/OEBPS/Text/Section004.xhtml",
+            currentLocator: blackLocator,
+            deferSync: true,
+            forceImmediate: true
+        ))
+        XCTAssertEqual(coordinator.currentBackground, black)
+        XCTAssertFalse(coordinator.hasDeferredBackgroundSync)
+
+        // 2. 即使 currentLocator 异步滞后在黑底章 Section004，只要主可见 WKWebView 已在白底章 Section004-1，
+        //    必须以可见 WKWebView URL 为准立即切回白底，杜绝白底章闪黑 300ms。
+        XCTAssertTrue(coordinator.syncCurrentBackground(
+            visibleWebViewPath: "/assets/OEBPS/Text/Section004-1.xhtml",
+            currentLocator: blackLocator,
+            deferSync: false
+        ))
+        XCTAssertNil(coordinator.currentBackground)
+
+        // 3. reset 清空所有缓存与状态。
+        coordinator.reset()
+        XCTAssertNil(coordinator.currentBackground)
+        XCTAssertFalse(coordinator.hasDeferredBackgroundSync)
+    }
 }

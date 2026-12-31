@@ -66,21 +66,10 @@ final class ReaderViewModel: ObservableObject {
     let scrollChapterHaptic = UIImpactFeedbackGenerator(style: .light)
     /// 当前页面若声明了整页底色（如简介红底、扉页黑底），用于让 HUD 与工具栏自适应明暗对比度。
     @Published private(set) var pageBackground: PageCanvasBackground?
-    private var pageBackgrounds: [String: PageCanvasBackground] = [:]
-    /// 预规范化并按长度降序排好的全书章节路径（初始化计算一次，避免每次底色消息/截图做 O(C log C) 排序）。
-    private lazy var sortedNormalizedOrderHrefs: [String] = PublisherPanel.sortedNormalizedHrefs(
-        publication.readingOrder.map { $0.url().string }
-    )
-    private var matchedHrefCache: [String: String] = [:]
-    /// 120Hz 翻页动画或拖拽期间推迟的整页底色同步标记，等动画收敛后再一次性应用以防掉帧。
-    private var hasDeferredPageBackgroundSync = false
+    /// 整页装帧底色缓存与章节分页查询协调器（已从 ReaderViewModel 职责剥离）。
+    let canvasCoordinator: PageCanvasCoordinator
     /// 高频连点翻页期间推迟的非关键 UI 刷新（章节名 / 分页查询 / 剩余页数 / 进度防抖落盘）标记。
     var hasDeferredRapidLocationUI = false
-    /// 上次实际涂刷到 navigator.view 的底色与装帧状态，用于跳过同色重复子视图树遍历。
-    private var lastSyncedCanvasColor: UIColor?
-    private var lastSyncedPreservesPublisherCanvas = false
-    var paginationTask: Task<Void, Never>?
-    var paginationHref: String?
     var advancing = false
     /// 卷页 / 快速淡入淡出翻页时盖在阅读视图上的旧页快照，用于在翻页完成后做真实过渡。
     weak var pageTurnOverlay: UIView?
@@ -222,6 +211,9 @@ final class ReaderViewModel: ObservableObject {
         self.lastAppliedSystemIsDark = systemIsDark
         self.interaction = interaction
         self.highRefresh = highRefresh
+        self.canvasCoordinator = PageCanvasCoordinator(
+            readingOrderHrefs: publication.readingOrder.map { $0.url().string }
+        )
         currentLocator = book.locator
         totalProgression = book.totalProgression
         chapterTitle = book.locator?.title
@@ -256,7 +248,6 @@ final class ReaderViewModel: ObservableObject {
 
     deinit {
         saveTask?.cancel()
-        paginationTask?.cancel()
         navigationTask?.cancel()
         scrollNavigationTask?.cancel()
         turnTask?.cancel()
@@ -333,66 +324,30 @@ final class ReaderViewModel: ObservableObject {
 
     /// 当前页面的有效整页底色：单页装帧底色优先，否则与当前阅读主题背景色一致。
     var effectiveCanvasUIColor: UIColor {
-        if let pageBackground {
-            return pageBackground.uiColor
-        }
-        return themeCanvasUIColor
+        canvasCoordinator.effectiveCanvasColor(themeColor: themeCanvasUIColor)
     }
 
     func matchedReadingOrderHref(forWebViewPath rawPath: String) -> String? {
-        guard !rawPath.isEmpty else { return nil }
-        if let cached = matchedHrefCache[rawPath] {
-            return cached.isEmpty ? nil : cached
-        }
-        let matched = PublisherPanel.matchedHref(
-            forWebViewPath: rawPath,
-            sortedNormalizedHrefs: sortedNormalizedOrderHrefs
-        )
-        matchedHrefCache[rawPath] = matched ?? ""
-        return matched
+        canvasCoordinator.matchedReadingOrderHref(forWebViewPath: rawPath)
     }
 
     /// 查询某个具体 WKWebView 所属章节声明的整页装帧底色。
     func pageBackground(for webView: WKWebView) -> PageCanvasBackground? {
-        guard let rawPath = webView.url?.path, !rawPath.isEmpty else { return nil }
-        guard let key = matchedReadingOrderHref(forWebViewPath: rawPath) else {
-            return nil
-        }
-        return pageBackgrounds[key]
+        canvasCoordinator.pageBackground(for: webView)
     }
 
     /// 解析某个具体 WKWebView 自身应使用的画布底色：有单页装帧底色用其自身底色，否则用主题底色，绝不串用相邻页底色。
     func canvasColor(for webView: WKWebView) -> UIColor {
-        pageBackground(for: webView)?.uiColor ?? themeCanvasUIColor
+        canvasCoordinator.canvasColor(for: webView, themeColor: themeCanvasUIColor)
     }
 
     /// 同步更新 navigator 与 WKWebView 祖先容器背景色，消除切换主题时正文与上下留白不同步变色的延迟。
-    /// 仅修改包含 WKWebView 的祖先层级，绝不给 iOS 26 UIScrollView 内部浮层/指示器等兄弟视图涂上不透明底色，防止切回前台后遮挡正文变空白。
     func syncCanvasBackgroundColor(force: Bool = false) {
-        let canvasColor = effectiveCanvasUIColor
-        let preservesPublisherCanvas = pageBackground != nil
-        if !force,
-           lastSyncedCanvasColor == canvasColor,
-           lastSyncedPreservesPublisherCanvas == preservesPublisherCanvas {
-            return
-        }
-        lastSyncedCanvasColor = canvasColor
-        lastSyncedPreservesPublisherCanvas = preservesPublisherCanvas
-        UIView.performWithoutAnimation {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            defer { CATransaction.commit() }
-            navigator.view.backgroundColor = canvasColor
-            navigator.view.superview?.backgroundColor = canvasColor
-            _ = Self.applyCanvasColor(
-                canvasColor,
-                in: navigator.view,
-                preservesPublisherCanvas: preservesPublisherCanvas,
-                webViewColor: { [weak self] webView in
-                    self?.canvasColor(for: webView) ?? canvasColor
-                }
-            )
-        }
+        canvasCoordinator.syncCanvasBackgroundColor(
+            in: navigator.view,
+            themeColor: themeCanvasUIColor,
+            force: force
+        )
     }
 
     @discardableResult
@@ -402,45 +357,12 @@ final class ReaderViewModel: ObservableObject {
         preservesPublisherCanvas: Bool,
         webViewColor: ((WKWebView) -> UIColor)? = nil
     ) -> Bool {
-        var containsWebView = false
-        for child in root.subviews {
-            if let webView = child as? WKWebView {
-                containsWebView = true
-                if #available(iOS 26.0, *) {
-                    webView.scrollView.topEdgeEffect.isHidden = true
-                    webView.scrollView.bottomEdgeEffect.isHidden = true
-                }
-                if let resolved = webViewColor?(webView) {
-                    webView.superview?.backgroundColor = resolved
-                    webView.scrollView.backgroundColor = resolved
-                    webView.underPageBackgroundColor = resolved
-                } else if !preservesPublisherCanvas {
-                    webView.superview?.backgroundColor = color
-                    webView.scrollView.backgroundColor = color
-                    webView.underPageBackgroundColor = color
-                }
-            } else {
-                let childHasWebView = applyCanvasColor(
-                    color,
-                    in: child,
-                    preservesPublisherCanvas: preservesPublisherCanvas,
-                    webViewColor: webViewColor
-                )
-                if childHasWebView {
-                    containsWebView = true
-                    if let scrollView = child as? UIScrollView {
-                        if #available(iOS 26.0, *) {
-                            scrollView.topEdgeEffect.isHidden = true
-                            scrollView.bottomEdgeEffect.isHidden = true
-                        }
-                        scrollView.backgroundColor = color
-                    } else if webViewColor == nil, !preservesPublisherCanvas {
-                        child.backgroundColor = color
-                    }
-                }
-            }
-        }
-        return containsWebView
+        PageCanvasCoordinator.applyCanvasColor(
+            color,
+            in: root,
+            preservesPublisherCanvas: preservesPublisherCanvas,
+            webViewColor: webViewColor
+        )
     }
 
     func applyPreferences() {
@@ -626,14 +548,9 @@ final class ReaderViewModel: ObservableObject {
         isScrollChapterTransitioning = false
         navigator.delegate = nil
         tapToken = nil
-        paginationTask?.cancel()
+        canvasCoordinator.reset()
         pagination = nil
-        paginationHref = nil
-        pageBackgrounds.removeAll()
         pageBackground = nil
-        hasDeferredPageBackgroundSync = false
-        lastSyncedCanvasColor = nil
-        lastSyncedPreservesPublisherCanvas = false
         lastAppliedSystemIsDark = systemIsDark
         navigator = rebuilt
         bind(rebuilt)
@@ -765,36 +682,21 @@ extension ReaderViewModel: EPUBNavigatorDelegate {
         }
         let bodyHref = (message.body as? [String: Any])?["href"] as? String
         let rawPath = message.webView?.url?.path ?? bodyHref ?? ""
-        let matchedKey = matchedReadingOrderHref(forWebViewPath: rawPath)
-        if let key = matchedKey {
-            pageBackgrounds[key] = background
-        }
+        let matchedKey = canvasCoordinator.recordPublisherBackground(background, forWebViewPath: rawPath)
         let rgbDesc = background.map { "(\($0.red),\($0.green),\($0.blue))" } ?? "none"
         DiagnosticsLog.log(.canvas, "bgMsg: href=\(matchedKey ?? rawPath) rgb=\(rgbDesc)")
         syncCurrentPageBackground()
     }
 
     func syncCurrentPageBackground(forceImmediate: Bool = false) {
-        // 优先从主可见 WKWebView 的实时 URL 解析当前章节底色（同步准确，与屏幕真实画面 1:1 一致），
-        // 避免 Readium 异步滞后的 currentLocator 仍停在上一黑底章，导致停在白底章时闪黑 300ms 再闪白。
-        let visibleKey: String? = currentVisibleWebViewHref().flatMap { matchedReadingOrderHref(forWebViewPath: $0) }
-        let href = visibleKey ?? currentLocator.map { PublisherPanel.normalizedHref($0.href.string) }
-        let next = href.flatMap { pageBackgrounds[$0] }
-        guard pageBackground != next else {
-            hasDeferredPageBackgroundSync = false
-            return
-        }
-        // 120Hz 翻页动画、拖拽或连续翻页队列进行中：推迟 @Published pageBackground 触发的 SwiftUI 整树与
-        // Liquid Glass 深浅色重建，等停手动画收敛后 0ms 立即同步；翻页期间全屏由已烘焙各自底色的 Metal 快照覆盖，视觉完全无缝。
-        if !forceImmediate, curlPager != nil, isTurningOrAnimatingCurl {
-            hasDeferredPageBackgroundSync = true
-            return
-        }
-        hasDeferredPageBackgroundSync = false
-        let prevDesc = pageBackground.map { "(\($0.red),\($0.green),\($0.blue))" } ?? "none"
-        let nextDesc = next.map { "(\($0.red),\($0.green),\($0.blue))" } ?? "none"
-        DiagnosticsLog.log(.canvas, "syncPageBg: href=\(href ?? "nil") prev=\(prevDesc) next=\(nextDesc)")
-        pageBackground = next
+        let deferSync = curlPager != nil && isTurningOrAnimatingCurl
+        guard canvasCoordinator.syncCurrentBackground(
+            visibleWebViewPath: currentVisibleWebViewHref(),
+            currentLocator: currentLocator,
+            deferSync: deferSync,
+            forceImmediate: forceImmediate
+        ) else { return }
+        pageBackground = canvasCoordinator.currentBackground
         syncCanvasBackgroundColor()
         curlPager?.themePaperColor = themeCanvasUIColor
         curlPager?.canvasColor = effectiveCanvasUIColor
@@ -802,17 +704,16 @@ extension ReaderViewModel: EPUBNavigatorDelegate {
 
     /// 翻页动画收敛或连续翻页队列落定回到静止阅读后，0ms 立即补齐推迟的整页底色同步。
     func flushDeferredPageBackgroundSyncIfIdle() {
-        guard hasDeferredPageBackgroundSync else { return }
+        guard canvasCoordinator.hasDeferredBackgroundSync else { return }
         guard !isTurningOrAnimatingCurl else { return }
         syncCurrentPageBackground(forceImmediate: true)
     }
 
     #if DEBUG
     func debugRegisterPageBackground(_ background: PageCanvasBackground?, forHref href: String) {
-        let key = PublisherPanel.normalizedHref(href)
-        pageBackgrounds[key] = background
+        canvasCoordinator.debugRegisterPageBackground(background, forHref: href)
     }
-    var debugHasDeferredPageBackgroundSync: Bool { hasDeferredPageBackgroundSync }
+    var debugHasDeferredPageBackgroundSync: Bool { canvasCoordinator.hasDeferredBackgroundSync }
     #endif
 
     /// 弹窗式脚注骨架：拦截 noteref 点击，用弹窗展示注释内容而不是跳转。
