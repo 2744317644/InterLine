@@ -85,7 +85,7 @@ struct ComicReaderScreen: View {
 }
 
 private struct ComicReaderContent: View {
-    @ObservedObject var viewModel: ComicReaderViewModel
+    @Bindable var viewModel: ComicReaderViewModel
     let globalComicSettings: ComicSettingsStore
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
@@ -802,7 +802,7 @@ final class ComicCanvasSnapshotter {
 private struct ComicChromeOverlay: View {
     let isVisible: Bool
     let showsBottomScrubber: Bool
-    @ObservedObject var viewModel: ComicReaderViewModel
+    let viewModel: ComicReaderViewModel
     @ObservedObject var settingsStore: ComicSettingsStore
     let marked: Bool
     let onBack: () -> Void
@@ -908,7 +908,7 @@ private extension View {
 }
 
 private struct ComicReaderHUD: View {
-    @ObservedObject var viewModel: ComicReaderViewModel
+    let viewModel: ComicReaderViewModel
 
     var body: some View {
         let count = max(viewModel.pageCount, 1)
@@ -926,7 +926,7 @@ private struct ComicReaderHUD: View {
 }
 
 private struct ComicReadingBar: View {
-    @ObservedObject var viewModel: ComicReaderViewModel
+    let viewModel: ComicReaderViewModel
     @ObservedObject var settingsStore: ComicSettingsStore
 
     @State private var jumpInputPresented = false
@@ -994,7 +994,7 @@ private struct ComicReadingBar: View {
 // MARK: - 单页 / 双页对开（支持缩放、横滑、RTL、热区）
 
 private struct ComicPagedView: View {
-    @ObservedObject var viewModel: ComicReaderViewModel
+    let viewModel: ComicReaderViewModel
     let settings: ComicReaderSettings
     let size: CGSize
     let snapshotter: ComicCanvasSnapshotter
@@ -1066,7 +1066,7 @@ private struct ComicPagedView: View {
 // MARK: - 连续纵向滚动（条漫，UIKit 原生 UICollectionView + 双指/双击缩放）
 
 private struct ComicVerticalView: View {
-    @ObservedObject var viewModel: ComicReaderViewModel
+    let viewModel: ComicReaderViewModel
     let settings: ComicReaderSettings
     let size: CGSize
     let snapshotter: ComicCanvasSnapshotter

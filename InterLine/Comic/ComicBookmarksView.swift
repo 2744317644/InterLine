@@ -157,7 +157,7 @@ struct ComicBookmarksView: View {
         case bookmarks
     }
 
-    @ObservedObject var viewModel: ComicReaderViewModel
+    let viewModel: ComicReaderViewModel
     let rightToLeft: Bool
     let background: ComicBackground
     let initialScrollPage: Int

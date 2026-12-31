@@ -5,7 +5,7 @@ import SwiftUI
 /// 顶部左玻璃 `×` + 居中书名与页码副标题、原生胶囊分段控件（章节 / 书签）、
 /// 极简分隔线章节列表（左侧章节标题、右侧起始页码）与同风格书签列表。
 struct TableOfContentsView: View {
-    @ObservedObject var viewModel: ReaderViewModel
+    let viewModel: ReaderViewModel
     @Environment(\.dismiss) private var dismiss
     @State private var entries: [TOCEntry] = []
     @State private var isLoading = true

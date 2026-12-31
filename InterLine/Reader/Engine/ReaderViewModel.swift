@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import ReadiumNavigator
 import ReadiumShared
 import SwiftData
@@ -43,38 +44,39 @@ struct ChapterPagination: Equatable {
 }
 
 @MainActor
-final class ReaderViewModel: ObservableObject {
+@Observable
+final class ReaderViewModel {
     let book: Book
     let publication: Publication
     /// CJK 注入开关切换时会重建 navigator（保留阅读位置），因此是可变的。
-    @Published private(set) var navigator: EPUBNavigatorViewController
+    private(set) var navigator: EPUBNavigatorViewController
 
-    @Published var currentLocator: Locator?
-    @Published var totalProgression: Double
-    @Published var chapterTitle: String?
-    @Published var isChromeVisible = true
-    @Published var footnote: Footnote?
-    @Published var positionCount = 0
+    var currentLocator: Locator?
+    var totalProgression: Double
+    var chapterTitle: String?
+    var isChromeVisible = true
+    var footnote: Footnote?
+    var positionCount = 0
     /// 各章节起点在全书的进度（0...1），供进度条在拖动时绘制刻度。
-    @Published var chapterStarts: [Double] = []
-    @Published var chapterRemainingPages = 0
-    @Published var pagination: ChapterPagination?
+    var chapterStarts: [Double] = []
+    var chapterRemainingPages = 0
+    var pagination: ChapterPagination?
     /// 下滑阅读模式下触底/触顶继续拉动时的切章提示状态。
-    @Published var scrollChapterPull: ScrollChapterPullState?
-    var isScrollChapterTransitioning = false
-    var scrollPullBoundaryOriginY: CGFloat?
-    let scrollChapterHaptic = UIImpactFeedbackGenerator(style: .light)
+    var scrollChapterPull: ScrollChapterPullState?
+    @ObservationIgnored var isScrollChapterTransitioning = false
+    @ObservationIgnored var scrollPullBoundaryOriginY: CGFloat?
+    @ObservationIgnored let scrollChapterHaptic = UIImpactFeedbackGenerator(style: .light)
     /// 当前页面若声明了整页底色（如简介红底、扉页黑底），用于让 HUD 与工具栏自适应明暗对比度。
-    @Published private(set) var pageBackground: PageCanvasBackground?
+    private(set) var pageBackground: PageCanvasBackground?
     /// 整页装帧底色缓存与章节分页查询协调器（已从 ReaderViewModel 职责剥离）。
-    let canvasCoordinator: PageCanvasCoordinator
-    var advancing = false
+    @ObservationIgnored let canvasCoordinator: PageCanvasCoordinator
+    @ObservationIgnored var advancing = false
     /// 卷页 / 快速淡入淡出翻页时盖在阅读视图上的旧页快照，用于在翻页完成后做真实过渡。
-    weak var pageTurnOverlay: UIView?
+    @ObservationIgnored weak var pageTurnOverlay: UIView?
 
     // MARK: - 卷页协同状态（由 CurlSyncCoordinator 独占维护）
 
-    let curlSync = CurlSyncCoordinator()
+    @ObservationIgnored let curlSync = CurlSyncCoordinator()
 
     var curlPager: MetalCurlPager? {
         get { curlSync.pager }
@@ -95,7 +97,7 @@ final class ReaderViewModel: ObservableObject {
 
     // MARK: - 翻页队列与书签索引状态（连点队列由 TurnQueueCoordinator 独占维护）
 
-    let turnQueue = TurnQueueCoordinator()
+    @ObservationIgnored let turnQueue = TurnQueueCoordinator()
 
     var turnTask: Task<Bool, Never>? {
         get { turnQueue.activeTask }
@@ -123,50 +125,50 @@ final class ReaderViewModel: ObservableObject {
         set { turnQueue.hasDeferredRapidLocationUI = newValue }
     }
     /// 可控时长滑动翻页动画器（支持连点中途无级单调加速，避免 UIViewPropertyAnimator 换曲线倒退回跳）。
-    var slideAnimator: UIViewPropertyAnimator?
-    var slideTransitionContinuation: CheckedContinuation<Void, Never>?
-    var activeSlideTargetX: CGFloat = 0
+    @ObservationIgnored var slideAnimator: UIViewPropertyAnimator?
+    @ObservationIgnored var slideTransitionContinuation: CheckedContinuation<Void, Never>?
+    @ObservationIgnored var activeSlideTargetX: CGFloat = 0
     /// 大幅跳转后短暂提供的「返回原位置」目标。
-    @Published var jumpBackLocator: Locator?
-    var jumpBackTask: Task<Void, Never>?
-    var publicationPositions: [Locator] = []
+    var jumpBackLocator: Locator?
+    @ObservationIgnored var jumpBackTask: Task<Void, Never>?
+    @ObservationIgnored var publicationPositions: [Locator] = []
     /// 目录缓存，供拖动预览按位置匹配章节名。
-    var tocEntries: [TOCEntry] = []
+    @ObservationIgnored var tocEntries: [TOCEntry] = []
     /// 目录条目按起始进度排序的索引：拖动预览用它定位「所在章节」，任何位置都能给出章节名。
-    var chapterIndex: [(title: String, start: Double)] = []
-    @Published var bookmarks: [Locator] = []
-    @Published var bookmarkError: String?
-    var canSaveBookmarks = true
+    @ObservationIgnored var chapterIndex: [(title: String, start: Double)] = []
+    var bookmarks: [Locator] = []
+    var bookmarkError: String?
+    @ObservationIgnored var canSaveBookmarks = true
 
-    let context: ModelContext
-    let settingsStore: ReaderSettingsStore
-    let interaction: ReaderInteractionStore
-    weak var highRefresh: HighRefreshManager?
-    private lazy var navigationAdapter = DirectionalNavigationAdapter(
+    @ObservationIgnored let context: ModelContext
+    @ObservationIgnored let settingsStore: ReaderSettingsStore
+    @ObservationIgnored let interaction: ReaderInteractionStore
+    @ObservationIgnored weak var highRefresh: HighRefreshManager?
+    @ObservationIgnored private lazy var navigationAdapter = DirectionalNavigationAdapter(
         pointerPolicy: .init(minimumHorizontalEdgeSize: 0, horizontalEdgeThresholdPercent: UserDefaults.standard.object(forKey: "reading.edge") as? Double ?? 0.3),
         animatedTransition: true,
         onNavigation: { [weak self] in
             self?.hideChrome()
         }
     )
-    private var saveTask: Task<Void, Never>?
-    private var tapToken: InputObservableToken?
-    private var systemIsDark: Bool
-    private var lastAppliedSystemIsDark: Bool
-    var isSceneActive = true
+    @ObservationIgnored private var saveTask: Task<Void, Never>?
+    @ObservationIgnored private var tapToken: InputObservableToken?
+    @ObservationIgnored private var systemIsDark: Bool
+    @ObservationIgnored private var lastAppliedSystemIsDark: Bool
+    @ObservationIgnored var isSceneActive = true
 
-    private let session = ReadingSession()
-    private var backgroundWindowSize: CGSize?
-    private var pendingAppearanceUpdate = false
-    var navigationTask: Task<Void, Never>?
+    @ObservationIgnored private let session = ReadingSession()
+    @ObservationIgnored private var backgroundWindowSize: CGSize?
+    @ObservationIgnored private var pendingAppearanceUpdate = false
+    @ObservationIgnored var navigationTask: Task<Void, Never>?
     /// 连续滚动模式下自动翻页 / 音量键发起的 `go(to:)`：同样要被后续导航取消。
-    var scrollNavigationTask: Task<Bool, Never>?
-    private var isLandscape = false
-    private var lastAutoNight = false
-    @Published var saveFailed = false
+    @ObservationIgnored var scrollNavigationTask: Task<Bool, Never>?
+    @ObservationIgnored private var isLandscape = false
+    @ObservationIgnored private var lastAutoNight = false
+    var saveFailed = false
 
     /// 进度持久化防抖间隔。
-    private let saveDebounce: Duration = .milliseconds(800)
+    @ObservationIgnored private let saveDebounce: Duration = .milliseconds(800)
 
     init(
         book: Book,

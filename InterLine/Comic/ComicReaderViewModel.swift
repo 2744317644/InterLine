@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import SwiftData
 import SwiftUI
 
@@ -30,24 +31,25 @@ struct ComicSpread: Equatable {
 }
 
 @MainActor
-final class ComicReaderViewModel: ObservableObject {
+@Observable
+final class ComicReaderViewModel {
     let book: Book
     let source: ComicPageSource
-    @Published private(set) var currentPageIndex: Int
-    @Published private(set) var spread: ComicSpread
-    @Published private(set) var atBottom = false
+    private(set) var currentPageIndex: Int
+    private(set) var spread: ComicSpread
+    private(set) var atBottom = false
     /// 记录最近一次切页是否要求翻页动画（点击翻页、音量键、自动翻页为 true；缩略图/书签跳转为 false）。
-    private(set) var lastChangeAnimated = false
-    @Published var saveFailed = false
+    @ObservationIgnored private(set) var lastChangeAnimated = false
+    var saveFailed = false
     /// 已收藏的页码（升序），与电子书的 Locator 书签分开编码。
-    @Published private(set) var bookmarks: [Int] = []
-    @Published var bookmarkError: String?
-    private var canSaveBookmarks = true
-    private let session = ReadingSession()
-    private let context: ModelContext
-    private var saveTask: Task<Void, Never>?
-    private var active = false
-    private var focusedPage: Int?
+    private(set) var bookmarks: [Int] = []
+    var bookmarkError: String?
+    @ObservationIgnored private var canSaveBookmarks = true
+    @ObservationIgnored private let session = ReadingSession()
+    @ObservationIgnored private let context: ModelContext
+    @ObservationIgnored private var saveTask: Task<Void, Never>?
+    @ObservationIgnored private var active = false
+    @ObservationIgnored private var focusedPage: Int?
     var pageCount: Int { source.pageCount }
     var lastVisible: Int { atBottom ? pageCount - 1 : spread.pages(at: currentPageIndex).last ?? currentPageIndex }
     var visibleProgress: Double { spread.progress(at: lastVisible) }

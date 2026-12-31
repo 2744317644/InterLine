@@ -73,7 +73,7 @@ struct ReaderScreen: View {
 }
 
 private struct ReaderContent: View {
-    @ObservedObject var viewModel: ReaderViewModel
+    @Bindable var viewModel: ReaderViewModel
     let globalReaderSettings: ReaderSettingsStore
     @EnvironmentObject private var settingsStore: ReaderSettingsStore
     @EnvironmentObject private var comics: ComicSettingsStore
@@ -366,7 +366,7 @@ private struct ReaderContent: View {
 }
 
 private struct ReadingBar: View {
-    @ObservedObject var viewModel: ReaderViewModel
+    let viewModel: ReaderViewModel
     let onContents: () -> Void
     let onSettings: () -> Void
 

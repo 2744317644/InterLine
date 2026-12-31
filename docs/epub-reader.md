@@ -10,7 +10,7 @@
 
 ```mermaid
 flowchart LR
-    Screen["ReaderScreen (SwiftUI)"] --> VM["ReaderViewModel (@MainActor)"]
+    Screen["ReaderScreen (SwiftUI)"] --> VM["ReaderViewModel (@Observable @MainActor)"]
     VM --> Host["NavigatorHostController (UIKit)"]
     Host --> Readium["EPUBNavigatorViewController"]
     Host --> Curl["MetalCurlPager"]
