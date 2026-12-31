@@ -1264,7 +1264,7 @@ final class CurlEngineTests: XCTestCase {
                 edgeRatio: 0.3,
                 tapZones: ReaderTapZoneLayout()
             )
-            let vc = ComicPagedViewController(
+            let vc = ComicPagerHostController(
                 source: source,
                 initialPage: 1,
                 config: config,
