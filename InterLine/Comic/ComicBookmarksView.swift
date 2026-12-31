@@ -777,6 +777,10 @@ private final class ComicSpreadGridCell: UICollectionViewCell {
         borderOverlay.layer.cornerRadius = 8
         borderOverlay.layer.cornerCurve = .continuous
         contentView.addSubview(borderOverlay)
+
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _) in
+            self.updateBorderAppearance()
+        }
     }
 
     @available(*, unavailable)
@@ -825,11 +829,6 @@ private final class ComicSpreadGridCell: UICollectionViewCell {
 
     override func tintColorDidChange() {
         super.tintColorDidChange()
-        updateBorderAppearance()
-    }
-
-    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
-        super.traitCollectionDidChange(previousTraitCollection)
         updateBorderAppearance()
     }
 

@@ -131,9 +131,9 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
     /// 按生成时间排序的多层退场叠页（最多 3 层并发飞行，配合单 Pass 深度分段稳 120fps，
     /// 翻页速度越快、叠在右半屏的洁白纸页越密集，自然还原 Apple Books 快翻大面积留白感）。
     private var retiringSheets: [RetiringSheet] = []
-    static let maxRetiringSheets = 3
+    nonisolated static let maxRetiringSheets = 3
     /// 默认连点叠页交接视觉分离进度（24%）。
-    static let overlapHandoffThreshold: Float = 0.24
+    nonisolated static let overlapHandoffThreshold: Float = 0.24
 
     /// 速度自适应交接阈值：连点越快（paceFactor → 0）交接越早（最低 11%），
     /// 新白纸页更早叠加在右侧，视觉上白色覆盖面积随翻页速度自然扩大（对齐 Apple Books）。

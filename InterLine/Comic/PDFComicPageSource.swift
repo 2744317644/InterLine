@@ -3,7 +3,7 @@ import UIKit
 
 /// 基于 PDFKit 的漫画页源：串行 OperationQueue 离屏渲染页面 + NSCache 缓存 + 可取消的前后页预取。
 /// 所有页尺寸在初始化时一次性缓存，避免主线程与后台渲染队列并发访问 PDFDocument。
-final class PDFComicPageSource: ComicPageSource {
+final class PDFComicPageSource: ComicPageSource, @unchecked Sendable {
     private let document: PDFDocument
     private let pageSizes: [CGSize]
     let documentAttributes: [AnyHashable: Any]?
@@ -259,7 +259,7 @@ final class PDFComicPageSource: ComicPageSource {
 }
 
 /// 保证 CheckedContinuation 在正常完成、任务取消和对象释放路径上恰好只 resume 一次。
-final class ComicContinuationBox<T> {
+final class ComicContinuationBox<T>: @unchecked Sendable {
     private let lock = NSLock()
     private var continuation: CheckedContinuation<T, Never>?
 

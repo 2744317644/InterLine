@@ -24,9 +24,9 @@ enum CoverImages {
         else { return nil }
         let key = "\(hash)-\(pixels)"
         cache.setObject(image, forKey: key as NSString, cost: pixels * pixels * 4)
-        keyLock.lock()
-        cachedKeysByHash[hash, default: []].insert(key)
-        keyLock.unlock()
+        keyLock.withLock {
+            _ = cachedKeysByHash[hash, default: []].insert(key)
+        }
         return image
     }
 

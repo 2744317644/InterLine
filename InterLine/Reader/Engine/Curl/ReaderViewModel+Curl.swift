@@ -843,7 +843,7 @@ extension ReaderViewModel {
     }
 
     static func isSameCurlPosition(_ lhs: Locator, _ rhs: Locator) -> Bool {
-        guard lhs.href == rhs.href else { return false }
+        guard lhs.href.isEquivalentTo(rhs.href) else { return false }
         let l = lhs.locations.progression ?? -1
         let r = rhs.locations.progression ?? -1
         return abs(l - r) < 0.0001

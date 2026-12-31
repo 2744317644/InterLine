@@ -356,9 +356,9 @@ final class CurlMetalRenderer {
         var sourceImage: CGImage?
         var fromContents = false
         if let contents = view.layer.contents {
-            let ref = contents as! CFTypeRef
+            let ref = contents as AnyObject
             if CFGetTypeID(ref) == CGImage.typeID {
-                sourceImage = ref as! CGImage
+                sourceImage = unsafeBitCast(ref, to: CGImage.self)
                 fromContents = true
             }
         }

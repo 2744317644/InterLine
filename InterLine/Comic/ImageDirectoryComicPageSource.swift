@@ -3,7 +3,7 @@ import UIKit
 
 /// 从缓存目录按文件名顺序读取解包后的漫画图片（MOBI / EPUB 图片包）。
 /// 按展示尺寸用 ImageIO 下采样解码，显著降低单页解码耗时与内存，滚动更顺滑。
-final class ImageDirectoryComicPageSource: ComicPageSource {
+final class ImageDirectoryComicPageSource: ComicPageSource, @unchecked Sendable {
     let pageCount: Int
     private let fileURLs: [URL]
     private let cache = NSCache<NSString, UIImage>()
@@ -108,6 +108,7 @@ final class ImageDirectoryComicPageSource: ComicPageSource {
         guard index >= 0, index < fileURLs.count else { return nil }
         let key = cacheKey(index: index, targetSize: targetSize, options: options)
         if let cached = cache.object(forKey: key) { return cached }
+        let keyString = key as String
         let url = fileURLs[index]
         let maxPixel = maxPixelSize(at: index, targetSize: targetSize, quality: options.quality)
         let trim = options.trimWhiteBorders
@@ -121,14 +122,15 @@ final class ImageDirectoryComicPageSource: ComicPageSource {
                         box.resume(returning: nil)
                         return
                     }
-                    if let cached = self.cache.object(forKey: key) {
+                    let nsKey = keyString as NSString
+                    if let cached = self.cache.object(forKey: nsKey) {
                         box.resume(returning: cached)
                         return
                     }
                     let image = Self.decode(url: url, maxPixelSize: maxPixel, trimWhiteBorders: trim)
                     if let image {
                         let cost = Self.cacheCost(of: image)
-                        self.cache.setObject(image, forKey: key, cost: cost)
+                        self.cache.setObject(image, forKey: nsKey, cost: cost)
                     }
                     box.resume(returning: image)
                 }

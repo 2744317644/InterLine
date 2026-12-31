@@ -8,7 +8,7 @@ import UIKit
 /// 静止阅读时把面板交还给系统 LTPO 自动降至 10Hz/24Hz 省电；低电量、退后台或机身过热（`.serious`/`.critical`）时立即熔断释放。
 @MainActor
 final class HighRefreshManager: ObservableObject {
-    static let defaultsKey = "display.highRefreshLock"
+    nonisolated static let defaultsKey = "display.highRefreshLock"
 
     enum Reason: String {
         case curlDrag

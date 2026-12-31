@@ -471,7 +471,7 @@ extension ReaderViewModel {
     private func scrollByScreen(forward: Bool) async -> Bool {
         guard let resource = navigator.viewport?.resources.first,
               let current = navigator.currentLocation ?? currentLocator,
-              current.href == resource.href else { return false }
+              current.href.isEquivalentTo(resource.href) else { return false }
         let range = resource.progression
         let screen = range.upperBound - range.lowerBound
         // 章节切换、重排期间可能尚未收到有效视口。此时调用 goForward 会跳过整章。
@@ -620,7 +620,7 @@ extension ReaderViewModel {
     func updateChapterRemaining() {
         guard let current = currentLocator else { chapterRemainingPages = 0; return }
         chapterRemainingPages = publicationPositions.lazy.filter {
-            guard $0.href == current.href else { return false }
+            guard $0.href.isEquivalentTo(current.href) else { return false }
             if let position = current.locations.position { return ($0.locations.position ?? 0) > position }
             return ($0.locations.progression ?? 0) > (current.locations.progression ?? 0)
         }.count
@@ -808,12 +808,12 @@ extension ReaderViewModel {
     var visibleBookmark: Locator? {
         guard let currentLocator else { return nil }
         return bookmarks.first { mark in
-            guard mark.href == currentLocator.href else { return false }
+            guard mark.href.isEquivalentTo(currentLocator.href) else { return false }
             let point = mark.locations.progression ?? 0
             let start = currentLocator.locations.progression ?? 0
             if abs(point - start) < 0.000001 { return true }
             // 字号变化后，同一个书签可能已经不在屏幕的第一行。
-            guard let range = navigator.viewport?.resources.first(where: { $0.href == mark.href })?.progression else { return false }
+            guard let range = navigator.viewport?.resources.first(where: { $0.href.isEquivalentTo(mark.href) })?.progression else { return false }
             return point >= range.lowerBound && point < range.upperBound
         }
     }
