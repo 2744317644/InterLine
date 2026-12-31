@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 import InterLineCore
 import CurlEngine
+import ComicFeature
 
 /// 全局「设置」的强类型导航路由，同时服务一级列表、设置内搜索与二级页头卡的统一图标配色。
 enum SettingsDestination: Hashable {

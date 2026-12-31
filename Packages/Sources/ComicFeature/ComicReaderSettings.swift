@@ -5,14 +5,14 @@ import UIKit
 import InterLineCore
 import CurlEngine
 
-enum ComicLayoutMode: String, Codable, CaseIterable, Identifiable {
+public enum ComicLayoutMode: String, Codable, CaseIterable, Identifiable {
     case single
     case doublePage
     case vertical
 
-    var id: String { rawValue }
+    public var id: String { rawValue }
 
-    var displayName: String {
+    public var displayName: String {
         switch self {
         case .single: return "单页"
         case .doublePage: return "双页对开"
@@ -21,12 +21,12 @@ enum ComicLayoutMode: String, Codable, CaseIterable, Identifiable {
     }
 }
 
-enum ComicBackground: String, Codable, CaseIterable, Identifiable {
+public enum ComicBackground: String, Codable, CaseIterable, Identifiable {
     case system, white, darkGray, black
 
-    var id: String { rawValue }
+    public var id: String { rawValue }
 
-    var displayName: String {
+    public var displayName: String {
         switch self {
         case .system: return "跟随系统"
         case .white: return "白色"
@@ -36,12 +36,12 @@ enum ComicBackground: String, Codable, CaseIterable, Identifiable {
     }
 
     /// 供 SwiftUI 使用的原生动态背景色：`.system` 自动跟随系统浅色/深色（浅色纯白、深色纯黑）。
-    var color: Color {
+    public var color: Color {
         Color(uiColor: uiColor)
     }
 
     /// 供 UIKit 使用的动态背景色，系统外观切换时自动实时生效。
-    var uiColor: UIColor {
+    public var uiColor: UIColor {
         switch self {
         case .system:
             return UIColor { traits in
@@ -57,7 +57,7 @@ enum ComicBackground: String, Codable, CaseIterable, Identifiable {
     }
 
     /// 固定偏好外观；`.system` 返回 `nil` 以原生跟随系统浅色/深色模式。
-    var preferredColorScheme: ColorScheme? {
+    public var preferredColorScheme: ColorScheme? {
         switch self {
         case .system: return nil
         case .white: return .light
@@ -65,7 +65,7 @@ enum ComicBackground: String, Codable, CaseIterable, Identifiable {
         }
     }
 
-    func isDark(for colorScheme: ColorScheme) -> Bool {
+    public func isDark(for colorScheme: ColorScheme) -> Bool {
         switch self {
         case .system: return colorScheme == .dark
         case .white: return false
@@ -74,12 +74,12 @@ enum ComicBackground: String, Codable, CaseIterable, Identifiable {
     }
 }
 
-enum ComicImageQuality: String, Codable, CaseIterable, Identifiable {
+public enum ComicImageQuality: String, Codable, CaseIterable, Identifiable {
     case standard, high
 
-    var id: String { rawValue }
+    public var id: String { rawValue }
 
-    var displayName: String {
+    public var displayName: String {
         switch self {
         case .standard: return "流畅"
         case .high: return "高清"
@@ -87,14 +87,14 @@ enum ComicImageQuality: String, Codable, CaseIterable, Identifiable {
     }
 }
 
-enum ComicPageTurnStyle: String, Codable, CaseIterable, Identifiable {
+public enum ComicPageTurnStyle: String, Codable, CaseIterable, Identifiable {
     case slide
     case curl
     case none
 
-    var id: String { rawValue }
+    public var id: String { rawValue }
 
-    var displayName: String {
+    public var displayName: String {
         switch self {
         case .slide: return "滑动"
         case .curl: return "卷页"
@@ -102,7 +102,7 @@ enum ComicPageTurnStyle: String, Codable, CaseIterable, Identifiable {
         }
     }
 
-    var symbolName: String {
+    public var symbolName: String {
         switch self {
         case .slide: return "rectangle.on.rectangle"
         case .curl: return "book.pages"
@@ -111,63 +111,63 @@ enum ComicPageTurnStyle: String, Codable, CaseIterable, Identifiable {
     }
 }
 
-struct ComicReaderSettings: Codable, Equatable {
-    var layout: ComicLayoutMode = .vertical
+public struct ComicReaderSettings: Codable, Equatable {
+    public var layout: ComicLayoutMode = .vertical
     /// true = RTL（日漫从右到左）。
-    var rightToLeft: Bool = false
+    public var rightToLeft: Bool = false
     /// 双页模式下封面单独一页。
-    var coverAlone: Bool = true
+    public var coverAlone: Bool = true
     /// 连续纵向页间距（pt）；nil = 默认 0。
-    var verticalSpacing: Double?
+    public var verticalSpacing: Double?
     /// 阅读器背景；nil = 跟随系统。
-    var background: ComicBackground?
+    public var background: ComicBackground?
     /// 图片解码清晰度；nil = 流畅。
-    var imageQuality: ComicImageQuality?
+    public var imageQuality: ComicImageQuality?
     /// 自动裁掉页面四周接近纯白的边缘；nil = 关闭。
-    var trimWhiteBorders: Bool?
+    public var trimWhiteBorders: Bool?
     /// 自动翻页间隔（秒）；nil = 未设置过，首次开启默认 8 秒。
-    var autoTurnInterval: Double?
+    public var autoTurnInterval: Double?
     /// 自动翻页开关；nil = 旧数据，按 autoTurnInterval 是否存在推断。关闭时保留间隔。
-    var autoTurnEnabled: Bool?
+    public var autoTurnEnabled: Bool?
     /// 单页/双页翻页动画（兼容旧数据）；nil = 开启。
-    var animatePageTurn: Bool?
+    public var animatePageTurn: Bool?
     /// 单页/双页翻页效果（滑动 / 卷页 / 无动画）；nil = 按 animatePageTurn 推断。
-    var pageTurnStyle: ComicPageTurnStyle?
+    public var pageTurnStyle: ComicPageTurnStyle?
 
-    var verticalSpacingPoints: CGFloat {
+    public var verticalSpacingPoints: CGFloat {
         CGFloat(min(24, max(0, verticalSpacing ?? 0)))
     }
 
-    var resolvedBackground: ComicBackground {
+    public var resolvedBackground: ComicBackground {
         background ?? .system
     }
 
-    var resolvedImageQuality: ComicImageQuality {
+    public var resolvedImageQuality: ComicImageQuality {
         imageQuality ?? .standard
     }
 
-    var trimsWhiteBorders: Bool {
+    public var trimsWhiteBorders: Bool {
         trimWhiteBorders ?? false
     }
 
-    var renderOptions: ComicPageRenderOptions {
+    public var renderOptions: ComicPageRenderOptions {
         ComicPageRenderOptions(quality: resolvedImageQuality, trimWhiteBorders: trimsWhiteBorders)
     }
 
-    var isAutoTurnEnabled: Bool {
+    public var isAutoTurnEnabled: Bool {
         autoTurnEnabled ?? (autoTurnInterval != nil)
     }
 
-    var autoTurnSeconds: Double {
+    public var autoTurnSeconds: Double {
         max(2, autoTurnInterval ?? 8)
     }
 
-    var isPageTurnAnimated: Bool {
+    public var isPageTurnAnimated: Bool {
         if let pageTurnStyle { return pageTurnStyle != .none }
         return animatePageTurn ?? true
     }
 
-    var resolvedPageTurnStyle: ComicPageTurnStyle {
+    public var resolvedPageTurnStyle: ComicPageTurnStyle {
         get {
             if let pageTurnStyle { return pageTurnStyle }
             return (animatePageTurn ?? true) ? .slide : .none
@@ -177,22 +177,48 @@ struct ComicReaderSettings: Codable, Equatable {
             animatePageTurn = newValue != .none
         }
     }
+
+    public init(
+        layout: ComicLayoutMode = .vertical,
+        rightToLeft: Bool = false,
+        coverAlone: Bool = true,
+        verticalSpacing: Double? = nil,
+        background: ComicBackground? = nil,
+        imageQuality: ComicImageQuality? = nil,
+        trimWhiteBorders: Bool? = nil,
+        autoTurnInterval: Double? = nil,
+        autoTurnEnabled: Bool? = nil,
+        animatePageTurn: Bool? = nil,
+        pageTurnStyle: ComicPageTurnStyle? = nil
+    ) {
+        self.layout = layout
+        self.rightToLeft = rightToLeft
+        self.coverAlone = coverAlone
+        self.verticalSpacing = verticalSpacing
+        self.background = background
+        self.imageQuality = imageQuality
+        self.trimWhiteBorders = trimWhiteBorders
+        self.autoTurnInterval = autoTurnInterval
+        self.autoTurnEnabled = autoTurnEnabled
+        self.animatePageTurn = animatePageTurn
+        self.pageTurnStyle = pageTurnStyle
+    }
 }
 
 @MainActor
-final class ComicSettingsStore: ObservableObject {
-    @Published var settings: ComicReaderSettings {
+public final class ComicSettingsStore: ObservableObject {
+    @Published public var settings: ComicReaderSettings {
         didSet { persist() }
     }
 
     private let book: Book?
     private let shared: ComicSettingsStore?
-    @Published private(set) var isIndependent: Bool
-    var supportsOverride: Bool { book != nil }
+    @Published public private(set) var isIndependent: Bool
+    public var supportsOverride: Bool { book != nil }
 
     private let defaultsKey = "comic.settings.v1"
 
-    init(book: Book, shared: ComicSettingsStore) {
+    public init(book: Book, shared: ComicSettingsStore) {
         self.book = book
         self.shared = shared
         let custom = book.readingPreferences.flatMap { try? JSONDecoder().decode(ComicReaderSettings.self, from: $0) }
@@ -200,7 +226,7 @@ final class ComicSettingsStore: ObservableObject {
         self.settings = custom ?? shared.settings
     }
 
-    init() {
+    public init() {
         book = nil
         shared = nil
         isIndependent = false
@@ -212,7 +238,7 @@ final class ComicSettingsStore: ObservableObject {
         }
     }
 
-    func setIndependent(_ enabled: Bool) {
+    public func setIndependent(_ enabled: Bool) {
         guard let book, let shared else { return }
         isIndependent = enabled
         if enabled {
@@ -223,7 +249,7 @@ final class ComicSettingsStore: ObservableObject {
         }
     }
 
-    func reloadFromDefaults() {
+    public func reloadFromDefaults() {
         guard book == nil else { return }
         if let data = UserDefaults.standard.data(forKey: defaultsKey),
            let stored = try? JSONDecoder().decode(ComicReaderSettings.self, from: data) {

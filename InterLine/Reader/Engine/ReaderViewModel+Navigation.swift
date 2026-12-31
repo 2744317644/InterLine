@@ -4,6 +4,7 @@ import ReadiumShared
 import UIKit
 import InterLineCore
 import CurlEngine
+import ComicFeature
 
 // MARK: - 翻页、点击、目录、书签与阅读位置
 

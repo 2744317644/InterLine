@@ -2,6 +2,7 @@ import Foundation
 import Compression
 @testable import InterLineCore
 @testable import CurlEngine
+@testable import ComicFeature
 
 enum EPUBFixture {
     static let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGOQC7gjF3CHAUIBACEuBSle9OYpAAAAAElFTkSuQmCC")!

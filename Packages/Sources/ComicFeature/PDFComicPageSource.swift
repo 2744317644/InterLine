@@ -5,10 +5,10 @@ import CurlEngine
 
 /// 基于 PDFKit 的漫画页源：串行 OperationQueue 离屏渲染页面 + NSCache 缓存 + 可取消的前后页预取。
 /// 所有页尺寸在初始化时一次性缓存，避免主线程与后台渲染队列并发访问 PDFDocument。
-final class PDFComicPageSource: ComicPageSource, @unchecked Sendable {
+public final class PDFComicPageSource: ComicPageSource, @unchecked Sendable {
     private let document: PDFDocument
     private let pageSizes: [CGSize]
-    let documentAttributes: [AnyHashable: Any]?
+    public let documentAttributes: [AnyHashable: Any]?
     private let cache = NSCache<NSString, UIImage>()
     private let thumbCache = NSCache<NSNumber, UIImage>()
     private let lock = NSLock()
@@ -20,9 +20,9 @@ final class PDFComicPageSource: ComicPageSource, @unchecked Sendable {
         queue.qualityOfService = .userInitiated
         return queue
     }()
-    let pageCount: Int
+    public let pageCount: Int
 
-    init?(fileURL: URL) {
+    public init?(fileURL: URL) {
         guard let document = PDFDocument(url: fileURL) else { return nil }
         self.document = document
         self.pageCount = document.pageCount
@@ -47,12 +47,12 @@ final class PDFComicPageSource: ComicPageSource, @unchecked Sendable {
         operationQueue.cancelAllOperations()
     }
 
-    func pageSize(at index: Int) -> CGSize {
+    public func pageSize(at index: Int) -> CGSize {
         guard index >= 0, index < pageSizes.count else { return CGSize(width: 2, height: 3) }
         return pageSizes[index]
     }
 
-    func image(at index: Int, targetSize: CGSize, options: ComicPageRenderOptions) async -> UIImage? {
+    public func image(at index: Int, targetSize: CGSize, options: ComicPageRenderOptions) async -> UIImage? {
         guard index >= 0, index < pageCount else { return nil }
         let key = cacheKey(index: index, targetSize: targetSize, options: options)
         if let cached = cache.object(forKey: key) { return cached }
@@ -84,16 +84,16 @@ final class PDFComicPageSource: ComicPageSource, @unchecked Sendable {
         }
     }
 
-    func cachedImage(at index: Int, targetSize: CGSize, options: ComicPageRenderOptions) -> UIImage? {
+    public func cachedImage(at index: Int, targetSize: CGSize, options: ComicPageRenderOptions) -> UIImage? {
         cache.object(forKey: cacheKey(index: index, targetSize: targetSize, options: options))
     }
 
-    func cachedThumbnail(at index: Int) -> UIImage? {
+    public func cachedThumbnail(at index: Int) -> UIImage? {
         guard index >= 0, index < pageCount else { return nil }
         return thumbCache.object(forKey: NSNumber(value: index))
     }
 
-    func thumbnail(at index: Int, maxPixelSize: Int) async -> UIImage? {
+    public func thumbnail(at index: Int, maxPixelSize: Int) async -> UIImage? {
         guard index >= 0, index < pageCount else { return nil }
         let key = NSNumber(value: index)
         if let cached = thumbCache.object(forKey: key) { return cached }
@@ -132,7 +132,7 @@ final class PDFComicPageSource: ComicPageSource, @unchecked Sendable {
         }
     }
 
-    func prefetch(indices: [Int], targetSize: CGSize, options: ComicPageRenderOptions) {
+    public func prefetch(indices: [Int], targetSize: CGSize, options: ComicPageRenderOptions) {
         let validIndices = indices.filter { $0 >= 0 && $0 < pageCount }
         guard !validIndices.isEmpty else { return }
         for index in validIndices {
@@ -261,15 +261,15 @@ final class PDFComicPageSource: ComicPageSource, @unchecked Sendable {
 }
 
 /// 保证 CheckedContinuation 在正常完成、任务取消和对象释放路径上恰好只 resume 一次。
-final class ComicContinuationBox<T>: @unchecked Sendable {
+public final class ComicContinuationBox<T>: @unchecked Sendable {
     private let lock = NSLock()
     private var continuation: CheckedContinuation<T, Never>?
 
-    init(_ continuation: CheckedContinuation<T, Never>) {
+    public init(_ continuation: CheckedContinuation<T, Never>) {
         self.continuation = continuation
     }
 
-    func resume(returning value: T) {
+    public func resume(returning value: T) {
         lock.lock()
         let current = continuation
         continuation = nil

@@ -3,13 +3,21 @@ import InterLineCore
 import CurlEngine
 
 /// 单页解码选项：清晰度与白边裁剪。
-struct ComicPageRenderOptions: Equatable, Hashable {
-    var quality: ComicImageQuality = .standard
-    var trimWhiteBorders: Bool = false
+public struct ComicPageRenderOptions: Equatable, Hashable {
+    public var quality: ComicImageQuality = .standard
+    public var trimWhiteBorders: Bool = false
+
+    public init(
+        quality: ComicImageQuality = .standard,
+        trimWhiteBorders: Bool = false
+    ) {
+        self.quality = quality
+        self.trimWhiteBorders = trimWhiteBorders
+    }
 }
 
 /// 漫画页面来源抽象：PDF、MOBI、EPUB 图片包均实现该协议。
-protocol ComicPageSource: AnyObject {
+public protocol ComicPageSource: AnyObject {
     var pageCount: Int { get }
     /// 页面像素尺寸（用于计算条漫高度与渲染目标）。
     func pageSize(at index: Int) -> CGSize
@@ -26,19 +34,19 @@ protocol ComicPageSource: AnyObject {
 }
 
 extension ComicPageSource {
-    func image(at index: Int, targetSize: CGSize) async -> UIImage? {
+    public func image(at index: Int, targetSize: CGSize) async -> UIImage? {
         await image(at: index, targetSize: targetSize, options: ComicPageRenderOptions())
     }
 
-    func prefetch(indices: [Int], targetSize: CGSize) {
+    public func prefetch(indices: [Int], targetSize: CGSize) {
         prefetch(indices: indices, targetSize: targetSize, options: ComicPageRenderOptions())
     }
 
-    func cachedImage(at index: Int, targetSize: CGSize) -> UIImage? {
+    public func cachedImage(at index: Int, targetSize: CGSize) -> UIImage? {
         cachedImage(at: index, targetSize: targetSize, options: ComicPageRenderOptions())
     }
 
-    func prefetch(indices: [Int], targetSize: CGSize, options: ComicPageRenderOptions) {
+    public func prefetch(indices: [Int], targetSize: CGSize, options: ComicPageRenderOptions) {
         for index in indices where index >= 0 && index < pageCount {
             Task { [weak self] in
                 _ = await self?.image(at: index, targetSize: targetSize, options: options)
@@ -46,11 +54,11 @@ extension ComicPageSource {
         }
     }
 
-    func cachedImage(at index: Int, targetSize: CGSize, options: ComicPageRenderOptions) -> UIImage? { nil }
+    public func cachedImage(at index: Int, targetSize: CGSize, options: ComicPageRenderOptions) -> UIImage? { nil }
 
-    func cachedThumbnail(at index: Int) -> UIImage? { nil }
+    public func cachedThumbnail(at index: Int) -> UIImage? { nil }
 
-    func thumbnail(at index: Int, maxPixelSize: Int) async -> UIImage? {
+    public func thumbnail(at index: Int, maxPixelSize: Int) async -> UIImage? {
         let side = CGFloat(max(48, maxPixelSize))
         return await image(at: index, targetSize: CGSize(width: side, height: side))
     }

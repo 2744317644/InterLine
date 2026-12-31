@@ -2,12 +2,12 @@ import Foundation
 import InterLineCore
 import CurlEngine
 
-enum MOBIError: LocalizedError {
+public enum MOBIError: LocalizedError {
     case invalidFile
     case drmProtected
     case noImages
 
-    var errorDescription: String? {
+    public var errorDescription: String? {
         switch self {
         case .invalidFile: return "无法解析该 MOBI 文件。"
         case .drmProtected: return "暂不支持 DRM 保护的 MOBI"
@@ -16,22 +16,44 @@ enum MOBIError: LocalizedError {
     }
 }
 
-struct MOBIExtractionResult {
-    let title: String?
-    let author: String?
-    let publisher: String?
-    let summary: String?
-    let isbn: String?
-    let publishDate: String?
-    let language: String?
-    let coverData: Data?
-    let imageURLs: [URL]
+public struct MOBIExtractionResult {
+    public let title: String?
+    public let author: String?
+    public let publisher: String?
+    public let summary: String?
+    public let isbn: String?
+    public let publishDate: String?
+    public let language: String?
+    public let coverData: Data?
+    public let imageURLs: [URL]
+
+    public init(
+        title: String? = nil,
+        author: String? = nil,
+        publisher: String? = nil,
+        summary: String? = nil,
+        isbn: String? = nil,
+        publishDate: String? = nil,
+        language: String? = nil,
+        coverData: Data? = nil,
+        imageURLs: [URL]
+    ) {
+        self.title = title
+        self.author = author
+        self.publisher = publisher
+        self.summary = summary
+        self.isbn = isbn
+        self.publishDate = publishDate
+        self.language = language
+        self.coverData = coverData
+        self.imageURLs = imageURLs
+    }
 }
 
 /// 纯 Swift 解析 PDB / MOBI 头部与 EXTH 元数据，并按图片魔数（JPEG/PNG/GIF/WebP）
 /// 提取记录到缓存目录。
-enum MOBIImageExtractor {
-    static func extract(from fileURL: URL, cacheDirectory: URL) throws -> MOBIExtractionResult {
+public enum MOBIImageExtractor {
+    public static func extract(from fileURL: URL, cacheDirectory: URL) throws -> MOBIExtractionResult {
         let data = try Data(contentsOf: fileURL, options: .mappedIfSafe)
         guard data.count >= 78 else { throw MOBIError.invalidFile }
 

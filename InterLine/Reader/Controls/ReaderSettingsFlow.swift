@@ -3,6 +3,7 @@ import UIKit
 import UniformTypeIdentifiers
 import InterLineCore
 import CurlEngine
+import ComicFeature
 
 enum ReaderSettingsCategory: String, CaseIterable, Hashable {
     case appearance, typography, page, gesture

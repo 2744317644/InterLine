@@ -2,6 +2,7 @@ import Foundation
 import WebKit
 import InterLineCore
 import CurlEngine
+import ComicFeature
 
 /// 东亚排版增强：把 Resources/cjk.css 注入到每个 EPUB 资源 WebView。
 /// 仅在「原始排版」关闭且用户开启该选项时生效。

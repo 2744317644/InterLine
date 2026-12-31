@@ -4,6 +4,7 @@ import SwiftData
 import UIKit
 import InterLineCore
 import CurlEngine
+import ComicFeature
 
 enum BookImportError: LocalizedError {
     case notEPUBExtension

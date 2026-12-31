@@ -5,11 +5,11 @@ import InterLineCore
 import CurlEngine
 
 /// 漫画缓存目录校验失败的具体原因。
-enum ComicCacheError: ImportDiagnosticError {
+public enum ComicCacheError: ImportDiagnosticError {
     case manifestInvalid(hash: String, reason: String)
     case emptyPageDirectory(hash: String)
 
-    var errorDescription: String? {
+    public var errorDescription: String? {
         switch self {
         case .manifestInvalid:
             return "漫画缓存校验失败，页面清单不可用。"
@@ -18,7 +18,7 @@ enum ComicCacheError: ImportDiagnosticError {
         }
     }
 
-    var diagnosticDetail: String {
+    public var diagnosticDetail: String {
         switch self {
         case .manifestInvalid(let hash, let reason):
             return "文件哈希 \(hash)：\(reason)。"
@@ -28,7 +28,7 @@ enum ComicCacheError: ImportDiagnosticError {
     }
 }
 
-enum ComicCache {
+public enum ComicCache {
     private struct Manifest: Codable {
         let version: Int
         let hash: String
@@ -36,26 +36,48 @@ enum ComicCache {
         let sizes: [Int]
     }
 
-    struct Details {
-        let count: Int
-        let title: String?
-        let author: String?
-        let publisher: String?
-        let summary: String?
-        let isbn: String?
-        let publishDate: String?
-        let language: String?
-        let cover: Data?
+    public struct Details {
+        public let count: Int
+        public let title: String?
+        public let author: String?
+        public let publisher: String?
+        public let summary: String?
+        public let isbn: String?
+        public let publishDate: String?
+        public let language: String?
+        public let cover: Data?
+
+    public init(
+        count: Int,
+        title: String? = nil,
+        author: String? = nil,
+        publisher: String? = nil,
+        summary: String? = nil,
+        isbn: String? = nil,
+        publishDate: String? = nil,
+        language: String? = nil,
+        cover: Data? = nil
+    ) {
+        self.count = count
+        self.title = title
+        self.author = author
+        self.publisher = publisher
+        self.summary = summary
+        self.isbn = isbn
+        self.publishDate = publishDate
+        self.language = language
+        self.cover = cover
+    }
     }
 
     private static let version = 2
 
-    static func valid(_ dir: URL, hash: String, count: Int) -> Bool {
+    public static func valid(_ dir: URL, hash: String, count: Int) -> Bool {
         invalidReason(dir, hash: hash, count: count) == nil
     }
 
     /// 缓存目录不可用时返回具体原因，导入失败明细据此说明问题。
-    static func invalidReason(_ dir: URL, hash: String, count: Int) -> String? {
+    public static func invalidReason(_ dir: URL, hash: String, count: Int) -> String? {
         let fm = FileManager.default
         guard let data = try? Data(contentsOf: dir.appendingPathComponent("pages.json")) else {
             return "缺少 pages.json 清单"
@@ -91,7 +113,7 @@ enum ComicCache {
         return nil
     }
 
-    static func rebuild(file: URL, hash: String, files: LibraryFiles) async throws -> Details {
+    public static func rebuild(file: URL, hash: String, files: LibraryFiles) async throws -> Details {
         let fm = FileManager.default
         let target = BookStorage.comicPagesDirectory(forHash: hash)
         let temp = target.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
@@ -144,7 +166,7 @@ enum ComicCache {
                        cover: thumbnail?.jpegData(compressionQuality: 0.85))
     }
 
-    static func open(file: URL, hash: String, count: Int) async throws -> ImageDirectoryComicPageSource {
+    public static func open(file: URL, hash: String, count: Int) async throws -> ImageDirectoryComicPageSource {
         try await MainActor.run { try LibraryChanges.begin() }
         do {
             let target = BookStorage.comicPagesDirectory(forHash: hash)

@@ -5,11 +5,11 @@ import UIKit
 import InterLineCore
 import CurlEngine
 
-enum ComicImportError: LocalizedError {
+public enum ComicImportError: LocalizedError {
     case unsupportedFormat
     case invalidPDF
 
-    var errorDescription: String? {
+    public var errorDescription: String? {
         switch self {
         case .unsupportedFormat: return "只支持导入 .epub、.pdf、.mobi 文件。"
         case .invalidPDF: return "无法解析该 PDF 文件。"
@@ -20,17 +20,17 @@ enum ComicImportError: LocalizedError {
 /// 漫画导入管线（与书架导入互不相通）：
 /// 安全作用域访问 → SHA-256 去重 → 按扩展名拷贝原文件 → 解析元数据 / 抽帧到缓存目录 → SwiftData 入库。
 @MainActor
-struct ComicImporter {
+public struct ComicImporter {
     private let context: ModelContext
     private let commit: (ModelContext) throws -> Void
 
-    init(context: ModelContext, commit: @escaping (ModelContext) throws -> Void = { try $0.save() }) {
+    public init(context: ModelContext, commit: @escaping (ModelContext) throws -> Void = { try $0.save() }) {
         self.context = ModelContext(context.container)
         self.context.autosaveEnabled = false
         self.commit = commit
     }
 
-    func importComic(from sourceURL: URL) async throws -> BookImportOutcome {
+    public func importComic(from sourceURL: URL) async throws -> BookImportOutcome {
         let ext = sourceURL.pathExtension.lowercased()
         guard ["epub", "pdf", "mobi"].contains(ext) else {
             throw ComicImportError.unsupportedFormat

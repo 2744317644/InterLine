@@ -2,6 +2,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 import InterLineCore
 import CurlEngine
+import ComicFeature
 
 /// 全局「设置 → 电子书」：纯 iOS 系统设置风格多级 Form，与阅读器内半屏弹窗分离。
 struct GlobalEbookSettingsView: View {

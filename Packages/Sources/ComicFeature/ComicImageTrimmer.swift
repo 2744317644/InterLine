@@ -3,11 +3,11 @@ import InterLineCore
 import CurlEngine
 
 /// 通过低分辨率像素扫描定位页面内容边界，再按比例裁掉四周接近纯白（或透明）的边缘。
-enum ComicImageTrimmer {
+public enum ComicImageTrimmer {
     private static let maxDetectionDimension = 512
-    private static let defaultThreshold: UInt8 = 242
+    public static let defaultThreshold: UInt8 = 242
 
-    static func trimWhiteBorders(_ image: UIImage, threshold: UInt8 = defaultThreshold) -> UIImage {
+    public static func trimWhiteBorders(_ image: UIImage, threshold: UInt8 = defaultThreshold) -> UIImage {
         guard let cg = image.cgImage else { return image }
         let width = cg.width
         let height = cg.height

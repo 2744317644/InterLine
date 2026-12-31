@@ -3,6 +3,7 @@ import ReadiumShared
 import ReadiumStreamer
 import InterLineCore
 import CurlEngine
+import ComicFeature
 
 enum ReadiumServiceError: LocalizedError {
     case invalidFileURL

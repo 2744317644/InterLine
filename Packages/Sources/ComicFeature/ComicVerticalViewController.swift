@@ -4,30 +4,46 @@ import InterLineCore
 import CurlEngine
 
 /// 连续纵向（条漫）模式的不可变配置快照。
-struct ComicVerticalConfig: Equatable {
-    let pageCount: Int
-    let spacing: CGFloat
-    let renderOptions: ComicPageRenderOptions
-    let background: ComicBackground
-    let doubleTapZoomEnabled: Bool
-    let doubleZoom: CGFloat
+public struct ComicVerticalConfig: Equatable {
+    public let pageCount: Int
+    public let spacing: CGFloat
+    public let renderOptions: ComicPageRenderOptions
+    public let background: ComicBackground
+    public let doubleTapZoomEnabled: Bool
+    public let doubleZoom: CGFloat
+
+    public init(
+        pageCount: Int,
+        spacing: CGFloat,
+        renderOptions: ComicPageRenderOptions,
+        background: ComicBackground,
+        doubleTapZoomEnabled: Bool,
+        doubleZoom: CGFloat
+    ) {
+        self.pageCount = pageCount
+        self.spacing = spacing
+        self.renderOptions = renderOptions
+        self.background = background
+        self.doubleTapZoomEnabled = doubleTapZoomEnabled
+        self.doubleZoom = doubleZoom
+    }
 }
 
 /// 连续纵向条漫自定义垂直流式布局：预计算所有页的精确几何位置，支持 O(log N) 可见页查询与 1x–3x 缩放。
-final class ComicVerticalLayout: UICollectionViewLayout {
-    var pageCount: Int = 0
-    var spacing: CGFloat = 0
-    var zoomScale: CGFloat = 1.0
-    var aspectRatio: (Int) -> CGFloat = { _ in 1.4 }
+public final class ComicVerticalLayout: UICollectionViewLayout {
+    public var pageCount: Int = 0
+    public var spacing: CGFloat = 0
+    public var zoomScale: CGFloat = 1.0
+    public var aspectRatio: (Int) -> CGFloat = { _ in 1.4 }
 
     private var itemAttributes: [UICollectionViewLayoutAttributes] = []
     private var cachedContentSize: CGSize = .zero
 
-    override var collectionViewContentSize: CGSize {
+    public override var collectionViewContentSize: CGSize {
         cachedContentSize
     }
 
-    override func prepare() {
+    public override func prepare() {
         super.prepare()
         guard let collectionView else { return }
         let viewportWidth = collectionView.bounds.width
@@ -54,7 +70,7 @@ final class ComicVerticalLayout: UICollectionViewLayout {
         cachedContentSize = CGSize(width: itemWidth, height: max(0, y - spacing))
     }
 
-    override func layoutAttributesForElements(in rect: CGRect) -> [UICollectionViewLayoutAttributes]? {
+    public override func layoutAttributesForElements(in rect: CGRect) -> [UICollectionViewLayoutAttributes]? {
         guard !itemAttributes.isEmpty else { return [] }
         let start = firstIndex(maxYAtLeast: rect.minY)
         guard start < itemAttributes.count else { return [] }
@@ -69,22 +85,22 @@ final class ComicVerticalLayout: UICollectionViewLayout {
         return visible
     }
 
-    override func layoutAttributesForItem(at indexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
+    public override func layoutAttributesForItem(at indexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
         guard indexPath.item >= 0, indexPath.item < itemAttributes.count else { return nil }
         return itemAttributes[indexPath.item]
     }
 
-    override func shouldInvalidateLayout(forBoundsChange newBounds: CGRect) -> Bool {
+    public override func shouldInvalidateLayout(forBoundsChange newBounds: CGRect) -> Bool {
         guard let collectionView else { return false }
         return abs(newBounds.width - collectionView.bounds.width) > 0.5
     }
 
-    func frameForPage(_ index: Int) -> CGRect? {
+    public func frameForPage(_ index: Int) -> CGRect? {
         guard index >= 0, index < itemAttributes.count else { return nil }
         return itemAttributes[index].frame
     }
 
-    func indexOfPage(atOffsetY y: CGFloat) -> Int {
+    public func indexOfPage(atOffsetY y: CGFloat) -> Int {
         guard !itemAttributes.isEmpty else { return 0 }
         let clamped = max(0, y)
         let idx = firstIndex(maxYAtLeast: clamped)
@@ -108,19 +124,19 @@ final class ComicVerticalLayout: UICollectionViewLayout {
 
 /// 原生 UIKit `UICollectionView` 连续纵向条漫视图：
 /// 提供 120Hz 单元格复用、原生滚动代理收起工具栏、原生触底检测、`UICollectionViewDataSourcePrefetching` 以及双指/双击焦点缩放。
-struct ComicVerticalRepresentable: UIViewControllerRepresentable {
-    let source: ComicPageSource
-    let pageIndex: Int
-    let lastChangeAnimated: Bool
-    let config: ComicVerticalConfig
-    let snapshotter: ComicCanvasSnapshotter
-    let onPageChanged: (Int) -> Void
-    let onBottomChanged: (Bool) -> Void
-    let onScrollActivity: (Bool) -> Void
-    let onToggleChrome: () -> Void
-    let onHideChrome: () -> Void
+public struct ComicVerticalRepresentable: UIViewControllerRepresentable {
+    public let source: ComicPageSource
+    public let pageIndex: Int
+    public let lastChangeAnimated: Bool
+    public let config: ComicVerticalConfig
+    public let snapshotter: ComicCanvasSnapshotter
+    public let onPageChanged: (Int) -> Void
+    public let onBottomChanged: (Bool) -> Void
+    public let onScrollActivity: (Bool) -> Void
+    public let onToggleChrome: () -> Void
+    public let onHideChrome: () -> Void
 
-    func makeUIViewController(context: Context) -> ComicVerticalHostController {
+    public func makeUIViewController(context: Context) -> ComicVerticalHostController {
         let controller = ComicVerticalHostController(
             source: source,
             initialPage: pageIndex,
@@ -143,7 +159,7 @@ struct ComicVerticalRepresentable: UIViewControllerRepresentable {
         return controller
     }
 
-    func updateUIViewController(_ controller: ComicVerticalHostController, context: Context) {
+    public func updateUIViewController(_ controller: ComicVerticalHostController, context: Context) {
         snapshotter.attach(
             viewController: controller,
             preparePage: { [weak controller] page in
@@ -164,9 +180,33 @@ struct ComicVerticalRepresentable: UIViewControllerRepresentable {
             onHideChrome: onHideChrome
         )
     }
+
+    public init(
+        source: ComicPageSource,
+        pageIndex: Int,
+        lastChangeAnimated: Bool,
+        config: ComicVerticalConfig,
+        snapshotter: ComicCanvasSnapshotter,
+        onPageChanged: @escaping (Int) -> Void,
+        onBottomChanged: @escaping (Bool) -> Void,
+        onScrollActivity: @escaping (Bool) -> Void,
+        onToggleChrome: @escaping () -> Void,
+        onHideChrome: @escaping () -> Void
+    ) {
+        self.source = source
+        self.pageIndex = pageIndex
+        self.lastChangeAnimated = lastChangeAnimated
+        self.config = config
+        self.snapshotter = snapshotter
+        self.onPageChanged = onPageChanged
+        self.onBottomChanged = onBottomChanged
+        self.onScrollActivity = onScrollActivity
+        self.onToggleChrome = onToggleChrome
+        self.onHideChrome = onHideChrome
+    }
 }
 
-final class ComicVerticalHostController: UIViewController,
+public final class ComicVerticalHostController: UIViewController,
     UICollectionViewDataSource,
     UICollectionViewDelegate,
     UICollectionViewDataSourcePrefetching
@@ -191,7 +231,7 @@ final class ComicVerticalHostController: UIViewController,
     private var pinchAnchorContent: CGPoint = .zero
     private let maxZoomScale: CGFloat = 3.0
 
-    init(
+    public init(
         source: ComicPageSource,
         initialPage: Int,
         config: ComicVerticalConfig,
@@ -213,11 +253,11 @@ final class ComicVerticalHostController: UIViewController,
     }
 
     @available(*, unavailable)
-    required init?(coder: NSCoder) {
+    public required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
 
-    override func viewDidLoad() {
+    public override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = config.background.uiColor
 
@@ -260,7 +300,7 @@ final class ComicVerticalHostController: UIViewController,
         collectionView.addGestureRecognizer(pinch)
     }
 
-    override func viewDidLayoutSubviews() {
+    public override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         let width = collectionView.bounds.width
         guard width > 0 else { return }
@@ -291,7 +331,7 @@ final class ComicVerticalHostController: UIViewController,
 
     // MARK: - SwiftUI 状态同步
 
-    func update(
+    public func update(
         pageIndex: Int,
         lastChangeAnimated: Bool,
         config newConfig: ComicVerticalConfig,
@@ -361,7 +401,7 @@ final class ComicVerticalHostController: UIViewController,
     }
 
     /// 退出目录页前同步定位到目标页并强制实例化所有可见单元格，避免转场动画时只渲染出一页。
-    func prepareForSnapshot(at page: Int) {
+    public func prepareForSnapshot(at page: Int) {
         guard config.pageCount > 0 else { return }
         let clamped = min(max(page, 0), config.pageCount - 1)
         currentPage = clamped
@@ -378,7 +418,7 @@ final class ComicVerticalHostController: UIViewController,
     }
 
     /// 精确采集指定页在屏幕全局坐标系中的区域与图像（不含上下相邻页），用于目录双向浮窗转场。
-    func captureHeroPage(at page: Int, afterUpdates: Bool) -> ComicHeroCapture? {
+    public func captureHeroPage(at page: Int, afterUpdates: Bool) -> ComicHeroCapture? {
         guard config.pageCount > 0, view.window != nil, view.bounds.width > 1, view.bounds.height > 1 else {
             return nil
         }
@@ -561,28 +601,28 @@ final class ComicVerticalHostController: UIViewController,
 
     // MARK: - UIScrollViewDelegate
 
-    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+    public func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         isApplyingProgrammaticScroll = false
         onScrollActivity(true)
         onHideChrome()
     }
 
-    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+    public func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
         if !decelerate {
             onScrollActivity(false)
         }
     }
 
-    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+    public func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
         onScrollActivity(false)
     }
 
-    func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
+    public func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
         isApplyingProgrammaticScroll = false
         updateBottomState()
     }
 
-    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+    public func scrollViewDidScroll(_ scrollView: UIScrollView) {
         guard hasPositionedInitialPage, !isApplyingProgrammaticScroll, config.pageCount > 0 else { return }
         let topPage = layout.indexOfPage(atOffsetY: scrollView.contentOffset.y + 8)
         if topPage != currentPage {
@@ -606,11 +646,11 @@ final class ComicVerticalHostController: UIViewController,
 
     // MARK: - UICollectionViewDataSource & Prefetching
 
-    func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
+    public func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
         config.pageCount
     }
 
-    func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
+    public func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
         let cell = collectionView.dequeueReusableCell(
             withReuseIdentifier: ComicVerticalPageCell.reuseID,
             for: indexPath
@@ -619,7 +659,7 @@ final class ComicVerticalHostController: UIViewController,
         return cell
     }
 
-    func collectionView(_ collectionView: UICollectionView, prefetchItemsAt indexPaths: [IndexPath]) {
+    public func collectionView(_ collectionView: UICollectionView, prefetchItemsAt indexPaths: [IndexPath]) {
         guard collectionView.bounds.width > 0 else { return }
         for indexPath in indexPaths where indexPath.item >= 0 && indexPath.item < config.pageCount {
             let target = targetPixelSize(for: indexPath.item)

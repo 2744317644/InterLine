@@ -3,6 +3,7 @@ import Foundation
 import Security
 import InterLineCore
 import CurlEngine
+import ComicFeature
 
 struct AliyunQRLogin: Equatable, Sendable {
     let qrCodeURL: URL

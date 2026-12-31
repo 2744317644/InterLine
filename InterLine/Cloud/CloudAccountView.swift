@@ -1,6 +1,7 @@
 import SwiftUI
 import InterLineCore
 import CurlEngine
+import ComicFeature
 
 extension CloudProvider {
     var symbolName: String {

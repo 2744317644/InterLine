@@ -3,10 +3,12 @@ import SwiftData
 import SwiftUI
 import InterLineCore
 import CurlEngine
+import ComicFeature
 
 /// 阅读入口：异步打开 EPUB，成功后展示 ReaderContent。
 struct ReaderScreen: View {
     let book: Book
+    let sync: any ReadingSyncTriggering
 
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
@@ -22,7 +24,7 @@ struct ReaderScreen: View {
     var body: some View {
         Group {
             if let viewModel {
-                ReaderContent(viewModel: viewModel, globalReaderSettings: settingsStore)
+                ReaderContent(viewModel: viewModel, globalReaderSettings: settingsStore, sync: sync)
                     .environmentObject(viewModel.settingsStore)
                     .readingAwake()
             } else if let errorMessage {
@@ -77,11 +79,10 @@ struct ReaderScreen: View {
 private struct ReaderContent: View {
     @Bindable var viewModel: ReaderViewModel
     let globalReaderSettings: ReaderSettingsStore
+    let sync: any ReadingSyncTriggering
     @EnvironmentObject private var settingsStore: ReaderSettingsStore
-    @EnvironmentObject private var comics: ComicSettingsStore
     @EnvironmentObject private var interaction: ReaderInteractionStore
     @EnvironmentObject private var highRefresh: HighRefreshManager
-    @EnvironmentObject private var webdav: WebDAVStore
     @Environment(\.dismiss) private var dismiss
     @Environment(\.exitReader) private var exitReader
     @Environment(\.scenePhase) private var scenePhase
@@ -206,12 +207,10 @@ private struct ReaderContent: View {
             .onChange(of: scenePhase, initial: true) { (oldPhase: ScenePhase, phase: ScenePhase) in
                 viewModel.scenePhaseChanged(isActive: phase == ScenePhase.active, background: phase == ScenePhase.background)
                 if oldPhase == .active && phase != .active {
-                    webdav.triggerAutoSyncOnBackground(
+                    sync.triggerAutoSyncOnBackground(
                         container: viewModel.context.container,
-                        readerStore: globalReaderSettings,
-                        comicStore: comics,
-                        interactionStore: interaction,
-                        highRefreshManager: highRefresh
+                        minimumInterval: 5,
+                        now: Date()
                     )
                 }
             }
@@ -228,13 +227,7 @@ private struct ReaderContent: View {
 
     private func saveOnDisappear() {
         _ = viewModel.flushProgress()
-        webdav.triggerAutoSyncOnExit(
-            container: viewModel.context.container,
-            readerStore: globalReaderSettings,
-            comicStore: comics,
-            interactionStore: interaction,
-            highRefreshManager: highRefresh
-        )
+        sync.triggerAutoSyncOnExit(container: viewModel.context.container)
     }
 
     private var saveAlert: some View {

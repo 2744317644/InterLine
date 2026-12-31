@@ -2,6 +2,7 @@ import Foundation
 import UIKit
 import InterLineCore
 import CurlEngine
+import ComicFeature
 
 /// Bangumi 搜索结果摘要（对应 POST /v0/search/subjects、GET /v0/subjects/{id}/subjects 或直接按 ID 检索返回的条目）。
 struct BangumiSubjectSummary: Identifiable, Hashable, Sendable {

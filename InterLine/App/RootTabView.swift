@@ -3,6 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 import InterLineCore
 import CurlEngine
+import ComicFeature
 
 enum RootTab: Hashable {
     case library, stats, settings, search
@@ -38,13 +39,7 @@ struct RootTabView: View {
             if phase != .active {
                 pendingDeletion.flush()
             } else {
-                webdav.triggerAutoSyncOnForeground(
-                    container: context.container,
-                    readerStore: readerSettings,
-                    comicStore: comics,
-                    interactionStore: interaction,
-                    highRefreshManager: highRefresh
-                )
+                webdav.triggerAutoSyncOnForeground(container: context.container)
             }
         }
         .overlay {

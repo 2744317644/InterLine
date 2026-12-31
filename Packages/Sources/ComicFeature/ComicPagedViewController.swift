@@ -4,8 +4,8 @@ import InterLineCore
 import CurlEngine
 
 /// 漫画分页模式的尺寸与解码目标像素计算，确保页面渲染与预取命中同一缓存键。
-enum ComicPagedSizing {
-    static func baseContentSize(
+public enum ComicPagedSizing {
+    public static func baseContentSize(
         for index: Int,
         viewport: CGSize,
         fit: String,
@@ -27,7 +27,7 @@ enum ComicPagedSizing {
         }
     }
 
-    static func targetPixelSize(
+    public static func targetPixelSize(
         for index: Int,
         viewport: CGSize,
         isDouble: Bool,
@@ -45,39 +45,63 @@ enum ComicPagedSizing {
 }
 
 /// 传给 UIKit 分页宿主的不可变配置快照，用于精确识别需要重建或仅刷新视觉的属性。
-struct ComicPagerConfig: Equatable {
-    let layout: ComicSpread
-    let rtl: Bool
-    let fit: String
-    let doubleTapZoomEnabled: Bool
-    let doubleZoom: CGFloat
-    let renderOptions: ComicPageRenderOptions
-    let background: ComicBackground
-    let pageTurnStyle: ComicPageTurnStyle
-    let edgeRatio: Double
-    let tapZones: ReaderTapZoneLayout
+public struct ComicPagerConfig: Equatable {
+    public let layout: ComicSpread
+    public let rtl: Bool
+    public let fit: String
+    public let doubleTapZoomEnabled: Bool
+    public let doubleZoom: CGFloat
+    public let renderOptions: ComicPageRenderOptions
+    public let background: ComicBackground
+    public let pageTurnStyle: ComicPageTurnStyle
+    public let edgeRatio: Double
+    public let tapZones: ReaderTapZoneLayout
 
-    var animatePageTurn: Bool { pageTurnStyle != .none }
-    var usesCurl: Bool { pageTurnStyle == .curl }
-    var usesMetalPager: Bool { pageTurnStyle == .curl || pageTurnStyle == .slide }
-    var canZoom: Bool { !layout.double }
+    public var animatePageTurn: Bool { pageTurnStyle != .none }
+    public var usesCurl: Bool { pageTurnStyle == .curl }
+    public var usesMetalPager: Bool { pageTurnStyle == .curl || pageTurnStyle == .slide }
+    public var canZoom: Bool { !layout.double }
+
+    public init(
+        layout: ComicSpread,
+        rtl: Bool,
+        fit: String,
+        doubleTapZoomEnabled: Bool,
+        doubleZoom: CGFloat,
+        renderOptions: ComicPageRenderOptions,
+        background: ComicBackground,
+        pageTurnStyle: ComicPageTurnStyle,
+        edgeRatio: Double,
+        tapZones: ReaderTapZoneLayout
+    ) {
+        self.layout = layout
+        self.rtl = rtl
+        self.fit = fit
+        self.doubleTapZoomEnabled = doubleTapZoomEnabled
+        self.doubleZoom = doubleZoom
+        self.renderOptions = renderOptions
+        self.background = background
+        self.pageTurnStyle = pageTurnStyle
+        self.edgeRatio = edgeRatio
+        self.tapZones = tapZones
+    }
 }
 
 /// 原生 UIKit `UIPageViewController(.scroll)` 漫画分页视图：
 /// 与小说阅读器及系统「照片」共享同一套硬件加速分页物理引擎、跟手惯性与原生 `UIScrollView` 缩放手感；
 /// 翻页效果选「卷页」时无缝叠加自研 `MetalCurlPager`（空闲透传保留原生 1×–4× 缩放）。
-struct ComicPagedRepresentable: UIViewControllerRepresentable {
-    let source: ComicPageSource
-    let pageIndex: Int
-    let lastChangeAnimated: Bool
-    let config: ComicPagerConfig
-    let snapshotter: ComicCanvasSnapshotter
-    var highRefresh: HighRefreshManager? = nil
-    let onPageChanged: (Int) -> Void
-    let onToggleChrome: () -> Void
-    let onHideChrome: () -> Void
+public struct ComicPagedRepresentable: UIViewControllerRepresentable {
+    public let source: ComicPageSource
+    public let pageIndex: Int
+    public let lastChangeAnimated: Bool
+    public let config: ComicPagerConfig
+    public let snapshotter: ComicCanvasSnapshotter
+    public var highRefresh: HighRefreshManager? = nil
+    public let onPageChanged: (Int) -> Void
+    public let onToggleChrome: () -> Void
+    public let onHideChrome: () -> Void
 
-    func makeUIViewController(context: Context) -> ComicPagerHostController {
+    public func makeUIViewController(context: Context) -> ComicPagerHostController {
         let controller = ComicPagerHostController(
             source: source,
             initialPage: pageIndex,
@@ -99,7 +123,7 @@ struct ComicPagedRepresentable: UIViewControllerRepresentable {
         return controller
     }
 
-    func updateUIViewController(_ controller: ComicPagerHostController, context: Context) {
+    public func updateUIViewController(_ controller: ComicPagerHostController, context: Context) {
         snapshotter.attach(
             viewController: controller,
             preparePage: { [weak controller] page in
@@ -118,11 +142,33 @@ struct ComicPagedRepresentable: UIViewControllerRepresentable {
             onHideChrome: onHideChrome
         )
     }
+
+    public init(
+        source: ComicPageSource,
+        pageIndex: Int,
+        lastChangeAnimated: Bool,
+        config: ComicPagerConfig,
+        snapshotter: ComicCanvasSnapshotter,
+        highRefresh: HighRefreshManager? = nil,
+        onPageChanged: @escaping (Int) -> Void,
+        onToggleChrome: @escaping () -> Void,
+        onHideChrome: @escaping () -> Void
+    ) {
+        self.source = source
+        self.pageIndex = pageIndex
+        self.lastChangeAnimated = lastChangeAnimated
+        self.config = config
+        self.snapshotter = snapshotter
+        self.highRefresh = highRefresh
+        self.onPageChanged = onPageChanged
+        self.onToggleChrome = onToggleChrome
+        self.onHideChrome = onHideChrome
+    }
 }
 
 /// 托管 `UIPageViewController(transitionStyle: .scroll)` 与可选 `MetalCurlPager` 的宿主控制器：
 /// 处理 LTR/RTL 数据源、0ms 翻页热区点击、中心区/放大态双击缩放、滑页自动收起工具栏与邻居预取。
-final class ComicPagerHostController: UIViewController,
+public final class ComicPagerHostController: UIViewController,
     UIPageViewControllerDataSource,
     UIPageViewControllerDelegate,
     UIGestureRecognizerDelegate
@@ -146,7 +192,7 @@ final class ComicPagerHostController: UIViewController,
     private var lastViewportSize: CGSize = .zero
     private weak var highRefresh: HighRefreshManager?
 
-    init(
+    public init(
         source: ComicPageSource,
         initialPage: Int,
         config: ComicPagerConfig,
@@ -171,13 +217,13 @@ final class ComicPagerHostController: UIViewController,
     }
 
     @available(*, unavailable)
-    required init?(coder: NSCoder) {
+    public required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
 
     deinit {}
 
-    override func viewDidLoad() {
+    public override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = config.background.uiColor
 
@@ -222,7 +268,7 @@ final class ComicPagerHostController: UIViewController,
         syncCurlPager()
     }
 
-    override func viewDidLayoutSubviews() {
+    public override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         let currentSize = view.bounds.size
         guard currentSize.width > 0, currentSize.height > 0, currentSize != lastViewportSize else { return }
@@ -235,7 +281,7 @@ final class ComicPagerHostController: UIViewController,
 
     // MARK: - 来自 SwiftUI 的同步更新
 
-    func update(
+    public func update(
         pageIndex: Int,
         lastChangeAnimated: Bool,
         config newConfig: ComicPagerConfig,
@@ -327,7 +373,7 @@ final class ComicPagerHostController: UIViewController,
     }
 
     /// 退出目录页前同步切到目标页并刷新视图树，确保缩放返回快照直接包含目标页画面。
-    func prepareForSnapshot(at page: Int) {
+    public func prepareForSnapshot(at page: Int) {
         guard config.layout.count > 0 else { return }
         stopActiveSlideTransition()
         curlCoordinator.clearPendingAndResetPager()
@@ -340,7 +386,7 @@ final class ComicPagerHostController: UIViewController,
     }
 
     /// 精确采集当前阅读页（单页或双页对开）在屏幕全局坐标系中的真实显示区域与画面，排除上下留白边。
-    func captureHeroPage(at page: Int, afterUpdates: Bool) -> ComicHeroCapture? {
+    public func captureHeroPage(at page: Int, afterUpdates: Bool) -> ComicHeroCapture? {
         guard config.layout.count > 0, view.window != nil, view.bounds.width > 1, view.bounds.height > 1 else {
             return nil
         }
@@ -662,7 +708,7 @@ final class ComicPagerHostController: UIViewController,
 
     // MARK: - UIPageViewControllerDataSource
 
-    func pageViewController(
+    public func pageViewController(
         _ pageViewController: UIPageViewController,
         viewControllerBefore viewController: UIViewController
     ) -> UIViewController? {
@@ -672,7 +718,7 @@ final class ComicPagerHostController: UIViewController,
         return makeSpreadController(anchor: target)
     }
 
-    func pageViewController(
+    public func pageViewController(
         _ pageViewController: UIPageViewController,
         viewControllerAfter viewController: UIViewController
     ) -> UIViewController? {
@@ -684,7 +730,7 @@ final class ComicPagerHostController: UIViewController,
 
     // MARK: - UIPageViewControllerDelegate
 
-    func pageViewController(
+    public func pageViewController(
         _ pageViewController: UIPageViewController,
         willTransitionTo pendingViewControllers: [UIViewController]
     ) {
@@ -695,7 +741,7 @@ final class ComicPagerHostController: UIViewController,
         }
     }
 
-    func pageViewController(
+    public func pageViewController(
         _ pageViewController: UIPageViewController,
         didFinishAnimating finished: Bool,
         previousViewControllers: [UIViewController],
@@ -778,7 +824,7 @@ final class ComicPagerHostController: UIViewController,
 
     // MARK: - UIGestureRecognizerDelegate
 
-    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+    public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         if gestureRecognizer === doubleTapGesture {
             guard config.canZoom, config.doubleTapZoomEnabled else { return false }
             if currentSpreadController?.isZoomed == true { return true }
@@ -823,8 +869,8 @@ final class ComicPagerHostController: UIViewController,
 
 /// 单个分页槽位控制器：单页采用原生 `UIScrollView` 实现 Apple Photos 级围绕焦点缩放、惯性拖动与适配滚动；
 /// 双页对开按 LTR/RTL 并排展示两页。
-final class ComicSpreadPageViewController: UIViewController, UIScrollViewDelegate {
-    let anchor: Int
+public final class ComicSpreadPageViewController: UIViewController, UIScrollViewDelegate {
+    public let anchor: Int
     private let source: ComicPageSource
     private var config: ComicPagerConfig
     private weak var highRefresh: HighRefreshManager?
@@ -843,11 +889,11 @@ final class ComicSpreadPageViewController: UIViewController, UIScrollViewDelegat
     private var lastLayoutSize: CGSize = .zero
     private var loadedSingleImageSize: CGSize?
 
-    var isZoomed: Bool {
+    public var isZoomed: Bool {
         scrollView.zoomScale > 1.01
     }
 
-    init(
+    public init(
         source: ComicPageSource,
         anchor: Int,
         config: ComicPagerConfig,
@@ -863,7 +909,7 @@ final class ComicSpreadPageViewController: UIViewController, UIScrollViewDelegat
     }
 
     @available(*, unavailable)
-    required init?(coder: NSCoder) {
+    public required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
 
@@ -871,7 +917,7 @@ final class ComicSpreadPageViewController: UIViewController, UIScrollViewDelegat
         loadTask?.cancel()
     }
 
-    override func viewDidLoad() {
+    public override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .clear
 
@@ -920,7 +966,7 @@ final class ComicSpreadPageViewController: UIViewController, UIScrollViewDelegat
         applyAppearance()
     }
 
-    override func viewDidLayoutSubviews() {
+    public override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         let boundsSize = view.bounds.size
         guard boundsSize.width > 0, boundsSize.height > 0 else { return }
@@ -933,7 +979,7 @@ final class ComicSpreadPageViewController: UIViewController, UIScrollViewDelegat
         }
     }
 
-    func apply(config newConfig: ComicPagerConfig) {
+    public func apply(config newConfig: ComicPagerConfig) {
         let needsReload = config.fit != newConfig.fit || config.renderOptions != newConfig.renderOptions
         let fitChanged = config.fit != newConfig.fit
         config = newConfig
@@ -947,14 +993,14 @@ final class ComicSpreadPageViewController: UIViewController, UIScrollViewDelegat
         }
     }
 
-    func resetZoom() {
+    public func resetZoom() {
         guard scrollView.zoomScale != 1.0 else { return }
         scrollView.setZoomScale(1.0, animated: false)
         centerScrollContent()
     }
 
     /// 原生围绕点击坐标双击缩放，再双击平滑还原至 1x。
-    func toggleZoom(at pointInView: CGPoint, targetScale: CGFloat) {
+    public func toggleZoom(at pointInView: CGPoint, targetScale: CGFloat) {
         guard config.canZoom else { return }
         if scrollView.zoomScale > 1.01 {
             scrollView.setZoomScale(1.0, animated: true)
@@ -974,7 +1020,7 @@ final class ComicSpreadPageViewController: UIViewController, UIScrollViewDelegat
     }
 
     /// 提取当前页或当前对开在全局窗口坐标系中的精确画面与显示矩形（剔除上下留白边）。
-    func captureHeroPage(
+    public func captureHeroPage(
         preferredPage: Int,
         afterUpdates: Bool,
         inHost hostView: UIView
@@ -1190,42 +1236,42 @@ final class ComicSpreadPageViewController: UIViewController, UIScrollViewDelegat
 
     // MARK: - UIScrollViewDelegate
 
-    func viewForZooming(in scrollView: UIScrollView) -> UIView? {
+    public func viewForZooming(in scrollView: UIScrollView) -> UIView? {
         config.canZoom ? singleImageView : nil
     }
 
-    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+    public func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         onHideChrome()
         if isZoomed && panHighRefreshLease == nil {
             panHighRefreshLease = highRefresh?.acquire(reason: .comicZoom)
         }
     }
 
-    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+    public func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
         if !decelerate {
             panHighRefreshLease?.release()
             panHighRefreshLease = nil
         }
     }
 
-    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+    public func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
         panHighRefreshLease?.release()
         panHighRefreshLease = nil
     }
 
-    func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with view: UIView?) {
+    public func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with view: UIView?) {
         onHideChrome()
         if zoomHighRefreshLease == nil {
             zoomHighRefreshLease = highRefresh?.acquire(reason: .comicZoom)
         }
     }
 
-    func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
+    public func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
         zoomHighRefreshLease?.release()
         zoomHighRefreshLease = nil
     }
 
-    func scrollViewDidZoom(_ scrollView: UIScrollView) {
+    public func scrollViewDidZoom(_ scrollView: UIScrollView) {
         centerScrollContent()
     }
 

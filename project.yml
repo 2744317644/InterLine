@@ -23,6 +23,8 @@ targets:
         product: InterLineCore
       - package: InterLinePackages
         product: CurlEngine
+      - package: InterLinePackages
+        product: ComicFeature
       - package: Readium
         product: ReadiumShared
       - package: Readium
@@ -88,6 +90,8 @@ targets:
         product: InterLineCore
       - package: InterLinePackages
         product: CurlEngine
+      - package: InterLinePackages
+        product: ComicFeature
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES

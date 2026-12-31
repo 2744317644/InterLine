@@ -5,12 +5,12 @@ import SwiftUI
 import InterLineCore
 import CurlEngine
 
-struct ComicSpread: Equatable {
-    let count: Int
-    let double: Bool
-    let coverAlone: Bool
+public struct ComicSpread: Equatable {
+    public let count: Int
+    public let double: Bool
+    public let coverAlone: Bool
 
-    func pages(at index: Int) -> [Int] {
+    public func pages(at index: Int) -> [Int] {
         guard count > 0 else { return [] }
         let page = min(max(index, 0), count - 1)
         guard double, !(coverAlone && page == 0) else { return [page] }
@@ -19,54 +19,64 @@ struct ComicSpread: Equatable {
         return first + 1 < count ? [first, first + 1] : [first]
     }
 
-    func progress(at index: Int) -> Double {
+    public func progress(at index: Int) -> Double {
         guard let last = pages(at: index).last else { return 0 }
         return count > 1 ? Double(last) / Double(count - 1) : 1
     }
 
-    func target(from index: Int, forward: Bool) -> Int {
+    public func target(from index: Int, forward: Bool) -> Int {
         let current = pages(at: index)
         guard let first = current.first, let last = current.last else { return index }
         if forward { return last + 1 < count ? last + 1 : first }
         return pages(at: max(0, first - 1)).first ?? first
     }
+
+    public init(
+        count: Int,
+        double: Bool,
+        coverAlone: Bool
+    ) {
+        self.count = count
+        self.double = double
+        self.coverAlone = coverAlone
+    }
 }
 
 @MainActor
 @Observable
-final class ComicReaderViewModel {
-    let book: Book
-    let source: ComicPageSource
-    private(set) var currentPageIndex: Int
-    private(set) var spread: ComicSpread
-    private(set) var atBottom = false
+public final class ComicReaderViewModel {
+    public let book: Book
+    public let source: ComicPageSource
+    public private(set) var currentPageIndex: Int
+    public private(set) var spread: ComicSpread
+    public private(set) var atBottom = false
     /// 记录最近一次切页是否要求翻页动画（点击翻页、音量键、自动翻页为 true；缩略图/书签跳转为 false）。
-    @ObservationIgnored private(set) var lastChangeAnimated = false
-    var saveFailed = false
+    @ObservationIgnored public private(set) var lastChangeAnimated = false
+    public var saveFailed = false
     /// 已收藏的页码（升序），与电子书的 Locator 书签分开编码。
-    private(set) var bookmarks: [Int] = []
-    var bookmarkError: String?
+    public private(set) var bookmarks: [Int] = []
+    public var bookmarkError: String?
     @ObservationIgnored private var canSaveBookmarks = true
     @ObservationIgnored private let session = ReadingSession()
     @ObservationIgnored private let context: ModelContext
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var active = false
     @ObservationIgnored private var focusedPage: Int?
-    var pageCount: Int { source.pageCount }
-    var lastVisible: Int { atBottom ? pageCount - 1 : spread.pages(at: currentPageIndex).last ?? currentPageIndex }
-    var visibleProgress: Double { spread.progress(at: lastVisible) }
-    var rangeLabel: String {
+    public var pageCount: Int { source.pageCount }
+    public var lastVisible: Int { atBottom ? pageCount - 1 : spread.pages(at: currentPageIndex).last ?? currentPageIndex }
+    public var visibleProgress: Double { spread.progress(at: lastVisible) }
+    public var rangeLabel: String {
         let start = currentPageIndex + 1
         return lastVisible == currentPageIndex ? "\(start)" : "\(start)–\(lastVisible + 1)"
     }
     /// 剩余页数不含当前已显示的末页；末页为「已读完」。
-    var remainingPages: Int { max(pageCount - lastVisible - 1, 0) }
-    var remainingLabel: String {
+    public var remainingPages: Int { max(pageCount - lastVisible - 1, 0) }
+    public var remainingLabel: String {
         if pageCount == 0 { return "加载中…" }
         return remainingPages == 0 ? "已读完" : "还剩 \(remainingPages) 页"
     }
 
-    init(book: Book, source: ComicPageSource, context: ModelContext) {
+    public init(book: Book, source: ComicPageSource, context: ModelContext) {
         self.book = book
         self.source = source
         self.context = context
@@ -89,7 +99,7 @@ final class ComicReaderViewModel {
         saveTask?.cancel()
     }
 
-    func configure(_ layout: ComicSpread) {
+    public func configure(_ layout: ComicSpread) {
         guard layout != spread || atBottom else { return }
         let target = atBottom ? lastVisible : (focusedPage ?? currentPageIndex)
         focusedPage = target
@@ -100,13 +110,13 @@ final class ComicReaderViewModel {
         scheduleSave()
     }
 
-    func setBottom(_ reached: Bool) {
+    public func setBottom(_ reached: Bool) {
         guard reached != atBottom else { return }
         atBottom = reached
         scheduleSave()
     }
 
-    func setPage(_ index: Int, animated: Bool = false) {
+    public func setPage(_ index: Int, animated: Bool = false) {
         guard let page = spread.pages(at: index).first else { return }
         focusedPage = min(pageCount - 1, max(0, index))
         if atBottom, (spread.pages(at: page).last ?? page) < pageCount - 1 {
@@ -120,7 +130,7 @@ final class ComicReaderViewModel {
 
     /// 音量键与自动翻页共用：按当前对开布局前进/后退一屏，到末尾或开头返回 false。
     @discardableResult
-    func turnPage(forward: Bool, animated: Bool = true) -> Bool {
+    public func turnPage(forward: Bool, animated: Bool = true) -> Bool {
         let pages = spread.pages(at: currentPageIndex)
         guard !pages.isEmpty else { return false }
         if forward {
@@ -138,12 +148,12 @@ final class ComicReaderViewModel {
     // MARK: - 书签
 
     /// 当前屏（单页或对开）内已有的书签。
-    var visibleBookmark: Int? {
+    public var visibleBookmark: Int? {
         let pages = spread.pages(at: currentPageIndex)
         return bookmarks.first { pages.contains($0) }
     }
 
-    func toggleBookmark() {
+    public func toggleBookmark() {
         var updated = bookmarks
         if let mark = visibleBookmark {
             updated.removeAll { $0 == mark }
@@ -154,7 +164,7 @@ final class ComicReaderViewModel {
         saveBookmarks(updated)
     }
 
-    func toggleBookmark(at page: Int) {
+    public func toggleBookmark(at page: Int) {
         guard page >= 0, page < pageCount else { return }
         var updated = bookmarks
         if updated.contains(page) {
@@ -166,7 +176,7 @@ final class ComicReaderViewModel {
         saveBookmarks(updated)
     }
 
-    func deleteBookmark(_ page: Int) {
+    public func deleteBookmark(_ page: Int) {
         saveBookmarks(bookmarks.filter { $0 != page })
     }
 
@@ -186,7 +196,7 @@ final class ComicReaderViewModel {
         }
     }
 
-    func sceneChanged(active: Bool) {
+    public func sceneChanged(active: Bool) {
         self.active = active
         if active {
             session.resume()
@@ -195,7 +205,7 @@ final class ComicReaderViewModel {
     }
 
     @discardableResult
-    func flush() -> Bool {
+    public func flush() -> Bool {
         saveTask?.cancel()
         session.pause()
         persist()
@@ -211,7 +221,7 @@ final class ComicReaderViewModel {
         }
     }
 
-    func persist() {
+    public func persist() {
         let progress = visibleProgress
         do {
             if active { session.checkpoint() }

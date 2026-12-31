@@ -2,6 +2,7 @@ import Foundation
 import WebKit
 import InterLineCore
 import CurlEngine
+import ComicFeature
 
 /// 章尾空白页防护：
 /// 轻小说等流式 EPUB 章节末尾常残留 `<p><br/></p>`、`&nbsp;` / 全角空格空段、尾部 `margin-block-end` / `padding-block-end`

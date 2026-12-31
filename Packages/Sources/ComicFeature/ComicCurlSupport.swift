@@ -7,7 +7,7 @@ import CurlEngine
 /// 直接从 `ComicPageSource` 异步解码单页或双页对开位图并在后台线程完成整屏合成与 `MTLTexture` 上传，
 /// 无需 WebView 截图或往返导航，主线程零阻塞喂给 `MetalCurlPager`。
 @MainActor
-enum ComicCurlSnapshotComposer {
+public enum ComicCurlSnapshotComposer {
     private struct SendableDeviceBox: @unchecked Sendable {
         let device: MTLDevice?
         let queue: MTLCommandQueue?
@@ -20,7 +20,7 @@ enum ComicCurlSnapshotComposer {
         let isBlank: Bool
     }
 
-    static func composeView(
+    public static func composeView(
         forAnchor anchor: Int,
         source: ComicPageSource,
         config: ComicPagerConfig,

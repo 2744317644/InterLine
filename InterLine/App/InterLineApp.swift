@@ -3,6 +3,7 @@ import SwiftUI
 import UIKit
 import InterLineCore
 import CurlEngine
+import ComicFeature
 
 @main
 struct InterLineApp: App {

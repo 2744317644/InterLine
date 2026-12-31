@@ -1,6 +1,7 @@
 import SwiftUI
 import InterLineCore
 import CurlEngine
+import ComicFeature
 
 protocol ReadingOption: CaseIterable, Hashable {
     var displayName: String { get }

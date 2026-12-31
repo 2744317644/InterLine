@@ -5,18 +5,18 @@ import CurlEngine
 
 /// 漫画底部缩略图胶片进度条：均匀采样整本漫画页面作为背景胶片，当前页以高亮缩略图浮于其上；
 /// 支持左右拖动实时预览跳转、点按胶片任意位置直达、轻点当前高亮缩略图输入目标页码。
-struct ComicThumbnailScrubber: View {
-    let source: ComicPageSource
+public struct ComicThumbnailScrubber: View {
+    public let source: ComicPageSource
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let currentPage: Int
-    let progress: Double
-    let mirrored: Bool
-    let pageLabel: (Int) -> String
-    let onSelectPage: (Int) -> Void
-    let onTapJump: () -> Void
-    let onAdjust: (Bool) -> Void
+    public let currentPage: Int
+    public let progress: Double
+    public let mirrored: Bool
+    public let pageLabel: (Int) -> String
+    public let onSelectPage: (Int) -> Void
+    public let onTapJump: () -> Void
+    public let onAdjust: (Bool) -> Void
     /// 拖动预览要展示的页面：对开模式下为两页。
-    var previewPages: (Int) -> [Int] = { [$0] }
+    public var previewPages: (Int) -> [Int] = { [$0] }
 
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.displayScale) private var displayScale
@@ -49,7 +49,7 @@ struct ComicThumbnailScrubber: View {
         return min(1, max(0, progress))
     }
 
-    static func sampledPages(count: Int, slots: Int, mirrored: Bool) -> [Int] {
+    public static func sampledPages(count: Int, slots: Int, mirrored: Bool) -> [Int] {
         guard count > 0, slots > 0 else { return [] }
         let actual = min(count, slots)
         let indices: [Int]
@@ -63,7 +63,7 @@ struct ComicThumbnailScrubber: View {
         return mirrored ? indices.reversed() : indices
     }
 
-    var body: some View {
+    public var body: some View {
         GeometryReader { proxy in
             let capsuleWidth = max(1, proxy.size.width)
             let horizontalInset: CGFloat = isCompact ? 16 : 20
@@ -298,16 +298,38 @@ struct ComicThumbnailScrubber: View {
             activeThumb = (page, image)
         }
     }
+
+    public init(
+        source: ComicPageSource,
+        currentPage: Int,
+        progress: Double,
+        mirrored: Bool,
+        pageLabel: @escaping (Int) -> String,
+        onSelectPage: @escaping (Int) -> Void,
+        onTapJump: @escaping () -> Void,
+        onAdjust: @escaping (Bool) -> Void,
+        previewPages: @escaping (Int) -> [Int] = { [$0] }
+    ) {
+        self.source = source
+        self.currentPage = currentPage
+        self.progress = progress
+        self.mirrored = mirrored
+        self.pageLabel = pageLabel
+        self.onSelectPage = onSelectPage
+        self.onTapJump = onTapJump
+        self.onAdjust = onAdjust
+        self.previewPages = previewPages
+    }
 }
 
 /// 纵向滚动模式右侧竖向胶卷缩略图栏（1:1 复刻 Apple Books 固定版式右侧竖条缩略图）：
 /// 均匀采样全本漫画页面从上到下排布，当前页高亮框实时跟随，支持点击或上下拖动实时跳转。
-struct ComicVerticalFilmstripSidebar: View {
-    let source: ComicPageSource
+public struct ComicVerticalFilmstripSidebar: View {
+    public let source: ComicPageSource
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let currentPage: Int
-    let progress: Double
-    let onSelectPage: (Int) -> Void
+    public let currentPage: Int
+    public let progress: Double
+    public let onSelectPage: (Int) -> Void
 
     @Environment(\.displayScale) private var displayScale
     @State private var stripThumbs: [Int: UIImage] = [:]
@@ -328,7 +350,7 @@ struct ComicVerticalFilmstripSidebar: View {
         return min(1, max(0, progress))
     }
 
-    var body: some View {
+    public var body: some View {
         GeometryReader { proxy in
             let verticalInset: CGFloat = 10
             let trackHeight = max(thumbHeight, proxy.size.height - verticalInset * 2)
@@ -467,6 +489,18 @@ struct ComicVerticalFilmstripSidebar: View {
         if let image = await source.thumbnail(at: page, maxPixelSize: maxPixel), !Task.isCancelled {
             activeThumb = (page, image)
         }
+    }
+
+    public init(
+        source: ComicPageSource,
+        currentPage: Int,
+        progress: Double,
+        onSelectPage: @escaping (Int) -> Void
+    ) {
+        self.source = source
+        self.currentPage = currentPage
+        self.progress = progress
+        self.onSelectPage = onSelectPage
     }
 }
 

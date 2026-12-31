@@ -1,6 +1,7 @@
 import Foundation
 import InterLineCore
 import CurlEngine
+import ComicFeature
 
 /// 维护者内置的开放平台应用凭证（可选）。
 ///

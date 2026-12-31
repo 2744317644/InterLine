@@ -7,6 +7,7 @@ import UIKit
 import WebKit
 import InterLineCore
 import CurlEngine
+import ComicFeature
 
 struct TOCEntry: Identifiable {
     let id = UUID()

@@ -2,6 +2,7 @@ import Foundation
 import SwiftUI
 import InterLineCore
 import CurlEngine
+import ComicFeature
 
 enum CloudClientFactory {
     static func make(

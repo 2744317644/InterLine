@@ -3,10 +3,10 @@ import UIKit
 import InterLineCore
 import CurlEngine
 
-enum ComicSettingsCategory: String, CaseIterable, Hashable {
+public enum ComicSettingsCategory: String, CaseIterable, Hashable {
     case image, page
 
-    var displayName: String {
+    public var displayName: String {
         switch self {
         case .image: return "画面"
         case .page: return "翻页"
@@ -15,17 +15,17 @@ enum ComicSettingsCategory: String, CaseIterable, Hashable {
 }
 
 /// 漫画阅读界面一级原生 Menu 按钮：与电子书一级 `...` 菜单保持一致，点击「漫画设置」立即弹出二级面板。
-struct ComicQuickMenu: View {
-    @ObservedObject var settingsStore: ComicSettingsStore
-    var compact = false
-    var icon = "ellipsis"
+public struct ComicQuickMenu: View {
+    @ObservedObject public var settingsStore: ComicSettingsStore
+    public var compact = false
+    public var icon = "ellipsis"
     @AppStorage("reading.lockPortrait") private var lockPortrait = false
     @AppStorage("reading.awake") private var awake = false
-    let onOpenSettings: () -> Void
+    public let onOpenSettings: () -> Void
 
     private var settings: ComicReaderSettings { settingsStore.settings }
 
-    var body: some View {
+    public var body: some View {
         if compact {
             Menu {
                 menuContent
@@ -82,6 +82,18 @@ struct ComicQuickMenu: View {
             }
         )
     }
+
+    public init(
+        settingsStore: ComicSettingsStore,
+        compact: Bool = false,
+        icon: String = "ellipsis",
+        onOpenSettings: @escaping () -> Void
+    ) {
+        self.settingsStore = settingsStore
+        self.compact = compact
+        self.icon = icon
+        self.onOpenSettings = onOpenSettings
+    }
 }
 
 private enum ComicCustomizeRoute: Hashable {
@@ -91,8 +103,8 @@ private enum ComicCustomizeRoute: Hashable {
 /// 漫画阅读界面二级「漫画设置」面板（对齐电子书 Apple Books 样式）：
 /// 顶部圆形玻璃关闭按钮 + 左对齐标题、阅读模式与快捷菜单胶囊行、
 /// 亮度滑块、3 列背景主题卡片与底部「自定义」入口（以原生 `.large` 弹窗拉起「自定义设置」）。
-struct ComicSettingsFlow: View {
-    @ObservedObject var settingsStore: ComicSettingsStore
+public struct ComicSettingsFlow: View {
+    @ObservedObject public var settingsStore: ComicSettingsStore
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -109,7 +121,7 @@ struct ComicSettingsFlow: View {
 
     private var settings: ComicReaderSettings { settingsStore.settings }
 
-    init(settingsStore: ComicSettingsStore, initialCategory: ComicSettingsCategory? = nil) {
+    public init(settingsStore: ComicSettingsStore, initialCategory: ComicSettingsCategory? = nil) {
         self.settingsStore = settingsStore
         self.openedDirectly = initialCategory != nil
     }
@@ -125,7 +137,7 @@ struct ComicSettingsFlow: View {
         settings.resolvedBackground.preferredColorScheme
     }
 
-    var body: some View {
+    public var body: some View {
         Group {
             if openedDirectly {
                 ComicCustomizeSheetContainer(

@@ -1,6 +1,7 @@
 import SwiftUI
 import InterLineCore
 import CurlEngine
+import ComicFeature
 
 struct SettingsView: View {
     @EnvironmentObject private var comics: ComicSettingsStore
@@ -491,24 +492,6 @@ private struct ReadingGoalSettingsView: View {
         .navigationTitle("阅读目标")
         .navigationBarTitleDisplayMode(.inline)
     }
-}
-
-// MARK: - 阅读常亮修饰器
-
-private struct ReadingAwake: ViewModifier {
-    @AppStorage("reading.awake") private var awake = false
-    @Environment(\.scenePhase) private var phase
-    func body(content: Content) -> some View {
-        content.onChange(of: phase, initial: true) { _, new in
-            UIApplication.shared.isIdleTimerDisabled = awake && new == .active
-        }
-        .onChange(of: awake) { _, enabled in UIApplication.shared.isIdleTimerDisabled = enabled && phase == .active }
-        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
-    }
-}
-
-extension View {
-    func readingAwake() -> some View { modifier(ReadingAwake()) }
 }
 
 // MARK: - 关于行间

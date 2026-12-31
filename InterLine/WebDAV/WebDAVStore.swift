@@ -4,6 +4,7 @@ import SwiftUI
 import UIKit
 import InterLineCore
 import CurlEngine
+import ComicFeature
 
 /// WebDAV 下载队列条目（供 ShelfModel 统一排队流式下载入库）。
 struct WebDAVDownloadItem: Hashable, Sendable {
@@ -16,7 +17,7 @@ struct WebDAVDownloadItem: Hashable, Sendable {
 /// - 提供轻量阅读进度/书签/阅读时长双向同步（支持退出阅读时后台静默自动同步）；
 /// - 提供复用 `LibraryBackup` 的 WebDAV 增量整库备份与恢复。
 @MainActor
-final class WebDAVStore: ObservableObject {
+final class WebDAVStore: ObservableObject, ReadingSyncTriggering {
     static let serversKey = "webdav.servers.v1"
     static let syncConfigKey = "webdav.sync.v1"
     static let syncFilename = "InterLine-sync.json"
@@ -41,6 +42,8 @@ final class WebDAVStore: ObservableObject {
     private var lastBackgroundSyncAt: Date = .distantPast
     private var lastForegroundSyncAt: Date = .distantPast
     private var activeBackgroundTaskID: UIBackgroundTaskIdentifier = .invalid
+    /// 远端偏好写回 UserDefaults 后需要重新加载的仓库集合（由 App 壳层注入，避免反向依赖特性模块）。
+    var reloadDefaults: @MainActor () -> Void = {}
 
     init(
         defaults: UserDefaults = .standard,
@@ -155,11 +158,7 @@ final class WebDAVStore: ObservableObject {
     /// 退出书籍/漫画阅读器时触发（轻防抖 350ms，等退出保存与动画收尾后静默同步）。
     @discardableResult
     func triggerAutoSyncOnExit(
-        container: ModelContainer,
-        readerStore: ReaderSettingsStore? = nil,
-        comicStore: ComicSettingsStore? = nil,
-        interactionStore: ReaderInteractionStore? = nil,
-        highRefreshManager: HighRefreshManager? = nil
+        container: ModelContainer
     ) -> Bool {
         guard syncConfig.autoSyncOnExit, selectedSyncServer != nil else { return false }
         if isSyncing {
@@ -172,13 +171,7 @@ final class WebDAVStore: ObservableObject {
             // 轻微防抖 350ms，等退出保存与动画完全收尾后再发网络请求。
             try? await Task.sleep(for: .milliseconds(350))
             guard let self, !Task.isCancelled else { return }
-            await self.runSilentSync(
-                container: container,
-                readerStore: readerStore,
-                comicStore: comicStore,
-                interactionStore: interactionStore,
-                highRefreshManager: highRefreshManager
-            )
+            await self.runSilentSync(container: container)
         }
         return true
     }
@@ -188,10 +181,6 @@ final class WebDAVStore: ObservableObject {
     @discardableResult
     func triggerAutoSyncOnBackground(
         container: ModelContainer,
-        readerStore: ReaderSettingsStore? = nil,
-        comicStore: ComicSettingsStore? = nil,
-        interactionStore: ReaderInteractionStore? = nil,
-        highRefreshManager: HighRefreshManager? = nil,
         minimumInterval: TimeInterval = 5,
         now: Date = Date()
     ) -> Bool {
@@ -214,13 +203,7 @@ final class WebDAVStore: ObservableObject {
             guard let self else { return }
             defer { self.endActiveBackgroundTask() }
             guard !Task.isCancelled else { return }
-            await self.runSilentSync(
-                container: container,
-                readerStore: readerStore,
-                comicStore: comicStore,
-                interactionStore: interactionStore,
-                highRefreshManager: highRefreshManager
-            )
+            await self.runSilentSync(container: container)
         }
         return true
     }
@@ -230,10 +213,6 @@ final class WebDAVStore: ObservableObject {
     @discardableResult
     func triggerAutoSyncOnForeground(
         container: ModelContainer,
-        readerStore: ReaderSettingsStore? = nil,
-        comicStore: ComicSettingsStore? = nil,
-        interactionStore: ReaderInteractionStore? = nil,
-        highRefreshManager: HighRefreshManager? = nil,
         minimumInterval: TimeInterval = 60,
         now: Date = Date()
     ) -> Bool {
@@ -247,45 +226,21 @@ final class WebDAVStore: ObservableObject {
         endActiveBackgroundTask()
         autoSyncTask = Task { @MainActor [weak self] in
             guard let self, !Task.isCancelled else { return }
-            await self.runSilentSync(
-                container: container,
-                readerStore: readerStore,
-                comicStore: comicStore,
-                interactionStore: interactionStore,
-                highRefreshManager: highRefreshManager
-            )
+            await self.runSilentSync(container: container)
         }
         return true
     }
 
-    private func runSilentSync(
-        container: ModelContainer,
-        readerStore: ReaderSettingsStore?,
-        comicStore: ComicSettingsStore?,
-        interactionStore: ReaderInteractionStore?,
-        highRefreshManager: HighRefreshManager?
-    ) async {
+    private func runSilentSync(container: ModelContainer) async {
         do {
-            _ = try await syncProgressNow(
-                container: container,
-                readerStore: readerStore,
-                comicStore: comicStore,
-                interactionStore: interactionStore,
-                highRefreshManager: highRefreshManager
-            )
+            _ = try await syncProgressNow(container: container)
         } catch {
             if case WebDAVError.cancelled = error { return }
             lastSyncError = error.localizedDescription
         }
         if pendingAutoSync {
             pendingAutoSync = false
-            triggerAutoSyncOnExit(
-                container: container,
-                readerStore: readerStore,
-                comicStore: comicStore,
-                interactionStore: interactionStore,
-                highRefreshManager: highRefreshManager
-            )
+            triggerAutoSyncOnExit(container: container)
         }
     }
 
@@ -293,11 +248,7 @@ final class WebDAVStore: ObservableObject {
 
     @discardableResult
     func syncProgressNow(
-        container: ModelContainer,
-        readerStore: ReaderSettingsStore? = nil,
-        comicStore: ComicSettingsStore? = nil,
-        interactionStore: ReaderInteractionStore? = nil,
-        highRefreshManager: HighRefreshManager? = nil
+        container: ModelContainer
     ) async throws -> String {
         guard let server = selectedSyncServer else {
             throw WebDAVError.serverNotFound
@@ -422,10 +373,7 @@ final class WebDAVStore: ObservableObject {
 
         if merged.applyRemotePreferences, let remotePrefs = merged.mergedSnapshot.preferences {
             remotePrefs.apply(to: defaults)
-            readerStore?.reloadFromDefaults()
-            comicStore?.reloadFromDefaults()
-            interactionStore?.reloadFromDefaults()
-            highRefreshManager?.reloadFromDefaults()
+            reloadDefaults()
         }
 
         // 5. 若合并结果相对远端有新内容，回传至 WebDAV
@@ -540,10 +488,6 @@ final class WebDAVStore: ObservableObject {
 
     func restoreLibraryFromWebDAV(
         container: ModelContainer,
-        readerStore: ReaderSettingsStore? = nil,
-        comicStore: ComicSettingsStore? = nil,
-        interactionStore: ReaderInteractionStore? = nil,
-        highRefreshManager: HighRefreshManager? = nil,
         onStatus: @escaping @MainActor (String) -> Void
     ) async throws -> String {
         guard let server = selectedSyncServer else {
@@ -631,12 +575,7 @@ final class WebDAVStore: ObservableObject {
             from: stagingDir,
             container: container,
             defaults: defaults,
-            reloadDefaults: {
-                readerStore?.reloadFromDefaults()
-                comicStore?.reloadFromDefaults()
-                interactionStore?.reloadFromDefaults()
-                highRefreshManager?.reloadFromDefaults()
-            }
+            reloadDefaults: reloadDefaults
         )
         syncConfig.lastSyncedAt = Date()
         syncConfig.lastSyncSummary = summary

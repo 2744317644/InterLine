@@ -6,35 +6,49 @@ import CurlEngine
 /// 独占管理 `MetalCurlPager` 生命周期、后台快照同步令牌与取消任务、单槽最新待播队列以及翻页节奏追踪器，
 /// 让 `ComicPagerHostController` 专注 `UIPageViewController` 视图生命周期与交互转场。
 @MainActor
-final class ComicCurlCoordinator {
-    struct QueuedTurn {
-        let target: Int
-        let animated: Bool
-        let notifySwiftUI: Bool
-        let pace: PageTurnPaceTracker.Pace
+public final class ComicCurlCoordinator {
+    public struct QueuedTurn {
+        public let target: Int
+        public let animated: Bool
+        public let notifySwiftUI: Bool
+        public let pace: PageTurnPaceTracker.Pace
+
+    public init(
+        target: Int,
+        animated: Bool,
+        notifySwiftUI: Bool,
+        pace: PageTurnPaceTracker.Pace
+    ) {
+        self.target = target
+        self.animated = animated
+        self.notifySwiftUI = notifySwiftUI
+        self.pace = pace
+    }
     }
 
-    private(set) var pager: MetalCurlPager?
+    public private(set) var pager: MetalCurlPager?
     private var snapshotTask: Task<Void, Never>?
     private var syncToken = 0
     /// 动画翻页进行中收到的「最新 1 次」待翻目标：等当前动画加速收尾后即刻执行，确保松手即停。
-    var queuedTurn: QueuedTurn?
-    var activeCurlTarget: Int?
-    var paceTracker = PageTurnPaceTracker()
+    public var queuedTurn: QueuedTurn?
+    public var activeCurlTarget: Int?
+    public var paceTracker = PageTurnPaceTracker()
+
+    public init() {}
 
     deinit {
         snapshotTask?.cancel()
     }
 
-    var isActive: Bool {
+    public var isActive: Bool {
         pager != nil
     }
 
-    func metalTurnDuration(for pace: PageTurnPaceTracker.Pace, style: ComicPageTurnStyle) -> Double {
+    public func metalTurnDuration(for pace: PageTurnPaceTracker.Pace, style: ComicPageTurnStyle) -> Double {
         style == .slide ? pace.slideDuration : pace.curlDuration
     }
 
-    func clearPendingAndResetPager(clearNeighbors: Bool = false) {
+    public func clearPendingAndResetPager(clearNeighbors: Bool = false) {
         queuedTurn = nil
         activeCurlTarget = nil
         paceTracker.reset()
@@ -45,14 +59,14 @@ final class ComicCurlCoordinator {
         }
     }
 
-    func cancelSnapshotTask() {
+    public func cancelSnapshotTask() {
         syncToken += 1
         snapshotTask?.cancel()
         snapshotTask = nil
     }
 
     /// 同步安装、更新或卸载宿主控制器上的 `MetalCurlPager`。
-    func syncPager(
+    public func syncPager(
         in host: UIViewController,
         internalScrollView: UIScrollView?,
         config: ComicPagerConfig,
@@ -113,7 +127,7 @@ final class ComicCurlCoordinator {
     }
 
     /// 异步合成并上传当前页 / 下一页 / 上一页的带 Mipmap GPU 纹理，完成后若存在排队翻页自动接力。
-    func refreshSnapshots(
+    public func refreshSnapshots(
         source: ComicPageSource,
         config: ComicPagerConfig,
         currentAnchor: Int,

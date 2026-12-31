@@ -1,6 +1,7 @@
 import SwiftUI
 import InterLineCore
 import CurlEngine
+import ComicFeature
 
 enum ShelfSort: String, CaseIterable, Identifiable {
     case title = "书名"

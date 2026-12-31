@@ -6,6 +6,7 @@ import UIKit
 import WebKit
 import InterLineCore
 import CurlEngine
+import ComicFeature
 
 // MARK: - 交互式横向卷页协同
 

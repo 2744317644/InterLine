@@ -4,6 +4,7 @@ import SwiftUI
 import UIKit
 import InterLineCore
 import CurlEngine
+import ComicFeature
 
 /// 电子书与漫画共用的元数据编辑面板：封面、书名、作者、系列、出版信息与简介。
 struct BookMetadataEditor: View {

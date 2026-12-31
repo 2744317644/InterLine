@@ -4,14 +4,22 @@ import InterLineCore
 import CurlEngine
 
 /// 漫画目录网格的数据分组模型（纯函数，支持单元测试）。
-struct ComicGridSpread: Identifiable, Hashable {
-    let id: Int
-    let pages: [Int]
+public struct ComicGridSpread: Identifiable, Hashable {
+    public let id: Int
+    public let pages: [Int]
+
+    public init(
+        id: Int,
+        pages: [Int]
+    ) {
+        self.id = id
+        self.pages = pages
+    }
 }
 
-enum ComicBookmarksGridLayoutModel {
+public enum ComicBookmarksGridLayoutModel {
     /// 将漫画页面组织为对开卡片（尊重 RTL / LTR 顺序，与 Apple Books 固定版式一致）。
-    static func allSpreads(pageCount: Int, rightToLeft: Bool) -> [ComicGridSpread] {
+    public static func allSpreads(pageCount: Int, rightToLeft: Bool) -> [ComicGridSpread] {
         guard pageCount > 0 else { return [] }
         var spreads: [ComicGridSpread] = []
         spreads.reserveCapacity((pageCount + 1) / 2)
@@ -32,7 +40,7 @@ enum ComicBookmarksGridLayoutModel {
     }
 
     /// 按行重排 2 列网格：RTL 漫画每行从右往左排（如 [27|26] [25|24]），LTR 从左往右排。
-    static func orderedForTwoColumnGrid(
+    public static func orderedForTwoColumnGrid(
         _ spreads: [ComicGridSpread],
         rightToLeft: Bool
     ) -> [ComicGridSpread?] {
@@ -55,7 +63,7 @@ enum ComicBookmarksGridLayoutModel {
     }
 
     /// 查找指定页码在 2 列网格槽位数组中的索引。
-    static func slotIndex(containingPage page: Int, in slots: [ComicGridSpread?]) -> Int? {
+    public static func slotIndex(containingPage page: Int, in slots: [ComicGridSpread?]) -> Int? {
         slots.firstIndex { spread in
             spread?.pages.contains(page) == true
         }
@@ -63,8 +71,8 @@ enum ComicBookmarksGridLayoutModel {
 }
 
 /// 纯几何辅助：计算 `.scaleAspectFit` 真实画面矩形与目录居中滚动偏移。
-enum ComicHeroGeometry {
-    static func aspectFitRect(imageSize: CGSize, in bounds: CGRect) -> CGRect {
+public enum ComicHeroGeometry {
+    public static func aspectFitRect(imageSize: CGSize, in bounds: CGRect) -> CGRect {
         guard imageSize.width > 0, imageSize.height > 0,
               bounds.width > 0, bounds.height > 0 else {
             return bounds
@@ -81,7 +89,7 @@ enum ComicHeroGeometry {
     }
 
     /// 计算将目标卡片居中显示于可视区域（扣除顶部悬浮玻璃栏与安全区）时的精确 `contentOffset.y`。
-    static func centeredOffsetY(
+    public static func centeredOffsetY(
         forItemFrame itemFrame: CGRect,
         contentHeight: CGFloat,
         viewportHeight: CGFloat,
@@ -97,20 +105,30 @@ enum ComicHeroGeometry {
 }
 
 /// 单页/对开页在 UIWindow 全局坐标系中的浮窗转场快照。
-struct ComicHeroCapture {
-    struct SinglePageFallback {
-        let page: Int
-        let image: UIImage
-        let windowFrame: CGRect
+public struct ComicHeroCapture {
+    public struct SinglePageFallback {
+        public let page: Int
+        public let image: UIImage
+        public let windowFrame: CGRect
+
+    public init(
+        page: Int,
+        image: UIImage,
+        windowFrame: CGRect
+    ) {
+        self.page = page
+        self.image = image
+        self.windowFrame = windowFrame
+    }
     }
 
-    let image: UIImage
-    let windowFrame: CGRect
-    let matchedPages: [Int]
-    let cropAlignment: Alignment
-    let singlePageFallback: SinglePageFallback?
+    public let image: UIImage
+    public let windowFrame: CGRect
+    public let matchedPages: [Int]
+    public let cropAlignment: Alignment
+    public let singlePageFallback: SinglePageFallback?
 
-    init(
+    public init(
         image: UIImage,
         windowFrame: CGRect,
         matchedPages: [Int],
@@ -126,49 +144,62 @@ struct ComicHeroCapture {
 }
 
 /// 目录网格目标页的同步坐标查询结果。
-struct ComicDirectoryTargetMatch {
-    let windowFrame: CGRect
-    let matchedPages: [Int]
-    let isWholeSpread: Bool
+public struct ComicDirectoryTargetMatch {
+    public let windowFrame: CGRect
+    public let matchedPages: [Int]
+    public let isWholeSpread: Bool
+
+    public init(
+        windowFrame: CGRect,
+        matchedPages: [Int],
+        isWholeSpread: Bool
+    ) {
+        self.windowFrame = windowFrame
+        self.matchedPages = matchedPages
+        self.isWholeSpread = isWholeSpread
+    }
 }
 
 /// 桥接 SwiftUI 阅读器与 UIKit 目录网格控制器，提供同步坐标读取与飞行期间槽位隐身控制。
 @MainActor
-final class ComicBookmarksGridBridge {
+public final class ComicBookmarksGridBridge {
     fileprivate weak var controller: ComicBookmarksGridController?
 
-    func visibleTarget(forPages pages: [Int]) -> ComicDirectoryTargetMatch? {
+    public func visibleTarget(forPages pages: [Int]) -> ComicDirectoryTargetMatch? {
         controller?.visibleTarget(forPages: pages)
     }
 
-    func thumbnailImage(for page: Int) -> UIImage? {
+    public func thumbnailImage(for page: Int) -> UIImage? {
         controller?.thumbnailImage(for: page)
     }
 
-    func setHiddenPages(_ pages: Set<Int>) {
+    public func setHiddenPages(_ pages: Set<Int>) {
         controller?.setHiddenPages(pages)
+    }
+
+    public init() {
     }
 }
 
 /// 漫画页面网格与书签视图（1:1 复刻 Apple Books 固定版式网格）：
 /// 顶部悬浮液态玻璃图标分段胶囊（全部页面网格 / 书签）与右侧圆形 `×` 关闭按钮，
 /// 下方使用原生 UIKit `UICollectionView` 承载 2 列对开缩略图网格，支持同步精准定位进入页与 120Hz 预取滚动。
-struct ComicBookmarksView: View {
-    enum Tab: Hashable {
+public struct ComicBookmarksView: View {
+    public enum Tab: Hashable {
         case pages
         case bookmarks
     }
 
-    let viewModel: ComicReaderViewModel
-    let rightToLeft: Bool
-    let background: ComicBackground
-    let initialScrollPage: Int
-    let initialMatchedPages: [Int]
-    let hiddenPages: Set<Int>
-    let gridBridge: ComicBookmarksGridBridge?
-    var onInitialLayoutReady: ((ComicDirectoryTargetMatch?) -> Void)? = nil
-    var onSelectPage: ((Int) -> Void)? = nil
-    var onClose: (() -> Void)? = nil
+    public let viewModel: ComicReaderViewModel
+    public let rightToLeft: Bool
+    public let background: ComicBackground
+    public let initialScrollPage: Int
+    public let initialMatchedPages: [Int]
+    public let hiddenPages: Set<Int>
+    public let gridBridge: ComicBookmarksGridBridge?
+    public var onInitialLayoutReady: ((ComicDirectoryTargetMatch?) -> Void)? = nil
+    public var onSelectPage: ((Int) -> Void)? = nil
+    public var onClose: (() -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -197,7 +228,7 @@ struct ComicBookmarksView: View {
         }
     }
 
-    var body: some View {
+    public var body: some View {
         ZStack(alignment: .top) {
             background.color.ignoresSafeArea()
 
@@ -326,6 +357,30 @@ struct ComicBookmarksView: View {
             )
             .ignoresSafeArea()
         }
+    }
+
+    public init(
+        viewModel: ComicReaderViewModel,
+        rightToLeft: Bool,
+        background: ComicBackground,
+        initialScrollPage: Int,
+        initialMatchedPages: [Int],
+        hiddenPages: Set<Int>,
+        gridBridge: ComicBookmarksGridBridge? = nil,
+        onInitialLayoutReady: ((ComicDirectoryTargetMatch?) -> Void)? = nil,
+        onSelectPage: ((Int) -> Void)? = nil,
+        onClose: (() -> Void)? = nil
+    ) {
+        self.viewModel = viewModel
+        self.rightToLeft = rightToLeft
+        self.background = background
+        self.initialScrollPage = initialScrollPage
+        self.initialMatchedPages = initialMatchedPages
+        self.hiddenPages = hiddenPages
+        self.gridBridge = gridBridge
+        self.onInitialLayoutReady = onInitialLayoutReady
+        self.onSelectPage = onSelectPage
+        self.onClose = onClose
     }
 }
 

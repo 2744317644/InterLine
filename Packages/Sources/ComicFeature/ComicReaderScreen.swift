@@ -5,8 +5,9 @@ import InterLineCore
 import CurlEngine
 
 /// 漫画阅读入口：按格式构建 ComicPageSource（PDF / MOBI / EPUB 图片包），失败展示原因。
-struct ComicReaderScreen: View {
-    let book: Book
+public struct ComicReaderScreen: View {
+    public let book: Book
+    public let sync: any ReadingSyncTriggering
 
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
@@ -18,10 +19,10 @@ struct ComicReaderScreen: View {
     @State private var errorMessage: String?
     @State private var attempt = 0
 
-    var body: some View {
+    public var body: some View {
         Group {
             if let viewModel, let bookSettings {
-                ComicReaderContent(viewModel: viewModel, globalComicSettings: sharedSettings)
+                ComicReaderContent(viewModel: viewModel, globalComicSettings: sharedSettings, sync: sync)
                     .environmentObject(bookSettings)
                     .readingAwake()
             } else if let message = errorMessage {
@@ -84,21 +85,28 @@ struct ComicReaderScreen: View {
             throw ComicImportError.unsupportedFormat
         }
     }
+
+    public init(
+        book: Book,
+        sync: any ReadingSyncTriggering
+    ) {
+        self.book = book
+        self.sync = sync
+    }
 }
 
 private struct ComicReaderContent: View {
     @Bindable var viewModel: ComicReaderViewModel
     let globalComicSettings: ComicSettingsStore
+    let sync: any ReadingSyncTriggering
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
     @Environment(\.exitReader) private var exitReader
     @Environment(\.scenePhase) private var scenePhase
 
     @EnvironmentObject private var settingsStore: ComicSettingsStore
-    @EnvironmentObject private var readerSettings: ReaderSettingsStore
     @EnvironmentObject private var interaction: ReaderInteractionStore
     @EnvironmentObject private var highRefresh: HighRefreshManager
-    @EnvironmentObject private var webdav: WebDAVStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var isSettingsPresented = false
@@ -152,12 +160,10 @@ private struct ComicReaderContent: View {
         .onChange(of: scenePhase, initial: true) { oldPhase, phase in
             viewModel.sceneChanged(active: phase == .active)
             if oldPhase == .active && phase != .active {
-                webdav.triggerAutoSyncOnBackground(
+                sync.triggerAutoSyncOnBackground(
                     container: context.container,
-                    readerStore: readerSettings,
-                    comicStore: globalComicSettings,
-                    interactionStore: interaction,
-                    highRefreshManager: highRefresh
+                    minimumInterval: 5,
+                    now: Date()
                 )
             }
         }
@@ -207,13 +213,7 @@ private struct ComicReaderContent: View {
             scrollHighRefreshLease?.release()
             scrollHighRefreshLease = nil
             _ = viewModel.flush()
-            webdav.triggerAutoSyncOnExit(
-                container: context.container,
-                readerStore: readerSettings,
-                comicStore: globalComicSettings,
-                interactionStore: interaction,
-                highRefreshManager: highRefresh
-            )
+            sync.triggerAutoSyncOnExit(container: context.container)
         }
         .sheet(isPresented: $isSettingsPresented) {
             ComicSettingsFlow(settingsStore: settingsStore)
@@ -758,12 +758,12 @@ private struct ComicReaderContent: View {
 
 /// 捕获漫画阅读画布中当前页的精确画面与屏幕坐标，并同步预定位目标页，供目录双向浮窗转场使用。
 @MainActor
-final class ComicCanvasSnapshotter {
+public final class ComicCanvasSnapshotter {
     private weak var hostController: UIViewController?
-    var preparePage: ((Int) -> Void)?
+    public var preparePage: ((Int) -> Void)?
     private var capturePageHandler: ((Int, Bool) -> ComicHeroCapture?)?
 
-    func attach(
+    public func attach(
         viewController: UIViewController,
         preparePage: @escaping (Int) -> Void,
         capturePage: @escaping (Int, Bool) -> ComicHeroCapture?
@@ -773,7 +773,7 @@ final class ComicCanvasSnapshotter {
         self.capturePageHandler = capturePage
     }
 
-    func capturePage(at page: Int, afterUpdates: Bool = false) -> ComicHeroCapture? {
+    public func capturePage(at page: Int, afterUpdates: Bool = false) -> ComicHeroCapture? {
         if let exact = capturePageHandler?(page, afterUpdates) {
             return exact
         }
@@ -795,6 +795,9 @@ final class ComicCanvasSnapshotter {
         }
         let windowFrame = view.convert(view.bounds, to: nil)
         return ComicHeroCapture(image: image, windowFrame: windowFrame, matchedPages: [page])
+    }
+
+    public init() {
     }
 }
 

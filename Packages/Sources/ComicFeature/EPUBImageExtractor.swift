@@ -4,7 +4,7 @@ import InterLineCore
 import CurlEngine
 
 /// ZIP 容器无法解析的具体原因，用来把「无法解析」拆成可定位的说明。
-enum EPUBArchiveFailure {
+public enum EPUBArchiveFailure {
     case fileTooSmall(byteCount: Int)
     case notZipContainer(byteCount: Int, signature: String, detectedFormat: String?)
     case missingEndRecord(byteCount: Int)
@@ -14,7 +14,7 @@ enum EPUBArchiveFailure {
     case entryCountMismatch(found: Int, expected: Int)
 
     /// 面向用户的可读原因。
-    var reason: String {
+    public var reason: String {
         switch self {
         case .fileTooSmall:
             return "文件过小，不是有效的 EPUB（ZIP）压缩包。"
@@ -37,7 +37,7 @@ enum EPUBArchiveFailure {
     }
 
     /// 技术明细：偏移、条目数等定位信息。
-    var detail: String {
+    public var detail: String {
         switch self {
         case .fileTooSmall(let byteCount):
             return "文件大小 \(byteCount) 字节，少于 ZIP 结尾记录所需的 22 字节。"
@@ -60,12 +60,12 @@ enum EPUBArchiveFailure {
 }
 
 /// EPUB 内图片缺失或全部无法解码的具体原因。
-enum EPUBImageFailure {
+public enum EPUBImageFailure {
     case noImageEntries(totalEntries: Int, sampleNames: [String])
     case imagesUnreadable(candidateCount: Int, samples: [String])
 
     /// 面向用户的可读原因。
-    var reason: String {
+    public var reason: String {
         switch self {
         case .noImageEntries:
             return "未在 EPUB 文件中找到漫画图片。"
@@ -75,7 +75,7 @@ enum EPUBImageFailure {
     }
 
     /// 技术明细：条目规模与失败样例。
-    var detail: String {
+    public var detail: String {
         switch self {
         case .noImageEntries(let totalEntries, let sampleNames):
             var text = "压缩包内共 \(totalEntries) 个条目，没有 jpg/jpeg/png/gif/webp 图片条目"
@@ -93,11 +93,11 @@ enum EPUBImageFailure {
     }
 }
 
-enum EPUBComicError: ImportDiagnosticError {
+public enum EPUBComicError: ImportDiagnosticError {
     case invalidArchive(EPUBArchiveFailure)
     case noImages(EPUBImageFailure)
 
-    var errorDescription: String? {
+    public var errorDescription: String? {
         switch self {
         case .invalidArchive(let failure):
             return "无法解析该 EPUB 文件：\(failure.reason)"
@@ -106,7 +106,7 @@ enum EPUBComicError: ImportDiagnosticError {
         }
     }
 
-    var diagnosticDetail: String {
+    public var diagnosticDetail: String {
         switch self {
         case .invalidArchive(let failure): return failure.detail
         case .noImages(let failure): return failure.detail
@@ -115,7 +115,7 @@ enum EPUBComicError: ImportDiagnosticError {
 }
 
 /// 纯 Swift ZIP 解析（仅系统 Compression 框架），把 EPUB 内的图片按书内顺序解压到缓存目录。
-enum EPUBImageExtractor {
+public enum EPUBImageExtractor {
     private struct ZipEntry {
         let name: String
         let method: UInt16
@@ -171,7 +171,7 @@ enum EPUBImageExtractor {
         }
     }
 
-    static func extractImages(from fileURL: URL, cacheDirectory: URL) throws -> (pages: [URL], cover: Data?) {
+    public static func extractImages(from fileURL: URL, cacheDirectory: URL) throws -> (pages: [URL], cover: Data?) {
         let data = try Data(contentsOf: fileURL, options: .mappedIfSafe)
         let entries = try readCentralDirectory(data)
         let lookup = Dictionary(

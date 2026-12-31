@@ -6,6 +6,7 @@ import XCTest
 @testable import InterLine
 @testable import InterLineCore
 @testable import CurlEngine
+@testable import ComicFeature
 
 /// 书架、系列、封面取色、元数据编辑、Bangumi 刮削与原子入库/删除测试（对应 InterLine/App/ & InterLine/Library/）。
 @MainActor

@@ -2,15 +2,12 @@ import SwiftData
 import SwiftUI
 import InterLineCore
 import CurlEngine
+import ComicFeature
 
 /// 「设置 → WebDAV」管理页：多服务器增删改查、连通测试、退出阅读自动同步与增量整库备份/恢复。
 struct WebDAVSettingsView: View {
     @Environment(\.modelContext) private var context
     @EnvironmentObject private var webdav: WebDAVStore
-    @EnvironmentObject private var reader: ReaderSettingsStore
-    @EnvironmentObject private var comics: ComicSettingsStore
-    @EnvironmentObject private var interaction: ReaderInteractionStore
-    @EnvironmentObject private var highRefresh: HighRefreshManager
 
     @State private var editingServer: WebDAVServer?
     @State private var isAddingServer = false
@@ -92,13 +89,7 @@ struct WebDAVSettingsView: View {
 
                     Button {
                         runTask("正在同步阅读进度…") {
-                            try await webdav.syncProgressNow(
-                                container: context.container,
-                                readerStore: reader,
-                                comicStore: comics,
-                                interactionStore: interaction,
-                                highRefreshManager: highRefresh
-                            )
+                            try await webdav.syncProgressNow(container: context.container)
                         }
                     } label: {
                         Label("立即同步进度与书签", systemImage: "arrow.triangle.2.circlepath")
@@ -173,11 +164,7 @@ struct WebDAVSettingsView: View {
             Button("开始恢复") {
                 runTask("正在连接 WebDAV…") {
                     try await webdav.restoreLibraryFromWebDAV(
-                        container: context.container,
-                        readerStore: reader,
-                        comicStore: comics,
-                        interactionStore: interaction,
-                        highRefreshManager: highRefresh
+                        container: context.container
                     ) { status in
                         workingMessage = status
                     }

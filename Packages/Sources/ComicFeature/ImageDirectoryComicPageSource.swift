@@ -5,8 +5,8 @@ import CurlEngine
 
 /// 从缓存目录按文件名顺序读取解包后的漫画图片（MOBI / EPUB 图片包）。
 /// 按展示尺寸用 ImageIO 下采样解码，显著降低单页解码耗时与内存，滚动更顺滑。
-final class ImageDirectoryComicPageSource: ComicPageSource, @unchecked Sendable {
-    let pageCount: Int
+public final class ImageDirectoryComicPageSource: ComicPageSource, @unchecked Sendable {
+    public let pageCount: Int
     private let fileURLs: [URL]
     private let cache = NSCache<NSString, UIImage>()
     private let thumbCache = NSCache<NSNumber, UIImage>()
@@ -28,7 +28,7 @@ final class ImageDirectoryComicPageSource: ComicPageSource, @unchecked Sendable 
         return queue
     }()
 
-    init(directory: URL) {
+    public init(directory: URL) {
         let fm = FileManager.default
         let urls = (try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
         let imageExtensions: Set<String> = ["jpg", "jpeg", "png", "gif", "webp"]
@@ -48,7 +48,7 @@ final class ImageDirectoryComicPageSource: ComicPageSource, @unchecked Sendable 
         thumbQueue.cancelAllOperations()
     }
 
-    func pageSize(at index: Int) -> CGSize {
+    public func pageSize(at index: Int) -> CGSize {
         guard index >= 0, index < fileURLs.count else { return CGSize(width: 2, height: 3) }
         let key = NSNumber(value: index)
         if let cached = sizeCache.object(forKey: key)?.cgSizeValue { return cached }
@@ -57,17 +57,17 @@ final class ImageDirectoryComicPageSource: ComicPageSource, @unchecked Sendable 
         return size
     }
 
-    func cachedImage(at index: Int, targetSize: CGSize, options: ComicPageRenderOptions) -> UIImage? {
+    public func cachedImage(at index: Int, targetSize: CGSize, options: ComicPageRenderOptions) -> UIImage? {
         guard index >= 0, index < fileURLs.count else { return nil }
         return cache.object(forKey: cacheKey(index: index, targetSize: targetSize, options: options))
     }
 
-    func cachedThumbnail(at index: Int) -> UIImage? {
+    public func cachedThumbnail(at index: Int) -> UIImage? {
         guard index >= 0, index < fileURLs.count else { return nil }
         return thumbCache.object(forKey: NSNumber(value: index))
     }
 
-    func thumbnail(at index: Int, maxPixelSize: Int) async -> UIImage? {
+    public func thumbnail(at index: Int, maxPixelSize: Int) async -> UIImage? {
         guard index >= 0, index < fileURLs.count else { return nil }
         let key = NSNumber(value: index)
         if let cached = thumbCache.object(forKey: key) { return cached }
@@ -106,7 +106,7 @@ final class ImageDirectoryComicPageSource: ComicPageSource, @unchecked Sendable 
         }
     }
 
-    func image(at index: Int, targetSize: CGSize, options: ComicPageRenderOptions) async -> UIImage? {
+    public func image(at index: Int, targetSize: CGSize, options: ComicPageRenderOptions) async -> UIImage? {
         guard index >= 0, index < fileURLs.count else { return nil }
         let key = cacheKey(index: index, targetSize: targetSize, options: options)
         if let cached = cache.object(forKey: key) { return cached }
@@ -151,7 +151,7 @@ final class ImageDirectoryComicPageSource: ComicPageSource, @unchecked Sendable 
         }
     }
 
-    func prefetch(indices: [Int], targetSize: CGSize, options: ComicPageRenderOptions) {
+    public func prefetch(indices: [Int], targetSize: CGSize, options: ComicPageRenderOptions) {
         for index in indices where index >= 0 && index < pageCount {
             let key = cacheKey(index: index, targetSize: targetSize, options: options)
             if cache.object(forKey: key) != nil { continue }

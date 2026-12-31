@@ -3,6 +3,7 @@ import SwiftUI
 import UIKit
 import InterLineCore
 import CurlEngine
+import ComicFeature
 
 struct ReadingChartPoint: Identifiable {
     let day: Date

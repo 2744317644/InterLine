@@ -4,6 +4,7 @@ import ReadiumShared
 import UIKit
 import InterLineCore
 import CurlEngine
+import ComicFeature
 
 enum ReaderTheme: String, Codable, CaseIterable, Identifiable {
     case auto, light, sepia, dark

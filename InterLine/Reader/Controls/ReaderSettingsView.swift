@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 import InterLineCore
 import CurlEngine
+import ComicFeature
 
 struct ImportedFontsView: View {
     @EnvironmentObject private var store: ReaderSettingsStore

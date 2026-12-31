@@ -2,6 +2,7 @@ import InterLineCore
 import ReadiumNavigator
 import ReadiumShared
 import CurlEngine
+import ComicFeature
 
 extension ReaderSettings {
     var fontDeclarations: [AnyHTMLFontFamilyDeclaration] {

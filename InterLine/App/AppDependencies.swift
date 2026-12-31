@@ -2,6 +2,7 @@ import Foundation
 import SwiftData
 import InterLineCore
 import CurlEngine
+import ComicFeature
 
 /// 应用根级依赖装配容器：
 /// 集中管理 SwiftData 版本化 `ModelContainer` 与全部跨页面共享的全局 Store，
@@ -27,14 +28,25 @@ final class AppDependencies {
         webdav: WebDAVStore? = nil,
         cloud: CloudDriveStore? = nil
     ) {
+        let settings = settingsStore ?? ReaderSettingsStore()
+        let comicSettings = comics ?? ComicSettingsStore()
+        let highRefreshStore = highRefresh ?? HighRefreshManager()
+        let interactionStore = interaction ?? ReaderInteractionStore()
+        let webdavStore = webdav ?? WebDAVStore()
         self.modelContainer = modelContainer
         self.configStore = configStore ?? AppConfigStore()
-        self.settingsStore = settingsStore ?? ReaderSettingsStore()
-        self.comics = comics ?? ComicSettingsStore()
-        self.highRefresh = highRefresh ?? HighRefreshManager()
-        self.interaction = interaction ?? ReaderInteractionStore()
-        self.webdav = webdav ?? WebDAVStore()
+        self.settingsStore = settings
+        self.comics = comicSettings
+        self.highRefresh = highRefreshStore
+        self.interaction = interactionStore
+        self.webdav = webdavStore
         self.cloud = cloud ?? CloudDriveStore()
+        webdavStore.reloadDefaults = {
+            settings.reloadFromDefaults()
+            comicSettings.reloadFromDefaults()
+            interactionStore.reloadFromDefaults()
+            highRefreshStore.reloadFromDefaults()
+        }
     }
 
     static func makeProduction() -> AppDependencies {
