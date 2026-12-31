@@ -9,9 +9,11 @@
 ## 1. 数据模型与持久化约定（`InterLine/Library/`）
 
 ### 1.1 SwiftData 核心模型
-- **`Book.swift`**：书籍主模型，记录 `id`、`fileHash`（SHA-256）、`contentKind`（`"book"` / `"comic"`）、`fileFormat`（`epub` / `pdf` / `mobi`）、元数据（`title`、`author`、`summary`、`publisher`、`publishDate`、`isbn`、`series`）、阅读状态（`locatorJSON`、`totalProgression`、`currentPageIndex`、`pageCount`、`wordCount`、`lastOpenedAt`、`readingStatus`）、`folderID`、书签列表与单书覆盖配置（`readingPreferences`、`comicPreferences`）。
+- **`InterLineSchema.swift`**：冻结 `InterLineSchemaV1`（`1.0.0`）版本化模型契约、`InterLineMigrationPlan` 与统一容器工厂 `InterLineModelContainer.make(inMemory:/url:)`，兼容旧版无版本 SQLite 无损自动迁移。
+- **`Book.swift`**：纯 Foundation + SwiftData 书籍主模型（零 Readium 依赖，Readium `Locator` 桥接独立收敛于 `Reader/Engine/Book+Readium.swift`），记录 `id`、`fileHash`（SHA-256）、`contentKind`（强类型包装 `resolvedContentKind`）、`fileFormat`（强类型包装 `resolvedFileFormat`）、元数据（`title`、`author`、`summary`、`publisher`、`publishDate`、`isbn`、`series`）、阅读状态（`locatorJSON`、`totalProgression`、`currentPageIndex`、`pageCount`、`wordCount`、`lastOpenedAt`、`readingStatus`）、`folderID`、书签列表与单书覆盖配置（`readingPreferences`、`comicPreferences`）。
 - **`BookFolder.swift`**：系列/文件夹模型，按 `contentKind` 区分书库与漫画分区；删除系列时仅清空成员书的 `folderID`，不删除原书。
 - **`ReadingRecord.swift` & `ReadingSession.swift`**：按「书籍 + 自然日」累计阅读时长并落盘，进度达 99% 记为已读完。
+- **`RemoteBookSource.swift`**：统一远端书籍来源协议（`RemoteFileItem`、`RemoteFilePage`、`RemoteBookSource`）及网盘（`CloudRemoteBookSource`）/ WebDAV（`WebDAVRemoteBookSource`）适配器。
 
 ### 1.2 文件沙盒与原子化变更规则
 - **`BookStorage.swift`**：统一管理原书文件（按扩展名存储）、封面 JPEG 与漫画解包缓存（`Caches/ComicPages/<sha256>/`）路径；删除书籍时同步清理所有关联缓存。
@@ -32,7 +34,7 @@
 
 | 文件 | 职责说明 |
 | --- | --- |
-| `InterLineApp.swift` | 应用入口、SwiftData `ModelContainer` 初始化与全局环境注入（`ShelfModel`、`ReaderSettingsStore`、`ComicSettingsStore`、`ReaderInteractionStore`、`CloudDriveStore`、`PendingDeletionStore`、`HighRefreshManager`）。 |
+| `InterLineApp.swift` & `AppDependencies.swift` | 应用入口与根级依赖装配容器（`AppDependencies` 统一管理版本化 `ModelContainer`、`AppConfigStore`、`ReaderSettingsStore`、`ComicSettingsStore`、`ReaderInteractionStore`、`WebDAVStore`、`CloudDriveStore` 与 `HighRefreshManager`，支持内存容器单测装配）。 |
 | `RootTabView.swift` | 根标签栏（书架 / 统计 / 设置 + iOS 18+ 原生底部 `.search` 搜索页签）、全局导入进度浮层与完成弹窗、`onOpenURL` 外部文件接收。 |
 | `ShelfView.swift` | 书架根容器：托管 `ShelfModel`、文档选择器 `EpubDocumentPicker`、网盘导入弹窗、底部 Toast 与延迟撤销提示、导入结果汇总页。 |
 | `LibraryView.swift` | 书库/漫画双分区主界面（记忆上次退出分区，支持左右滑动与左上角菜单双向切换并保留底栏液态玻璃原生穿透）、封面取色「继续阅读」卡片、右上角导入/多选/更多工具栏、网格/列表布局与底部多选悬浮条（文件夹不参与多选）。 |

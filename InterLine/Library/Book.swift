@@ -1,5 +1,4 @@
 import Foundation
-import ReadiumShared
 import SwiftData
 
 /// 本地书架书籍模型。字段与后端规范第 3 节 books 表对齐，
@@ -108,12 +107,6 @@ final class Book {
 }
 
 extension Book {
-    /// 反序列化上次阅读位置（Readium 3.x：Locator(jsonData:)）。
-    var locator: Locator? {
-        guard let data = locatorJSON else { return nil }
-        return try? Locator(jsonData: data)
-    }
-
     /// 规范化后的标签分类数组（用于详情展示与 EPUB `dc:subject` 写入）。
     var subjectList: [String] {
         BookMetadataDraft.parseSubjects(subjects ?? "")
