@@ -571,7 +571,10 @@ final class ComicPagerHostController: UIViewController,
             }
             // 上一次翻页动画仍在播放：按当前点击节奏无级加速在飞动画，且只覆盖保留最新 1 击。
             if activeCurlTarget != nil || pager.canAnimateTurn(forward: forward) || queuedTurn != nil {
-                pager.accelerateActiveTurn(targetDuration: pace.accelerateDuration)
+                pager.accelerateActiveTurn(
+                    targetDuration: pace.accelerateDuration,
+                    handoffThreshold: MetalCurlPager.overlapHandoffThreshold(forPaceFactor: pace.factor)
+                )
                 queuedTurn = (target: target, animated: true, notifySwiftUI: true, pace: pace)
                 DiagnosticsLog.log(.comic, "comicTurn: \(styleName) queued forward=\(forward) pace=\(String(format: "%.2f", pace.factor)) target=\(target)")
                 return

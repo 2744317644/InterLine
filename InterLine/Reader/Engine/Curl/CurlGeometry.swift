@@ -70,14 +70,15 @@ enum CurlGeometry {
         return base * (0.48 + 0.52 * sin(p * .pi * 0.88))
     }
 
-    /// Apple Books 风格程序化卷页时间曲线（cubic-bezier(0.22, 0.36, 0.55, 1.00)）：
-    /// 起步干脆利落，中段（25%–80%）在屏幕中部有充沛优雅的扫过时间，尾段干脆收尾不再在最左边缘长时间拖尾。
+    /// Apple Books 风格真纸惯性程序化卷页曲线（cubic-bezier(0.34, 0.12, 0.54, 1.00)）：
+    /// 前段带真实纸张掀角起手惯性（前 45% 时间卷脊从容停留在右半屏，单页更优雅、快翻大半屏呈洁白覆盖），
+    /// 过中线后顺势加速利落甩出左边缘，尾段干脆收尾不拖尾。
     static func programmaticEase(_ rawT: Float) -> Float {
         let t = min(max(rawT, 0), 1)
         if t <= 0 { return 0 }
         if t >= 1 { return 1 }
-        let x1: Float = 0.22, y1: Float = 0.36
-        let x2: Float = 0.55, y2: Float = 1.00
+        let x1: Float = 0.34, y1: Float = 0.12
+        let x2: Float = 0.54, y2: Float = 1.00
         let cx = 3 * x1
         let bx = 3 * (x2 - x1) - cx
         let ax = 1 - cx - bx

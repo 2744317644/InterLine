@@ -569,7 +569,9 @@ final class CurlEngineTests: XCTestCase {
     }
 
     func testProgrammaticCurlEaseAndAppleBooksGeometry() throws {
-        // 验证 Apple Books 风格三次贝塞尔曲线：端点精确、单调递增、起步干脆无粘滞。
+        // 验证真纸惯性三次贝塞尔曲线（cubic-bezier(0.34, 0.12, 0.54, 1.00)）：
+        // 前段带真实起手惯性不过冲（t=0.2 ~0.16、t=0.4 ~0.45 卷脊停留在右半屏，快翻大面积纯白覆盖），
+        // 过中线后顺势加速利落收尾。
         XCTAssertEqual(CurlGeometry.programmaticEase(0), 0, accuracy: 1e-4)
         XCTAssertEqual(CurlGeometry.programmaticEase(1), 1, accuracy: 1e-4)
         var prev: Float = -1
@@ -580,8 +582,11 @@ final class CurlEngineTests: XCTestCase {
             prev = v
         }
         let early = CurlGeometry.programmaticEase(0.2)
-        XCTAssertGreaterThan(early, 0.28, "起步应干脆利落，避免旧版 easeInOutCubic 的前段粘滞感")
-        XCTAssertLessThan(early, 0.55)
+        XCTAssertGreaterThan(early, 0.10, "起步应平滑响应，避免前段彻底卡顿")
+        XCTAssertLessThan(early, 0.24, "前段应保留真纸惯性缓入，避免卷脊过早冲过中线")
+        let midFront = CurlGeometry.programmaticEase(0.4)
+        XCTAssertLessThan(midFront, 0.52, "前 40% 时长卷脊应主要停留在右半屏以保障大面积纸页覆盖")
+        XCTAssertGreaterThan(CurlGeometry.programmaticEase(0.7), 0.78, "过中线后应顺势加速干脆离屏")
 
         // 验证纤薄纸张卷筒半径处于 Apple Books 比例区间。
         let midRadius = CurlGeometry.curlRadius(progress: 0.5, width: 1000)
@@ -844,11 +849,26 @@ final class CurlEngineTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(retiringP, MetalCurlPager.overlapHandoffThreshold)
         XCTAssertLessThan(retiringP, 0.85, "应在完成前就交接实现双页视觉重叠，而非等完全结束")
 
-        // 装入第 3 页（绿），验证在退场叠页仍在飞时即可立即启动下一页卷页，并且双页 3D 卷曲可正常离屏渲染。
+        // 装入第 3 页（绿），验证在退场叠页仍在飞时即可立即启动下一页卷页，并且多层 3D 卷曲可正常离屏渲染。
         pager.setNext(solidView(.green))
         XCTAssertTrue(pager.animateTurn(forward: true, duration: 0.24), "退场叠页在飞期间必须允许下一页立即接力起播")
         _ = pager.debugStepTimed(dt: 1.0 / 120.0)
         XCTAssertNotNil(pager.debugRenderCurrentFrame(), "双页 3D 卷曲叠层（MTLViewport 深度分段）必须正常渲染")
+
+        // 验证速度自适应交接阈值（越快交接越早）与 3 层并发退场叠页栈
+        let slowThresh = MetalCurlPager.overlapHandoffThreshold(forPaceFactor: 1.0)
+        let fastThresh = MetalCurlPager.overlapHandoffThreshold(forPaceFactor: 0.0)
+        XCTAssertLessThan(fastThresh, slowThresh, "极速连点交接阈值应显著低于慢速连点，使右侧白纸覆盖更大")
+        XCTAssertLessThanOrEqual(fastThresh, 0.14)
+
+        pager.accelerateActiveTurn(targetDuration: 0.14, handoffThreshold: fastThresh)
+        for _ in 0..<25 {
+            if pager.debugStepTimed(dt: 1.0 / 120.0) { break }
+        }
+        XCTAssertEqual(pager.debugRetiringSheetCount, 2, "连续高速交接应保留 2 层并发退场叠页")
+        XCTAssertTrue(pager.animateTurn(forward: true, duration: 0.24, allowRapidPlaceholder: true))
+        _ = pager.debugStepTimed(dt: 1.0 / 120.0)
+        XCTAssertNotNil(pager.debugRenderCurrentFrame(), "3 层并发 3D 卷曲叠层（1 活动 + 2 退场）必须正常离屏渲染")
         pager.reset()
     }
 

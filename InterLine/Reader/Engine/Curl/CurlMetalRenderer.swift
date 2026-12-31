@@ -436,10 +436,11 @@ final class CurlMetalRenderer {
             )
         }
 
-        // 第二层及可选第三层（退场叠页）：按物理从下到上顺序绘制。
-        // 卷页模式在双页重叠期间用 MTLViewport 硬件深度分段（下层 [0.52, 1.00]、上层 [0.00, 0.48]），
-        // 单次 TBDR RenderPass 内彻底隔离两张 3D 纸卷的深度写入，零穿模且稳 120fps。
+        // 第二层及多层退场叠页（最多 4 张并发：1 张活动页 + 3 张退场白纸页）：按物理从下到上顺序绘制。
+        // 卷页模式在多页重叠期间用 MTLViewport 硬件深度均分 [0, 1] 区间（含 0.01 安全隔离缝），
+        // 单次 TBDR RenderPass 内彻底隔离多张 3D 圆锥纸卷的深度写入，零穿模且稳 120fps。
         let multiSheet = sheets.count > 1
+        let band = multiSheet ? (1.0 / Double(sheets.count)) : 1.0
         for (index, rawSheet) in sheets.enumerated() {
             var uniforms = rawSheet.uniforms
             if uniforms.mode > 0.5 {
@@ -459,9 +460,9 @@ final class CurlMetalRenderer {
                 continue
             }
             if multiSheet {
-                let isUpper = index == sheets.count - 1
-                let zNear: Double = isUpper ? 0.0 : 0.52
-                let zFar: Double = isUpper ? 0.48 : 1.0
+                let slot = Double(sheets.count - 1 - index)
+                let zNear = slot * band + (slot > 0 ? 0.01 : 0.0)
+                let zFar = (slot + 1.0) * band - (slot < Double(sheets.count - 1) ? 0.01 : 0.0)
                 encoder.setViewport(MTLViewport(
                     originX: 0,
                     originY: 0,

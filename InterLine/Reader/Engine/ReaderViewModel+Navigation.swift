@@ -71,7 +71,10 @@ extension ReaderViewModel {
             )
             if !settingsStore.settings.scroll {
                 if (style == .curl || style == .slide), let pager = curlPager {
-                    pager.accelerateActiveTurn(targetDuration: pace.accelerateDuration)
+                    pager.accelerateActiveTurn(
+                        targetDuration: pace.accelerateDuration,
+                        handoffThreshold: MetalCurlPager.overlapHandoffThreshold(forPaceFactor: pace.factor)
+                    )
                 } else if style == .slide {
                     accelerateActiveSlideTransition(targetDuration: pace.accelerateDuration)
                 }
