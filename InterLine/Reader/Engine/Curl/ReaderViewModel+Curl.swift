@@ -31,6 +31,7 @@ extension ReaderViewModel {
         if let pager = curlPager {
             pager.transitionMode = mode
             pager.isRTL = navigator.presentation.readingProgression == .rtl
+            pager.themePaperColor = themeCanvasUIColor
             pager.canvasColor = effectiveCanvasUIColor
             if navigator.parent != nil, pager.hostController.parent === navigator.parent { return }
             removeCurlPager()
@@ -42,6 +43,7 @@ extension ReaderViewModel {
         }
         pager.transitionMode = mode
         pager.isRTL = navigator.presentation.readingProgression == .rtl
+        pager.themePaperColor = themeCanvasUIColor
         pager.canvasColor = effectiveCanvasUIColor
         // 安装阶段处于 SwiftUI makeUIViewController 期间、视图尚未上窗，不能用强制提交截图
         // （会走临时窗口路径触发 UIKit 控制器层级检查异常导致闪退）；初始快照稍后由刷新任务重截。
@@ -234,6 +236,7 @@ extension ReaderViewModel {
         curlSnapshotLocator = nil
         curlSettlingTurnUntil = 0
         pager.setMaskingLiveView(false)
+        pager.themePaperColor = themeCanvasUIColor
         pager.canvasColor = effectiveCanvasUIColor
         pager.reset()
         pager.clearNeighbors()
@@ -271,6 +274,7 @@ extension ReaderViewModel {
             }
             guard let self else { return }
             let beforeTurnAnchor = self.currentCurlScrollAnchor()
+            let beforeHref = beforeTurnAnchor?.href ?? self.currentVisibleWebViewHref()
             let beforeTurnLocator = self.navigator.currentLocation ?? self.currentLocator
             let options = NavigatorGoOptions(animated: false)
             let moved = forward
@@ -278,9 +282,36 @@ extension ReaderViewModel {
                 : await self.navigator.goBackward(options: options)
             result.moved = moved
             guard moved, token == self.curlCaptureToken else { return }
-            // 先确认本次真实翻页（N → N+1）已经在 WKWebView 滚动偏移上落稳，再发起后续快照：
-            // 否则两次连续 goForward 撞在同一渲染帧时，第二次没离开 N+1，随后的返程 goBackward 会把真实页面退回原页 N！
-            if self.hasLoadingVisibleWebView() {
+
+            let afterHref = self.currentVisibleWebViewHref()
+            let loadingNewChapter = self.hasLoadingVisibleWebView()
+            let crossedChapter = loadingNewChapter || (beforeHref != nil && afterHref != nil && beforeHref != afterHref)
+            let isRapidBurst = !self.pendingTurns.isEmpty && self.settingsStore.settings.resolvedPageTurnStyle == .curl
+
+            // 路径 0（快翻跨章零卡顿穿透）：连点队列还有后续点击时，不在过渡章节（如黑底扉页/独立插图章）
+            // 上死等 900ms 渲染和拍高清截图：仅给新章极短的就绪窗口（≤120ms，防止 Readium 半加载误跳整章），
+            // 随即跳过 takeSnapshot 与 200ms 邻页往返，让下一张纯白过渡页立刻接力起飞。
+            if isRapidBurst {
+                if loadingNewChapter {
+                    let deadline = ContinuousClock.now + .milliseconds(120)
+                    while ContinuousClock.now < deadline, !Task.isCancelled, token == self.curlCaptureToken, self.hasLoadingVisibleWebView() {
+                        try? await Task.sleep(for: .milliseconds(16))
+                    }
+                    guard token == self.curlCaptureToken else { return }
+                } else {
+                    _ = await self.waitUntilCurlAnchorChanges(from: beforeTurnAnchor, timeoutMs: 60)
+                    guard token == self.curlCaptureToken else { return }
+                }
+                if let currentAfterGo = self.navigator.currentLocation,
+                   beforeTurnLocator == nil || !Self.isSameCurlPosition(currentAfterGo, beforeTurnLocator!) {
+                    result.committedLocator = currentAfterGo
+                }
+                result.skippedNeighborForRapid = true
+                return
+            }
+
+            // 停手落定页（或正常单页翻页）：确保目标页完全渲染并在滚动锚点上落稳，绝不露出空白加载帧。
+            if loadingNewChapter {
                 await self.waitCurlRender(sameChapterFast: false)
                 guard token == self.curlCaptureToken else { return }
             } else {
@@ -304,8 +335,8 @@ extension ReaderViewModel {
             }
             result.committedLocator = committed
 
-            // 路径 A：快翻纯白占位模式 — 单向拍下刚刚落定的目标页（~30ms，无往返导航），
-            // 趁纯白纸卷还在飞行时热切进 pager 底层页，彻底解除 200ms 往返阻塞。
+            // 路径 A：快翻纯白占位模式的停手落定页 — 单向拍下刚刚落定的真实目标页（~30ms，无往返导航），
+            // 趁纯白纸卷还在飞行时热切进 pager 底层页，确保落定瞬间 100% 呈现高清目标页。
             if rapidPlaceholder {
                 let rapidSnap = await self.captureCurlPageView()
                 guard token == self.curlCaptureToken else { return }
@@ -323,9 +354,11 @@ extension ReaderViewModel {
                 return
             }
 
-            // 路径 B：普通预取中途已有新一击排队连点 — 直接跳过 200ms 邻页往返捕获，
-            // 立刻交接给下一张纯白过渡页在屏幕中段紧密叠飞。
-            if !self.pendingTurns.isEmpty, self.settingsStore.settings.resolvedPageTurnStyle == .curl {
+            // 路径 B：中途又有新一击连点到达，或本次已经发生跨章（如刚跨进黑底扉页/新章节）：
+            // 不再同步往返跨进再下一章（拆掉单次翻页触发两次跨章加载的双跳卡顿），
+            // 先立刻释放本次翻页结束动画，再由空闲后台刷新静默补齐邻页缓存。
+            if (!self.pendingTurns.isEmpty || crossedChapter),
+               self.settingsStore.settings.resolvedPageTurnStyle == .curl {
                 result.skippedNeighborForRapid = true
                 return
             }

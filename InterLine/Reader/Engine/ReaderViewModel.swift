@@ -74,6 +74,8 @@ final class ReaderViewModel: ObservableObject {
     private var matchedHrefCache: [String: String] = [:]
     /// 120Hz 翻页动画或拖拽期间推迟的整页底色同步标记，等动画收敛后再一次性应用以防掉帧。
     private var hasDeferredPageBackgroundSync = false
+    /// 高频连点翻页期间推迟的非关键 UI 刷新（章节名 / 分页查询 / 剩余页数 / 进度防抖落盘）标记。
+    var hasDeferredRapidLocationUI = false
     /// 上次实际涂刷到 navigator.view 的底色与装帧状态，用于跳过同色重复子视图树遍历。
     private var lastSyncedCanvasColor: UIColor?
     private var lastSyncedPreservesPublisherCanvas = false
@@ -692,15 +694,46 @@ extension ReaderViewModel: EPUBNavigatorDelegate {
     }
 
     /// 真实阅读位置变化后的统一状态更新（位置回调与卷页程序化提交共用）。
+    /// 当前是否正处于 120Hz 翻页动画、手势拖拽或连续翻页队列执行期间：
+    /// 期间推迟整页底色切换与非关键 SwiftUI 重绘，停手落定即刻 0ms 同步。
+    var isTurningOrAnimatingCurl: Bool {
+        (curlPager?.isAnimatingOrDragging ?? false)
+            || turnTask != nil
+            || !pendingTurns.isEmpty
+            || isFinishingCurlPrefetch
+    }
+
     func applyLocationChange(_ locator: Locator, allowCurlResync: Bool) {
         currentLocator = locator
         if allowCurlResync { scheduleCurlResyncIfNeeded(for: locator) }
         syncCurrentPageBackground()
+        // 高频连续翻页中途（pendingTurns 非空）：跳过每页的 JS 分页查询、HUD 章节名重绘与落盘调度，
+        // 避免跨章连点时主线程被 SwiftUI 重建打断；停手落定后统一刷新一次。
+        if curlPager != nil && !pendingTurns.isEmpty {
+            hasDeferredRapidLocationUI = true
+            return
+        }
+        hasDeferredRapidLocationUI = false
         refreshPagination()
         chapterTitle = locator.title
         if let progression = locator.locations.totalProgression {
             totalProgression = progression
         }
+        updateChapterRemaining()
+        scheduleSave()
+    }
+
+    /// 连点翻页队列结束后补齐被合并的非关键 UI 状态与持久化。
+    func flushDeferredRapidLocationUIIfNeeded() {
+        guard hasDeferredRapidLocationUI, pendingTurns.isEmpty else { return }
+        hasDeferredRapidLocationUI = false
+        if let locator = currentLocator {
+            chapterTitle = locator.title
+            if let progression = locator.locations.totalProgression {
+                totalProgression = progression
+            }
+        }
+        refreshPagination()
         updateChapterRemaining()
         scheduleSave()
     }
@@ -741,9 +774,9 @@ extension ReaderViewModel: EPUBNavigatorDelegate {
             hasDeferredPageBackgroundSync = false
             return
         }
-        // 120Hz 翻页动画或拖拽进行中：推迟 @Published pageBackground 触发的 SwiftUI 整树与
-        // Liquid Glass 深浅色重建，等动画收敛后再同步；翻页期间全屏由已烘焙各自底色的 Metal 快照覆盖，视觉完全无缝。
-        if !forceImmediate, let pager = curlPager, pager.isAnimatingOrDragging {
+        // 120Hz 翻页动画、拖拽或连续翻页队列进行中：推迟 @Published pageBackground 触发的 SwiftUI 整树与
+        // Liquid Glass 深浅色重建，等停手动画收敛后 0ms 立即同步；翻页期间全屏由已烘焙各自底色的 Metal 快照覆盖，视觉完全无缝。
+        if !forceImmediate, curlPager != nil, isTurningOrAnimatingCurl {
             hasDeferredPageBackgroundSync = true
             return
         }
@@ -753,13 +786,14 @@ extension ReaderViewModel: EPUBNavigatorDelegate {
         DiagnosticsLog.log(.canvas, "syncPageBg: href=\(href ?? "nil") prev=\(prevDesc) next=\(nextDesc)")
         pageBackground = next
         syncCanvasBackgroundColor()
+        curlPager?.themePaperColor = themeCanvasUIColor
         curlPager?.canvasColor = effectiveCanvasUIColor
     }
 
-    /// 翻页动画收敛或退出遮罩态回到静止阅读后，补齐动画期间推迟的整页底色同步。
+    /// 翻页动画收敛或连续翻页队列落定回到静止阅读后，0ms 立即补齐推迟的整页底色同步。
     func flushDeferredPageBackgroundSyncIfIdle() {
         guard hasDeferredPageBackgroundSync else { return }
-        guard curlPager?.isAnimatingOrDragging != true else { return }
+        guard !isTurningOrAnimatingCurl else { return }
         syncCurrentPageBackground(forceImmediate: true)
     }
 

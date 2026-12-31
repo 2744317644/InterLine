@@ -46,6 +46,9 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
             }
         }
     }
+    /// 阅读主题纸张底色（不含单页黑底/彩底装帧覆写）：
+    /// 快翻纯白过渡页（frontBlank > 0）优先使用它，避免从黑底扉页起手连翻时带出一串黑纸。
+    var themePaperColor: UIColor?
     /// 当前是否正处于 120Hz 交互拖拽、翻页动画或退场叠页飞行期间（用于推迟宿主非关键 UI 重建，防止掉帧）。
     var isAnimatingOrDragging: Bool {
         dragLocked || animation != nil || !retiringSheets.isEmpty
@@ -1299,13 +1302,14 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
             lift: lift,
             dragConeFactor: boundaryTug ? 0 : dragConeFactor
         )
+        let paperColor = frontBlank > 0.001 ? (themePaperColor ?? canvasColor) : canvasColor
         let uniforms = CurlUniforms(
             viewport: size,
             progress: meshProgress,
             radius: radius,
             origin: origin,
             nDir: n,
-            paper: CurlGeometry.rgbaComponents(of: canvasColor),
+            paper: CurlGeometry.rgbaComponents(of: paperColor),
             lift: lift,
             isUnderlying: 0,
             taper: frontBlank,
@@ -1473,13 +1477,14 @@ final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
             lift: lift,
             dragConeFactor: sheet.dragConeFactor
         )
+        let retiringPaper = sheet.frontBlank > 0.001 ? CurlGeometry.rgbaComponents(of: themePaperColor ?? canvasColor) : paper
         return CurlUniforms(
             viewport: size,
             progress: meshProgress,
             radius: radius,
             origin: origin,
             nDir: n,
-            paper: paper,
+            paper: retiringPaper,
             lift: lift,
             isUnderlying: 0,
             taper: sheet.frontBlank,

@@ -957,6 +957,36 @@ final class CurlEngineTests: XCTestCase {
         reader.flushDeferredPageBackgroundSyncIfIdle()
         XCTAssertEqual(reader.pageBackground, blackBg, "动画落定回到静止态后必须补齐特殊背景色同步")
         XCTAssertFalse(reader.debugHasDeferredPageBackgroundSync)
+
+        // 验证快翻连点队列执行期间（即便动画刚好处于交接间隙）也会冻结底色切换并合并非关键 UI 更新，
+        // 队列清空停手后 0ms 立即收敛。
+        let whiteLocator = Locator(href: AnyURL(string: "ch2.xhtml")!, mediaType: .xhtml, title: "第二章")
+        reader.isFinishingCurlPrefetch = true
+        reader.pendingTurns = [(forward: true, animated: true, originYRatio: 0.6, pace: PageTurnPaceTracker.relaxedPace)]
+        reader.applyLocationChange(whiteLocator, allowCurlResync: false)
+        XCTAssertEqual(reader.pageBackground, blackBg, "连点队列与预取收尾期间必须持续冻结 pageBackground，防止交接间隙触发整树重建")
+        XCTAssertTrue(reader.hasDeferredRapidLocationUI, "连点中途应合并非关键章节名/分页 UI 刷新")
+
+        reader.pendingTurns.removeAll()
+        reader.isFinishingCurlPrefetch = false
+        reader.flushDeferredRapidLocationUIIfNeeded()
+        reader.flushDeferredPageBackgroundSyncIfIdle()
+        XCTAssertNil(reader.pageBackground, "连点停手回到静止态后应 0ms 立刻恢复目标页底色")
+        XCTAssertEqual(reader.chapterTitle, "第二章", "停手后应一次性补齐章节标题等 HUD 状态")
+        XCTAssertFalse(reader.hasDeferredRapidLocationUI)
+
+        // 验证从黑底扉页起手高速连翻时，快翻纯白过渡页跟随阅读主题底色（白纸）而非单页黑底装帧色。
+        pager.canvasColor = .black
+        pager.themePaperColor = .white
+        pager.setCurrent(view: solidView(.black))
+        pager.setNext(solidView(.blue))
+        let rapidFromBlack = try XCTUnwrap(pager.debugRenderFrame(
+            progress: 0.35, forward: true, anchorYRatio: 0.68, tilt: 0.08, dragConeFactor: 0.0, backBleed: 0.0, frontBlank: 1.0
+        ))
+        let cBlack = colorRatios(rapidFromBlack)
+        if cBlack.red + cBlack.blue + cBlack.paper > 0 && cBlack.paper < 0.99 {
+            XCTAssertGreaterThan(peakPaperLuminance(rapidFromBlack), 235, "从黑底页起手快翻的过渡纸页应使用主题白纸色而非带出黑纸")
+        }
     }
 
     private func pixelRGB(_ image: UIImage, x: Int, y: Int) -> (r: Int, g: Int, b: Int) {

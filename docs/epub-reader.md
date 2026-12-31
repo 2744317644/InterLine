@@ -95,7 +95,7 @@ flowchart LR
    - 主题、字号、排版、上下边距或单页装帧底色变化时，调用 `invalidateCurlSnapshotsForVisualChange()` 立即撤下旧快照露出实时页面，防抖 220ms 后重捕三页纹理。
 4. **预捕获防回退锚点校验、提交串行与遮罩闭环**：
    - 往返捕获前后同步采集主可见 `WKWebView` 的原生滚动锚点 `CurlScrollAnchor`（章节路径 + `contentOffset` + 定位键）：真实翻页落稳后再发起邻页往返；若邻页前进后锚点未变则禁止执行返程导航，返程后核对锚点归位，彻底杜绝「翻页显示一瞬下一页又退回原页」。
-   - 预取转交 `finishCurlPrefetch` 期间由 `isFinishingCurlPrefetch` 接力保持 Metal 遮罩并屏蔽 `locationDidChange`，防止提前揭开未回正的底层 WebView 或误同步邻章底色。
+   - **跨章与特殊背景页零卡顿**：连点队列活跃（`!pendingTurns.isEmpty`）跨入黑底扉页/独立章节时，仅给新章 `WKWebView` 极短就绪窗口（≤120ms），跳过过渡页 `takeSnapshot` 与 200ms 邻页往返让纯白叠页 0 阻塞穿透，仅停手落定页完整渲染捕获；单页跨章亦拆掉同步双跳预捕（改为停手后后台补齐）。`syncCurrentPageBackground` 推迟守卫覆盖整条翻页/连点周期（`isTurningOrAnimatingCurl`）并在连点期间合并分页查询与章节标题重绘，停手落定 0ms 即刻收敛；快翻纯白过渡页始终遵循阅读主题纸色（`themePaperColor`），避免从黑底扉页起手连翻带出黑纸。
    - 手势松手进入提交弹簧瞬间通过 `onWillCommitTurn` 并行启动真实翻页与下一侧邻页预捕获（同时计入 `PageTurnPaceTracker` 节奏），将跨章加载与快照耗时藏进弹簧飞行窗口，消除松手后的邻页空窗；连续手势提交按 `curlCommitID` 排队并等待在途预捕获退出，弹簧飞向提交态途中若再次起手拖拽，`settleInFlightSpringForNewGesture()` 先结算并轮转上一页再锁定新拖拽，不断档也不丢页。
 5. **`suspendNeighbors` 选择性挂起、在途接管与降级自愈**：
    - `refreshCurlSnapshots` 仅挂起缺失待重捕的一侧（`suspendNeighbors(next:previous:)`），已有效的反方向纹理全程保持温热可用，并通过 `curlTurnGeneration` 防止过期异步捕获覆写新页槽位；跨章返程优先按原生视口锚点归位，过滤 offscreen 预加载邻章误判。

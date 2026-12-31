@@ -101,7 +101,9 @@ extension ReaderViewModel {
                 )
             }
             self.turnTask = nil
-            // 快翻连点停手后若邻页纹理因跳过往返而空缺，立即在后台静默补齐，确保下一次单点或手动拖页 0 延迟起手。
+            self.flushDeferredRapidLocationUIIfNeeded()
+            self.flushDeferredPageBackgroundSyncIfIdle()
+            // 快翻连点或跨章单页翻页停手后若邻页纹理空缺，立即在后台静默补齐，确保下一次单点或手动拖页 0 延迟起手。
             if let pager = self.curlPager,
                self.settingsStore.settings.resolvedPageTurnStyle == .curl,
                !self.settingsStore.settings.scroll,
