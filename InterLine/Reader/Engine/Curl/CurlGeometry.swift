@@ -165,11 +165,16 @@ enum CurlGeometry {
         size: SIMD2<Float>
     ) -> (progress: Float, tilt: Float) {
         let dx = rightSide ? (start.x - current.x) : (current.x - start.x)
-        let progress = min(max(dx / max(size.x * 0.85, 1), 0), 1)
+        let dy = start.y - current.y
         let posBias = (anchorY / max(size.y, 1) - 0.5) * 0.52
         // 手指向上斜拉（current.y < start.y）掀起底角 → 正倾角增大；向下斜拉掀起顶角 → 负倾角增大。
-        let dyBias = ((start.y - current.y) / max(size.y, 1)) * 1.55
+        let dyBias = (dy / max(size.y, 1)) * 1.55
         let tilt = min(max(posBias + dyBias, -0.92), 0.92)
+        // 纸角粘指投影：仅在存在有效正向横移（dx > 0）时将斜向位移微幅投影到折痕法向，
+        // 既缓解大角度斜拖时的纸角滞后，又确保纯纵向拖动（dx <= 0）绝不误推进翻页进度。
+        let normalProjection = dx * cos(tilt) + min(abs(dy), dx) * sin(abs(tilt)) * 0.28
+        let effectiveDx = dx > 0 ? max(dx, normalProjection) : dx
+        let progress = min(max(effectiveDx / max(size.x * 0.85, 1), 0), 1)
         return (progress, tilt)
     }
 
@@ -461,8 +466,8 @@ enum CurlGeometry {
 
     fragment float4 curlFragment(VertexOut in [[stage_in]],
                                  texture2d<float> frontTex [[texture(0)]],
+                                 sampler s [[sampler(0)]],
                                  constant CurlUniforms &u [[buffer(1)]]) {
-        constexpr sampler s(filter::linear, address::clamp_to_edge);
         if (u.mode > 0.5) {
             float4 color = frontTex.sample(s, in.uv);
             float sign = u.nDir.x >= 0.0 ? 1.0 : -1.0;
@@ -523,17 +528,21 @@ enum CurlGeometry {
             return color;
         }
 
-        // 第二层：纸张背面（洁净明亮纸面 + 极克制折痕柔影 + 随翻页节奏动态控制的镜像透字）
+        // 第二层：纸张背面（统一方向光哑光漫反射 + 折痕柔影 + 深色主题低透字与微光轮廓）
         if (in.normal.z < 0.0) {
-            float creaseShade = mix(0.915, 0.992, smoothstep(1.5708, 3.25, in.phi));
+            float3 lightDir = normalize(float3(-0.18, -0.22, 1.0));
+            float3 backN = normalize(-in.normal);
+            float ndotl = max(dot(backN, lightDir), 0.0);
+            float diffuse = 0.90 + 0.10 * pow(ndotl, 0.85);
+            float creaseShade = mix(0.925, 0.995, smoothstep(1.5708, 3.25, in.phi));
             float farFade = 1.0 - 0.015 * smoothstep(3.40, 16.0, in.phi);
-            float backTone = creaseShade * farFade;
+            float backTone = creaseShade * farFade * diffuse;
             float3 paper = u.paper.rgb;
             float paperLum = dot(paper, float3(0.299, 0.587, 0.114));
             float darkFactor = smoothstep(0.16, 0.0, paperLum);
-            // 纯黑 / 极暗主题下把纸背底色微微抬至炭灰，让翻起的纸页层次清晰可见
+            // 纯黑 / 极暗主题下把纸背底色微微抬至炭灰，并收敛透墨避免脏污鬼影
             float3 backPaper = mix(paper, max(paper, float3(0.085, 0.085, 0.095)), darkFactor);
-            float bleed = clamp(u.backBleed, 0.0, 0.35);
+            float bleed = clamp(u.backBleed, 0.0, 0.35) * mix(1.0, 0.35, darkFactor);
             float3 base;
             if (bleed > 0.001) {
                 float3 through = frontTex.sample(s, in.uv).rgb;
@@ -542,9 +551,10 @@ enum CurlGeometry {
                 // 快速连续翻页时呈洁净纯纸背，无镜像重影干扰
                 base = backPaper * backTone;
             }
-            // 丝滑纸脊高光（仅在卷曲转弯弧顶极轻柔提亮，绝无塑料管反光感）
+            // 丝滑纸脊高光与夜间折痕边缘微光（Rim Light），纯黑 OLED 下 3D 弧顶轮廓清晰可辨
             float crestSpec = 0.038 * exp(-pow((in.phi - 2.05) / 0.55, 2.0)) * (1.0 + 1.15 * darkFactor);
-            base += float3(crestSpec);
+            float darkRim = pow(1.0 - clamp(abs(backN.z), 0.0, 1.0), 2.8) * 0.065 * darkFactor;
+            base += float3(crestSpec + darkRim);
             // 纸张外缘与纸角 2px 极淡厚度反光
             float edgeX = min(in.uv.x, 1.0 - in.uv.x) * u.viewport.x;
             float edgeY = min(in.uv.y, 1.0 - in.uv.y) * u.viewport.y;
@@ -582,10 +592,13 @@ enum CurlGeometry {
             float contactShadow = exp(-distPastFlap / max(r * 0.24, 5.0)) * 0.13 * u.lift;
             color.rgb *= max(1.0 - flapShadow - contactShadow, 0.0);
         } else {
-            float grazing = 1.0 - clamp(in.normal.z, 0.0, 1.0);
-            float frontShade = 1.0 - 0.11 * grazing;
+            float3 lightDir = normalize(float3(-0.18, -0.22, 1.0));
+            float3 frontN = normalize(in.normal);
+            float ndotl = max(dot(frontN, lightDir), 0.0);
+            float diffuse = 0.87 + 0.13 * pow(ndotl, 0.85);
+            float creaseAO = mix(0.92, 1.0, clamp(abs(frontN.z), 0.0, 1.0));
             float frontSpec = 0.032 * exp(-pow((in.phi - 1.32) / 0.45, 2.0));
-            color.rgb *= frontShade;
+            color.rgb *= diffuse * creaseAO;
             color.rgb += float3(frontSpec);
         }
         return float4(clamp(color.rgb, 0.0, 1.0), color.a);

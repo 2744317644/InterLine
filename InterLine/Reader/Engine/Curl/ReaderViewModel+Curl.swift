@@ -620,6 +620,8 @@ extension ReaderViewModel {
 
     private struct SendableDeviceBox: @unchecked Sendable {
         let device: MTLDevice?
+        let queue: MTLCommandQueue?
+        let executionGuard: MetalExecutionGuard?
     }
 
     /// 可见 WKWebView 的原生同步滚动锚点（零 JS IPC 开销）：
@@ -686,8 +688,12 @@ extension ReaderViewModel {
         let raw = await captureCurlPageRaw()
         guard token == curlCaptureToken else { return (nil, true) }
 
-        // 后台线程立即开始合成 + GPU 纹理上传，与主线程返程导航完全并行。
-        let deviceBox = SendableDeviceBox(device: curlPager?.metalDevice)
+        // 后台线程立即开始合成 + GPU 纹理上传 + Blit Mipmap 生成，与主线程返程导航完全并行。
+        let deviceBox = SendableDeviceBox(
+            device: curlPager?.metalDevice,
+            queue: curlPager?.metalCommandQueue,
+            executionGuard: curlPager?.executionGuard
+        )
         let buildTask: Task<BuiltCurlSnapshot?, Never>? = raw.map { capture in
             Task.detached(priority: .userInitiated) {
                 guard let built = CurlMetalRenderer.buildCompositeSnapshot(
@@ -696,7 +702,9 @@ extension ReaderViewModel {
                     scale: capture.scale,
                     primaryBG: capture.primaryBG,
                     items: capture.items,
-                    fillBandsForMultiple: true
+                    fillBandsForMultiple: true,
+                    commandQueue: deviceBox.queue,
+                    executionGuard: deviceBox.executionGuard
                 ) else { return nil }
                 return BuiltCurlSnapshot(cgImage: built.cgImage, texture: built.texture, isBlank: built.isBlank)
             }
@@ -997,7 +1005,11 @@ extension ReaderViewModel {
     /// 整屏像素合成、纯白检测与 GPU 纹理上传全部在后台线程完成，不阻塞 120Hz 主线程。
     func captureCurlPageView() async -> UIView? {
         guard let raw = await captureCurlPageRaw() else { return nil }
-        let deviceBox = SendableDeviceBox(device: curlPager?.metalDevice)
+        let deviceBox = SendableDeviceBox(
+            device: curlPager?.metalDevice,
+            queue: curlPager?.metalCommandQueue,
+            executionGuard: curlPager?.executionGuard
+        )
         let built = await Task.detached(priority: .userInitiated) { () -> BuiltCurlSnapshot? in
             guard let result = CurlMetalRenderer.buildCompositeSnapshot(
                 device: deviceBox.device,
@@ -1005,7 +1017,9 @@ extension ReaderViewModel {
                 scale: raw.scale,
                 primaryBG: raw.primaryBG,
                 items: raw.items,
-                fillBandsForMultiple: true
+                fillBandsForMultiple: true,
+                commandQueue: deviceBox.queue,
+                executionGuard: deviceBox.executionGuard
             ) else { return nil }
             return BuiltCurlSnapshot(cgImage: result.cgImage, texture: result.texture, isBlank: result.isBlank)
         }.value

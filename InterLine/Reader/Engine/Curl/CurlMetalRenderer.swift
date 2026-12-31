@@ -31,42 +31,153 @@ struct CurlCompositeItem: @unchecked Sendable {
     let bgColor: SIMD4<Float>
 }
 
-/// 单张活动纸页的 Metal 绘制描述（用于支持单页及 Apple Books 风格双页退场叠层渲染）。
+/// 单张活动纸页的 Metal 绘制描述（用于支持单页及 Apple Books 风格多层退场叠层渲染）。
 struct CurlSheetDraw {
     var uniforms: CurlUniforms
     let texture: MTLTexture
 }
 
-/// Metal 卷页渲染管线与纹理光栅化器（无手势状态，专责 GPU 管线、网格、纹理上传与帧提交）。
+/// 线程安全的前后台 Metal 命令执行守卫：
+/// 退后台时立即拦截新的 Render / Blit 命令提交，并排空当前在飞的 `MTLCommandBuffer`，
+/// 彻底杜绝 `kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted` 强杀崩溃。
+final class MetalExecutionGuard: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _isBackgrounded = false
+    private let inFlightGroup = DispatchGroup()
+
+    var isBackgrounded: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return _isBackgrounded
+    }
+
+    /// 申请提交一次 GPU 命令；若已进入后台返回 `false`，调用方必须跳过本次提交。
+    func beginGPUWork() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !_isBackgrounded else { return false }
+        inFlightGroup.enter()
+        return true
+    }
+
+    func endGPUWork() {
+        inFlightGroup.leave()
+    }
+
+    /// 切入后台 / 锁屏时调用：阻止新命令提交并等待在飞 GPU 任务排空（带超时保护防主线程死锁）。
+    func enterBackground(drainTimeout: TimeInterval = 0.25) {
+        lock.lock()
+        _isBackgrounded = true
+        lock.unlock()
+        _ = inFlightGroup.wait(timeout: .now() + drainTimeout)
+    }
+
+    func enterForeground() {
+        lock.lock()
+        _isBackgrounded = false
+        lock.unlock()
+    }
+}
+
+/// 温控、低电量与全局高刷开关自适应渲染画质档位：
+/// 正常态按高刷开关提供 120Hz/60Hz + 4x MSAA + 3 层叠飞；
+/// 微热/低电量降档 60Hz + 2x MSAA；过热自动降至 1x 保稳帧。
+struct CurlQualityProfile: Equatable {
+    let preferredFPS: Int
+    let sampleCount: Int
+    let maxRetiringSheets: Int
+
+    static var isHighRefreshEnabledInDefaults: Bool {
+        if UserDefaults.standard.object(forKey: HighRefreshManager.defaultsKey) == nil {
+            return true
+        }
+        return UserDefaults.standard.bool(forKey: HighRefreshManager.defaultsKey)
+    }
+
+    static func resolve(
+        thermalState: ProcessInfo.ThermalState,
+        isLowPowerMode: Bool,
+        highRefreshEnabled: Bool = isHighRefreshEnabledInDefaults,
+        supportsSampleCount: (Int) -> Bool
+    ) -> CurlQualityProfile {
+        switch thermalState {
+        case .serious, .critical:
+            return CurlQualityProfile(
+                preferredFPS: 60,
+                sampleCount: 1,
+                maxRetiringSheets: 1
+            )
+        case .fair:
+            return CurlQualityProfile(
+                preferredFPS: 60,
+                sampleCount: supportsSampleCount(2) ? 2 : 1,
+                maxRetiringSheets: 2
+            )
+        case .nominal:
+            if isLowPowerMode {
+                return CurlQualityProfile(
+                    preferredFPS: 60,
+                    sampleCount: supportsSampleCount(2) ? 2 : 1,
+                    maxRetiringSheets: 2
+                )
+            }
+            let msaa = supportsSampleCount(4) ? 4 : (supportsSampleCount(2) ? 2 : 1)
+            return CurlQualityProfile(
+                preferredFPS: highRefreshEnabled ? 120 : 60,
+                sampleCount: msaa,
+                maxRetiringSheets: MetalCurlPager.maxRetiringSheets
+            )
+        @unknown default:
+            return CurlQualityProfile(
+                preferredFPS: 60,
+                sampleCount: supportsSampleCount(2) ? 2 : 1,
+                maxRetiringSheets: 2
+            )
+        }
+    }
+}
+
+/// Metal 卷页渲染管线与纹理光栅化器（无手势状态，专责 GPU 管线、MSAA、网格、纹理上传、三缓冲与帧提交）。
 @MainActor
 final class CurlMetalRenderer {
     let device: MTLDevice
-    private let queue: MTLCommandQueue
-    private let pipeline: MTLRenderPipelineState
+    let queue: MTLCommandQueue
+    let executionGuard = MetalExecutionGuard()
+
+    private let pipelinesBySampleCount: [Int: MTLRenderPipelineState]
+    private let samplerState: MTLSamplerState
     private let depthState: MTLDepthStencilState
     private let flatDepthState: MTLDepthStencilState
     private let vertexBuffer: MTLBuffer
     private let indexBuffer: MTLBuffer
     private let indexCount: Int
-    /// 静止底层页使用 2 三角形平面网格（4 顶点 / 6 索引），避免每帧白画 24,576 个平面三角形。
+    /// 静止底层页使用 2 三角形平面网格（4 顶点 / 6 索引），避免每帧白画上万平面三角形。
     private let flatVertexBuffer: MTLBuffer
     private let flatIndexBuffer: MTLBuffer
+    /// 三缓冲信号量：限制最多 3 帧同时在飞，避免 `nextDrawable()` 抢占阻塞主线程。
+    private let inFlightSemaphore = DispatchSemaphore(value: 3)
+    private(set) var skippedInFlightFrames: Int = 0
+
+    var qualityProfile: CurlQualityProfile
 
     private init(
         device: MTLDevice,
         queue: MTLCommandQueue,
-        pipeline: MTLRenderPipelineState,
+        pipelinesBySampleCount: [Int: MTLRenderPipelineState],
+        samplerState: MTLSamplerState,
         depthState: MTLDepthStencilState,
         flatDepthState: MTLDepthStencilState,
         vertexBuffer: MTLBuffer,
         indexBuffer: MTLBuffer,
         indexCount: Int,
         flatVertexBuffer: MTLBuffer,
-        flatIndexBuffer: MTLBuffer
+        flatIndexBuffer: MTLBuffer,
+        qualityProfile: CurlQualityProfile
     ) {
         self.device = device
         self.queue = queue
-        self.pipeline = pipeline
+        self.pipelinesBySampleCount = pipelinesBySampleCount
+        self.samplerState = samplerState
         self.depthState = depthState
         self.flatDepthState = flatDepthState
         self.vertexBuffer = vertexBuffer
@@ -74,6 +185,7 @@ final class CurlMetalRenderer {
         self.indexCount = indexCount
         self.flatVertexBuffer = flatVertexBuffer
         self.flatIndexBuffer = flatIndexBuffer
+        self.qualityProfile = qualityProfile
     }
 
     static func make() -> CurlMetalRenderer? {
@@ -93,29 +205,48 @@ final class CurlMetalRenderer {
         guard let vertexFn = library.makeFunction(name: "curlVertex"),
               let fragmentFn = library.makeFunction(name: "curlFragment") else { return nil }
 
-        let descriptor = MTLRenderPipelineDescriptor()
-        descriptor.vertexFunction = vertexFn
-        descriptor.fragmentFunction = fragmentFn
-        if let colorAttachment = descriptor.colorAttachments[0] {
-            colorAttachment.pixelFormat = .bgra8Unorm
-            // 启用标准 Source-Over Alpha 混合：支持滑动卡片圆角亚像素抗锯齿透出底层页，
-            // 卷页等不透明片元 alpha=1 时结果与关闭混合完全一致。
-            colorAttachment.isBlendingEnabled = true
-            colorAttachment.rgbBlendOperation = .add
-            colorAttachment.alphaBlendOperation = .add
-            colorAttachment.sourceRGBBlendFactor = .sourceAlpha
-            colorAttachment.destinationRGBBlendFactor = .oneMinusSourceAlpha
-            colorAttachment.sourceAlphaBlendFactor = .one
-            colorAttachment.destinationAlphaBlendFactor = .oneMinusSourceAlpha
-        }
-        descriptor.depthAttachmentPixelFormat = .depth32Float
         let vertexDescriptor = MTLVertexDescriptor()
         vertexDescriptor.attributes[0].format = .float2
         vertexDescriptor.attributes[0].offset = 0
         vertexDescriptor.attributes[0].bufferIndex = 0
         vertexDescriptor.layouts[0].stride = MemoryLayout<SIMD2<Float>>.stride
-        descriptor.vertexDescriptor = vertexDescriptor
-        guard let pipeline = try? device.makeRenderPipelineState(descriptor: descriptor) else { return nil }
+
+        var pipelines: [Int: MTLRenderPipelineState] = [:]
+        let candidateSamples = [1, 2, 4].filter { $0 == 1 || device.supportsTextureSampleCount($0) }
+        for sampleCount in candidateSamples {
+            let descriptor = MTLRenderPipelineDescriptor()
+            descriptor.vertexFunction = vertexFn
+            descriptor.fragmentFunction = fragmentFn
+            descriptor.vertexDescriptor = vertexDescriptor
+            descriptor.rasterSampleCount = sampleCount
+            if let colorAttachment = descriptor.colorAttachments[0] {
+                colorAttachment.pixelFormat = .bgra8Unorm
+                // 启用标准 Source-Over Alpha 混合：支持滑动卡片圆角亚像素抗锯齿透出底层页，
+                // 卷页等不透明片元 alpha=1 时结果与关闭混合完全一致。
+                colorAttachment.isBlendingEnabled = true
+                colorAttachment.rgbBlendOperation = .add
+                colorAttachment.alphaBlendOperation = .add
+                colorAttachment.sourceRGBBlendFactor = .sourceAlpha
+                colorAttachment.destinationRGBBlendFactor = .oneMinusSourceAlpha
+                colorAttachment.sourceAlphaBlendFactor = .one
+                colorAttachment.destinationAlphaBlendFactor = .oneMinusSourceAlpha
+            }
+            descriptor.depthAttachmentPixelFormat = .depth32Float
+            if let state = try? device.makeRenderPipelineState(descriptor: descriptor) {
+                pipelines[sampleCount] = state
+            }
+        }
+        guard pipelines[1] != nil else { return nil }
+
+        // Mipmap 线性过滤 + 8x 各向异性过滤：消除卷曲弧面与背面透字的斜角文字闪烁/摩尔纹。
+        let samplerDescriptor = MTLSamplerDescriptor()
+        samplerDescriptor.minFilter = .linear
+        samplerDescriptor.magFilter = .linear
+        samplerDescriptor.mipFilter = .linear
+        samplerDescriptor.maxAnisotropy = 8
+        samplerDescriptor.sAddressMode = .clampToEdge
+        samplerDescriptor.tAddressMode = .clampToEdge
+        guard let samplerState = device.makeSamplerState(descriptor: samplerDescriptor) else { return nil }
 
         let depthDescriptor = MTLDepthStencilDescriptor()
         depthDescriptor.depthCompareFunction = .lessEqual
@@ -176,18 +307,35 @@ final class CurlMetalRenderer {
             options: .storageModeShared
         ) else { return nil }
 
+        let initialProfile = CurlQualityProfile.resolve(
+            thermalState: ProcessInfo.processInfo.thermalState,
+            isLowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled,
+            supportsSampleCount: { pipelines[$0] != nil }
+        )
+
         return CurlMetalRenderer(
             device: device,
             queue: queue,
-            pipeline: pipeline,
+            pipelinesBySampleCount: pipelines,
+            samplerState: samplerState,
             depthState: depthState,
             flatDepthState: flatDepthState,
             vertexBuffer: vertexBuffer,
             indexBuffer: indexBuffer,
             indexCount: indices.count,
             flatVertexBuffer: flatVertexBuffer,
-            flatIndexBuffer: flatIndexBuffer
+            flatIndexBuffer: flatIndexBuffer,
+            qualityProfile: initialProfile
         )
+    }
+
+    func supportsSampleCount(_ sampleCount: Int) -> Bool {
+        pipelinesBySampleCount[sampleCount] != nil
+    }
+
+    func resolvedSampleCount(for requested: Int) -> Int {
+        if pipelinesBySampleCount[requested] != nil { return requested }
+        return 1
     }
 
     // MARK: - 纹理上传与纯白检测
@@ -231,17 +379,42 @@ final class CurlMetalRenderer {
             CurlLog.log("raster: blank image rejected")
             return nil
         }
-        guard let texture = Self.uploadTexture(device: device, cgImage: cgImage) else { return nil }
-        CurlLog.log("raster: \(type(of: view)) -> \(cgImage.width)x\(cgImage.height)")
+        guard let texture = Self.uploadTexture(
+            device: device,
+            cgImage: cgImage,
+            commandQueue: queue,
+            executionGuard: executionGuard
+        ) else { return nil }
+        CurlLog.log("raster: \(type(of: view)) -> \(cgImage.width)x\(cgImage.height) mips=\(texture.mipmapLevelCount)")
         return texture
     }
 
-    /// 线程安全的 GPU 纹理上传：当 `CGImage` 已是 32 位 BGRA 小端格式时直接零拷贝读取像素缓冲，
-    /// 省去 12MB 临时缓冲分配与全屏 CPU `CGContext.draw`。
-    nonisolated static func uploadTexture(device: MTLDevice, cgImage: CGImage) -> MTLTexture? {
-        let width = cgImage.width
-        let height = cgImage.height
-        guard width > 0, height > 0 else { return nil }
+    /// 原子校验后台守卫并创建/上传纹理：仅在成功拿到 GPU 命令许可且创建了 CommandBuffer 时才分配 `mipmapped: true`，
+    /// 若 Blit 编码器创建失败则回退单层纹理，彻底杜绝 Mip 1..N 层未初始化导致的斜角花屏。
+    nonisolated private static func createAndUploadTexture(
+        device: MTLDevice,
+        width: Int,
+        height: Int,
+        commandQueue: MTLCommandQueue?,
+        executionGuard: MetalExecutionGuard?,
+        uploadLevel0: (MTLTexture) -> Void
+    ) -> MTLTexture? {
+        var blitBuffer: MTLCommandBuffer?
+        var acquiredGuard = false
+        if let commandQueue, max(width, height) > 1 {
+            if let executionGuard {
+                if executionGuard.beginGPUWork() {
+                    acquiredGuard = true
+                    blitBuffer = commandQueue.makeCommandBuffer()
+                    if blitBuffer == nil {
+                        executionGuard.endGPUWork()
+                        acquiredGuard = false
+                    }
+                }
+            } else {
+                blitBuffer = commandQueue.makeCommandBuffer()
+            }
+        }
         // 必须与 CurlMetalView 的 drawable 像素格式一致（都是非 sRGB 的 bgra8Unorm）：
         // 纹理用 _srgb 会把采样值线性化，而 drawable 不做编码，写出去就是压暗的中间调，
         // 整页颜色与真实阅读视图对不上；clearColor / paper 又是按 sRGB 原值写入的。
@@ -249,10 +422,54 @@ final class CurlMetalRenderer {
             pixelFormat: .bgra8Unorm,
             width: width,
             height: height,
-            mipmapped: false
+            mipmapped: blitBuffer != nil
         )
         descriptor.usage = [.shaderRead]
-        guard let texture = device.makeTexture(descriptor: descriptor) else { return nil }
+        guard let texture = device.makeTexture(descriptor: descriptor) else {
+            if acquiredGuard { executionGuard?.endGPUWork() }
+            return nil
+        }
+        uploadLevel0(texture)
+
+        if let commandBuffer = blitBuffer, texture.mipmapLevelCount > 1 {
+            if let blit = commandBuffer.makeBlitCommandEncoder() {
+                if acquiredGuard, let executionGuard {
+                    commandBuffer.addCompletedHandler { _ in
+                        executionGuard.endGPUWork()
+                    }
+                }
+                blit.generateMipmaps(for: texture)
+                blit.endEncoding()
+                commandBuffer.commit()
+                return texture
+            }
+            if acquiredGuard { executionGuard?.endGPUWork() }
+            let fallbackDesc = MTLTextureDescriptor.texture2DDescriptor(
+                pixelFormat: .bgra8Unorm,
+                width: width,
+                height: height,
+                mipmapped: false
+            )
+            fallbackDesc.usage = [.shaderRead]
+            guard let fallback = device.makeTexture(descriptor: fallbackDesc) else { return nil }
+            uploadLevel0(fallback)
+            return fallback
+        }
+        if acquiredGuard { executionGuard?.endGPUWork() }
+        return texture
+    }
+
+    /// 线程安全的 GPU 纹理上传：当 `CGImage` 已是 32 位 BGRA 小端格式时直接零拷贝读取像素缓冲，
+    /// 省去 12MB 临时缓冲分配与全屏 CPU `CGContext.draw`；前台提供 `commandQueue` 时自动生成 Mipmap 链。
+    nonisolated static func uploadTexture(
+        device: MTLDevice,
+        cgImage: CGImage,
+        commandQueue: MTLCommandQueue? = nil,
+        executionGuard: MetalExecutionGuard? = nil
+    ) -> MTLTexture? {
+        let width = cgImage.width
+        let height = cgImage.height
+        guard width > 0, height > 0 else { return nil }
 
         // 零拷贝快速路径：UIGraphicsImageRenderer / BGRA CGContext 产出的位图直接上送 Metal。
         let alphaInfo = cgImage.alphaInfo
@@ -267,13 +484,20 @@ final class CurlMetalRenderer {
            let cfData = cgImage.dataProvider?.data,
            let ptr = CFDataGetBytePtr(cfData),
            CFDataGetLength(cfData) >= cgImage.bytesPerRow * height {
-            texture.replace(
-                region: MTLRegionMake2D(0, 0, width, height),
-                mipmapLevel: 0,
-                withBytes: ptr,
-                bytesPerRow: cgImage.bytesPerRow
-            )
-            return texture
+            return createAndUploadTexture(
+                device: device,
+                width: width,
+                height: height,
+                commandQueue: commandQueue,
+                executionGuard: executionGuard
+            ) { texture in
+                texture.replace(
+                    region: MTLRegionMake2D(0, 0, width, height),
+                    mipmapLevel: 0,
+                    withBytes: ptr,
+                    bytesPerRow: cgImage.bytesPerRow
+                )
+            }
         }
 
         let bytesPerRow = width * 4
@@ -288,16 +512,23 @@ final class CurlMetalRenderer {
             bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
         ) else { return nil }
         context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
-        texture.replace(
-            region: MTLRegionMake2D(0, 0, width, height),
-            mipmapLevel: 0,
-            withBytes: data,
-            bytesPerRow: bytesPerRow
-        )
-        return texture
+        return createAndUploadTexture(
+            device: device,
+            width: width,
+            height: height,
+            commandQueue: commandQueue,
+            executionGuard: executionGuard
+        ) { texture in
+            texture.replace(
+                region: MTLRegionMake2D(0, 0, width, height),
+                mipmapLevel: 0,
+                withBytes: data,
+                bytesPerRow: bytesPerRow
+            )
+        }
     }
 
-    /// 线程安全的整屏快照合成 + 纯白检测 + Metal 纹理直传：
+    /// 线程安全的整屏快照合成 + 纯白检测 + Metal 纹理直传（可选 GPU Blit Mipmap）：
     /// 在单次 BGRA32 `CGContext` 像素缓冲内完成整页合成，并直接将该缓冲 `texture.replace` 到 GPU，
     /// 主线程耗时从 25–40ms 降至 <0.1ms，彻底消除 120Hz 卷页动画中的主线程掉帧。
     nonisolated static func buildCompositeSnapshot(
@@ -306,7 +537,9 @@ final class CurlMetalRenderer {
         scale: CGFloat,
         primaryBG: SIMD4<Float>,
         items: [CurlCompositeItem],
-        fillBandsForMultiple: Bool
+        fillBandsForMultiple: Bool,
+        commandQueue: MTLCommandQueue? = nil,
+        executionGuard: MetalExecutionGuard? = nil
     ) -> (cgImage: CGImage, texture: MTLTexture?, isBlank: Bool)? {
         let safeScale = max(scale, 1)
         let pixelW = max(1, Int(round(bounds.width * safeScale)))
@@ -358,21 +591,19 @@ final class CurlMetalRenderer {
         let blank = isBlank(cgImage)
         var texture: MTLTexture?
         if !blank, let device {
-            let descriptor = MTLTextureDescriptor.texture2DDescriptor(
-                pixelFormat: .bgra8Unorm,
+            texture = createAndUploadTexture(
+                device: device,
                 width: pixelW,
                 height: pixelH,
-                mipmapped: false
-            )
-            descriptor.usage = [.shaderRead]
-            if let created = device.makeTexture(descriptor: descriptor) {
+                commandQueue: commandQueue,
+                executionGuard: executionGuard
+            ) { created in
                 created.replace(
                     region: MTLRegionMake2D(0, 0, pixelW, pixelH),
                     mipmapLevel: 0,
                     withBytes: data,
                     bytesPerRow: bytesPerRow
                 )
-                texture = created
             }
         }
         return (cgImage, texture, blank)
@@ -412,9 +643,12 @@ final class CurlMetalRenderer {
         encoder: MTLRenderCommandEncoder,
         viewportSize: SIMD2<Float>,
         underlying: CurlSheetDraw?,
-        sheets: [CurlSheetDraw]
+        sheets: [CurlSheetDraw],
+        sampleCount: Int
     ) {
-        encoder.setRenderPipelineState(pipeline)
+        guard let activePipeline = pipelinesBySampleCount[sampleCount] ?? pipelinesBySampleCount[1] else { return }
+        encoder.setRenderPipelineState(activePipeline)
+        encoder.setFragmentSamplerState(samplerState, index: 0)
         // 第一层：静止底层页（仅 2 个三角形的平面四边形 + 关闭深度写入）。
         if let base = underlying {
             encoder.setDepthStencilState(flatDepthState)
@@ -509,29 +743,72 @@ final class CurlMetalRenderer {
         sheets: [CurlSheetDraw],
         clearColor: UIColor
     ) -> String? {
-        guard metalView.depthTexture != nil else { return "no depth texture" }
-        guard let drawable = metalView.nextDrawable() else { return "no drawable" }
+        guard executionGuard.beginGPUWork() else { return "backgrounded" }
+        guard inFlightSemaphore.wait(timeout: .now()) == .success else {
+            executionGuard.endGPUWork()
+            skippedInFlightFrames += 1
+            return "in-flight busy"
+        }
+
+        let targetSamples = resolvedSampleCount(for: qualityProfile.sampleCount)
+        metalView.ensureAttachments(sampleCount: targetSamples)
+        guard let depthTex = metalView.depthTexture else {
+            inFlightSemaphore.signal()
+            executionGuard.endGPUWork()
+            return "no depth texture"
+        }
+        let useMSAA = targetSamples > 1 && metalView.msaaColorTexture != nil
+        let effectiveSamples = useMSAA ? targetSamples : 1
+
+        guard let drawable = metalView.nextDrawable() else {
+            inFlightSemaphore.signal()
+            executionGuard.endGPUWork()
+            return "no drawable"
+        }
 
         let pass = MTLRenderPassDescriptor()
-        pass.colorAttachments[0].texture = drawable.texture
-        pass.colorAttachments[0].loadAction = .clear
         let c = CurlGeometry.rgbaComponents(of: clearColor)
+        pass.colorAttachments[0].loadAction = .clear
         pass.colorAttachments[0].clearColor = MTLClearColor(
             red: Double(c.x),
             green: Double(c.y),
             blue: Double(c.z),
             alpha: 1
         )
-        pass.depthAttachment.texture = metalView.depthTexture
+        if useMSAA, let msaaTex = metalView.msaaColorTexture {
+            pass.colorAttachments[0].texture = msaaTex
+            pass.colorAttachments[0].resolveTexture = drawable.texture
+            pass.colorAttachments[0].storeAction = .multisampleResolve
+        } else {
+            pass.colorAttachments[0].texture = drawable.texture
+            pass.colorAttachments[0].storeAction = .store
+        }
+        pass.depthAttachment.texture = depthTex
         pass.depthAttachment.loadAction = .clear
         pass.depthAttachment.clearDepth = 1
         pass.depthAttachment.storeAction = .dontCare
 
         guard let commandBuffer = queue.makeCommandBuffer(),
               let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else {
+            inFlightSemaphore.signal()
+            executionGuard.endGPUWork()
             return "no encoder"
         }
-        encode(encoder: encoder, viewportSize: viewportSize, underlying: underlying, sheets: sheets)
+
+        let semaphore = inFlightSemaphore
+        let guardRef = executionGuard
+        commandBuffer.addCompletedHandler { _ in
+            semaphore.signal()
+            guardRef.endGPUWork()
+        }
+
+        encode(
+            encoder: encoder,
+            viewportSize: viewportSize,
+            underlying: underlying,
+            sheets: sheets,
+            sampleCount: effectiveSamples
+        )
         encoder.endEncoding()
         commandBuffer.present(drawable)
         commandBuffer.commit()
@@ -582,7 +859,7 @@ final class CurlMetalRenderer {
         pass.depthAttachment.storeAction = .dontCare
         guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else { return nil }
         let viewportSize = SIMD2<Float>(Float(width), Float(height))
-        encode(encoder: encoder, viewportSize: viewportSize, underlying: underlying, sheets: sheets)
+        encode(encoder: encoder, viewportSize: viewportSize, underlying: underlying, sheets: sheets, sampleCount: 1)
         encoder.endEncoding()
         commandBuffer.commit()
         commandBuffer.waitUntilCompleted()
@@ -603,14 +880,16 @@ final class CurlMetalRenderer {
     #endif
 }
 
-/// CAMetalLayer 宿主视图：按需渲染（手势 / 动画驱动），无常驻渲染循环。
+/// CAMetalLayer 宿主视图：按需渲染（手势 / 动画驱动），支持 Apple GPU `.memoryless` 零显存 MSAA 与深度附件。
 final class CurlMetalView: UIView {
     override class var layerClass: AnyClass { CAMetalLayer.self }
     var metalLayer: CAMetalLayer { layer as! CAMetalLayer }
     var depthTexture: MTLTexture?
+    var msaaColorTexture: MTLTexture?
     /// 尺寸变化后通知外部重绘：否则旋转 / 边距变化后会一直显示拉伸的旧帧。
     var onDrawableSizeChanged: (() -> Void)?
     private var lastDrawableSize: CGSize = .zero
+    private var activeSampleCount: Int = 1
     var canvasColor: UIColor = .white {
         didSet { backgroundColor = canvasColor }
     }
@@ -635,20 +914,74 @@ final class CurlMetalView: UIView {
         let pixelH = max(1, Int(round(size.height * scale)))
         let targetSize = CGSize(width: pixelW, height: pixelH)
         metalLayer.drawableSize = targetSize
-        if depthTexture == nil || depthTexture!.width != pixelW || depthTexture!.height != pixelH {
-            let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+        ensureAttachments(sampleCount: activeSampleCount)
+        if targetSize != lastDrawableSize {
+            lastDrawableSize = targetSize
+            onDrawableSizeChanged?()
+        }
+    }
+
+    func ensureAttachments(sampleCount: Int) {
+        let clampedSamples = max(1, sampleCount)
+        activeSampleCount = clampedSamples
+        let size = metalLayer.drawableSize
+        let pixelW = Int(size.width)
+        let pixelH = Int(size.height)
+        guard pixelW > 0, pixelH > 0, let device = metalLayer.device else { return }
+        let transientStorage: MTLStorageMode = device.supportsFamily(.apple1) ? .memoryless : .private
+
+        let needsDepthRebuild = depthTexture == nil
+            || depthTexture!.width != pixelW
+            || depthTexture!.height != pixelH
+            || depthTexture!.sampleCount != clampedSamples
+        if needsDepthRebuild {
+            let desc = MTLTextureDescriptor.texture2DDescriptor(
                 pixelFormat: .depth32Float,
                 width: pixelW,
                 height: pixelH,
                 mipmapped: false
             )
-            descriptor.usage = [.renderTarget]
-            descriptor.storageMode = .private
-            depthTexture = metalLayer.device?.makeTexture(descriptor: descriptor)
+            desc.textureType = clampedSamples > 1 ? .type2DMultisample : .type2D
+            desc.sampleCount = clampedSamples
+            desc.usage = [.renderTarget]
+            desc.storageMode = transientStorage
+            if let tex = device.makeTexture(descriptor: desc) {
+                depthTexture = tex
+            } else if transientStorage == .memoryless {
+                desc.storageMode = .private
+                depthTexture = device.makeTexture(descriptor: desc)
+            } else {
+                depthTexture = nil
+            }
         }
-        if targetSize != lastDrawableSize {
-            lastDrawableSize = targetSize
-            onDrawableSizeChanged?()
+
+        if clampedSamples > 1 {
+            let needsMSAARebuild = msaaColorTexture == nil
+                || msaaColorTexture!.width != pixelW
+                || msaaColorTexture!.height != pixelH
+                || msaaColorTexture!.sampleCount != clampedSamples
+            if needsMSAARebuild {
+                let desc = MTLTextureDescriptor.texture2DDescriptor(
+                    pixelFormat: .bgra8Unorm,
+                    width: pixelW,
+                    height: pixelH,
+                    mipmapped: false
+                )
+                desc.textureType = .type2DMultisample
+                desc.sampleCount = clampedSamples
+                desc.usage = [.renderTarget]
+                desc.storageMode = transientStorage
+                if let tex = device.makeTexture(descriptor: desc) {
+                    msaaColorTexture = tex
+                } else if transientStorage == .memoryless {
+                    desc.storageMode = .private
+                    msaaColorTexture = device.makeTexture(descriptor: desc)
+                } else {
+                    msaaColorTexture = nil
+                }
+            }
+        } else {
+            msaaColorTexture = nil
         }
     }
 

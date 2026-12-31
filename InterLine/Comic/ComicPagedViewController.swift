@@ -707,6 +707,8 @@ final class ComicPagerHostController: UIViewController,
         let scale = view.window?.screen.scale ?? UIScreen.main.scale
         let traits = traitCollection
         let metalDevice = pager.metalDevice
+        let commandQueue = pager.metalCommandQueue
+        let executionGuard = pager.executionGuard
 
         curlSnapshotTask = Task { @MainActor [weak self] in
             guard let self else { return }
@@ -723,7 +725,9 @@ final class ComicPagerHostController: UIViewController,
                     viewport: viewport,
                     displayScale: scale,
                     traitCollection: traits,
-                    metalDevice: metalDevice
+                    metalDevice: metalDevice,
+                    commandQueue: commandQueue,
+                    executionGuard: executionGuard
                 )
                 guard self.curlSyncToken == token, let activePager = self.curlPager else { return }
                 activePager.setCurrent(view: currentView)
@@ -742,7 +746,9 @@ final class ComicPagerHostController: UIViewController,
                         viewport: viewport,
                         displayScale: scale,
                         traitCollection: traits,
-                        metalDevice: metalDevice
+                        metalDevice: metalDevice,
+                        commandQueue: commandQueue,
+                        executionGuard: executionGuard
                     )
                 } else {
                     nextView = nil
@@ -760,7 +766,9 @@ final class ComicPagerHostController: UIViewController,
                         viewport: viewport,
                         displayScale: scale,
                         traitCollection: traits,
-                        metalDevice: metalDevice
+                        metalDevice: metalDevice,
+                        commandQueue: commandQueue,
+                        executionGuard: executionGuard
                     )
                 } else {
                     prevView = nil

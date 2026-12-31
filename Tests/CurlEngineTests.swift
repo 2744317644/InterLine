@@ -1298,6 +1298,123 @@ final class CurlEngineTests: XCTestCase {
         }
     }
 
+    func testBackgroundGuardThermalProfileAndMipmapPipeline() throws {
+        // 1. 前后台 MetalExecutionGuard 拦截验证：退后台时拒绝任何 GPU 提交，回前台恢复。
+        let guardObj = MetalExecutionGuard()
+        XCTAssertFalse(guardObj.isBackgrounded)
+        XCTAssertTrue(guardObj.beginGPUWork())
+        guardObj.endGPUWork()
+
+        guardObj.enterBackground(drainTimeout: 0.05)
+        XCTAssertTrue(guardObj.isBackgrounded)
+        XCTAssertFalse(guardObj.beginGPUWork(), "退后台后必须拦截新的 Render/Blit GPU 命令提交")
+        guardObj.enterForeground()
+        XCTAssertFalse(guardObj.isBackgrounded)
+        XCTAssertTrue(guardObj.beginGPUWork(), "回到前台后应恢复正常 GPU 提交")
+        guardObj.endGPUWork()
+
+        // 2. 温控、低电量与全局高刷开关动态画质降级策略验证。
+        let nominal = CurlQualityProfile.resolve(
+            thermalState: .nominal,
+            isLowPowerMode: false,
+            highRefreshEnabled: true,
+            supportsSampleCount: { $0 == 1 || $0 == 2 || $0 == 4 }
+        )
+        XCTAssertEqual(nominal.preferredFPS, 120)
+        XCTAssertEqual(nominal.sampleCount, 4)
+        XCTAssertEqual(nominal.maxRetiringSheets, MetalCurlPager.maxRetiringSheets)
+
+        let highRefreshOff = CurlQualityProfile.resolve(
+            thermalState: .nominal,
+            isLowPowerMode: false,
+            highRefreshEnabled: false,
+            supportsSampleCount: { $0 == 1 || $0 == 2 || $0 == 4 }
+        )
+        XCTAssertEqual(highRefreshOff.preferredFPS, 60, "关闭全局高刷开关后卷页引擎应同步降至 60Hz")
+        XCTAssertEqual(highRefreshOff.sampleCount, 4)
+
+        let lowPower = CurlQualityProfile.resolve(
+            thermalState: .nominal,
+            isLowPowerMode: true,
+            highRefreshEnabled: true,
+            supportsSampleCount: { $0 == 1 || $0 == 2 || $0 == 4 }
+        )
+        XCTAssertEqual(lowPower.preferredFPS, 60)
+        XCTAssertEqual(lowPower.sampleCount, 2)
+        XCTAssertEqual(lowPower.maxRetiringSheets, 2)
+
+        let serious = CurlQualityProfile.resolve(
+            thermalState: .serious,
+            isLowPowerMode: false,
+            highRefreshEnabled: true,
+            supportsSampleCount: { $0 == 1 || $0 == 2 || $0 == 4 }
+        )
+        XCTAssertEqual(serious.preferredFPS, 60)
+        XCTAssertEqual(serious.sampleCount, 1)
+        XCTAssertEqual(serious.maxRetiringSheets, 1)
+
+        let noMSAA = CurlQualityProfile.resolve(
+            thermalState: .nominal,
+            isLowPowerMode: false,
+            highRefreshEnabled: true,
+            supportsSampleCount: { $0 == 1 }
+        )
+        XCTAssertEqual(noMSAA.sampleCount, 1)
+
+        // 3. 验证纯纵向拖拽（dx == 0）绝不因粘指投影误推进翻页进度。
+        let verticalOnly = CurlGeometry.dragMetrics(
+            from: SIMD2(900, 1200),
+            to: SIMD2(900, 900),
+            rightSide: true,
+            anchorY: 1200,
+            size: SIMD2(1179, 2556)
+        )
+        XCTAssertEqual(verticalOnly.progress, 0, accuracy: 1e-4, "纯纵向滑动（dx == 0）不得误推进水平翻页进度")
+
+        // 4. MetalCurlPager 退后台渲染拦截 + 前台生成完整 Mipmap / 后台安全降级为单层纹理（零未初始化 Mip）。
+        let pager = try XCTUnwrap(MetalCurlPager.make())
+        pager.setCurrent(view: solidView(.red))
+        pager.setNext(solidView(.blue))
+
+        let bounds = CGRect(x: 0, y: 0, width: 200, height: 400)
+        let redCG = try XCTUnwrap(solidView(.red).image?.cgImage)
+        let fgBuilt = try XCTUnwrap(CurlMetalRenderer.buildCompositeSnapshot(
+            device: pager.metalDevice,
+            bounds: bounds,
+            scale: 1,
+            primaryBG: SIMD4(1, 1, 1, 1),
+            items: [CurlCompositeItem(frame: bounds, cgImage: redCG, bgColor: SIMD4(1, 0, 0, 1))],
+            fillBandsForMultiple: false,
+            commandQueue: pager.metalCommandQueue,
+            executionGuard: pager.executionGuard
+        ))
+        XCTAssertGreaterThan(try XCTUnwrap(fgBuilt.texture).mipmapLevelCount, 1, "前台传入 commandQueue 时应生成完整 Mipmap 链")
+
+        pager.debugSimulateBackground(true)
+        XCTAssertTrue(pager.debugIsBackgrounded)
+        XCTAssertEqual(pager.debugTryRenderInCurrentState(), "backgrounded", "退后台状态下 render 必须直接拦截返回 backgrounded")
+
+        let bgBuilt = try XCTUnwrap(CurlMetalRenderer.buildCompositeSnapshot(
+            device: pager.metalDevice,
+            bounds: bounds,
+            scale: 1,
+            primaryBG: SIMD4(1, 1, 1, 1),
+            items: [CurlCompositeItem(frame: bounds, cgImage: redCG, bgColor: SIMD4(1, 0, 0, 1))],
+            fillBandsForMultiple: false,
+            commandQueue: pager.metalCommandQueue,
+            executionGuard: pager.executionGuard
+        ))
+        XCTAssertEqual(try XCTUnwrap(bgBuilt.texture).mipmapLevelCount, 1, "退后台期间不得提交 Blit，必须安全回退单层纹理杜绝未初始化 Mip 花屏")
+
+        pager.debugSimulateBackground(false)
+        XCTAssertFalse(pager.debugIsBackgrounded)
+
+        // 5. 深色主题单页卷曲（方向光哑光漫反射 + 夜间低透字 + 弧顶微光）离屏无报错光栅化。
+        pager.canvasColor = .black
+        let darkFrame = try XCTUnwrap(pager.debugRenderFrame(progress: 0.45, forward: true, anchorYRatio: 0.72, tilt: 0.45, dragConeFactor: 1.0))
+        XCTAssertNotNil(darkFrame.cgImage)
+    }
+
     private final class ZoomScrollDelegate: NSObject, UIScrollViewDelegate {
         let target: UIView
         init(target: UIView) { self.target = target }

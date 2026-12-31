@@ -8,6 +8,8 @@ import UIKit
 enum ComicCurlSnapshotComposer {
     private struct SendableDeviceBox: @unchecked Sendable {
         let device: MTLDevice?
+        let queue: MTLCommandQueue?
+        let executionGuard: MetalExecutionGuard?
     }
 
     private struct BuiltComicSnapshot: @unchecked Sendable {
@@ -23,7 +25,9 @@ enum ComicCurlSnapshotComposer {
         viewport: CGSize,
         displayScale: CGFloat,
         traitCollection: UITraitCollection,
-        metalDevice: MTLDevice? = nil
+        metalDevice: MTLDevice? = nil,
+        commandQueue: MTLCommandQueue? = nil,
+        executionGuard: MetalExecutionGuard? = nil
     ) async -> UIView? {
         guard viewport.width > 1, viewport.height > 1 else { return nil }
         let pages = config.layout.pages(at: anchor)
@@ -89,7 +93,7 @@ enum ComicCurlSnapshotComposer {
         }
 
         if let items = compositeItems, !items.isEmpty {
-            let deviceBox = SendableDeviceBox(device: metalDevice)
+            let deviceBox = SendableDeviceBox(device: metalDevice, queue: commandQueue, executionGuard: executionGuard)
             let built = await Task.detached(priority: .userInitiated) { () -> BuiltComicSnapshot? in
                 guard let result = CurlMetalRenderer.buildCompositeSnapshot(
                     device: deviceBox.device,
@@ -97,7 +101,9 @@ enum ComicCurlSnapshotComposer {
                     scale: scale,
                     primaryBG: bgRGBA,
                     items: items,
-                    fillBandsForMultiple: false
+                    fillBandsForMultiple: false,
+                    commandQueue: deviceBox.queue,
+                    executionGuard: deviceBox.executionGuard
                 ) else { return nil }
                 return BuiltComicSnapshot(cgImage: result.cgImage, texture: result.texture, isBlank: result.isBlank)
             }.value
@@ -145,11 +151,16 @@ enum ComicCurlSnapshotComposer {
             }
         }
         if let cgImage = composed.cgImage, let metalDevice {
-            let deviceBox = SendableDeviceBox(device: metalDevice)
+            let deviceBox = SendableDeviceBox(device: metalDevice, queue: commandQueue, executionGuard: executionGuard)
             let built = await Task.detached(priority: .userInitiated) { () -> BuiltComicSnapshot in
                 let blank = CurlMetalRenderer.isBlank(cgImage)
                 let tex = (!blank && deviceBox.device != nil)
-                    ? CurlMetalRenderer.uploadTexture(device: deviceBox.device!, cgImage: cgImage)
+                    ? CurlMetalRenderer.uploadTexture(
+                        device: deviceBox.device!,
+                        cgImage: cgImage,
+                        commandQueue: deviceBox.queue,
+                        executionGuard: deviceBox.executionGuard
+                    )
                     : nil
                 return BuiltComicSnapshot(cgImage: cgImage, texture: tex, isBlank: blank)
             }.value
