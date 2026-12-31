@@ -118,6 +118,7 @@ private struct ComicReaderContent: View {
     @State private var pendingEnterCapture: ComicHeroCapture?
     @State private var pendingEnterToken: UUID?
     @State private var isChromeVisible = true
+    @State private var scrollHighRefreshLease: HighRefreshManager.Lease?
     @State private var isVerticalSidebarOpen = false
     @State private var isScrolling = false
     @State private var showRecentProgressPill = false
@@ -201,6 +202,8 @@ private struct ComicReaderContent: View {
         }
         .onDisappear {
             progressPillHideTask?.cancel()
+            scrollHighRefreshLease?.release()
+            scrollHighRefreshLease = nil
             _ = viewModel.flush()
             webdav.triggerAutoSyncOnExit(
                 container: context.container,
@@ -621,9 +624,14 @@ private struct ComicReaderContent: View {
     private func handleScrollActivity(_ active: Bool) {
         isScrolling = active
         if active {
+            if scrollHighRefreshLease == nil {
+                scrollHighRefreshLease = highRefresh.acquire(reason: .comicScroll)
+            }
             progressPillHideTask?.cancel()
             showRecentProgressPill = true
         } else {
+            scrollHighRefreshLease?.release()
+            scrollHighRefreshLease = nil
             pulseProgressPill()
         }
     }
@@ -995,6 +1003,7 @@ private struct ComicPagedView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var interaction: ReaderInteractionStore
+    @EnvironmentObject private var highRefresh: HighRefreshManager
     @AppStorage("comic.autoDouble") private var autoDouble = false
     @AppStorage("comic.doubleTapZoom") private var doubleTapZoom = false
     @AppStorage("comic.zoom") private var doubleZoom = 2.0
@@ -1036,6 +1045,7 @@ private struct ComicPagedView: View {
                     lastChangeAnimated: viewModel.lastChangeAnimated,
                     config: pagerConfig,
                     snapshotter: snapshotter,
+                    highRefresh: highRefresh,
                     onPageChanged: { page in
                         if page != viewModel.currentPageIndex {
                             viewModel.setPage(page, animated: false)

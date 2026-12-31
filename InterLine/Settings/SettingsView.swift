@@ -239,7 +239,7 @@ private struct DisplayAppearanceSettings: View {
                 Toggle(isOn: $highRefresh.isEnabled) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("高刷锁定")
-                        Text("全局生效")
+                        Text("交互期间按需拉高至 120Hz")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
@@ -247,7 +247,7 @@ private struct DisplayAppearanceSettings: View {
             } header: {
                 Text("刷新率")
             } footer: {
-                Text("开启后，应用全局（包含书架、设置、阅读界面与阅读内设置）均尽量锁定在 ProMotion 最高刷新率。低电量模式或系统「限制帧速率」开启时由系统接管。")
+                Text("开启后，翻页、滚动与缩放等交互瞬间自动锁定在 ProMotion 最高刷新率，静止阅读时交还系统降频省电；低电量、机身过热或系统「限制帧速率」开启时自动降档。")
             }
         }
         .navigationTitle("外观")

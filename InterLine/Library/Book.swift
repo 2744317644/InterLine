@@ -132,9 +132,34 @@ enum BookReadingStatus {
     case unread, reading, finished
 }
 
+/// 强类型书籍内容归属枚举（包装持久化字符串字段 `contentKind`，不改动底层 SwiftData 列定义）。
+enum BookContentKind: String, Codable, CaseIterable, Sendable {
+    case book
+    case comic
+}
+
+/// 强类型书籍文件格式枚举（包装持久化字符串字段 `fileFormat`，不改动底层 SwiftData 列定义）。
+enum BookFileFormat: String, Codable, CaseIterable, Sendable {
+    case epub
+    case pdf
+    case mobi
+}
+
 extension Book {
     var readingStatus: BookReadingStatus {
         if finishedAt != nil { return .finished }
         return lastOpenedAt == nil ? .unread : .reading
+    }
+
+    /// 强类型内容归属视图：读/写透传至 `contentKind` 字符串字段，保持数据库向后兼容。
+    var resolvedContentKind: BookContentKind {
+        get { BookContentKind(rawValue: contentKind.lowercased()) ?? .book }
+        set { contentKind = newValue.rawValue }
+    }
+
+    /// 强类型文件格式视图：读/写透传至 `fileFormat` 字符串字段，保持数据库向后兼容。
+    var resolvedFileFormat: BookFileFormat {
+        get { BookFileFormat(rawValue: fileFormat.lowercased()) ?? .epub }
+        set { fileFormat = newValue.rawValue }
     }
 }

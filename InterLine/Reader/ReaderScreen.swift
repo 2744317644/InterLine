@@ -12,6 +12,7 @@ struct ReaderScreen: View {
     @Environment(\.colorScheme) private var colorScheme
     @EnvironmentObject private var settingsStore: ReaderSettingsStore
     @EnvironmentObject private var interaction: ReaderInteractionStore
+    @EnvironmentObject private var highRefresh: HighRefreshManager
 
     @State private var viewModel: ReaderViewModel?
     @State private var errorMessage: String?
@@ -51,7 +52,8 @@ struct ReaderScreen: View {
                     context: context,
                     settingsStore: ReaderSettingsStore(book: book, shared: settingsStore),
                     systemIsDark: colorScheme == .dark,
-                    interaction: interaction
+                    interaction: interaction,
+                    highRefresh: highRefresh
                 )
             } catch {
                 errorMessage = error.localizedDescription

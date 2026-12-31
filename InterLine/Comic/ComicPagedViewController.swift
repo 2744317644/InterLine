@@ -70,6 +70,7 @@ struct ComicPagedRepresentable: UIViewControllerRepresentable {
     let lastChangeAnimated: Bool
     let config: ComicPagerConfig
     let snapshotter: ComicCanvasSnapshotter
+    var highRefresh: HighRefreshManager? = nil
     let onPageChanged: (Int) -> Void
     let onToggleChrome: () -> Void
     let onHideChrome: () -> Void
@@ -79,6 +80,7 @@ struct ComicPagedRepresentable: UIViewControllerRepresentable {
             source: source,
             initialPage: pageIndex,
             config: config,
+            highRefresh: highRefresh,
             onPageChanged: onPageChanged,
             onToggleChrome: onToggleChrome,
             onHideChrome: onHideChrome
@@ -147,17 +149,20 @@ final class ComicPagerHostController: UIViewController,
     private weak var slideOverlay: UIView?
     private var activeSlideTargetX: CGFloat = 0
     private var lastViewportSize: CGSize = .zero
+    private weak var highRefresh: HighRefreshManager?
 
     init(
         source: ComicPageSource,
         initialPage: Int,
         config: ComicPagerConfig,
+        highRefresh: HighRefreshManager? = nil,
         onPageChanged: @escaping (Int) -> Void,
         onToggleChrome: @escaping () -> Void,
         onHideChrome: @escaping () -> Void
     ) {
         self.source = source
         self.config = config
+        self.highRefresh = highRefresh
         self.currentAnchor = config.layout.pages(at: initialPage).first ?? 0
         self.onPageChanged = onPageChanged
         self.onToggleChrome = onToggleChrome
@@ -376,6 +381,7 @@ final class ComicPagerHostController: UIViewController,
             source: source,
             anchor: anchor,
             config: config,
+            highRefresh: highRefresh,
             onHideChrome: { [weak self] in self?.onHideChrome() }
         )
     }
@@ -414,6 +420,7 @@ final class ComicPagerHostController: UIViewController,
                 pageViewController.view.bringSubviewToFront(overlay)
 
                 let duration = paceTracker.currentPace.slideDuration
+                highRefresh?.pulse(reason: .pageTurnTransition, duration: duration + 0.12)
                 let shiftX = direction == .forward ? -pageViewController.view.bounds.width : pageViewController.view.bounds.width
                 activeSlideTargetX = shiftX
                 let timing = UICubicTimingParameters(
@@ -949,7 +956,10 @@ final class ComicSpreadPageViewController: UIViewController, UIScrollViewDelegat
     let anchor: Int
     private let source: ComicPageSource
     private var config: ComicPagerConfig
+    private weak var highRefresh: HighRefreshManager?
     private let onHideChrome: () -> Void
+    private var zoomHighRefreshLease: HighRefreshManager.Lease?
+    private var panHighRefreshLease: HighRefreshManager.Lease?
 
     private let scrollView = UIScrollView()
     private let singleImageView = UIImageView()
@@ -970,11 +980,13 @@ final class ComicSpreadPageViewController: UIViewController, UIScrollViewDelegat
         source: ComicPageSource,
         anchor: Int,
         config: ComicPagerConfig,
+        highRefresh: HighRefreshManager? = nil,
         onHideChrome: @escaping () -> Void
     ) {
         self.source = source
         self.anchor = anchor
         self.config = config
+        self.highRefresh = highRefresh
         self.onHideChrome = onHideChrome
         super.init(nibName: nil, bundle: nil)
     }
@@ -1313,10 +1325,33 @@ final class ComicSpreadPageViewController: UIViewController, UIScrollViewDelegat
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         onHideChrome()
+        if isZoomed && panHighRefreshLease == nil {
+            panHighRefreshLease = highRefresh?.acquire(reason: .comicZoom)
+        }
+    }
+
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if !decelerate {
+            panHighRefreshLease?.release()
+            panHighRefreshLease = nil
+        }
+    }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        panHighRefreshLease?.release()
+        panHighRefreshLease = nil
     }
 
     func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with view: UIView?) {
         onHideChrome()
+        if zoomHighRefreshLease == nil {
+            zoomHighRefreshLease = highRefresh?.acquire(reason: .comicZoom)
+        }
+    }
+
+    func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
+        zoomHighRefreshLease?.release()
+        zoomHighRefreshLease = nil
     }
 
     func scrollViewDidZoom(_ scrollView: UIScrollView) {

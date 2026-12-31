@@ -6,11 +6,22 @@ import UIKit
 struct InterLineApp: App {
     @UIApplicationDelegateAdaptor(AppOrientation.self) private var appDelegate
     @StateObject private var settingsStore = ReaderSettingsStore()
-
     @StateObject private var comics = ComicSettingsStore()
     @StateObject private var highRefresh = HighRefreshManager()
     @StateObject private var interaction = ReaderInteractionStore()
     @StateObject private var webdav = WebDAVStore()
+    @StateObject private var cloud = CloudDriveStore()
+
+    private let modelContainer: ModelContainer
+
+    init() {
+        do {
+            modelContainer = try InterLineModelContainer.make()
+        } catch {
+            DiagnosticsLog.log(.lifecycle, "SwiftData container init failed: \(error)")
+            fatalError("Failed to initialize SwiftData ModelContainer: \(error)")
+        }
+    }
 
     var body: some Scene {
         WindowGroup {
@@ -20,7 +31,8 @@ struct InterLineApp: App {
                 .environmentObject(highRefresh)
                 .environmentObject(interaction)
                 .environmentObject(webdav)
+                .environmentObject(cloud)
         }
-        .modelContainer(for: [Book.self, ReadingRecord.self, BookFolder.self])
+        .modelContainer(modelContainer)
     }
 }

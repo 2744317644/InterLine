@@ -109,17 +109,26 @@ final class UIToolkitTests: XCTestCase {
         XCTAssertEqual(reloaded.comicLayout, reloaded.layout)
         XCTAssertFalse(ReaderInteractionStore(defaults: defaults).hasComicOverride)
     }
-    // MARK: - 全局 ProMotion 高刷锁
+    // MARK: - 按需租约式 ProMotion 高刷管理
     func testHighRefreshManagerGlobalToggleAndPowerState() {
         let suiteName = "com.interline.tests.highrefresh.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         let manager = HighRefreshManager(defaults: defaults)
+        manager.cooldownDuration = 0
         manager.setForegroundForTesting(true)
         manager.setLowPowerModeForTesting(false)
+        manager.setThermalStateForTesting(.nominal)
 
+        // 静止阅读（无交互租约、无脉冲）时必须交还系统 LTPO 降频省电。
         XCTAssertTrue(manager.isEnabled)
+        XCTAssertFalse(manager.hasActiveDemand)
+        XCTAssertFalse(manager.shouldRunDisplayLink)
+
+        // 申请交互租约后即刻拉起高刷。
+        let lease = manager.acquire(reason: .comicScroll)
+        XCTAssertEqual(manager.activeLeaseCount, 1)
         XCTAssertTrue(manager.shouldRunDisplayLink)
 
         manager.isEnabled = false
@@ -137,7 +146,57 @@ final class UIToolkitTests: XCTestCase {
         manager.setLowPowerModeForTesting(false)
         XCTAssertTrue(manager.shouldRunDisplayLink)
 
+        // 机身过热（.serious / .critical）立即熔断高刷，回归 .fair / .nominal 自动恢复。
+        manager.setThermalStateForTesting(.serious)
+        XCTAssertFalse(manager.shouldRunDisplayLink)
+        manager.setThermalStateForTesting(.critical)
+        XCTAssertFalse(manager.shouldRunDisplayLink)
+        manager.setThermalStateForTesting(.fair)
+        XCTAssertTrue(manager.shouldRunDisplayLink)
+        manager.setThermalStateForTesting(.nominal)
+
         manager.setForegroundForTesting(false)
+        XCTAssertFalse(manager.shouldRunDisplayLink)
+
+        manager.setForegroundForTesting(true)
+        XCTAssertTrue(manager.shouldRunDisplayLink)
+
+        // 释放租约后恢复静止低刷。
+        lease.release()
+        XCTAssertEqual(manager.activeLeaseCount, 0)
+        XCTAssertFalse(manager.shouldRunDisplayLink)
+    }
+
+    func testHighRefreshManagerLeaseDeinitCooldownAndPulse() {
+        let suiteName = "com.interline.tests.highrefresh.lease.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let manager = HighRefreshManager(defaults: defaults)
+        manager.setForegroundForTesting(true)
+        manager.setLowPowerModeForTesting(false)
+        manager.setThermalStateForTesting(.nominal)
+
+        // 1. 句柄 deinit 自动归还租约，且在 300ms 冷却期内平滑保持高刷防止频繁启停。
+        manager.cooldownDuration = 0.30
+        do {
+            let scopedLease = manager.acquire(reason: .comicZoom)
+            XCTAssertEqual(manager.activeLeaseCount, 1)
+            XCTAssertTrue(manager.shouldRunDisplayLink)
+            _ = scopedLease
+        }
+        XCTAssertEqual(manager.activeLeaseCount, 0, "租约句柄释放后应自动注销避免永久锁频")
+        XCTAssertTrue(manager.shouldRunDisplayLink, "最后租约释放后的 300ms 冷却窗口内应平滑保持高刷")
+
+        manager.expirePulseForTesting()
+        XCTAssertFalse(manager.shouldRunDisplayLink, "冷却期结束后必须自动释放回 LTPO 省电")
+
+        // 2. 短时脉冲接口：用于单次翻页过渡，到期自动释放。
+        manager.pulse(reason: .pageTurnTransition, duration: 0.35)
+        XCTAssertTrue(manager.hasActiveDemand)
+        XCTAssertTrue(manager.shouldRunDisplayLink)
+        manager.expirePulseForTesting()
+        XCTAssertFalse(manager.hasActiveDemand)
         XCTAssertFalse(manager.shouldRunDisplayLink)
     }
 

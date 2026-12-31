@@ -243,14 +243,19 @@ extension ReaderViewModel {
         }
 
         if shouldAnimate, !settingsStore.settings.scroll, style == .slide {
+            highRefresh?.pulse(reason: .pageTurnTransition, duration: pace.slideDuration + 0.12)
             return await turnPageWithSteplessSlide(forward: forward, duration: pace.slideDuration)
         }
 
         if shouldAnimate, !settingsStore.settings.scroll, (style == .curl || style == .fastFade) {
+            highRefresh?.pulse(reason: .pageTurnTransition, duration: 0.38)
             return await turnPageWithSnapshotTransition(forward: forward, style: style, pace: pace)
         }
 
         let options = NavigatorGoOptions(animated: shouldAnimate)
+        if shouldAnimate {
+            highRefresh?.pulse(reason: .pageTurnTransition, duration: 0.35)
+        }
         CurlLog.log("turn: navigator direct forward=\(forward) animated=\(shouldAnimate) style=\(style) expectedNoAnim=\(!shouldAnimate)")
         return forward
             ? await navigator.goForward(options: options)

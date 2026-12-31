@@ -21,12 +21,12 @@ struct RootTabView: View {
     @EnvironmentObject private var interaction: ReaderInteractionStore
     @EnvironmentObject private var highRefresh: HighRefreshManager
     @EnvironmentObject private var webdav: WebDAVStore
+    @EnvironmentObject private var cloud: CloudDriveStore
     @AppStorage("app.theme") private var theme = "auto"
     @AppStorage("app.tint") private var tint = "默认"
     @AppStorage("app.haptics") private var hapticsEnabled = true
     @State private var selectedTab: RootTab = .library
     @StateObject private var shelf = ShelfModel()
-    @StateObject private var cloud = CloudDriveStore()
     @StateObject private var pendingDeletion = PendingDeletion()
 
     var body: some View {
@@ -35,7 +35,6 @@ struct RootTabView: View {
         .preferredColorScheme(theme == "auto" ? nil : (theme == "dark" ? .dark : .light))
         .tint(AppAppearance.color(tint))
         .environmentObject(shelf)
-        .environmentObject(cloud)
         .environmentObject(pendingDeletion)
         .onChange(of: scenePhase, initial: true) { _, phase in
             if phase != .active {

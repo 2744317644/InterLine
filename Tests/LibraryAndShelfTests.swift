@@ -937,4 +937,83 @@ final class LibraryAndShelfTests: XCTestCase {
             XCTAssertEqual(try ModelContext(storage).fetch(FetchDescriptor<Book>()).count, 1)
         }
     }
+
+    /// 兼容性回归：用旧版无 VersionedSchema 容器落盘写入 Book / BookFolder / ReadingRecord，
+    /// 再用固化后的 `InterLineModelContainer`（InterLineSchemaV1 + InterLineMigrationPlan）打开同一 SQLite 文件，
+    /// 确保现网老用户覆盖安装 100% 无损识别为 V1、零报错且字段完整。
+    func testSwiftDataV1SchemaOpensLegacyUnversionedStoreLosslessly() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("interline-schema-v1-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let storeURL = dir.appendingPathComponent("legacy.store")
+
+        let folderID = UUID()
+        let bookID = UUID()
+        let comicID = UUID()
+
+        do {
+            let legacyConfig = ModelConfiguration(url: storeURL)
+            let legacyContainer = try ModelContainer(
+                for: Book.self, ReadingRecord.self, BookFolder.self,
+                configurations: legacyConfig
+            )
+            let ctx = ModelContext(legacyContainer)
+            let folder = BookFolder(id: folderID, name: "约会大作战", contentKind: "book")
+            let textBook = Book(
+                id: bookID,
+                fileHash: "legacy-hash-book",
+                title: "安可短篇集 1",
+                author: "橘公司",
+                totalProgression: 0.42,
+                folderID: folderID,
+                fileFormat: "epub",
+                contentKind: "book",
+                series: "DATE A LIVE",
+                bangumiSubjectID: 12345
+            )
+            let comicBook = Book(
+                id: comicID,
+                fileHash: "legacy-hash-comic",
+                title: "漫画卷 1",
+                fileFormat: "pdf",
+                contentKind: "comic",
+                currentPageIndex: 12,
+                pageCount: 165
+            )
+            let record = ReadingRecord(bookID: bookID, bookTitle: textBook.title, day: .now, duration: 360)
+            ctx.insert(folder)
+            ctx.insert(textBook)
+            ctx.insert(comicBook)
+            ctx.insert(record)
+            try ctx.save()
+        }
+
+        let versionedContainer = try InterLineModelContainer.make(url: storeURL)
+        let readCtx = ModelContext(versionedContainer)
+        let books = try readCtx.fetch(FetchDescriptor<Book>())
+        let folders = try readCtx.fetch(FetchDescriptor<BookFolder>())
+        let records = try readCtx.fetch(FetchDescriptor<ReadingRecord>())
+
+        XCTAssertEqual(books.count, 2)
+        XCTAssertEqual(folders.count, 1)
+        XCTAssertEqual(records.count, 1)
+        XCTAssertEqual(folders.first?.id, folderID)
+        XCTAssertEqual(records.first?.duration, 360)
+
+        let loadedText = try XCTUnwrap(books.first { $0.id == bookID })
+        XCTAssertEqual(loadedText.resolvedContentKind, .book)
+        XCTAssertEqual(loadedText.resolvedFileFormat, .epub)
+        XCTAssertEqual(loadedText.totalProgression, 0.42, accuracy: 1e-4)
+        XCTAssertEqual(loadedText.bangumiSubjectID, 12345)
+
+        let loadedComic = try XCTUnwrap(books.first { $0.id == comicID })
+        XCTAssertEqual(loadedComic.resolvedContentKind, .comic)
+        XCTAssertEqual(loadedComic.resolvedFileFormat, .pdf)
+        XCTAssertEqual(loadedComic.currentPageIndex, 12)
+        XCTAssertEqual(loadedComic.pageCount, 165)
+
+        // 同时验证内存测试工厂容器工作正常。
+        let inMemory = try InterLineModelContainer.make(inMemory: true)
+        XCTAssertEqual(try ModelContext(inMemory).fetch(FetchDescriptor<Book>()).count, 0)
+    }
 }

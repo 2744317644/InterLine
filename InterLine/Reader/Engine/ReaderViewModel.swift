@@ -178,6 +178,7 @@ final class ReaderViewModel: ObservableObject {
     let context: ModelContext
     let settingsStore: ReaderSettingsStore
     let interaction: ReaderInteractionStore
+    weak var highRefresh: HighRefreshManager?
     private lazy var navigationAdapter = DirectionalNavigationAdapter(
         pointerPolicy: .init(minimumHorizontalEdgeSize: 0, horizontalEdgeThresholdPercent: UserDefaults.standard.object(forKey: "reading.edge") as? Double ?? 0.3),
         animatedTransition: true,
@@ -210,7 +211,8 @@ final class ReaderViewModel: ObservableObject {
         context: ModelContext,
         settingsStore: ReaderSettingsStore,
         systemIsDark: Bool,
-        interaction: ReaderInteractionStore = ReaderInteractionStore()
+        interaction: ReaderInteractionStore = ReaderInteractionStore(),
+        highRefresh: HighRefreshManager? = nil
     ) throws {
         self.book = book
         self.publication = publication
@@ -219,6 +221,7 @@ final class ReaderViewModel: ObservableObject {
         self.systemIsDark = systemIsDark
         self.lastAppliedSystemIsDark = systemIsDark
         self.interaction = interaction
+        self.highRefresh = highRefresh
         currentLocator = book.locator
         totalProgression = book.totalProgression
         chapterTitle = book.locator?.title

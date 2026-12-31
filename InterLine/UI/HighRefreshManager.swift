@@ -1,28 +1,100 @@
 import Combine
+import Foundation
 import QuartzCore
 import UIKit
 
-/// 全局按需锁定 ProMotion 最高刷新率（覆盖书架、设置及电子书/漫画阅读界面）；
-/// 低电量模式、退至后台或系统「限制帧速率」开启时自动交还系统。
+/// 按需租约式 ProMotion 高刷管理器：
+/// 仅在滚动、缩放、翻页过渡等活跃交互窗口内拉起 80–120Hz `CADisplayLink`（附 300ms 防抖冷却），
+/// 静止阅读时把面板交还给系统 LTPO 自动降至 10Hz/24Hz 省电；低电量、退后台或机身过热（`.serious`/`.critical`）时立即熔断释放。
+@MainActor
 final class HighRefreshManager: ObservableObject {
     static let defaultsKey = "display.highRefreshLock"
+
+    enum Reason: String {
+        case curlDrag
+        case curlAnimation
+        case pageTurnTransition
+        case comicScroll
+        case comicZoom
+        case shelfScroll
+    }
+
+    /// 交互高刷租约句柄：显式 `release()` 或对象销毁（`deinit`）时自动归还，杜绝遗漏锁频。
+    final class Lease: @unchecked Sendable {
+        fileprivate let id = UUID()
+        private let lock = NSLock()
+        private var released = false
+        private weak var manager: HighRefreshManager?
+
+        fileprivate init(manager: HighRefreshManager) {
+            self.manager = manager
+        }
+
+        func release() {
+            lock.lock()
+            guard !released else {
+                lock.unlock()
+                return
+            }
+            released = true
+            let id = self.id
+            let manager = self.manager
+            lock.unlock()
+            guard let manager else { return }
+            if Thread.isMainThread {
+                MainActor.assumeIsolated {
+                    manager.releaseLease(id: id)
+                }
+            } else {
+                Task { @MainActor in
+                    manager.releaseLease(id: id)
+                }
+            }
+        }
+
+        deinit {
+            release()
+        }
+    }
 
     @Published var isEnabled: Bool {
         didSet {
             guard isEnabled != oldValue else { return }
             defaults.set(isEnabled, forKey: Self.defaultsKey)
-            updateDisplayLink()
+            reconcileDisplayLink()
         }
     }
+
+    /// 最后一个租约释放后的防抖冷却时长（秒），防止连续翻页/滚动期间频繁启停 CADisplayLink。
+    var cooldownDuration: TimeInterval = 0.30
 
     private let defaults: UserDefaults
     private var isForeground: Bool
     private var isLowPowerMode: Bool
+    private var thermalState: ProcessInfo.ThermalState
+    private var activeLeases: [UUID: Reason] = [:]
+    private var pulseDeadline: CFTimeInterval = 0
+    private var cooldownTask: Task<Void, Never>?
     private var displayLink: CADisplayLink?
     private var cancellables: Set<AnyCancellable> = []
 
+    /// 当前是否存在活跃高刷需求（持有未释放租约，或处于脉冲/释放冷却窗口内）。
+    var hasActiveDemand: Bool {
+        !activeLeases.isEmpty || CACurrentMediaTime() < pulseDeadline
+    }
+
+    /// 当前在满足开关、前台、电量、温控及活跃交互需求条件下是否应运行高刷 `CADisplayLink`。
     var shouldRunDisplayLink: Bool {
-        isEnabled && isForeground && !isLowPowerMode
+        isEnabled
+            && isForeground
+            && !isLowPowerMode
+            && thermalState != .serious
+            && thermalState != .critical
+            && hasActiveDemand
+    }
+
+    var activeLeaseCount: Int {
+        activeLeases.count
     }
 
     init(defaults: UserDefaults = .standard) {
@@ -34,34 +106,41 @@ final class HighRefreshManager: ObservableObject {
         }
         isForeground = UIApplication.shared.applicationState == .active
         isLowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
+        thermalState = ProcessInfo.processInfo.thermalState
 
         let center = NotificationCenter.default
         center.publisher(for: UIApplication.didBecomeActiveNotification)
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
                 self?.isForeground = true
-                self?.updateDisplayLink()
+                self?.reconcileDisplayLink()
             }
             .store(in: &cancellables)
         center.publisher(for: UIApplication.willResignActiveNotification)
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
                 self?.isForeground = false
-                self?.updateDisplayLink()
+                self?.reconcileDisplayLink()
             }
             .store(in: &cancellables)
         center.publisher(for: .NSProcessInfoPowerStateDidChange)
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
                 self?.isLowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
-                self?.updateDisplayLink()
+                self?.reconcileDisplayLink()
             }
             .store(in: &cancellables)
-
-        updateDisplayLink()
+        center.publisher(for: ProcessInfo.thermalStateDidChangeNotification)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                self?.thermalState = ProcessInfo.processInfo.thermalState
+                self?.reconcileDisplayLink()
+            }
+            .store(in: &cancellables)
     }
 
     deinit {
+        cooldownTask?.cancel()
         displayLink?.invalidate()
     }
 
@@ -73,21 +152,78 @@ final class HighRefreshManager: ObservableObject {
         }
     }
 
+    /// 申请一段交互高刷租约；调用方必须在交互结束时 `release()` 或释放句柄。
+    @discardableResult
+    func acquire(reason: Reason) -> Lease {
+        let lease = Lease(manager: self)
+        activeLeases[lease.id] = reason
+        cooldownTask?.cancel()
+        cooldownTask = nil
+        reconcileDisplayLink()
+        return lease
+    }
+
+    /// 为短时过渡动画（如单次滑动/淡入翻页）续期一段高刷窗口，到期后自动释放回 LTPO 低刷。
+    func pulse(reason: Reason, duration: TimeInterval = 0.45) {
+        let safeDuration = max(0.05, duration)
+        let now = CACurrentMediaTime()
+        let nextDeadline = now + safeDuration
+        if nextDeadline > pulseDeadline {
+            pulseDeadline = nextDeadline
+        }
+        reconcileDisplayLink()
+        scheduleCooldownCheck(after: max(0.01, pulseDeadline - now) + 0.02)
+    }
+
+    fileprivate func releaseLease(id: UUID) {
+        guard activeLeases.removeValue(forKey: id) != nil else { return }
+        if activeLeases.isEmpty {
+            if cooldownDuration > 0 {
+                let now = CACurrentMediaTime()
+                let nextDeadline = now + cooldownDuration
+                if nextDeadline > pulseDeadline {
+                    pulseDeadline = nextDeadline
+                }
+                scheduleCooldownCheck(after: max(0.01, pulseDeadline - now) + 0.02)
+            } else {
+                reconcileDisplayLink()
+            }
+        }
+    }
+
     func setForegroundForTesting(_ active: Bool) {
         isForeground = active
-        updateDisplayLink()
+        reconcileDisplayLink()
     }
 
     func setLowPowerModeForTesting(_ lowPower: Bool) {
         isLowPowerMode = lowPower
-        updateDisplayLink()
+        reconcileDisplayLink()
     }
 
-    private func updateDisplayLink() {
-        guard Thread.isMainThread else {
-            DispatchQueue.main.async { [weak self] in self?.updateDisplayLink() }
-            return
+    func setThermalStateForTesting(_ state: ProcessInfo.ThermalState) {
+        thermalState = state
+        reconcileDisplayLink()
+    }
+
+    func expirePulseForTesting() {
+        cooldownTask?.cancel()
+        cooldownTask = nil
+        pulseDeadline = 0
+        reconcileDisplayLink()
+    }
+
+    private func scheduleCooldownCheck(after delay: TimeInterval) {
+        cooldownTask?.cancel()
+        cooldownTask = Task { @MainActor [weak self] in
+            let ns = UInt64(max(0.005, delay) * 1_000_000_000)
+            try? await Task.sleep(nanoseconds: ns)
+            guard !Task.isCancelled, let self else { return }
+            self.reconcileDisplayLink()
         }
+    }
+
+    private func reconcileDisplayLink() {
         if shouldRunDisplayLink {
             startDisplayLink()
         } else {
@@ -113,6 +249,7 @@ final class HighRefreshManager: ObservableObject {
     }
 }
 
+@MainActor
 private final class DisplayLinkProxy: NSObject {
     weak var target: HighRefreshManager?
 
@@ -126,4 +263,3 @@ private final class DisplayLinkProxy: NSObject {
         }
     }
 }
-
