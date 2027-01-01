@@ -109,6 +109,64 @@ private final class MockCloudTransport: CloudHTTPTransport, @unchecked Sendable 
     }
 }
 
+/// 交错响应的阿里云传输桩：第一次刷新请求会等两个实例的旧令牌列表请求（均为 401）都到达后才返回新令牌，
+/// 用来验证跨客户端实例的并发刷新合并与令牌轮换。
+private actor InterleavingAliyunTransport: CloudHTTPTransport {
+    private var refreshCount = 0
+    private var listAuthorizations: [String] = []
+    private var refreshWaiter: CheckedContinuation<Void, Never>?
+
+    struct Snapshot {
+        let refreshCount: Int
+        let listAuthorizations: [String]
+    }
+
+    func snapshot() -> Snapshot {
+        Snapshot(refreshCount: refreshCount, listAuthorizations: listAuthorizations)
+    }
+
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        let url = request.url ?? URL(string: "https://example.invalid")!
+        let path = url.path
+        let status: Int
+        let body: String
+        if path.hasSuffix("/oauth/access_token") {
+            refreshCount += 1
+            if listAuthorizations.filter({ $0 == "Bearer at1" }).count < 2 {
+                await withCheckedContinuation { continuation in
+                    refreshWaiter = continuation
+                }
+            }
+            status = 200
+            body = #"{"token_type":"Bearer","access_token":"at2","refresh_token":"r2","expires_in":7200}"#
+        } else if path.hasSuffix("/adrive/v1.0/openFile/list") {
+            let authorization = request.value(forHTTPHeaderField: "Authorization") ?? ""
+            listAuthorizations.append(authorization)
+            if authorization == "Bearer at1" {
+                if listAuthorizations.filter({ $0 == "Bearer at1" }).count >= 2 {
+                    refreshWaiter?.resume()
+                    refreshWaiter = nil
+                }
+                status = 401
+                body = #"{"code":"AccessTokenExpired","message":"expired","request_id":"r1"}"#
+            } else {
+                status = 200
+                body = #"{"items":[{"file_id":"f1","name":"a.epub","type":"file"}]}"#
+            }
+        } else {
+            status = 404
+            body = "{}"
+        }
+        let response = HTTPURLResponse(
+            url: url,
+            statusCode: status,
+            httpVersion: "HTTP/1.1",
+            headerFields: nil
+        )!
+        return (Data(body.utf8), response)
+    }
+}
+
 @MainActor
 final class CloudDriveTests: XCTestCase {
     private let fixedNow = Date(timeIntervalSince1970: 1_767_000_000)
@@ -745,6 +803,33 @@ final class CloudDriveTests: XCTestCase {
         XCTAssertEqual(refreshBody["client_id"] as? String, "cid")
         XCTAssertEqual(refreshBody["client_secret"] as? String, "sec")
         XCTAssertEqual(requests[2].value(forHTTPHeaderField: "Authorization"), "Bearer at2")
+
+        let session = try XCTUnwrap(store.session(for: .aliyun))
+        XCTAssertEqual(session.accessToken, "at2")
+        XCTAssertEqual(session.refreshToken, "r2")
+        XCTAssertEqual(session.expiresAt, fixedNow.addingTimeInterval(7200))
+        XCTAssertEqual(session.driveId, "d1")
+    }
+
+    /// CR-506：两个客户端实例共享同一账号令牌，同时收到 401 时只刷新一次，且不互相覆盖新会话。
+    func testTwoAliyunClientsCoalesceConcurrent401RefreshesWithoutDroppingNewSession() async throws {
+        let store = CloudCredentialStore(store: makeSecretStore())
+        seedAliyunSession(in: store)
+        let transport = InterleavingAliyunTransport()
+        let now = fixedNow
+        let credentials = CloudCredentials(clientId: "cid", clientSecret: "sec")
+        let first = AliyunPanClient(credentials: credentials, store: store, transport: transport, now: { now })
+        let second = AliyunPanClient(credentials: credentials, store: store, transport: transport, now: { now })
+        let root = CloudFolder(id: "root", name: "默认空间", path: nil)
+        async let pageA = first.list(folder: root, marker: nil)
+        async let pageB = second.list(folder: root, marker: nil)
+        let (a, b) = try await (pageA, pageB)
+        XCTAssertEqual(a.entries.map(\.name), ["a.epub"])
+        XCTAssertEqual(b.entries.map(\.name), ["a.epub"])
+
+        let snapshot = await transport.snapshot()
+        XCTAssertEqual(snapshot.refreshCount, 1, "两个实例并发 401 应只触发一次刷新")
+        XCTAssertEqual(snapshot.listAuthorizations, ["Bearer at1", "Bearer at1", "Bearer at2", "Bearer at2"])
 
         let session = try XCTUnwrap(store.session(for: .aliyun))
         XCTAssertEqual(session.accessToken, "at2")
