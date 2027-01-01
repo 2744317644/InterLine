@@ -297,6 +297,64 @@ final class WebDAVTests: XCTestCase {
         XCTAssertEqual(stripped.value(forHTTPHeaderField: "X-Custom"), "InterLine")
     }
 
+    /// CR-506：HTTPS→HTTP 降级与跨端口重定向都必须剥离 Authorization，同源跳转保留。
+    func testRedirectStripsAuthorizationAcrossSchemeDowngradeAndPorts() {
+        var downgrade = URLRequest(url: URL(string: "http://nas.local/dav/book.epub")!)
+        downgrade.setValue("Basic dXNlcjpwYXNz", forHTTPHeaderField: "Authorization")
+        let strippedDowngrade = URLSessionWebDAVTransport.redirectedRequest(
+            proposed: downgrade,
+            originalHost: "nas.local",
+            originalScheme: "https",
+            originalPort: 443
+        )
+        XCTAssertNil(strippedDowngrade.value(forHTTPHeaderField: "Authorization"))
+
+        var otherPort = URLRequest(url: URL(string: "https://nas.local:8443/dav/book.epub")!)
+        otherPort.setValue("Basic dXNlcjpwYXNz", forHTTPHeaderField: "Authorization")
+        let strippedPort = URLSessionWebDAVTransport.redirectedRequest(
+            proposed: otherPort,
+            originalHost: "nas.local",
+            originalScheme: "https",
+            originalPort: 443
+        )
+        XCTAssertNil(strippedPort.value(forHTTPHeaderField: "Authorization"))
+
+        var sameOrigin = URLRequest(url: URL(string: "https://nas.local:443/dav/other.epub")!)
+        sameOrigin.setValue("Basic dXNlcjpwYXNz", forHTTPHeaderField: "Authorization")
+        let kept = URLSessionWebDAVTransport.redirectedRequest(
+            proposed: sameOrigin,
+            originalHost: "nas.local",
+            originalScheme: "https",
+            originalPort: 443
+        )
+        XCTAssertEqual(kept.value(forHTTPHeaderField: "Authorization"), "Basic dXNlcjpwYXNz")
+    }
+
+    /// CR-506：Retry-After 超大数值夹取到 60s，HTTP 日期与非法输入不崩溃。
+    func testRetryAfterDelayClampsHugeValuesAndParsesHTTPDates() {
+        XCTAssertEqual(WebDAVClient.retryAfterDelay("7"), 7)
+        XCTAssertEqual(WebDAVClient.retryAfterDelay("1e20"), 60)
+        XCTAssertEqual(WebDAVClient.retryAfterDelay("999999999999999999999999"), 60)
+        XCTAssertEqual(WebDAVClient.retryAfterDelay("-5"), 0)
+        XCTAssertNil(WebDAVClient.retryAfterDelay("Infinity"))
+        XCTAssertNil(WebDAVClient.retryAfterDelay("not-a-date"))
+        XCTAssertNil(WebDAVClient.retryAfterDelay(nil))
+
+        let now = ISO8601DateFormatter().date(from: "2027-01-02T00:00:00Z")!
+        XCTAssertEqual(
+            WebDAVClient.retryAfterDelay("Sat, 02 Jan 2027 00:00:30 GMT", now: now),
+            30
+        )
+        XCTAssertEqual(
+            WebDAVClient.retryAfterDelay("Sat, 02 Jan 2027 00:00:00 GMT", now: now.addingTimeInterval(120)),
+            0
+        )
+        XCTAssertEqual(
+            WebDAVClient.retryAfterDelay("Sat, 02 Jan 2027 01:00:00 GMT", now: now),
+            60
+        )
+    }
+
     func testClientConnectionEnsureDirectory429RetryAndErrorMapping() async throws {
         let server = WebDAVServer(
             name: "测试",
