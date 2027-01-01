@@ -684,7 +684,15 @@ actor BangumiRequestGate {
 }
 
 /// Bangumi 公开 v0 API 客户端（无需登录即可检索书籍条目、展开系列单行本与拉取简介/出版信息）。
-public actor BangumiClient {
+/// CR-504：抽象为协议以便批量刮削控制器注入 mock，覆盖 429 退避、缓存不污染与取消不落库等场景。
+public protocol BangumiClientProtocol: Sendable {
+    func searchBooks(keyword: String, preferSeries: Bool, limit: Int) async throws -> [BangumiSubjectSummary]
+    func fetchRelatedSubjects(subjectID: Int, inheritedPlatform: String) async throws -> BangumiSubjectRelations
+    func fetchDetail(id: Int) async throws -> BangumiSubjectDetail
+    func downloadCover(from url: URL) async throws -> Data
+}
+
+public actor BangumiClient: BangumiClientProtocol {
     public static let shared = BangumiClient()
     public static let baseURL = URL(string: "https://api.bgm.tv")!
     public static let userAgent = "2744317644/InterLine (https://github.com/2744317644/InterLine)"

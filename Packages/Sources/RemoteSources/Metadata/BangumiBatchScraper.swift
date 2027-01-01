@@ -326,13 +326,13 @@ public final class BangumiBatchScrapeController: ObservableObject {
         case storageFailed
     }
 
-    private let client: BangumiClient
+    private let client: any BangumiClientProtocol
     private var task: Task<Void, Never>?
     private var generation = UUID()
     private var seriesVolumesCache: [Int: [BangumiSubjectSummary]] = [:]
     private var standaloneSearchCache: [String: [BangumiSubjectSummary]] = [:]
 
-    public init(client: BangumiClient = .shared) {
+    public init(client: any BangumiClientProtocol = BangumiClient.shared) {
         self.client = client
     }
 
@@ -919,7 +919,7 @@ public final class BangumiBatchScrapeController: ObservableObject {
 
     private func throttledSearch(keyword: String, preferSeries: Bool) async throws -> [BangumiSubjectSummary] {
         try Task.checkCancellation()
-        return try await client.searchBooks(keyword: keyword, preferSeries: preferSeries)
+        return try await client.searchBooks(keyword: keyword, preferSeries: preferSeries, limit: 25)
     }
 
     private func throttledFetchDetail(id: Int) async throws -> BangumiSubjectDetail {
