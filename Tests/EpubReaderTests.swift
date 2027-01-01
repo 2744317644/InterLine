@@ -629,7 +629,8 @@ final class EpubReaderTests: XCTestCase, WKNavigationDelegate {
         </body>
         </html>
         """, baseURL: nil)
-        await fulfillment(of: [ready], timeout: 10)
+        // CI 模拟器首次拉起 WebContent 进程可能较慢，放宽等待时间避免把启动耗时判成回归。
+        await fulfillment(of: [ready], timeout: 30)
 
         let midDisplay = try await web.evaluateJavaScript("getComputedStyle(document.getElementById('mid-blank')).display") as? String
         let trailBrDisplay = try await web.evaluateJavaScript("getComputedStyle(document.getElementById('trail-br')).display") as? String

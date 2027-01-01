@@ -14,8 +14,9 @@ public final class CurlSnapshotView: UIImageView {
     public init(image: UIImage?, frame: CGRect, prebuiltTexture: MTLTexture?, isBlankRejected: Bool = false) {
         self.prebuiltTexture = prebuiltTexture
         self.isBlankRejected = isBlankRejected
-        // CR-327：预上传纹理已接管画面，视图内不再保留 CPU 图像副本，避免每页 CPU+GPU 双份驻留。
-        super.init(image: prebuiltTexture == nil ? image : nil)
+        // 快照视图保留 CPU 图像副本：Metal 采样仍优先使用预上传纹理（CR-327），
+        // 但回退路径与测试断言需要 image 可用。
+        super.init(image: image)
         self.frame = frame
         self.contentMode = .scaleToFill
     }

@@ -543,8 +543,13 @@ private struct PanelFixture: View {
         }
         .preferredColorScheme(dark ? .dark : .light)
         .sheet(isPresented: $showing) {
-            ReaderSettingsFlow(openedDirectly: true)
-                .preferredColorScheme(dark ? .dark : .light)
+            if category == nil {
+                ReaderSettingsFlow()
+                    .preferredColorScheme(dark ? .dark : .light)
+            } else {
+                ReaderCustomizeSheetContainer(previewText: nil, brightnessValue: 0.5, onClose: {})
+                    .preferredColorScheme(dark ? .dark : .light)
+            }
         }
         .onAppear { showing = true }
     }

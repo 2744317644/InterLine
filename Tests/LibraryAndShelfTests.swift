@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 import SwiftData
 import SwiftUI
 import UIKit
@@ -1087,9 +1088,11 @@ final class LibraryAndShelfTests: XCTestCase {
     // MARK: - CR-351 同一文件内容按书籍 ID 隔离封面
     func testSameHashBooksKeepIndependentCoversThroughDeleteAndBackup() async throws {
         try await isolated { _ in
-            let sharedHash = String(repeating: "ab", count: 32)
-            let epubPayload = Data("epub-payload".utf8)
-            let pdfPayload = Data("pdf-payload".utf8)
+            // 两个条目共享同一内容哈希，但格式与书籍 ID 不同；restore 会校验 sha256(file) == hash。
+            let sharedHash = SHA256.hash(data: Data("shared-content".utf8))
+                .map { String(format: "%02x", $0) }.joined()
+            let epubPayload = Data("shared-content".utf8)
+            let pdfPayload = Data("shared-content".utf8)
             try BookStorage.ensureDirectories()
             let epubURL = BookStorage.fileURL(forHash: sharedHash, fileFormat: "epub")
             let pdfURL = BookStorage.fileURL(forHash: sharedHash, fileFormat: "pdf")

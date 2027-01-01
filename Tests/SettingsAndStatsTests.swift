@@ -526,9 +526,9 @@ final class SettingsAndStatsTests: XCTestCase {
         XCTAssertEqual(result.todayDuration, 900)
         XCTAssertEqual(result.streak, 2)
         XCTAssertTrue(result.readToday)
-        // now 为 2026-03-12（周四）：本周从 3/9 起，上周从 3/2 起。
+        // now 为 2026-03-12（周四）：本周从 3/9 起，上周从 3/2 起（3/2 7200 + 3/5 1800 = 9000）。
         XCTAssertEqual(result.currentWeekDuration, 2100)
-        XCTAssertEqual(result.previousWeekDuration, 1800)
+        XCTAssertEqual(result.previousWeekDuration, 9000)
     }
 
     // MARK: - 修复清单 P0 回归：恢复合并、偏好语义与字体回滚

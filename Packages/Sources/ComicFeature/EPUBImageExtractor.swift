@@ -216,9 +216,6 @@ public enum EPUBImageExtractor {
         if images.isEmpty {
             images = lookup.keys.filter(isImageEntry).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
         }
-        // 同一图片被多个章节重复引用时只保留第一次出现，避免重复解压、重复解码与重复落盘。
-        var seenNames = Set<String>()
-        images = images.filter { seenNames.insert($0).inserted }
         guard !images.isEmpty else {
             throw EPUBComicError.noImages(.noImageEntries(
                 totalEntries: entries.count,
