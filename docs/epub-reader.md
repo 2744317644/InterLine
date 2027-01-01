@@ -51,10 +51,10 @@ flowchart LR
 | `Controls/ReaderCustomizeSheet.swift` | 全高 `.large`「自定义主题」弹窗（`ReaderCustomizeSheetContainer` & `ReaderCustomizeSettingsView`）：透明导航栏 + 顶部固定实时正文预览 + 合并后的字体/排版/页面卡片设置（手势统一归入全局设置）。 |
 | `Controls/ReaderSettingsComponents.swift` | 自定义主题复用原语：原生 `UILabel` + `NSParagraphStyle` 正文预览（`CustomizePreviewParagraph`）、Apple Books 滑块前置图标、内置与导入字体统一选择页（`ReaderFontPickerView`）。 |
 | `Controls/ReaderQuickSettings.swift` / `ReadingOptionPicker.swift` / `ReaderSettingsView.swift` | 通用阅读控件（主题色卡、字号控制、字体胶囊、选项器与导入字体管理），供全局电子书设置页等复用。 |
-| `Controls/ReaderHUD.swift` & `ReadingHUDSettings.swift` | 沉浸式底部状态行（进度/电量/时间）与状态栏显示策略设置（电子书与漫画共用）。 |
+| `Controls/ReaderHUD.swift`（Epub 侧包装） & `Packages/Sources/InterLineCore/ReadingHUD.swift` / `ReadingHUDSettings.swift` | 沉浸式底部状态行（进度/电量/时间）与状态栏显示策略设置；共用部分已下沉 `InterLineCore`，电子书与漫画共享。 |
 | `Controls/TableOfContentsView.swift` & `Engine/ReaderContentsIndex.swift` | 原生 `.sheet` 目录与书签页：目录树构建（无目录时自动回退 spine）、关键词搜索、当前章节定位按钮、目录/书签分段切换。 |
 | `Controls/FootnotePopupView.swift` | 拦截 `shouldNavigateToNoteAt`，以纯离线受限 CSP `WKWebView` 弹窗展示脚注并支持一键跳转原文。 |
-| `UI/ReaderControls.swift` | 底部紧凑进度条（触碰即拖、拖动时轨道放大、松手直入沉浸模式），气泡 `ScrubPopover` 采用 1×1 透明 `anchorView + sourceRect = .null`、动态边缘贴合箭头与 `hosting.view.backgroundColor = .clear`。 |
+| `Packages/Sources/InterLineCore/ReaderControls.swift` | 底部紧凑进度条（触碰即拖、拖动时轨道放大、松手直入沉浸模式），气泡 `ScrubPopover` 采用 1×1 透明 `anchorView + sourceRect = .null`、动态边缘贴合箭头与 `hosting.view.backgroundColor = .clear`。 |
 
 ---
 

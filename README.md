@@ -109,7 +109,7 @@
 ### 网盘直连导入（百度网盘 / 阿里云盘）
 - 支持 **百度网盘**（设备码授权）与 **阿里云盘**（扫码 + PKCE 授权），请求直连 `openapi.baidu.com`、`pan.baidu.com` 与 `openapi.alipan.com`，不经任何第三方中转。
 - 应用凭证与 OAuth 令牌仅保存在本机钥匙串（`AfterFirstUnlockThisDeviceOnly`），支持令牌自动刷新与下载实时测速。
-- 默认可在「设置 → 网盘导入」填写自己在开放平台申请的凭证；维护者也可在 `InterLine/Cloud/CloudBuiltInApps.swift` 配置可选内置应用凭证（自定义凭证始终优先）。
+- 默认可在「设置 → 网盘导入」填写自己在开放平台申请的凭证；维护者也可在 `Packages/Sources/RemoteSources/Cloud/CloudBuiltInApps.swift` 配置可选内置应用凭证（自定义凭证始终优先）。
 - 阿里云盘支持切换默认空间 / 资源库 / 备份盘及根文件夹 ID；百度网盘支持自定义起始目录（默认兼容 `/apps/应用名称`）。
 
 ### Bangumi 元数据刮削
@@ -120,17 +120,18 @@
 ## 项目结构
 
 ```text
-InterLine/
-├── App/          应用入口、根 TabView、书架与系列、底部搜索、原生书籍详情与 Bangumi 刮削
-├── Library/      SwiftData 模型、原子变更与回滚、沙盒存储、Readium 管线、Bangumi 客户端
-├── Reader/       EPUB 阅读器、快捷/二级设置面板、东亚排版注入、目录、脚注弹窗、HUD
-├── Comic/        漫画 UIKit 分页/条漫双引擎、PDF/MOBI/EPUB 解析、白边裁剪、缩略图进度条
-├── Settings/     iOS 系统设置风格全局设置、设置全文搜索索引、存储分析与整库备份恢复
-├── Stats/        阅读统计概览、Swift Charts 图表与阅读月历
-├── Cloud/        百度网盘 / 阿里云盘开放接口客户端、钥匙串管理、目录浏览与测速下载
-├── UI/           Liquid Glass / 低版本材质适配、点击热区、亮度与音量键控制、通用组件
-└── Resources/    cjk.css、Assets（AppIcon）
-Tests/            XCTest 单元测试与阅读面板 UI 截图回归测试
+InterLine/                    App 壳层（根装配 + 书架 / 设置 / 统计）
+├── App/                     应用入口、根 TabView、书架与系列、底部搜索、原生书籍详情与 Bangumi 刮削
+├── Settings/                iOS 系统设置风格全局设置、设置全文搜索索引、存储分析
+├── Stats/                   阅读统计概览、Swift Charts 图表与阅读月历
+└── Resources/               Assets（AppIcon）
+Packages/                    本地 Swift Package，编译期强制单向依赖（见 Packages/Package.swift）
+├── Sources/InterLineCore/   SwiftData 模型与 Schema、原子变更与回滚、沙盒存储、配置仓库、通用 UI 原语
+├── Sources/CurlEngine/      Metal 3D 卷页引擎与纯物理状态机（零业务依赖）
+├── Sources/EpubFeature/     EPUB 阅读器（Readium 3.11.1）、设置面板、东亚排版注入、目录、脚注、HUD
+├── Sources/ComicFeature/    漫画 UIKit 分页/条漫双引擎、PDF/MOBI/EPUB 解析、白边裁剪、缩略图进度条
+└── Sources/RemoteSources/   百度网盘 / 阿里云盘、WebDAV 客户端与 Bangumi 元数据刮削
+Tests/                       XCTest 单元测试与阅读面板 UI 截图回归测试
 ```
 
 > 详细的分层架构图、双引擎设计要点及 **iOS 原生 SwiftUI / UIKit 强制开发规范**，请参阅 [**DEVELOPMENT.md**](DEVELOPMENT.md)。
@@ -143,7 +144,7 @@ Tests/            XCTest 单元测试与阅读面板 UI 截图回归测试
 前往 [GitHub Releases](https://github.com/2744317644/InterLine/releases/latest) 下载最新的未签名安装包 `InterLine-x.y.z-unsigned.ipa`，通过自签工具或 TrollStore 安装至 iOS 17.0+ 设备。
 
 ### 本地源码编译
-工程由 [XcodeGen](https://github.com/yonaskolb/XcodeGen)（[project.yml](project.yml)）管理，自动扫描 `InterLine/` 与 `Tests/` 下的全部源码：
+工程由 [XcodeGen](https://github.com/yonaskolb/XcodeGen)（[project.yml](project.yml)）管理：App 壳层扫描 `InterLine/` 与 `Tests/`，业务模块由本地 Swift Package（[Packages/Package.swift](Packages/Package.swift)）提供：
 
 ```sh
 brew install xcodegen

@@ -13,15 +13,15 @@
 | 文件 | 职责说明 |
 | --- | --- |
 | `SettingsView.swift` | 设置首页（`.large` 导航标题 + 常驻 `.searchable` 检索 + 3 组紧凑 `.listSectionSpacing(.compact)` 列表，保持干净 `图标 + 标题` 一级行），以及「外观（含全局 ProMotion 刷新率锁）」「书架」「手势与操作」「阅读目标」「关于行间（含卷页诊断日志开关与导出）」各二级页。 |
-| `AppConfigStore.swift` | 类型安全的 `UserDefaults` 配置键注册表（`AppConfigKey<Value>` / `AppConfigKeys`）与集中读写仓库 `AppConfigStore`，统一收敛全工程散落的 `@AppStorage` 键名与默认值并支持测试隔离注入。 |
-| `SettingsComponents.swift` | 系统设置通用视觉原语：29×29 圆角彩色图标徽章 `SettingsIconBadge`、设置行对齐辅助、全局检索索引 `SettingsSearchIndex` 与异步磁盘体积测算。 |
+| `Packages/Sources/InterLineCore/AppConfigStore.swift` | 类型安全的 `UserDefaults` 配置键注册表（`AppConfigKey<Value>` / `AppConfigKeys`）与集中读写仓库 `AppConfigStore`，统一收敛全工程散落的 `@AppStorage` 键名与默认值并支持测试隔离注入。 |
+| `SettingsComponents.swift` | 系统设置通用视觉原语：设置行对齐辅助、全局检索索引 `SettingsSearchIndex` 与异步磁盘体积测算；图标徽章 `SettingsIconBadge` / `SettingsBadgeStyle` 已下沉 `Packages/Sources/InterLineCore/SettingsIconBadge.swift` 供远端模块复用。 |
 | `GlobalReadingSettings.swift` | 全局「电子书」（`GlobalEbookSettingsView` + 高级排版三级页 `EbookAdvancedTypographyView`）与全局「漫画」（`GlobalComicSettingsView`）纯多级 `Form` 设置页。 |
 | `StorageSettings.swift` & `BookExportSheet.swift` | 「数据与存储」页：彩色分段存储空间条 `StorageUsageCard`、一键清理漫画缓存、整库 Bangumi 批量刮削（跳过已刮削书籍）、带元数据 EPUB 导出（`EPUBMetadataExporter`，支持全部/按系列/自选导出，写入系列卷号与标签分类等全部 OPF 元数据）、整库备份与恢复。 |
-| `LibraryBackup.swift` | 整库未加密备份与恢复引擎：打包/恢复原书、封面、系列、书签、进度、单书排版、阅读记录、导入字体与 `PreferencesSnapshot`（全部全局偏好）。 |
+| `Packages/Sources/InterLineCore/LibraryBackup.swift` | 整库未加密备份与恢复引擎：打包/恢复原书、封面、系列、书签、进度、单书排版、阅读记录、导入字体与 `PreferencesSnapshot`（全部全局偏好）。 |
 
 ### 新增偏好设置三处联动检查清单（强制规范）
 每次新增 `@AppStorage` / `UserDefaults` 或 `ReaderSettings` / `ComicReaderSettings` 字段时，**必须同步检查以下三处**：
-1. **整库备份与恢复（`LibraryBackup.swift`）**：纳入 `PreferencesSnapshot`，恢复完成后确认对应 `ObservableObject`（`ReaderSettingsStore`、`ComicSettingsStore`、`ReaderInteractionStore`、`HighRefreshManager`）均调用 `reloadFromDefaults()` 即时刷新内存状态。
+1. **整库备份与恢复（`Packages/Sources/InterLineCore/LibraryBackup.swift`）**：纳入 `PreferencesSnapshot`；恢复与远端同步写回偏好后统一调用 App 壳层注入的 `reloadDefaults` 闭包（`AppDependencies` 装配 `ReaderSettingsStore`、`ComicSettingsStore`、`ReaderInteractionStore`、`HighRefreshManager` 的 `reloadFromDefaults()`），避免内核/远端模块反向依赖特性层。
 2. **设置全文搜索（`SettingsComponents.swift`）**：将新设置项及常用中英文关键词补充至 `SettingsSearchIndex.allItems`，确保用户搜索直达目标子页。
 3. **阅读器热更新**：若该偏好影响正在阅读的画面（如 HUD、亮度、点击区域、翻页动画等），确认阅读器视图监听变化并立即生效，不得要求退出重进书籍。
 
