@@ -751,11 +751,12 @@ final class WebDAVTests: XCTestCase {
         XCTAssertEqual(localNewer.mergedSnapshot.preferences?.appTheme, "light")
         XCTAssertEqual(localNewer.mergedSnapshot.preferences?.appTint, "松绿")
         XCTAssertEqual(localNewer.mergedSnapshot.preferences?.comicTapZones, Data("zones".utf8))
-        XCTAssertFalse(localNewer.applyRemotePreferences, "本机已是合并后的并集，无需回写本机")
+        XCTAssertTrue(localNewer.applyRemotePreferences, "本机较旧快照缺失的远端独有字段仍需并回本机")
 
-        // 关闭同步时偏好不参与合并也不上传。
+        // 关闭同步时偏好不参与合并：本机不应用远端偏好，合并快照原样保留远端偏好，避免上传时抹掉云端字段。
         let disabled = WebDAVSyncMerger.merge(local: localSnap, remote: remoteSnap, syncPreferences: false, now: tNewer)
-        XCTAssertNil(disabled.mergedSnapshot.preferences)
+        XCTAssertFalse(disabled.applyRemotePreferences)
+        XCTAssertEqual(disabled.mergedSnapshot.preferences, remotePrefs)
     }
 
     func testWebDAVRestoreRejectsTamperedManifestBeforeAnyFileDownload() async throws {
