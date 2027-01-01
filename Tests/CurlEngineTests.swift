@@ -464,6 +464,62 @@ final class CurlEngineTests: XCTestCase {
         XCTAssertFalse(MetalCurlPager.isBlank(doubleCG))
     }
 
+    func testComicCurlSnapshotComposerTargetPixelSizeMatchesDoubleSpreadSizingAndCoverAlone() async throws {
+        let source = CurlRecordingComicSource(colors: [.red, .blue, .green])
+        let config = ComicPagerConfig(
+            layout: ComicSpread(count: 3, double: true, coverAlone: true),
+            rtl: false,
+            fit: "适宽",
+            doubleTapZoomEnabled: false,
+            doubleZoom: 2.0,
+            renderOptions: ComicPageRenderOptions(),
+            background: .white,
+            pageTurnStyle: .curl,
+            edgeRatio: 0.3,
+            tapZones: ReaderTapZoneLayout()
+        )
+        let viewport = CGSize(width: 600, height: 400)
+        let anchorPages = config.layout.pages(at: 1)
+        XCTAssertEqual(anchorPages, [1, 2], "双页对开含封面：封面单独占一页，之后按 [1,2] 配对")
+        let composed = await ComicCurlSnapshotComposer.composeView(
+            forAnchor: 1,
+            source: source,
+            config: config,
+            viewport: viewport,
+            displayScale: 2,
+            traitCollection: UITraitCollection(userInterfaceStyle: .light)
+        )
+        XCTAssertNotNil(composed)
+        let recorded = source.recordedTargets()
+        // 双页快照与 ComicPagedViewController 共用 ComicPagedSizing.targetPixelSize：每页拿到半宽目标尺寸（含屏幕缩放）。
+        for index in anchorPages {
+            let expected = ComicPagedSizing.targetPixelSize(
+                for: index,
+                viewport: viewport,
+                isDouble: true,
+                fit: "适宽",
+                displayScale: 2,
+                source: source
+            )
+            XCTAssertEqual(expected, CGSize(width: 600, height: 800))
+            XCTAssertEqual(recorded[index]?.width ?? 0, expected.width, accuracy: 0.5)
+            XCTAssertEqual(recorded[index]?.height ?? 0, expected.height, accuracy: 0.5)
+        }
+        // 封面单独页（anchor 0 → pages == [0]）属于单页：按单页适宽尺寸 × 缩放请求。
+        let coverComposed = await ComicCurlSnapshotComposer.composeView(
+            forAnchor: 0,
+            source: source,
+            config: config,
+            viewport: viewport,
+            displayScale: 2,
+            traitCollection: UITraitCollection(userInterfaceStyle: .light)
+        )
+        XCTAssertNotNil(coverComposed)
+        let coverTarget = source.recordedTargets()[0]
+        XCTAssertEqual(coverTarget?.width ?? 0, 1200, accuracy: 0.5, "适宽单页目标宽度 = 视口宽 600 × 2")
+        XCTAssertEqual(coverTarget?.height ?? 0, 1800, accuracy: 0.5, "200:300 适宽单页目标高度 = 600 × 1.5 × 2")
+    }
+
     func testContinuousTurnLimitAndRapidAccelerationPreserveAnimation() throws {
         XCTAssertEqual(ReaderViewModel.maxPendingTurns, 1,
                        "连点待播槽位必须封顶为 1（最新点击覆盖旧排队），杜绝松手后继续拖尾翻页")
@@ -1763,6 +1819,29 @@ private final class CurlTestComicSource: ComicPageSource {
     init(colors: [UIColor]) { self.colors = colors }
     func pageSize(at index: Int) -> CGSize { CGSize(width: 200, height: 300) }
     func image(at index: Int, targetSize: CGSize, options: ComicPageRenderOptions) async -> UIImage? {
+        guard colors.indices.contains(index) else { return nil }
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: CGSize(width: 200, height: 300), format: format).image { ctx in
+            colors[index].setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 200, height: 300))
+        }
+    }
+}
+
+private final class CurlRecordingComicSource: ComicPageSource, @unchecked Sendable {
+    let colors: [UIColor]
+    var pageCount: Int { colors.count }
+    private let lock = NSLock()
+    private var requests: [Int: CGSize] = [:]
+    init(colors: [UIColor]) { self.colors = colors }
+    func pageSize(at index: Int) -> CGSize { CGSize(width: 200, height: 300) }
+    func recordedTargets() -> [Int: CGSize] {
+        lock.lock(); defer { lock.unlock() }
+        return requests
+    }
+    func image(at index: Int, targetSize: CGSize, options: ComicPageRenderOptions) async -> UIImage? {
+        lock.lock(); requests[index] = targetSize; lock.unlock()
         guard colors.indices.contains(index) else { return nil }
         let format = UIGraphicsImageRendererFormat.default()
         format.scale = 1
