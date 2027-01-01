@@ -47,7 +47,13 @@ final class DownloadMockURLProtocol: URLProtocol {
             client?.urlProtocol(self, didLoad: plan.body)
         }
         if let failure = plan.failure {
-            client?.urlProtocol(self, didFailWithError: failure)
+            // 模拟真实的中途断网：响应体数据先到达代理，错误稍后异步上报。
+            // 若在同一 runloop 同步调用 didFailWithError，URLSession 会丢弃已 didLoad 的响应体，
+            // 下载器就观察不到已落盘的 3 字节，也就无法走 Range 续传分支。
+            DispatchQueue.global().asyncAfter(deadline: .now() + 0.05) { [weak self] in
+                guard let self else { return }
+                self.client?.urlProtocol(self, didFailWithError: failure)
+            }
         } else {
             client?.urlProtocolDidFinishLoading(self)
         }

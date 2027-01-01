@@ -37,10 +37,13 @@ final class PendingDeletionTests: XCTestCase {
             commitCount += 1
         }
         deletion.flush()
+        await waitUntil {
+            commitCount == 1 && deletion.hiddenBookIDs.isEmpty
+                && deletion.hiddenFolderIDs.isEmpty && deletion.message == nil
+        }
         XCTAssertTrue(deletion.hiddenBookIDs.isEmpty)
         XCTAssertTrue(deletion.hiddenFolderIDs.isEmpty)
         XCTAssertNil(deletion.message)
-        await waitUntil { commitCount == 1 }
         XCTAssertEqual(commitCount, 1)
     }
 

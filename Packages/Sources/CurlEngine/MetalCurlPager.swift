@@ -358,6 +358,7 @@ public final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
         }
         currentView = view
         currentTexture = renderer.makeTexture(from: view)
+        releaseSnapshotImageIfPrebuilt(view)
         progress = 0
         curlTilt = 0
         dragConeFactor = 0
@@ -379,10 +380,17 @@ public final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
         applyCurrent(view: view)
     }
 
+    /// CR-327：预上传纹理接管画面后释放快照视图内的 CPU 图像副本，避免翻页期间 CPU+GPU 双份驻留。
+    private func releaseSnapshotImageIfPrebuilt(_ view: UIView?) {
+        guard let snapshot = view as? CurlSnapshotView, snapshot.prebuiltTexture != nil else { return }
+        snapshot.image = nil
+    }
+
     public func setNext(_ view: UIView?) {
         nextView = view
         nextTexture = restoredTexture(stashedNext, for: view) ?? renderer.makeTexture(from: view)
         stashedNext = nil
+        releaseSnapshotImageIfPrebuilt(view)
         CurlLog.log("setNext: texture=\(nextTexture != nil)")
         // 平铺静止态（progress == 0）只采样 currentTexture，displayLink 运行中下一帧（≤8ms）自动采样新纹理，
         // 避免同帧额外抢占 nextDrawable() 造成 120Hz 掉帧。
@@ -393,6 +401,7 @@ public final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
         previousView = view
         previousTexture = restoredTexture(stashedPrevious, for: view) ?? renderer.makeTexture(from: view)
         stashedPrevious = nil
+        releaseSnapshotImageIfPrebuilt(view)
         CurlLog.log("setPrevious: texture=\(previousTexture != nil)")
         // 后翻占位期间一旦真实上一页纹理热切就位，立刻恢复正面正文展示，落定绝不白页。
         if previousTexture != nil && isRapidPlaceholderTurn && !renderForward {

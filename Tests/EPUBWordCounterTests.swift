@@ -67,7 +67,8 @@ final class EPUBWordCounterTests: XCTestCase {
             ("OPS/ch.xhtml", chapter)
         ], deflate: true)
         defer { try? FileManager.default.removeItem(at: url) }
-        XCTAssertEqual(EPUBWordCounter.count(fileURL: url), 4)
+        // 「One」「two」两个西文词 + 「三」一个中日韩字，共 3。
+        XCTAssertEqual(EPUBWordCounter.count(fileURL: url), 3)
 
         let missing = FileManager.default.temporaryDirectory
             .appendingPathComponent("missing-\(UUID().uuidString).epub")

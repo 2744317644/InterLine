@@ -65,7 +65,8 @@ final class EpubReaderTests: XCTestCase, WKNavigationDelegate {
         :root[style*="readium-advanced-on"] p {font-size:1rem !important}
         </style></head><body\(attrs)>\(content)</body></html>
         """, baseURL: nil)
-        await fulfillment(of: expectations, timeout: 20)
+        // CI 上 WebContent 进程冷启动可能需要 20s 以上，给首屏加载留足余量，避免超时后 DOM 为空。
+        await fulfillment(of: expectations, timeout: 90)
         loaded = nil
         return web
     }

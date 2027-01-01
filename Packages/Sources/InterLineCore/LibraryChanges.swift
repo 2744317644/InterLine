@@ -190,6 +190,7 @@ public enum LibraryChanges {
             return
         }
         let used = Set(books.map { Asset(hash: $0.fileHash, format: $0.fileFormat) })
+        let usedHashes = Set(books.map(\.fileHash))
         let covers = Set(books.map(\.fileHash))
         let comics = Set(books.filter { $0.contentKind == "comic" }.map(\.fileHash))
         var plan: [(Asset, [URL])] = []
@@ -197,7 +198,10 @@ public enum LibraryChanges {
             let hash = asset.hash
             guard hash.count == 64, hash.allSatisfy(\.isHexDigit), ["epub", "pdf", "mobi"].contains(asset.format) else { continue }
             var urls: [URL] = []
-            if !used.contains(asset) { urls.append(BookStorage.fileURL(forHash: hash, fileFormat: asset.format)) }
+            // 同一内容哈希只要仍有任意书籍引用，就保留该哈希对应的全部物理文件（含不同格式副本）。
+            if !used.contains(asset) && !usedHashes.contains(hash) {
+                urls.append(BookStorage.fileURL(forHash: hash, fileFormat: asset.format))
+            }
             if !covers.contains(hash) { urls.append(BookStorage.coverURL(forHash: hash)) }
             if !comics.contains(hash) { urls.append(BookStorage.comicPagesDirectory(forHash: hash)) }
             plan.append((asset, urls))
