@@ -855,6 +855,10 @@ public final class ReaderSettingsStore: ObservableObject {
                 scheduleContextSave()
             } else {
                 // 非独立：本界面改动同步到全局；订阅保证内存里始终是最新全局值，不会把过期快照写回。
+                // 草稿中切回全局后提交（或任何非独立写入）都必须清掉书级覆盖，否则备份/重启后会被误判回独立。
+                if let book, book.readingPreferences != nil {
+                    book.readingPreferences = nil
+                }
                 if shared.settings != settings { shared.settings = settings }
                 scheduleContextSave()
             }
