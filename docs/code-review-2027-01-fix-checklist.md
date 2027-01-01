@@ -20,9 +20,9 @@
 | 第一批：数据安全与核心可用性（P0） | CR-101 ~ CR-109 | 9 | 9（CI 单测通过，待真机冒烟） |
 | 第二批：设置、账户与同步一致性（P1） | CR-201 ~ CR-224 | 24 | 24（CI 单测通过 run 53169623712，待真机冒烟） |
 | 第三批：解析预算与交互状态机（P1/P2） | CR-301 ~ CR-352 | 52 | 52（已推送 6720713，CI run 53180489181 复核中） |
-| 第四批：壳层体验、规范与性能（P2） | CR-401 ~ CR-420 | 20 | 18（401/402/403/405/406/407/408/409/410/411/412/413/414/415/416/417/419/420；418 部分完成待收尾） |
+| 第四批：壳层体验、规范与性能（P2） | CR-401 ~ CR-420 | 20 | 19（401~403、405~417、419、420；404 待做） |
 | 第五批：清理与测试补强（P3） | CR-501 ~ CR-507 | 7 | 4（501/502/503/507；504~506 待补测） |
-| **合计** | — | **112 项 + 5 决策** | **107 / 112 项 + 5 决策** |
+| **合计** | — | **112 项 + 5 决策** | **108 / 112 项 + 5 决策** |
 
 ---
 
@@ -632,6 +632,7 @@
 > - 2027-01-02 CR-416 收尾：`LibraryBackup.init(context:defaults:)` 去掉 `@MainActor`、`Entry.init(_:)` 放开隔离，新增 `LibraryBackup.snapshot(container:defaults:)` 在 `Task.detached` 中用独立 `ModelContext` 后台抓取全库快照（清单版本绑 Schema、同卷硬链接优先/失败回退复制、`cleanupStaleExports` 启动清理此前已完成）；存储页「导出书架备份」改调 `LibraryBackup.snapshot(container:)` 不再在主线程整表 fetch；`xtool dev build` 通过（16.37 secs）。
 > - 2027-01-02 CR-417 收尾：新增 `testCR417BackupKeepsWordCountSupportsClearingAssociationAndLegacyDecoding`（备份保留 `wordCount` 并兼容旧清单缺省字段；`clearBangumiAssociation` 同时清空 `bangumiSubjectID`/`bangumiMatchConfirmed`/`bangumiMatchSource` 且保留字数）；`docs/shelf-and-library.md` 补充 V1 未固化副本的既有说明、`currentPageOffsetFraction` 字段与 `resolvedContentKind`/`resolvedFileFormat` 强类型视图的写入/回退语义（原始字符串仍作为 SwiftData 谓词与兼容存储）；去重合并（`uniquingKeysWith`）与手册清关联入口（`clearBangumiAssociation`）此前已落盘。
 > - 2027-01-02 CR-409 收尾：`ImportedFont.removeReferences(to:in:)` 删除前清洗全库 `Book.readingPreferences` 中指向已删字体文件的 `importedFont` 字段（保留其余样式）；`ImportedFontsView` 与 `ReaderFontPickerView` 删除时先清洗全库再反注册/删文件并改用 `importedFont?.url != nil` 判定勾选；新增 `testRemovingImportedFontCleansAllBookPreferencesAndKeepsOtherFields`；`xtool dev build` 通过（26.87 secs）。
+> - 2027-01-02 CR-418 收尾：`ScrubPopover` 复用同一 `UIHostingController`，收起动画未结束时按令牌重试等 UIKit 空闲再 present（`Coordinator.attemptPresent(token:retriesLeft:)`），不再同 runloop dismiss 后立即 present；`ReadingOrientationLock` 通过 `WindowSceneReader` 取所在 `UIWindowScene`，`AppOrientation` 改为按场景令牌集合裁决（`setPortraitLock(token:on:)`/`removePortraitLock(token:)`/`effectiveMask(for:)`），多窗口方向锁互不影响并刷新场景全部窗口；`TapZoneRatioSlider` 增加 8pt 方向容差窗与抓握偏移相对位移；新增 `testOrientationPortraitLocksAreScopedByToken`；`xtool dev build` 通过（28.06 secs）。
 > - 验证：`swiftc -parse -swift-version 5` 全量 0 错；WSL `xtool dev build` 通过（16.58 secs；CR-419 后增量编译 0 error）。
 > - 2027-01-02 第二批（CR-401/402）：`BookStorage.beginStaging` 在回调线程同步开启安全作用域并在后台任务中持有到拷贝结束、支持取消清理；`LibraryChanges` 增加 `waitUntilIdle/beginWaiting` 挂起排队（取消安全），`FolderChanges`/`BookMetadataChanges` 增加 `waitAnd*` 异步接口，`PendingDeletion.settle` 遇 `.busy` 挂起等待不再耗尽重试，UI 移动/新建/重命名/编辑/刮削落库统一改走 `waitAnd*`；新增 2 个回归单测（挂起移动遇锁等待、延迟删除遇锁不复活）。`xtool dev build` 通过（17.88 secs），改动文件 parse 0 错。
 
@@ -745,7 +746,7 @@
   - 位置：`LibraryBackup.swift:8-19,422,441-450`、`BookMetadata.swift:68,154-156`、`BangumiBatchScraper.swift:474`、`InterLineSchema.swift:8-13`、`InterLineCore/Book.swift`。
   - 验收：单测：恢复后 `wordCount` 保留；解除刮削关联可保存；重复 ID 不崩；未知 format/kind 行为符合文档。
 
-- [ ] **CR-418 [低·M] Core 控件与环境细节：ScrubPopover、方向锁、TapZone 滑块、诊断日志位置与隐私**（来源：§3.1 Core 12）
+- [x] **CR-418 [低·M] Core 控件与环境细节：ScrubPopover、方向锁、TapZone 滑块、诊断日志位置与隐私**（来源：§3.1 Core 12）
   - 问题：`ScrubPopover`（`ReaderControls.swift:494-534`）旧气泡收起动画未完成时同 runloop `dismiss` 后立刻 `present` 易被 UIKit 拒绝，`coordinator.presented` 已提前写无效实例后续只更新 `rootView` 不重 present，整段拖动无气泡；`ReadingOrientationLock`（`ReadingEnvironment.swift:76-86`）`connectedScenes.first` 多窗口无序，`keyWindow` nil 不刷新 VC 方向缓存，`onDisappear` 无条件清 `.allButUpsideDown` 清掉另一窗口锁；`TapZoneRatioSlider`（`ReaderTapZones.swift:417-449`）首帧方向判定后不再重判，斜起手 4pt 偏纵向整次不能横向拖，任意位置起拖直接用 `location.x` 分割线瞬移至手指（建议 8–10pt 容差 + 抓握偏移相对位移）；`DiagnosticsLog.swift:164-172,201-209` 日志放开启文件共享的 `Documents/` 随备份，`ReaderViewModel.swift:680` 回退记 `webView.url.path` 带沙盒完整路径；导出文件按秒命名从不清理旧导出。
   - 修：ScrubPopover 复用同一 `UIHostingController` 或 dismiss completion 后再 present；方向锁基于 `window?.windowScene` 与持有者 token 恢复；滑块加容差窗与抓握偏移；日志改 `Library/Caches/Diagnostics` 且 `isExcludedFromBackup = true`，清理旧导出文件。
   - 位置：`ReaderControls.swift:494-534`、`ReadingEnvironment.swift:76-86`、`ReaderTapZones.swift:417-449`、`DiagnosticsLog.swift:164-172,201-209`、`ReaderViewModel.swift:680`。

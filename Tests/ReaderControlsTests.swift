@@ -119,6 +119,18 @@ final class ReaderControlsTests: XCTestCase {
         // 已删除文件的引用不再被视为可用自定义字体（UI 判定使用 url != nil）。
         XCTAssertNil(removed.url)
     }
+    func testOrientationPortraitLocksAreScopedByToken() {
+        let first = UUID()
+        let second = UUID()
+        AppOrientation.setPortraitLock(token: first, on: nil)
+        AppOrientation.setPortraitLock(token: second, on: nil)
+        XCTAssertEqual(AppOrientation.effectiveMask(for: nil), .portrait)
+        // 释放其中一个持有者不会清掉另一个窗口/视图的方向锁。
+        AppOrientation.removePortraitLock(token: first)
+        XCTAssertEqual(AppOrientation.effectiveMask(for: nil), .portrait)
+        AppOrientation.removePortraitLock(token: second)
+        XCTAssertEqual(AppOrientation.effectiveMask(for: nil), .allButUpsideDown)
+    }
     func testVerticalHUDInsetsAreSymmetricAndShrinkWhenHidden() {
         let bottomVisible = ReaderViewModel.verticalHUDInsets(
             showProgress: true, showBattery: true, showTime: true

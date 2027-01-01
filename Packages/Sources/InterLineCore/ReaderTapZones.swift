@@ -354,6 +354,9 @@ private struct TapZoneRatioSlider: View {
     }
 
     @GestureState private var dragMode: DragMode = .undecided
+    @State private var dragAnchorValue: Double?
+    @State private var dragAnchorTranslation: CGFloat = 0
+    @State private var dragAnchorThumb: Int?
 
     private var activeThumb: Int? {
         if case .thumb(let idx) = dragMode { return idx }
@@ -419,6 +422,8 @@ private struct TapZoneRatioSlider: View {
                         .updating($dragMode) { drag, state, _ in
                             guard state == .undecided else { return }
                             let translation = drag.translation
+                            // 8pt 容差窗：斜起手时不因首帧几 pt 的纵向分量就锁死方向，给横向拖拽留出判定空间。
+                            guard hypot(translation.width, translation.height) >= 8 else { return }
                             if abs(translation.width) >= abs(translation.height) {
                                 let d0 = abs(drag.startLocation.x - x0)
                                 let d1 = abs(drag.startLocation.x - x1)
@@ -428,6 +433,7 @@ private struct TapZoneRatioSlider: View {
                             }
                         }
                         .onChanged { drag in
+                            let translation = drag.translation
                             let thumb: Int
                             switch dragMode {
                             case .vertical:
@@ -437,14 +443,32 @@ private struct TapZoneRatioSlider: View {
                             case .undecided:
                                 // 首帧方向判定：横向才接管比例，纵向留给表单滚动；
                                 // 使用 @GestureState 确保被 ScrollView/系统取消手势时自动复位，永不卡死。
-                                let translation = drag.translation
+                                guard hypot(translation.width, translation.height) >= 8 else { return }
                                 guard abs(translation.width) >= abs(translation.height) else { return }
                                 let d0 = abs(drag.startLocation.x - x0)
                                 let d1 = abs(drag.startLocation.x - x1)
                                 thumb = d0 <= d1 ? 0 : 1
                             }
-                            let raw = Double((drag.location.x - radius) / usable)
+                            // 抓握偏移：起手落在滑块附近时按相对位移移动，避免分割线瞬移到手指位置；
+                            // 落在轨道空白处才按绝对位置吸附到手指。
+                            let thumbCenter = thumb == 0 ? x0 : x1
+                            let nearThumb = abs(drag.startLocation.x - thumbCenter) <= thumbSize / 2 + 12
+                            if dragAnchorThumb != thumb || dragAnchorValue == nil {
+                                dragAnchorThumb = thumb
+                                dragAnchorValue = current[thumb]
+                                dragAnchorTranslation = translation.width
+                            }
+                            let raw: Double
+                            if nearThumb, let anchorValue = dragAnchorValue {
+                                raw = anchorValue + Double((translation.width - dragAnchorTranslation) / usable)
+                            } else {
+                                raw = Double((drag.location.x - radius) / usable)
+                            }
                             updateThumb(thumb, to: raw)
+                        }
+                        .onEnded { _ in
+                            dragAnchorThumb = nil
+                            dragAnchorValue = nil
                         }
                 )
             }

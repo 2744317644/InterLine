@@ -486,57 +486,62 @@ public struct ScrubPopover: UIViewControllerRepresentable {
 
     public func updateUIViewController(_ controller: UIViewController, context: Context) {
         let coordinator = context.coordinator
+        coordinator.host = controller
         let anchorRect = CGRect(x: anchor.x, y: anchor.y, width: 1, height: 1)
         UIView.performWithoutAnimation {
             coordinator.anchorView?.frame = anchorRect
         }
 
         guard isPresented else {
+            coordinator.cancelPendingPresent()
             if let presented = coordinator.presented {
                 coordinator.presented = nil
-                presented.dismiss(animated: true)
+                if controller.presentedViewController === presented {
+                    presented.dismiss(animated: true)
+                }
             }
             return
         }
 
         let content = ScrubPopoverContent(title: title, subtitle: subtitle)
-        if let hosting = coordinator.presented {
+        let hosting: UIHostingController<ScrubPopoverContent>
+        if let existing = coordinator.hosting {
+            hosting = existing
             hosting.rootView = content
+        } else {
+            hosting = UIHostingController(rootView: content)
+            // 清空 UIHostingController 默认不透明底色，让系统 UIPopoverPresentationController 原生液态玻璃与系统透明度设置完整透出。
+            hosting.view.backgroundColor = .clear
+            hosting.sizingOptions = .preferredContentSize
+            hosting.modalPresentationStyle = .popover
+            if let popover = hosting.popoverPresentationController {
+                // 按 Apple 官方文档（iOS 13.2+）：sourceRect 设为 .null 时，UIKit 会持续监听 sourceView.frame 变化并同步移动气泡与箭头。
+                popover.sourceView = coordinator.anchorView ?? controller.view
+                popover.sourceRect = .null
+                popover.backgroundColor = nil
+                popover.permittedArrowDirections = [.down]
+                // 与进度条左右 16pt 屏幕边距对齐：靠近边缘时气泡主体停在边距处，仅底部三角形继续随锚点左右移动。
+                popover.popoverLayoutMargins = UIEdgeInsets(top: 12, left: 16, bottom: 12, right: 16)
+                popover.delegate = coordinator
+            }
+            coordinator.hosting = hosting
+        }
+        if coordinator.presented === hosting, controller.presentedViewController === hosting {
             Self.reposition(hosting)
             return
         }
 
-        // 若上一次收起动画尚未结束，先无动画清理旧弹窗，避免 UIKit 静默丢弃本次 present。
-        if let stale = controller.presentedViewController {
-            stale.dismiss(animated: false)
-        }
-
-        let hosting = UIHostingController(rootView: content)
-        // 清空 UIHostingController 默认不透明底色，让系统 UIPopoverPresentationController 原生液态玻璃与系统透明度设置完整透出。
-        hosting.view.backgroundColor = .clear
-        hosting.sizingOptions = .preferredContentSize
-        hosting.modalPresentationStyle = .popover
-        if let popover = hosting.popoverPresentationController {
-            // 按 Apple 官方文档（iOS 13.2+）：sourceRect 设为 .null 时，UIKit 会持续监听 sourceView.frame 变化并同步移动气泡与箭头。
-            popover.sourceView = coordinator.anchorView ?? controller.view
-            popover.sourceRect = .null
-            popover.backgroundColor = nil
-            popover.permittedArrowDirections = [.down]
-            // 与进度条左右 16pt 屏幕边距对齐：靠近边缘时气泡主体停在边距处，仅底部三角形继续随锚点左右移动。
-            popover.popoverLayoutMargins = UIEdgeInsets(top: 12, left: 16, bottom: 12, right: 16)
-            popover.delegate = coordinator
-        }
+        // 复用同一个气泡控制器；如果上一次收起动画尚未结束，等 UIKit 空闲后再 present（被拒绝时静默重试），
+        // 避免同一 runloop 里 dismiss 后立刻 present 导致整段拖动都没有气泡。
         coordinator.presented = hosting
-        controller.present(hosting, animated: true) {
-            if coordinator.presented === hosting {
-                Self.reposition(hosting)
-            }
-        }
+        coordinator.schedulePresent()
     }
 
     public static func dismantleUIViewController(_ controller: UIViewController, coordinator: Coordinator) {
+        coordinator.cancelPendingPresent()
         coordinator.presented?.dismiss(animated: false)
         coordinator.presented = nil
+        coordinator.hosting = nil
     }
 
     private static func reposition(_ hosting: UIHostingController<ScrubPopoverContent>) {
@@ -550,7 +555,40 @@ public struct ScrubPopover: UIViewControllerRepresentable {
 
     public final class Coordinator: NSObject, UIPopoverPresentationControllerDelegate {
         public var presented: UIHostingController<ScrubPopoverContent>?
+        var hosting: UIHostingController<ScrubPopoverContent>?
         public weak var anchorView: UIView?
+        weak var host: UIViewController?
+        private var presentToken = 0
+
+        func cancelPendingPresent() {
+            presentToken += 1
+        }
+
+        func schedulePresent() {
+            presentToken += 1
+            let token = presentToken
+            attemptPresent(token, retriesLeft: 40)
+        }
+
+        private func attemptPresent(_ token: Int, retriesLeft: Int) {
+            guard token == presentToken, let host, let hosting, presented === hosting else { return }
+            if host.presentedViewController === hosting {
+                ScrubPopover.reposition(hosting)
+                return
+            }
+            guard host.presentedViewController == nil else {
+                // 上一段收起动画尚未完成：稍后再试，期间 token 变化（取消或重新呈现）会让旧任务自动作废。
+                guard retriesLeft > 0 else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [weak self] in
+                    self?.attemptPresent(token, retriesLeft: retriesLeft - 1)
+                }
+                return
+            }
+            host.present(hosting, animated: true) { [weak self, weak hosting] in
+                guard let hosting, self?.presented === hosting else { return }
+                ScrubPopover.reposition(hosting)
+            }
+        }
 
         /// iPhone 上也保持 popover 形态，不自适应成 sheet。
         public func adaptivePresentationStyle(for controller: UIPresentationController) -> UIModalPresentationStyle { .none }

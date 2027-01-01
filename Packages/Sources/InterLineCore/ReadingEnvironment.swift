@@ -65,12 +65,22 @@ public struct ReadingBrightness: ViewModifier {
 /// 阅读期间锁定竖屏；退出阅读后恢复系统方向。
 public struct ReadingOrientationLock: ViewModifier {
     @Environment(AppConfigStore.self) private var config
+    @State private var token = UUID()
+    @State private var scene: UIWindowScene?
     private var lockPortrait: Bool {
         MainActor.assumeIsolated { config[AppConfigKeys.readingLockPortrait] }
     }
 
     public func body(content: Content) -> some View {
         content
+            .background(WindowSceneReader { newScene in
+                if scene !== newScene {
+                    Task { @MainActor in
+                        scene = newScene
+                        apply(lockPortrait)
+                    }
+                }
+            })
             .onAppear { apply(lockPortrait) }
             .onChange(of: lockPortrait) { _, locked in apply(locked) }
             .onDisappear { apply(false) }
@@ -79,13 +89,52 @@ public struct ReadingOrientationLock: ViewModifier {
     private func apply(_ locked: Bool) {
         let mask: UIInterfaceOrientationMask = locked ? .portrait : .allButUpsideDown
         AppOrientation.lock = mask
-        guard let scene = UIApplication.shared.connectedScenes
-            .compactMap({ $0 as? UIWindowScene }).first else { return }
-        scene.keyWindow?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
-        scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask))
+        let targetScene = scene ?? UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive }
+        if locked {
+            AppOrientation.setPortraitLock(token: token, on: targetScene)
+        } else {
+            AppOrientation.removePortraitLock(token: token)
+        }
+        guard let targetScene else { return }
+        for window in targetScene.windows {
+            window.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+        }
+        let effective = AppOrientation.effectiveMask(for: targetScene)
+        if effective == .portrait {
+            targetScene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait))
+        }
     }
 
     public init() {
+    }
+}
+
+/// 找到 SwiftUI 视图所在的窗口场景，供方向锁按窗口互不影响地生效。
+private struct WindowSceneReader: UIViewRepresentable {
+    let onScene: (UIWindowScene?) -> Void
+
+    func makeUIView(context: Context) -> WindowSceneObservingView {
+        let view = WindowSceneObservingView()
+        view.onScene = onScene
+        return view
+    }
+
+    func updateUIView(_ uiView: WindowSceneObservingView, context: Context) {
+        uiView.onScene = onScene
+    }
+}
+
+private final class WindowSceneObservingView: UIView {
+    var onScene: ((UIWindowScene?) -> Void)?
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        let scene = window?.windowScene
+        DispatchQueue.main.async { [weak self] in
+            self?.onScene?(scene)
+        }
     }
 }
 
@@ -222,7 +271,39 @@ public struct ReadingPortraitLockToggle: View {
 }
 
 public final class AppOrientation: NSObject, UIApplicationDelegate {
+    /// 未关联窗口场景时的兜底方向；真实窗口按所在场景的令牌集合裁决。
     public static var lock: UIInterfaceOrientationMask = .allButUpsideDown
+    private static var sceneLocks: [ObjectIdentifier: Set<UUID>] = [:]
+    private static var globalTokens: Set<UUID> = []
+
+    public static func setPortraitLock(token: UUID, on scene: UIWindowScene?) {
+        if let scene {
+            var tokens = sceneLocks[ObjectIdentifier(scene)] ?? []
+            tokens.insert(token)
+            sceneLocks[ObjectIdentifier(scene)] = tokens
+        } else {
+            globalTokens.insert(token)
+        }
+    }
+
+    public static func removePortraitLock(token: UUID) {
+        for (key, var tokens) in sceneLocks {
+            tokens.remove(token)
+            if tokens.isEmpty {
+                sceneLocks.removeValue(forKey: key)
+            } else {
+                sceneLocks[key] = tokens
+            }
+        }
+        globalTokens.remove(token)
+    }
+
+    public static func effectiveMask(for scene: UIWindowScene?) -> UIInterfaceOrientationMask {
+        if let scene {
+            return (sceneLocks[ObjectIdentifier(scene)]?.isEmpty ?? true) ? .allButUpsideDown : .portrait
+        }
+        return globalTokens.isEmpty ? .allButUpsideDown : .portrait
+    }
 
     public override init() {
         super.init()
@@ -232,6 +313,9 @@ public final class AppOrientation: NSObject, UIApplicationDelegate {
         _ application: UIApplication,
         supportedInterfaceOrientationsFor window: UIWindow?
     ) -> UIInterfaceOrientationMask {
-        AppOrientation.lock
+        if let scene = window?.windowScene {
+            return AppOrientation.effectiveMask(for: scene)
+        }
+        return AppOrientation.lock
     }
 }
