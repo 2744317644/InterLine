@@ -31,5 +31,5 @@
 
 | 文件 | 职责说明 |
 | --- | --- |
-| `StatsView.swift` | 统计主页：书籍概览指标（总藏书 / 在读 / 已读 / 书签 / 累计时长 / 日均时长）、每日阅读目标进度与快捷编辑器（`DailyGoalEditor`，预设按钮与设置页统一采用 `Capsule` + `NoFlashButtonStyle`）、可翻月阅读月历（辅助功能超大字号自动退化为按日列表）与单日阅读明细弹窗。 |
+| `StatsView.swift` | 统计主页：书籍概览指标（书籍数量 / 在读书籍 / 已读书籍 / 阅读天数 / 累计时间 / 阅读日均）、每日阅读目标进度与快捷编辑器（`DailyGoalEditorSheet`，预设按钮与设置页统一采用 `Capsule` + `NoFlashButtonStyle`）、可翻月阅读月历（辅助功能超大字号自动退化为按日列表）与单日阅读明细弹窗。 |
 | `StatsCharts.swift` | 基于原生 **Swift Charts** 的阅读趋势柱状/折线图卡片与交互标注胶囊（使用语义实底避免深色模式透色）。 |

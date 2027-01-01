@@ -21,7 +21,7 @@
 | `Packages/Sources/RemoteSources/WebDAV/WebDAVXMLParser.swift` | RFC 4918 `PROPFIND` 多状态 XML 解析器：屏蔽 `D:`/`d:`/`lp1:`/无前缀差异，仅采纳 HTTP 200 `propstat`，支持双重百分号解码、自身目录去重与目录优先排序。 |
 | `Packages/Sources/RemoteSources/WebDAV/WebDAVClient.swift` | `WebDAVHTTPTransport` 协议（支持单测 Mock）、`URLSessionWebDAVTransport`（Basic/Digest 鉴权、跨 Host 重定向剥离 `Authorization`、可选单服自签名证书、流式上传/下载）与 `WebDAVClient`（429 限流退避重试、递归 `MKCOL`）。 |
 | `Packages/Sources/RemoteSources/WebDAV/WebDAVStore.swift` | `@MainActor ObservableObject`：管理服务器元数据（`UserDefaults`）与密码（Keychain `com.interline.webdav`），驱动退出阅读自动静默同步、手动同步及复用 `LibraryBackup` 的增量整库备份/恢复。 |
-| `Packages/Sources/RemoteSources/WebDAV/WebDAVBrowserView.swift` | 独立的「从 WebDAV 导入」浏览器（多服务器分段切换、递归目录浏览、按分区过滤格式、多选后进入 `ShelfModel` 统一队列测速流式下载）。 |
+| `Packages/Sources/RemoteSources/WebDAV/WebDAVBrowserView.swift` | 独立的「从 WebDAV 导入」浏览器（多服务器分段切换、递归目录浏览、按分区过滤格式）：不直接依赖 `ShelfModel`，多选后通过注入的 `onImport` 闭包抛给壳层，由 `ShelfView` 调 `ShelfModel.enqueueWebDAV` 进入 `ShelfModel` 统一队列测速流式下载。 |
 | `Packages/Sources/RemoteSources/WebDAV/WebDAVSettingsView.swift` | 原生 `Form` 设置页与服务器编辑弹窗（带 `PROPFIND Depth: 0` 实时连通测试）。 |
 
 ---
@@ -48,7 +48,7 @@
 - **冲突合并策略（`WebDAVSyncMerger`）**：
   - **书籍进度/书签/单书偏好**：按 `(contentKind, fileHash)` 匹配，比较 `lastOpenedAt`（1 秒容差内比较 `totalProgression`），较新一方胜出；云端独有的其他设备书籍完整保留，绝不误删。
   - **每日阅读时长**：按 `(bookKey, 自然日)` 归并，取较大时长，避免多端同日阅读互相覆盖。
-  - **全局阅读设置（可选开关）**：开启「同时同步全局阅读设置」后按清单 `updatedAt` 决定合并方向，并热刷新全局 `ReaderSettingsStore` / `ComicSettingsStore` / `ReaderInteractionStore` / `HighRefreshManager`。
+  - **全局阅读设置（可选开关）**：开启「同时同步全局阅读设置」后按清单 `updatedAt` 决定合并方向，写回 `UserDefaults` 后调用注入的 `reloadDefaults` 闭包（由壳层 `AppDependencies.makeReloadDefaults` 构建）热刷新全部 **5 处**活实例：`ReaderSettingsStore` / `ComicSettingsStore` / `ReaderInteractionStore`（含漫画点击热区覆盖）/ `HighRefreshManager` / `AppConfigStore`。
 
 ### 4.2 WebDAV 增量整库备份与恢复
 
@@ -58,4 +58,4 @@
   - `<syncPath>/covers/<sha256>.jpg`
   - `<syncPath>/fonts/<fontfile>`
 - **增量上传**：先列举远端 `books/`、`covers/`、`fonts/` 已有文件名，按 SHA-256 跳过已存在原书与封面，仅流式上传新增文件，最后覆盖上传 `InterLine.json`。
-- **增量恢复**：下载 `InterLine.json` 后，本机已存在且 SHA-256 校验通过的原书直接本地复用免重复下载，缺失文件流式下载至临时目录后直接交给 `LibraryBackup.restore` 原子校验并入库。
+- **增量恢复**：下载 `InterLine.json` 后，本机已存在且 SHA-256 校验通过的原书直接本地复用免重复下载，缺失原书、封面与字体流式下载至临时 `stagingDir`（按 `LibraryBackup` 包结构拼装子目录与清单文件）后交给 `LibraryBackup.restore` 原子校验并入库。

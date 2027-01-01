@@ -8,8 +8,8 @@
 
 ## 1. 本地与云端工程生成（`project.yml`）
 
-工程完全由 [XcodeGen](../project.yml) 声明式管理，自动扫描 `InterLine/` 与 `Tests/` 下的全部源文件：
-- **新增或删除 `.swift` 文件后无需手动维护 `.xcodeproj`**；`docs/` 目录不在 `sources` 列表内，不进入 App 打包体积。
+工程完全由 [XcodeGen](../project.yml) 声明式管理：App target（`InterLine`）的 `sources` 仅扫描 `InterLine/`，独立的单元测试 target（`InterLineTests`，`bundle.unit-test`）扫描 `Tests/`，两者分别自动纳入对应 target：
+- **新增或删除 `.swift` 文件后无需手动维护 `.xcodeproj`**；`Tests/` 与 `docs/` 均不在 App target 的 `sources` 列表内，不会进入 App 安装包体积。
 - 最低系统版本为 `iOS 17.0`，Readium Swift Toolkit 精确锁定 `3.11.1`。
 - 本地生成并打开工程：
   ```sh
@@ -48,7 +48,7 @@
 - **纯文档提交**：仅修改 `.md` 或 `docs/` 资源时，可在推送后取消冗余的 `Build` 队列以免占用代码构建/发版 runner。
 
 ### 3.2 标准发版流程（`release.yml`）
-> **硬性约束**：打标签发版前，最新代码提交对应的 `Build` 工作流必须**全绿通过**（编译 + 全量单测），不得跳过测试直接发版。
+> **硬性约束（由发版人人工确认）**：打标签发版前，最新代码提交对应的 `Build` 工作流必须**全绿通过**（编译 + 全量单测），不得跳过测试直接发版。`release.yml` 本身只执行 archive、打包 IPA 与创建 Release，既不重复运行单测，也不自动查询 `Build` 工作流的结论。
 
 1. 在 [project.yml](../project.yml) 中递增 `MARKETING_VERSION`（例如 `"1.3.32"`）。
 2. 在 `.github/release-notes/vX.Y.Z.md` 编写简洁面向用户的中文更新日志与 GitHub `compare` 链接。

@@ -6,12 +6,12 @@
 
 ## 1. 项目定位与技术栈
 
-- **产品定位**：纯本地优先的 iOS EPUB 电子书与漫画阅读器（无后端服务器、无遥测；仅在用户主动操作时直连百度网盘/阿里云盘开放平台或 Bangumi 公开 v0 元数据接口）。
+- **产品定位**：纯本地优先的 iOS EPUB 电子书与漫画阅读器（无后端服务器、无遥测；仅在用户主动操作时直连百度网盘/阿里云盘开放平台或 Bangumi 公开 v0 元数据接口；若用户配置了 WebDAV 服务器并开启自动同步，还会连接其自建 WebDAV 服务器同步进度与备份）。
 - **最低系统版本**：iOS 17.0+，全面适配 iOS 26/27 Liquid Glass 设计语言并在 iOS 17–25 自动平滑回退。
 - **核心技术栈**：
   - **UI 层**：SwiftUI + UIKit 混合架构（坚持**原生组件优先**，详见 [原生组件与交互规范](docs/native-ui-guidelines.md)）。
   - **持久化**：SwiftData（`Book`、`BookFolder`、`ReadingRecord`）、`UserDefaults`（视图层经环境注入的 `AppConfigStore` 类型安全读写）、Keychain、沙盒文件系统。
-  - **阅读引擎**：Readium Swift Toolkit `3.11.1`（EPUB）+ 自研 Metal 卷页引擎（`Packages/Sources/CurlEngine/`，电子书与漫画分页共用，支持系统 `UIPageViewController(.pageCurl)` 回退）+ 漫画 UIKit 原生双控制器（`UIPageViewController` 分页 / `UICollectionView` 条漫）。
+  - **阅读引擎**：Readium Swift Toolkit `3.11.1`（EPUB）+ 自研 Metal 卷页引擎（`Packages/Sources/CurlEngine/`，电子书与漫画分页共用，引擎不可用或无快照时回退到 UIKit 快照过渡 / 原生非动画翻页）+ 漫画 UIKit 原生双控制器（`UIPageViewController` `.scroll` 分页 / `UICollectionView` 条漫，不使用系统 `.pageCurl`）。
   - **工程与 CI**：XcodeGen（[project.yml](project.yml)）+ 本地 Swift Package（[Packages/Package.swift](Packages/Package.swift)）+ GitHub Actions（`build.yml`、`release.yml`）。
 
 ---
@@ -20,8 +20,8 @@
 
 ```mermaid
 flowchart TD
-    UI["界面层：App / Reader(Controls) / Comic / Settings / Stats / Cloud / UI"]
-    VM["状态与业务层：ShelfModel / ReaderViewModel / ComicReaderViewModel / SettingsStore / CloudDriveStore"]
+    UI["界面层：App 壳层（App / Settings / Stats）+ 各包视图（EpubFeature / ComicFeature / RemoteSources / InterLineCore）"]
+    VM["状态与业务层：ShelfModel / ReaderViewModel / ComicReaderViewModel / AppConfigStore / ReaderSettingsStore / ComicSettingsStore / CloudDriveStore / WebDAVStore"]
     Service["引擎与服务层：ReadiumService / CurlMetalRenderer / ComicPageSource / BookImporter / ComicImporter / BangumiClient / CloudDriveClient"]
     Storage["持久化层：SwiftData (Book, BookFolder, ReadingRecord) / BookStorage / UserDefaults / Keychain"]
 
@@ -49,6 +49,7 @@ flowchart TB
     App --> Epub
     App --> Comic
     App --> Remote
+    App --> Core
     Epub --> Curl
     Comic --> Curl
     Epub --> Core

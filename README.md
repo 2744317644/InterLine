@@ -37,7 +37,7 @@
 
 - **应用名称**：行间（InterLine）
 - **Bundle ID**：`com.interline`
-- **隐私边界**：无内置账号、无后端服务器、无 CloudKit、无数据上报；仅在用户主动操作时直连百度网盘 / 阿里云盘开放平台或 Bangumi 公开元数据接口。
+- **隐私边界**：无内置账号、无后端服务器、无 CloudKit、无数据上报；仅在用户主动操作时直连百度网盘 / 阿里云盘开放平台或 Bangumi 公开元数据接口；此外，若用户配置了 WebDAV 服务器并开启自动同步，会在退出阅读、切到后台或回到前台时连接其自建 WebDAV 同步进度与备份清单。
 - **架构与开发规范**：维护与贡献请查阅 [DEVELOPMENT.md](DEVELOPMENT.md)。
 
 ---
@@ -88,7 +88,7 @@
 
 ### 统计、系统级设置与整库备份
 - **阅读统计与月历**：按「书籍 + 日期」自动累计阅读时长（进度达 99% 记为已读完），内置 Swift Charts 趋势图与阅读日历。
-- **iOS 系统设置风格**：首页配备顶部概览卡与 `.searchable` 全文搜索直达，二级页采用统一彩色图标徽章、说明头卡与彩色分段存储空间条。
+- **iOS 系统设置风格**：首页采用 iOS 原生分组列表与 `.searchable` 全文搜索直达，二级页采用统一彩色图标徽章、说明头卡与彩色分段存储空间条。
 - **整库导出与恢复**：支持将书架数据、偏好设置与阅读进度打包备份并一键还原，并支持 ProMotion 高刷管理与全局触觉反馈开关。
 
 ---
@@ -97,10 +97,10 @@
 
 | 分区 | 支持格式 | 解析与渲染方式 | 导入渠道 |
 | --- | --- | --- | --- |
-| **书库** | `.epub`（EPUB 2 / 3） | Readium Swift Toolkit `3.11.1`（`AssetRetriever` + `PublicationOpener` + `EPUBNavigatorViewController`） | 文件选择器 / 其他应用打开 / 百度网盘 / 阿里云盘 |
-| **漫画** | `.pdf` | `PDFKit` 离屏按目标分辨率渲染 + `NSCache` 缓存 + 邻居预取 | 文件选择器 / 其他应用打开 / 百度网盘 / 阿里云盘 |
-| **漫画** | `.mobi` | 纯 Swift 解析 PDB/MOBI/EXTH 头部与图片流，自动识别并拦截 DRM 加密文件 | 文件选择器 / 其他应用打开 / 百度网盘 / 阿里云盘 |
-| **漫画** | `.epub`（漫画图片包） | 纯 Swift ZIP（系统 `Compression`）提取图集并按需切白边缓存 | 文件选择器 / 百度网盘 / 阿里云盘 |
+| **书库** | `.epub`（EPUB 2 / 3） | Readium Swift Toolkit `3.11.1`（`AssetRetriever` + `PublicationOpener` + `EPUBNavigatorViewController`） | 文件选择器 / 其他应用打开 / 百度网盘 / 阿里云盘 / WebDAV |
+| **漫画** | `.pdf` | `PDFKit` 离屏按目标分辨率渲染 + `NSCache` 缓存 + 邻居预取 | 文件选择器 / 其他应用打开 / 百度网盘 / 阿里云盘 / WebDAV |
+| **漫画** | `.mobi` | 纯 Swift 解析 PDB/MOBI/EXTH 头部与图片流，自动识别并拦截 DRM 加密文件 | 文件选择器 / 其他应用打开 / 百度网盘 / 阿里云盘 / WebDAV |
+| **漫画** | `.epub`（漫画图片包） | 纯 Swift ZIP（系统 `Compression`）提取图集并按需切白边缓存 | 文件选择器 / 百度网盘 / 阿里云盘 / WebDAV |
 
 ---
 
@@ -131,7 +131,7 @@ Packages/                    本地 Swift Package，编译期强制单向依赖�
 ├── Sources/EpubFeature/     EPUB 阅读器（Readium 3.11.1）、设置面板、东亚排版注入、目录、脚注、HUD
 ├── Sources/ComicFeature/    漫画 UIKit 分页/条漫双引擎、PDF/MOBI/EPUB 解析、白边裁剪、缩略图进度条
 └── Sources/RemoteSources/   百度网盘 / 阿里云盘、WebDAV 客户端与 Bangumi 元数据刮削
-Tests/                       XCTest 单元测试与阅读面板 UI 截图回归测试
+Tests/                       XCTest 单元测试与阅读面板 UI 截图导出（经 XCTAttachment 写入测试结果）
 ```
 
 > 详细的分层架构图、双引擎设计要点及 **iOS 原生 SwiftUI / UIKit 强制开发规范**，请参阅 [**DEVELOPMENT.md**](DEVELOPMENT.md)。
@@ -144,7 +144,7 @@ Tests/                       XCTest 单元测试与阅读面板 UI 截图回归�
 前往 [GitHub Releases](https://github.com/2744317644/InterLine/releases/latest) 下载最新的未签名安装包 `InterLine-x.y.z-unsigned.ipa`，通过自签工具或 TrollStore 安装至 iOS 17.0+ 设备。
 
 ### 本地源码编译
-工程由 [XcodeGen](https://github.com/yonaskolb/XcodeGen)（[project.yml](project.yml)）管理：App 壳层扫描 `InterLine/` 与 `Tests/`，业务模块由本地 Swift Package（[Packages/Package.swift](Packages/Package.swift)）提供：
+工程由 [XcodeGen](https://github.com/yonaskolb/XcodeGen)（[project.yml](project.yml)）管理：App target 的 `sources` 扫描 `InterLine/`，独立的 `InterLineTests` 单元测试 target 扫描 `Tests/`，业务模块由本地 Swift Package（[Packages/Package.swift](Packages/Package.swift)）提供：
 
 ```sh
 brew install xcodegen
