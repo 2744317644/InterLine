@@ -8,7 +8,8 @@ import UIKit
 /// 静止阅读时把面板交还给系统 LTPO 自动降至 10Hz/24Hz 省电；低电量、退后台或机身过热（`.serious`/`.critical`）时立即熔断释放。
 @MainActor
 public final class HighRefreshManager: ObservableObject {
-    public nonisolated static let defaultsKey = "display.highRefreshLock"
+    /// 兼容既有调用点的键名别名，唯一字符串来源为 `AppConfigKeys.highRefreshLock.rawKey`。
+    public nonisolated static let defaultsKey = AppConfigKeys.highRefreshLock.rawKey
 
     public enum Reason: String {
         case curlDrag

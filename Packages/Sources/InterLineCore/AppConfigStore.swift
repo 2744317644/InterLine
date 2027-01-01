@@ -87,7 +87,7 @@ public enum AppConfigKeys {
     public static let appTint = AppConfigKey<String>("app.tint", default: "默认")
     public static let appHaptics = AppConfigKey<Bool>("app.haptics", default: true)
     /// 与 `HighRefreshManager` 键不存在时默认开启（`isEnabled = true`）保持一致；运行期 UI 应读取 `HighRefreshManager.isEnabled`。
-    public static let highRefreshLock = AppConfigKey<Bool>(HighRefreshManager.defaultsKey, default: true)
+    public static let highRefreshLock = AppConfigKey<Bool>("display.highRefreshLock", default: true)
 
     // 书架显示
     public static let shelfStyle = AppConfigKey<String>("shelf.style", default: "标准")
