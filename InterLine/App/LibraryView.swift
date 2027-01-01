@@ -36,14 +36,14 @@ struct LibraryView: View {
     @State private var isDeleteConfirmPresented = false
     @State private var deleteFeedback = 0
 
-    @AppStorage(AppConfigKeys.shelfStyle.rawKey) private var shelfStyle = AppConfigKeys.shelfStyle.defaultValue
-    @AppStorage(AppConfigKeys.shelfLastReadCard.rawKey) private var showLastRead = AppConfigKeys.shelfLastReadCard.defaultValue
-    @AppStorage(AppConfigKeys.shelfRotateFolderCover.rawKey) private var rotateFolderCover = AppConfigKeys.shelfRotateFolderCover.defaultValue
+    @AppConfig(AppConfigKeys.shelfStyle) private var shelfStyle
+    @AppConfig(AppConfigKeys.shelfLastReadCard) private var showLastRead
+    @AppConfig(AppConfigKeys.shelfRotateFolderCover) private var rotateFolderCover
     private var columns: [GridItem] { AppAppearance.columns(shelfStyle) }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @AppStorage(AppConfigKeys.shelfSort.rawKey) private var sort: ShelfSort = AppConfigKeys.shelfSort.defaultValue
-    @AppStorage(AppConfigKeys.shelfFilter.rawKey) private var filter: ShelfReadingFilter = AppConfigKeys.shelfFilter.defaultValue
+    @AppConfig(AppConfigKeys.shelfSort) private var sort
+    @AppConfig(AppConfigKeys.shelfFilter) private var filter
 
     private var sectionAnimation: Animation {
         reduceMotion ? .easeInOut(duration: 0.16) : .snappy(duration: 0.28, extraBounce: 0)
@@ -747,7 +747,7 @@ struct SelectionBadge: View {
 }
 
 struct FolderCell: View {
-    @AppStorage(AppConfigKeys.shelfStyle.rawKey) private var style = AppConfigKeys.shelfStyle.defaultValue
+    @AppConfig(AppConfigKeys.shelfStyle) private var style
     private var width: CGFloat { AppAppearance.width(style) }
     let folder: BookFolder
     let books: [Book]

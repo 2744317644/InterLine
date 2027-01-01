@@ -22,11 +22,11 @@ public struct ReadingHUDContent {
 public struct ReadingHUD: View {
     public let content: ReadingHUDContent
     public var overArtwork = false
-    @AppStorage(AppConfigKeys.hudShowProgress.rawKey) private var showProgress = AppConfigKeys.hudShowProgress.defaultValue
-    @AppStorage(AppConfigKeys.hudShowBattery.rawKey) private var showBattery = AppConfigKeys.hudShowBattery.defaultValue
-    @AppStorage(AppConfigKeys.hudShowTime.rawKey) private var showTime = AppConfigKeys.hudShowTime.defaultValue
-    @AppStorage(AppConfigKeys.hudBatteryStyle.rawKey) private var batteryStyle: HUDBatteryStyle = AppConfigKeys.hudBatteryStyle.defaultValue
-    @AppStorage(AppConfigKeys.hudProgressStyle.rawKey) private var progressStyle: HUDProgressStyle = AppConfigKeys.hudProgressStyle.defaultValue
+    @AppConfig(AppConfigKeys.hudShowProgress) private var showProgress
+    @AppConfig(AppConfigKeys.hudShowBattery) private var showBattery
+    @AppConfig(AppConfigKeys.hudShowTime) private var showTime
+    @AppConfig(AppConfigKeys.hudBatteryStyle) private var batteryStyle
+    @AppConfig(AppConfigKeys.hudProgressStyle) private var progressStyle
 
     public var body: some View {
         let hasStatus = showProgress || showBattery || showTime

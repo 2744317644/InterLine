@@ -373,4 +373,67 @@ final class UIToolkitTests: XCTestCase {
         XCTAssertEqual(snapshot.comicFit, "适宽")
         XCTAssertEqual(snapshot.dailyGoalMinutes, 45)
     }
+
+    // MARK: - 可观察配置仓库（@Observable / Binding / 外部写回刷新）
+
+    @MainActor
+    func testAppConfigStoreBindingWritesThroughAndReloadSeesExternalChanges() {
+        let suiteName = "com.interline.tests.configbinding.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let store = AppConfigStore(defaults: defaults)
+
+        // Binding 写入经过 AppConfigStore 并落盘到原始键
+        let haptics = store.binding(AppConfigKeys.appHaptics)
+        XCTAssertTrue(haptics.wrappedValue)
+        haptics.wrappedValue = false
+        XCTAssertFalse(store[AppConfigKeys.appHaptics])
+        XCTAssertEqual(defaults.object(forKey: "app.haptics") as? Bool, false)
+
+        // 字符串原始值枚举经 Binding 往返
+        let statusBar = store.binding(AppConfigKeys.readerStatusBarMode)
+        XCTAssertEqual(statusBar.wrappedValue, .immersive)
+        statusBar.wrappedValue = .hidden
+        XCTAssertEqual(store[AppConfigKeys.readerStatusBarMode], .hidden)
+        XCTAssertEqual(defaults.string(forKey: "reader.statusBarMode"), "hidden")
+
+        // 外部直接改写 UserDefaults（整库恢复 / WebDAV 同步路径）后 reloadFromDefaults 能读到新值
+        defaults.set("dark", forKey: "app.theme")
+        store.reloadFromDefaults()
+        XCTAssertEqual(store[AppConfigKeys.appTheme], "dark")
+
+        // reset 后回到默认值
+        store.reset(AppConfigKeys.readerStatusBarMode)
+        XCTAssertEqual(store[AppConfigKeys.readerStatusBarMode], .immersive)
+        XCTAssertNil(defaults.string(forKey: "reader.statusBarMode"))
+    }
+
+    @MainActor
+    func testAppConfigPropertyWrapperUsesSharedStore() {
+        struct Probe {
+            @AppConfig(AppConfigKeys.shelfFilter) var filter
+
+            init() {}
+        }
+        let shared = AppConfigStore.shared
+        let hadValue = shared.contains(AppConfigKeys.shelfFilter)
+        let original = shared[AppConfigKeys.shelfFilter]
+        defer {
+            if hadValue {
+                shared[AppConfigKeys.shelfFilter] = original
+            } else {
+                shared.reset(AppConfigKeys.shelfFilter)
+            }
+        }
+
+        let probe = Probe()
+        XCTAssertEqual(probe.filter, shared[AppConfigKeys.shelfFilter])
+
+        shared[AppConfigKeys.shelfFilter] = .unread
+        XCTAssertEqual(probe.filter, .unread)
+        XCTAssertEqual(probe.$filter.wrappedValue, .unread)
+
+        probe.$filter.wrappedValue = .finished
+        XCTAssertEqual(shared[AppConfigKeys.shelfFilter], .finished)
+    }
 }

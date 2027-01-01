@@ -1,4 +1,6 @@
 import Foundation
+import Observation
+import SwiftUI
 
 /// 可直接落盘至 `UserDefaults` 的配置值协议：保证键不存在时严格回退默认值（避免 `bool(forKey:)` / `double(forKey:)` 返回 0/false 掩盖真实默认配置）。
 public protocol AppConfigStorable: Equatable, Sendable {
@@ -126,9 +128,16 @@ public enum AppConfigKeys {
 }
 
 /// 统一类型安全配置仓库：集中读写 `UserDefaults` 偏好，支持单测隔离注入自定义 `UserDefaults(suiteName:)`。
+///
+/// 以 `@Observable` 发布：视图通过 `@AppConfig` 包装器读取时自动建立观察依赖，
+/// 写入 / 重置或外部写回后调用 `reloadFromDefaults()` 即可驱动 SwiftUI 刷新（替代 `@AppStorage` 的自动刷新）。
 @MainActor
+@Observable
 public final class AppConfigStore {
-    public let defaults: UserDefaults
+    @ObservationIgnored public let defaults: UserDefaults
+
+    /// 单调递增的变更令牌：任何写入、重置或外部写回后的刷新都会递增，驱动观察者重建。
+    private var revision = 0
 
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -136,18 +145,42 @@ public final class AppConfigStore {
 
     public subscript<Value: AppConfigStorable>(_ key: AppConfigKey<Value>) -> Value {
         get {
-            Value.read(from: defaults, forKey: key.rawKey) ?? key.defaultValue
+            _ = revision
+            return Value.read(from: defaults, forKey: key.rawKey) ?? key.defaultValue
         }
         set {
             newValue.write(to: defaults, forKey: key.rawKey)
+            revision &+= 1
         }
     }
 
     public func contains<Value: AppConfigStorable>(_ key: AppConfigKey<Value>) -> Bool {
-        defaults.object(forKey: key.rawKey) != nil
+        _ = revision
+        return defaults.object(forKey: key.rawKey) != nil
     }
 
     public func reset<Value: AppConfigStorable>(_ key: AppConfigKey<Value>) {
         defaults.removeObject(forKey: key.rawKey)
+        revision &+= 1
+    }
+
+    /// 外部（整库恢复 / WebDAV 同步）直接改写 `UserDefaults` 后调用，驱动观察者刷新。
+    public func reloadFromDefaults() {
+        revision &+= 1
+    }
+
+    /// SwiftUI 双向绑定（对应 `$name` 的投影）。
+    public func binding<Value: AppConfigStorable>(_ key: AppConfigKey<Value>) -> Binding<Value> {
+        Binding(
+            get: { MainActor.assumeIsolated { self[key] } },
+            set: { newValue in MainActor.assumeIsolated { self[key] = newValue } }
+        )
     }
 }
+
+public extension AppConfigStore {
+    /// 应用运行期共享实例：视图层 `@AppConfig` 与 `AppDependencies` 默认都指向它（`UserDefaults.standard`），
+    /// 保证「写入方」与「观察方」是同一个可观察实例。
+    static let shared = AppConfigStore()
+}
+

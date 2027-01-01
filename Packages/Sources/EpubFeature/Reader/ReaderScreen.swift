@@ -98,12 +98,12 @@ private struct ReaderContent: View {
     @State private var isSettingsPresented = false
     @State private var pendingDismissAfterSaveFailure = false
     @State private var clock = Date()
-    @AppStorage(AppConfigKeys.readerStatusBarMode.rawKey) private var statusBarMode: ReaderStatusBarMode = AppConfigKeys.readerStatusBarMode.defaultValue
-    @AppStorage(AppConfigKeys.readingVolumeKeys.rawKey) private var volumeKeys = AppConfigKeys.readingVolumeKeys.defaultValue
-    @AppStorage(AppConfigKeys.readingEdge.rawKey) private var edgeWidth = AppConfigKeys.readingEdge.defaultValue
-    @AppStorage(AppConfigKeys.hudShowProgress.rawKey) private var hudShowProgress = AppConfigKeys.hudShowProgress.defaultValue
-    @AppStorage(AppConfigKeys.hudShowBattery.rawKey) private var hudShowBattery = AppConfigKeys.hudShowBattery.defaultValue
-    @AppStorage(AppConfigKeys.hudShowTime.rawKey) private var hudShowTime = AppConfigKeys.hudShowTime.defaultValue
+    @AppConfig(AppConfigKeys.readerStatusBarMode) private var statusBarMode
+    @AppConfig(AppConfigKeys.readingVolumeKeys) private var volumeKeys
+    @AppConfig(AppConfigKeys.readingEdge) private var edgeWidth
+    @AppConfig(AppConfigKeys.hudShowProgress) private var hudShowProgress
+    @AppConfig(AppConfigKeys.hudShowBattery) private var hudShowBattery
+    @AppConfig(AppConfigKeys.hudShowTime) private var hudShowTime
 
     private var hasBottomHUD: Bool { hudShowProgress || hudShowBattery || hudShowTime }
 

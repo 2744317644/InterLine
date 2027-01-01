@@ -50,12 +50,12 @@ public enum ReaderStatusBarMode: String, CaseIterable, Identifiable, Sendable {
 /// 阅读界面 HUD 与状态栏设置（全局生效，不随按书排版覆盖）。
 public struct ReadingHUDSettings: View {
     @Environment(\.readingPanelRow) private var panelRow
-    @AppStorage(AppConfigKeys.hudShowProgress.rawKey) private var showProgress = AppConfigKeys.hudShowProgress.defaultValue
-    @AppStorage(AppConfigKeys.hudShowBattery.rawKey) private var showBattery = AppConfigKeys.hudShowBattery.defaultValue
-    @AppStorage(AppConfigKeys.hudShowTime.rawKey) private var showTime = AppConfigKeys.hudShowTime.defaultValue
-    @AppStorage(AppConfigKeys.hudBatteryStyle.rawKey) private var batteryStyle: HUDBatteryStyle = AppConfigKeys.hudBatteryStyle.defaultValue
-    @AppStorage(AppConfigKeys.hudProgressStyle.rawKey) private var progressStyle: HUDProgressStyle = AppConfigKeys.hudProgressStyle.defaultValue
-    @AppStorage(AppConfigKeys.readerStatusBarMode.rawKey) private var statusBarMode: ReaderStatusBarMode = AppConfigKeys.readerStatusBarMode.defaultValue
+    @AppConfig(AppConfigKeys.hudShowProgress) private var showProgress
+    @AppConfig(AppConfigKeys.hudShowBattery) private var showBattery
+    @AppConfig(AppConfigKeys.hudShowTime) private var showTime
+    @AppConfig(AppConfigKeys.hudBatteryStyle) private var batteryStyle
+    @AppConfig(AppConfigKeys.hudProgressStyle) private var progressStyle
+    @AppConfig(AppConfigKeys.readerStatusBarMode) private var statusBarMode
 
     public var body: some View {
         Form {

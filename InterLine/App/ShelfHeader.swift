@@ -3,7 +3,7 @@ import InterLineCore
 
 /// 系列详情页的排序菜单。
 struct ShelfSortMenu: View {
-    @AppStorage(AppConfigKeys.shelfSort.rawKey) private var sort: ShelfSort = AppConfigKeys.shelfSort.defaultValue
+    @AppConfig(AppConfigKeys.shelfSort) private var sort
 
     var body: some View {
         Menu {
@@ -21,9 +21,9 @@ struct ShelfSortMenu: View {
 
 /// 书架导航栏「更多」菜单：收纳排序、阅读状态筛选与布局。
 struct ShelfMoreMenu: View {
-    @AppStorage(AppConfigKeys.shelfSort.rawKey) private var sort: ShelfSort = AppConfigKeys.shelfSort.defaultValue
-    @AppStorage(AppConfigKeys.shelfFilter.rawKey) private var filter: ShelfReadingFilter = AppConfigKeys.shelfFilter.defaultValue
-    @AppStorage(AppConfigKeys.shelfStyle.rawKey) private var style = AppConfigKeys.shelfStyle.defaultValue
+    @AppConfig(AppConfigKeys.shelfSort) private var sort
+    @AppConfig(AppConfigKeys.shelfFilter) private var filter
+    @AppConfig(AppConfigKeys.shelfStyle) private var style
 
     var body: some View {
         Menu {
@@ -51,8 +51,8 @@ struct ShelfMoreMenu: View {
 struct ShelfStatusBar: View {
     let resultCount: Int
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @AppStorage(AppConfigKeys.shelfSort.rawKey) private var sort: ShelfSort = AppConfigKeys.shelfSort.defaultValue
-    @AppStorage(AppConfigKeys.shelfFilter.rawKey) private var filter: ShelfReadingFilter = AppConfigKeys.shelfFilter.defaultValue
+    @AppConfig(AppConfigKeys.shelfSort) private var sort
+    @AppConfig(AppConfigKeys.shelfFilter) private var filter
 
     var body: some View {
         HStack(spacing: 8) {

@@ -34,8 +34,9 @@ final class AppDependencies {
         let highRefreshStore = highRefresh ?? HighRefreshManager()
         let interactionStore = interaction ?? ReaderInteractionStore()
         let webdavStore = webdav ?? WebDAVStore()
+        let config = configStore ?? AppConfigStore.shared
         self.modelContainer = modelContainer
-        self.configStore = configStore ?? AppConfigStore()
+        self.configStore = config
         self.settingsStore = settings
         self.comics = comicSettings
         self.highRefresh = highRefreshStore
@@ -47,6 +48,7 @@ final class AppDependencies {
             comicSettings.reloadFromDefaults()
             interactionStore.reloadFromDefaults()
             highRefreshStore.reloadFromDefaults()
+            config.reloadFromDefaults()
         }
     }
 

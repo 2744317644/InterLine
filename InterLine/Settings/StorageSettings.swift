@@ -148,6 +148,7 @@ struct StorageSettings: View {
                         comics.reloadFromDefaults()
                         interaction.reloadFromDefaults()
                         highRefresh.reloadFromDefaults()
+                        AppConfigStore.shared.reloadFromDefaults()
                     }
                 )
             }

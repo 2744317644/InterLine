@@ -18,8 +18,8 @@ public struct ComicQuickMenu: View {
     @ObservedObject public var settingsStore: ComicSettingsStore
     public var compact = false
     public var icon = "ellipsis"
-    @AppStorage(AppConfigKeys.readingLockPortrait.rawKey) private var lockPortrait = AppConfigKeys.readingLockPortrait.defaultValue
-    @AppStorage(AppConfigKeys.readingAwake.rawKey) private var awake = AppConfigKeys.readingAwake.defaultValue
+    @AppConfig(AppConfigKeys.readingLockPortrait) private var lockPortrait
+    @AppConfig(AppConfigKeys.readingAwake) private var awake
     public let onOpenSettings: () -> Void
 
     private var settings: ComicReaderSettings { settingsStore.settings }
@@ -109,7 +109,7 @@ public struct ComicSettingsFlow: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
-    @AppStorage(AppConfigKeys.readingBrightness.rawKey) private var storedBrightness: Double = AppConfigKeys.readingBrightness.defaultValue
+    @AppConfig(AppConfigKeys.readingBrightness) private var storedBrightness
     @State private var brightnessValue: Double = 0.5
     @State private var isDraggingBrightness = false
     @State private var backgroundTapTick = 0
@@ -512,10 +512,10 @@ private struct ComicCustomizeSettingsView: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.readingPanelRow) private var panelRow
-    @AppStorage(AppConfigKeys.comicAutoDouble.rawKey) private var autoDouble = AppConfigKeys.comicAutoDouble.defaultValue
-    @AppStorage(AppConfigKeys.comicDoubleTapZoom.rawKey) private var doubleTapZoom = AppConfigKeys.comicDoubleTapZoom.defaultValue
-    @AppStorage(AppConfigKeys.comicZoom.rawKey) private var zoom = AppConfigKeys.comicZoom.defaultValue
-    @AppStorage(AppConfigKeys.comicFit.rawKey) private var fit = AppConfigKeys.comicFit.defaultValue
+    @AppConfig(AppConfigKeys.comicAutoDouble) private var autoDouble
+    @AppConfig(AppConfigKeys.comicDoubleTapZoom) private var doubleTapZoom
+    @AppConfig(AppConfigKeys.comicZoom) private var zoom
+    @AppConfig(AppConfigKeys.comicFit) private var fit
 
     @State private var initialSettings: ComicReaderSettings?
     @State private var initialIndependent: Bool?

@@ -166,8 +166,8 @@ private struct DisplayAppearanceSettings: View {
     @EnvironmentObject private var highRefresh: HighRefreshManager
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @AppStorage(AppConfigKeys.appTheme.rawKey) private var theme = AppConfigKeys.appTheme.defaultValue
-    @AppStorage(AppConfigKeys.appTint.rawKey) private var tint = AppConfigKeys.appTint.defaultValue
+    @AppConfig(AppConfigKeys.appTheme) private var theme
+    @AppConfig(AppConfigKeys.appTint) private var tint
     @State private var appearanceTapTick = 0
 
     private var isAutomatic: Binding<Bool> {
@@ -306,12 +306,12 @@ private struct DisplayAppearanceSettings: View {
 // MARK: - 书架设置
 
 private struct ShelfSettingsView: View {
-    @AppStorage(AppConfigKeys.shelfStyle.rawKey) private var style = AppConfigKeys.shelfStyle.defaultValue
-    @AppStorage(AppConfigKeys.shelfLastReadCard.rawKey) private var lastReadCard = AppConfigKeys.shelfLastReadCard.defaultValue
-    @AppStorage(AppConfigKeys.shelfShowFormatBadge.rawKey) private var showFormatBadge = AppConfigKeys.shelfShowFormatBadge.defaultValue
-    @AppStorage(AppConfigKeys.shelfShowProgressBadge.rawKey) private var showProgressBadge = AppConfigKeys.shelfShowProgressBadge.defaultValue
-    @AppStorage(AppConfigKeys.shelfRotateFolderCover.rawKey) private var rotateFolderCover = AppConfigKeys.shelfRotateFolderCover.defaultValue
-    @AppStorage(AppConfigKeys.libraryDetailOnOpen.rawKey) private var detailOnOpen = AppConfigKeys.libraryDetailOnOpen.defaultValue
+    @AppConfig(AppConfigKeys.shelfStyle) private var style
+    @AppConfig(AppConfigKeys.shelfLastReadCard) private var lastReadCard
+    @AppConfig(AppConfigKeys.shelfShowFormatBadge) private var showFormatBadge
+    @AppConfig(AppConfigKeys.shelfShowProgressBadge) private var showProgressBadge
+    @AppConfig(AppConfigKeys.shelfRotateFolderCover) private var rotateFolderCover
+    @AppConfig(AppConfigKeys.libraryDetailOnOpen) private var detailOnOpen
 
     var body: some View {
         Form {
@@ -348,10 +348,10 @@ private struct ShelfSettingsView: View {
 
 private struct GesturesAndActionsSettings: View {
     @EnvironmentObject private var interaction: ReaderInteractionStore
-    @AppStorage(AppConfigKeys.readingAwake.rawKey) private var awake = AppConfigKeys.readingAwake.defaultValue
-    @AppStorage(AppConfigKeys.readingEdge.rawKey) private var edge = AppConfigKeys.readingEdge.defaultValue
-    @AppStorage(AppConfigKeys.readingVolumeKeys.rawKey) private var volumeKeys = AppConfigKeys.readingVolumeKeys.defaultValue
-    @AppStorage(AppConfigKeys.appHaptics.rawKey) private var haptics = AppConfigKeys.appHaptics.defaultValue
+    @AppConfig(AppConfigKeys.readingAwake) private var awake
+    @AppConfig(AppConfigKeys.readingEdge) private var edge
+    @AppConfig(AppConfigKeys.readingVolumeKeys) private var volumeKeys
+    @AppConfig(AppConfigKeys.appHaptics) private var haptics
 
     var body: some View {
         Form {
@@ -441,7 +441,7 @@ private struct ComicTapZoneDetailView: View {
 // MARK: - 每日阅读目标
 
 private struct ReadingGoalSettingsView: View {
-    @AppStorage(AppConfigKeys.dailyGoalMinutes.rawKey) private var dailyGoalMinutes = AppConfigKeys.dailyGoalMinutes.defaultValue
+    @AppConfig(AppConfigKeys.dailyGoalMinutes) private var dailyGoalMinutes
     private let presets = [15, 30, 45, 60]
 
     private var dailyGoalEnabled: Binding<Bool> {

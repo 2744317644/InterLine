@@ -5,7 +5,7 @@ import UIKit
 
 /// 阅读期间按用户偏好关闭系统自动锁屏；退出阅读或切到后台时立即恢复。
 struct ReadingAwake: ViewModifier {
-    @AppStorage(AppConfigKeys.readingAwake.rawKey) private var awake = AppConfigKeys.readingAwake.defaultValue
+    @AppConfig(AppConfigKeys.readingAwake) private var awake
     @Environment(\.scenePhase) private var phase
 
     func body(content: Content) -> some View {
