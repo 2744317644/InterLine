@@ -90,6 +90,65 @@ private final class MockWebDAVTransport: WebDAVHTTPTransport, @unchecked Sendabl
     }
 }
 
+/// 首次下载原书时只写出半截文件就断网，第二次返回完整内容；清单 GET 返回预置数据，其余路径 404。
+private final class PartialThenValidDownloadTransport: WebDAVHTTPTransport, @unchecked Sendable {
+    private let lock = NSLock()
+    private let manifestData: Data
+    private let bookData: Data
+    private var bookAttempts = 0
+
+    init(manifestData: Data, bookData: Data) {
+        self.manifestData = manifestData
+        self.bookData = bookData
+    }
+
+    var attempts: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return bookAttempts
+    }
+
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        let url = request.url ?? URL(string: "https://example.invalid")!
+        let isManifest = url.path.hasSuffix("/InterLine.json")
+        let response = HTTPURLResponse(
+            url: url,
+            statusCode: isManifest ? 200 : 404,
+            httpVersion: "HTTP/1.1",
+            headerFields: nil
+        )!
+        return (isManifest ? manifestData : Data(), response)
+    }
+
+    func upload(_ request: URLRequest, fromFile fileURL: URL) async throws -> (Data, HTTPURLResponse) {
+        try await send(request)
+    }
+
+    func download(
+        _ request: URLRequest,
+        to destination: URL,
+        progress: @escaping @Sendable (Int64, Int64?) -> Void
+    ) async throws {
+        let url = request.url ?? URL(string: "https://example.invalid")!
+        guard url.path.contains("/books/") else {
+            throw WebDAVError.notFound(url.path)
+        }
+        lock.lock()
+        bookAttempts += 1
+        let attempt = bookAttempts
+        lock.unlock()
+        try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if attempt == 1 {
+            let partial = bookData.prefix(max(1, bookData.count / 2))
+            try partial.write(to: destination, options: .atomic)
+            progress(Int64(partial.count), Int64(bookData.count))
+            throw URLError(.networkConnectionLost)
+        }
+        try bookData.write(to: destination, options: .atomic)
+        progress(Int64(bookData.count), Int64(bookData.count))
+    }
+}
+
 @MainActor
 final class WebDAVTests: XCTestCase {
     private func makeDefaults() -> (UserDefaults, String) {
@@ -865,6 +924,58 @@ final class WebDAVTests: XCTestCase {
         XCTAssertTrue(summary.contains("损坏的一本"), summary)
         let restored = try ModelContext(target).fetch(FetchDescriptor<Book>())
         XCTAssertEqual(restored.map(\.title), ["完整的一本"])
+    }
+
+    /// CR-506：远端原书首次下载中途断开只留下半截文件，恢复流程清理后重传成功，书库只含校验通过的完整书。
+    func testWebDAVRestoreRetriesPartialBookDownloadWithoutLeavingCorruptFile() async throws {
+        let (defaults, suite) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let source = try makeContainer()
+        let context = ModelContext(source)
+        let bookData = Data("retry-book-\(UUID().uuidString)".utf8)
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("cr506-part-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let tempURL = tempDir.appendingPathComponent("book.epub")
+        try bookData.write(to: tempURL)
+        let hash = try await BookStorage.sha256(of: tempURL)
+        try BookStorage.ensureDirectories()
+        let localURL = BookStorage.fileURL(forHash: hash)
+        try bookData.write(to: localURL)
+        defer { try? FileManager.default.removeItem(at: localURL) }
+        context.insert(Book(fileHash: hash, title: "半截重传"))
+        try context.save()
+        let backup = try LibraryBackup(context: context)
+        let directory = try await backup.export()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let manifestData = try Data(contentsOf: directory.appendingPathComponent("InterLine.json"))
+        let manifest = try JSONDecoder().decode(LibraryBackup.self, from: manifestData)
+        XCTAssertEqual(manifest.entries.count, 1)
+        try FileManager.default.removeItem(at: localURL)
+
+        let transport = PartialThenValidDownloadTransport(manifestData: manifestData, bookData: bookData)
+        let store = WebDAVStore(
+            defaults: defaults,
+            secrets: InMemoryWebDAVSecretStore(),
+            transportFactory: { _, _ in transport },
+            reloadDefaults: {}
+        )
+        let server = WebDAVServer(
+            name: "测试云",
+            baseURL: "https://dav.example.com/dav",
+            username: "tester",
+            rootPath: "/",
+            syncPath: "/InterLine"
+        )
+        store.saveServer(server, password: "pw")
+
+        let target = try makeContainer()
+        let summary = try await store.restoreLibraryFromWebDAV(container: target, onStatus: { _ in })
+        XCTAssertEqual(transport.attempts, 2, "半截下载失败后应清理暂存并重试完整下载")
+        XCTAssertFalse(summary.contains("校验失败"), summary)
+        let restored = try ModelContext(target).fetch(FetchDescriptor<Book>())
+        XCTAssertEqual(restored.map(\.title), ["半截重传"])
+        XCTAssertEqual(restored.map(\.fileHash), [hash])
     }
 
     // MARK: - 设置搜索索引兼容性
