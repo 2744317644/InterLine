@@ -20,9 +20,9 @@
 | 第一批：数据安全与核心可用性（P0） | CR-101 ~ CR-109 | 9 | 9（CI 单测通过，待真机冒烟） |
 | 第二批：设置、账户与同步一致性（P1） | CR-201 ~ CR-224 | 24 | 24（CI 单测通过 run 53169623712，待真机冒烟） |
 | 第三批：解析预算与交互状态机（P1/P2） | CR-301 ~ CR-352 | 52 | 52（已推送 6720713，CI run 53180489181 复核中） |
-| 第四批：壳层体验、规范与性能（P2） | CR-401 ~ CR-420 | 20 | 14（401/402/403/405/406/407/408/410/411/412/413/414/419/420；409/416/417/418 部分完成待收尾） |
+| 第四批：壳层体验、规范与性能（P2） | CR-401 ~ CR-420 | 20 | 15（401/402/403/405/406/407/408/410/411/412/413/414/415/419/420；409/416/417/418 部分完成待收尾） |
 | 第五批：清理与测试补强（P3） | CR-501 ~ CR-507 | 7 | 3（501/502/503；504~507 待补测） |
-| **合计** | — | **112 项 + 5 决策** | **102 / 112 项 + 5 决策** |
+| **合计** | — | **112 项 + 5 决策** | **103 / 112 项 + 5 决策** |
 
 ---
 
@@ -627,6 +627,7 @@
 > - 2027-01-02 第三批收尾（CR-420/501/502/503）：删除 `CloudRemoteBookSource`/`makeRemoteSource` 死适配层及 `BaiduDeviceCode.qrcodeURL` 冗余字段、移除与注释矛盾的 `.all` 断言；删除 curl 卷页/队列/书签死代码；偏好键字面量统一收进 `AppConfigKeys`（reader.settings.v2/comic.settings.v1/reading.curl.log.enabled + 既有键），`ReaderSettingsStore`/`ComicSettingsStore` 注入 `defaults`（默认 .standard）并更新 `UIToolkitTests` 白名单为 31 键；`docs/curl-engine-review.md` 加历史归档说明；`docs/code-review-2027-01.md`、`docs/curl-engine-review.md` 保持本地未跟踪（已从索引移除并加入 `.gitignore`）。`xtool dev build` 通过（13.66 secs）。
 > - 2027-01-02 CR-411：`ReaderSettingsStore`/`ComicSettingsStore` 的全局构造支持 `init(defaults:)` 注入偏好域；`ReaderViewModel` 新增 `defaults`（默认 `.standard`），`ReaderViewModel(+Navigation/+Curl)` 的边缘点击阈值改读注入域；新增 `testReaderSettingsStoreUsesInjectedDefaults` 与 `testComicSettingsStoreUsesInjectedDefaults`；`xtool dev build` 通过（19.18 secs）。
 > - 2027-01-02 CR-412：`SettingsSearchIndex` 关键词补齐控件完整原标题（阅读主题/主题跟随系统、自动夜间、屏幕常亮/锁定竖屏、显示电量/显示进度、恢复默认设置等），匹配改为双向（keyword 包含查询词或查询词包含 keyword）；`SettingsSearchItem` 新增可选 `subpage`（`ebookAdvancedTypography`/`ebookImportedFonts`/`comicTapZones`），搜索命中先推入所属父页面再推三级页；校正 `comic.image`/`comic.zoom` 路径文案并新增 `ebook.reset`/`comic.reset`；`SettingsView` 新增 `SettingsSearchItem` 导航目的地并导入 `EpubFeature`；新增 `testSettingsSearchIndexMatchesControlTitlesAndSubpageRoutes`（含双向匹配与三级直达断言）；`xtool dev build` 通过（9.53 secs），改动文件 parse 0 错。
+> - 2027-01-02 CR-415：`StatsView` 的全局 `@Query` 改为后台 `ModelContext` 一次取全表并聚合为 `StatsAggregates` 纯值快照（`ReadingActivityAggregator`：累计/日均/活跃天数/今日/连续天数/本周/上周），主线程只发布快照；月历与图表拆到 `MonthStatsSection`，按月谓词 `day >= start && day < end` 查询并随切月重建，图表/日历不再扫描历史全表；`ReadingSession.save` 成功后发 `ReadingActivityNotifications.didChange`，统计页结合 `LibraryChanges.didChange` 与 `onAppear` 刷新；新增 `testReadingActivityAggregatorMatchesLegacyTotalsAndStreaks`；`xtool dev build` 通过（24.98 secs），改动文件 parse 0 错。
 > - 验证：`swiftc -parse -swift-version 5` 全量 0 错；WSL `xtool dev build` 通过（16.58 secs；CR-419 后增量编译 0 error）。
 > - 2027-01-02 第二批（CR-401/402）：`BookStorage.beginStaging` 在回调线程同步开启安全作用域并在后台任务中持有到拷贝结束、支持取消清理；`LibraryChanges` 增加 `waitUntilIdle/beginWaiting` 挂起排队（取消安全），`FolderChanges`/`BookMetadataChanges` 增加 `waitAnd*` 异步接口，`PendingDeletion.settle` 遇 `.busy` 挂起等待不再耗尽重试，UI 移动/新建/重命名/编辑/刮削落库统一改走 `waitAnd*`；新增 2 个回归单测（挂起移动遇锁等待、延迟删除遇锁不复活）。`xtool dev build` 通过（17.88 secs），改动文件 parse 0 错。
 
@@ -720,7 +721,7 @@
   - 位置：`Packages/Sources/InterLineCore/ReadingSession.swift:37,58-69`、`ReadingRecord.swift:12`、`LibraryBackup.swift:459-460`、`StatsView.swift:344,542-546`。
   - 验收：单测跨时区继续阅读合并到同一天、日明细本数正确。
 
-- [ ] **CR-415 [中·M] 统计页全量拉取历史记录且每次 body 跑十余趟全量遍历**（来源：§3.6 App 32）
+- [x] **CR-415 [中·M] 统计页全量拉取历史记录且每次 body 跑十余趟全量遍历**（来源：§3.6 App 32）
   - 问题：`StatsView.swift:8,57-65,79,181-198,205-222,240-247` `@Query` 无 predicate/limit 全量拉 `ReadingRecord`；每次 body 构造 `ReadingSummary`/`ReadingChartData`/`todayDuration` 各全扫一遍；`activeDays` 每次访问分配 `Set<Date>` 被 `streak`/`streakHint` 间接调用 5–6 次；`weekTotals` 算 3 次；数年数万条后翻月/选图/动画每帧主线程十余遍全量扫描掉帧。
   - 修：按月 predicate 拉月历与日明细，全量指标后台算好缓存成单一纯值聚合结果一次发布。
   - 位置：`StatsView.swift:8,57-65,79,181-198,205-222,240-247`。

@@ -5,20 +5,13 @@ import InterLineCore
 /// 统计页：6 张统计卡片 + 按天记录阅读书籍的月历。
 struct StatsView: View {
     @Query(sort: \Book.addedAt, order: .reverse) private var books: [Book]
-    @Query(sort: \ReadingRecord.day, order: .reverse) private var records: [ReadingRecord]
+    @Environment(\.modelContext) private var modelContext
 
     @State private var displayedMonth: Date = StatsView.monthStart(for: .now)
     @State private var selectedDay: ReadingDay?
     @State private var chartDay: Date?
-
-    // 图表结束拖动时系统会写回 nil，保留最后一次选中日期供另一张图对照。
-    private var chartSelection: Binding<Date?> {
-        Binding(get: { chartDay }, set: { date in
-            if let date, calendar.isDate(date, equalTo: displayedMonth, toGranularity: .month) {
-                chartDay = calendar.startOfDay(for: date)
-            }
-        })
-    }
+    @State private var aggregates = StatsAggregates()
+    @State private var refreshTick = 0
     @State private var selectedBook: Book?
     /// 日明细里点书后暂存的目标：等日明细 sheet 关闭完成再交给开书呈现器。
     @State private var pendingOpenBook: Book?
@@ -54,44 +47,28 @@ struct StatsView: View {
         books.filter { $0.readingStatus == .finished }.count
     }
 
-    private var todayDuration: Double {
-        let today = calendar.startOfDay(for: .now)
-        return records.reduce(0) { sum, record in
-            record.duration > 0 && calendar.startOfDay(for: record.day) == today ? sum + record.duration : sum
-        }
-    }
-
     var body: some View {
-        let summary = ReadingSummary(records: records, month: displayedMonth, calendar: calendar)
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
                     Text("全部时间").font(.headline).frame(maxWidth: .infinity, alignment: .leading)
-                    statGrid(summary)
+                    statGrid(aggregates)
                     if dailyGoalMinutes > 0 {
                         dailyGoalCard
                     }
-                    if summary.activeDayCount == 0 {
+                    if aggregates.activeDayCount == 0 {
                         ContentUnavailableView("还没有阅读记录", systemImage: "book.closed",
                                                description: Text("开始阅读后，这里会记录每天读过的书籍与时长。"))
                             .padding(.top, 24)
                     } else {
-                        let charts = ReadingChartData(records: records, month: displayedMonth, calendar: calendar)
                         motivationCard
-                        calendarCard(summary)
-                        if summary.days.isEmpty {
-                            Text("\(monthTitle)没有阅读记录").foregroundStyle(.secondary)
-                        } else {
-                            HStack {
-                                Text("\(monthTitle) · 阅读时长").font(.headline)
-                                Spacer()
-                                if chartDay != nil {
-                                    Button("清除选择") { chartDay = nil }.font(.subheadline)
-                                }
-                            }
-                            DailyDurationChartCard(data: charts, selectedDay: chartSelection)
-                            CumulativeDurationChartCard(data: charts, selectedDay: chartSelection)
-                        }
+                        MonthStatsSection(
+                            displayedMonth: $displayedMonth,
+                            chartDay: $chartDay,
+                            selectedDay: $selectedDay,
+                            books: books,
+                            calendar: calendar
+                        )
                     }
                 }
                 .padding(.horizontal, 16)
@@ -127,9 +104,42 @@ struct StatsView: View {
             }
             .bookOpenPresenter(selectedBook: $selectedBook)
         }
+        .task(id: refreshTick) {
+            await reloadAggregates()
+        }
+        .onAppear {
+            refreshTick &+= 1
+        }
+        .onReceive(NotificationCenter.default.publisher(for: LibraryChanges.didChange)) { _ in
+            refreshTick &+= 1
+        }
+        .onReceive(NotificationCenter.default.publisher(for: ReadingActivityNotifications.didChange)) { _ in
+            refreshTick &+= 1
+        }
+    }
+
+    /// CR-415：全部时间指标在后台上下文一次读全表、算成纯值快照后回到主线程发布。
+    @MainActor
+    private func reloadAggregates() async {
+        let container = modelContext.container
+        let calendar = self.calendar
+        let now = Date.now
+        let snapshot = await Task.detached(priority: .utility) {
+            let context = ModelContext(container)
+            let points: [ReadingActivityPoint]
+            if let fetched = try? context.fetch(FetchDescriptor<ReadingRecord>()) {
+                points = fetched.map { ReadingActivityPoint(day: $0.day, duration: $0.duration) }
+            } else {
+                points = []
+            }
+            return ReadingActivityAggregator.aggregate(points: points, now: now, calendar: calendar)
+        }.value
+        guard !Task.isCancelled else { return }
+        aggregates = snapshot
     }
 
     private var dailyGoalCard: some View {
+        let todayDuration = aggregates.todayDuration
         let targetSeconds = Double(max(1, dailyGoalMinutes)) * 60
         let progress = min(1, todayDuration / targetSeconds)
         let todayMinutes = Int((todayDuration / 60).rounded(.down))
@@ -165,68 +175,31 @@ struct StatsView: View {
 
     // MARK: - 统计卡片
 
-    private func statGrid(_ summary: ReadingSummary) -> some View {
+    private func statGrid(_ aggregates: StatsAggregates) -> some View {
         LazyVGrid(columns: statColumns, spacing: 12) {
             StatCard(icon: "books.vertical.fill", title: "书籍数量", value: "\(books.count)", tint: .blue)
             StatCard(icon: "book.fill", title: "在读书籍", value: "\(readingBookCount)", tint: .orange)
             StatCard(icon: "checkmark.seal.fill", title: "已读书籍", value: "\(finishedBookCount)", tint: .green)
-            StatCard(icon: "calendar", title: "阅读天数", value: "\(summary.activeDayCount)", tint: .purple)
-            StatCard(icon: "clock.fill", title: "累计时间", value: ReadingTimeFormat.string(from: summary.total), tint: .pink)
-            StatCard(icon: "chart.line.uptrend.xyaxis", title: "阅读日均", value: ReadingTimeFormat.string(from: summary.average), tint: .teal)
+            StatCard(icon: "calendar", title: "阅读天数", value: "\(aggregates.activeDayCount)", tint: .purple)
+            StatCard(icon: "clock.fill", title: "累计时间", value: ReadingTimeFormat.string(from: aggregates.totalDuration), tint: .pink)
+            StatCard(icon: "chart.line.uptrend.xyaxis", title: "阅读日均", value: ReadingTimeFormat.string(from: aggregates.average), tint: .teal)
         }
     }
 
     // MARK: - 激励指标
 
-    private var activeDays: Set<Date> {
-        Set(records.filter { $0.duration > 0 }.map { calendar.startOfDay(for: $0.day) })
-    }
-
-    /// 连续阅读天数：今天还没读时从昨天起算，避免一早清零。
-    private var streak: Int {
-        let today = calendar.startOfDay(for: .now)
-        var cursor = activeDays.contains(today)
-            ? today
-            : (calendar.date(byAdding: .day, value: -1, to: today) ?? today)
-        var count = 0
-        while activeDays.contains(cursor) {
-            count += 1
-            guard let previous = calendar.date(byAdding: .day, value: -1, to: cursor) else { break }
-            cursor = previous
-        }
-        return count
-    }
-
     private var streakHint: String {
-        if streak == 0 { return "今天读一点就能开始" }
-        return activeDays.contains(calendar.startOfDay(for: .now)) ? "今天已读，继续保持" : "今天还没读，读一点就能延续"
-    }
-
-    private var weekTotals: (current: Double, previous: Double) {
-        let today = calendar.startOfDay(for: .now)
-        guard let start = calendar.dateInterval(of: .weekOfYear, for: today)?.start,
-              let previousStart = calendar.date(byAdding: .weekOfYear, value: -1, to: start) else {
-            return (0, 0)
-        }
-        var current = 0.0
-        var previous = 0.0
-        for record in records where record.duration > 0 {
-            let day = calendar.startOfDay(for: record.day)
-            if day >= start {
-                current += record.duration
-            } else if day >= previousStart {
-                previous += record.duration
-            }
-        }
-        return (current, previous)
+        if aggregates.streak == 0 { return "今天读一点就能开始" }
+        return aggregates.readToday ? "今天已读，继续保持" : "今天还没读，读一点就能延续"
     }
 
     private var weekComparison: String {
-        let totals = weekTotals
-        guard totals.previous > 0 else {
-            return totals.current > 0 ? "上周没有记录" : "本周还没有记录"
+        let current = aggregates.currentWeekDuration
+        let previous = aggregates.previousWeekDuration
+        guard previous > 0 else {
+            return current > 0 ? "上周没有记录" : "本周还没有记录"
         }
-        let delta = (totals.current - totals.previous) / totals.previous
+        let delta = (current - previous) / previous
         if abs(delta) < 0.01 { return "与上周持平" }
         let percent = Int((abs(delta) * 100).rounded())
         return delta > 0 ? "较上周多 \(percent)%" : "较上周少 \(percent)%"
@@ -236,15 +209,18 @@ struct StatsView: View {
         let layout = dynamicTypeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 16))
             : AnyLayout(HStackLayout(alignment: .top, spacing: 16))
+        let hint = streakHint
+        let comparison = weekComparison
+        let weekValue = ReadingTimeFormat.string(from: aggregates.currentWeekDuration)
         return layout {
-            motivationBlock(icon: "flame.fill", title: "连续阅读", value: "\(streak) 天", hint: streakHint)
+            motivationBlock(icon: "flame.fill", title: "连续阅读", value: "\(aggregates.streak) 天", hint: hint)
             motivationBlock(icon: "calendar.badge.clock", title: "本周",
-                            value: ReadingTimeFormat.string(from: weekTotals.current), hint: weekComparison)
+                            value: weekValue, hint: comparison)
         }
         .padding(16)
         .contentCard(cornerRadius: 22)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("连续阅读 \(streak) 天，\(streakHint)。本周 \(ReadingTimeFormat.string(from: weekTotals.current))，\(weekComparison)")
+        .accessibilityLabel("连续阅读 \(aggregates.streak) 天，\(hint)。本周 \(weekValue)，\(comparison)")
     }
 
     private func motivationBlock(icon: String, title: String, value: String, hint: String) -> some View {
@@ -262,6 +238,95 @@ struct StatsView: View {
                 .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var statsBackground: some View {
+        ZStack {
+            Color(.systemGroupedBackground)
+            LinearGradient(
+                colors: [Color.accentColor.opacity(0.14), .clear],
+                startPoint: .topLeading,
+                endPoint: .center
+            )
+        }
+    }
+
+    private static func monthStart(for date: Date) -> Date {
+        let cal = Calendar.current
+        return cal.date(from: cal.dateComponents([.year, .month], from: date)) ?? date
+    }
+}
+
+
+/// 按月查询的统计区块：只拉取当前显示月份的记录，切月时重建谓词（CR-415）。
+private struct MonthStatsSection: View {
+    @Binding var displayedMonth: Date
+    @Binding var chartDay: Date?
+    @Binding var selectedDay: ReadingDay?
+    let books: [Book]
+    let calendar: Calendar
+
+    @Query private var records: [ReadingRecord]
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private let weekdaySymbols = ["一", "二", "三", "四", "五", "六", "日"]
+    private let dayColumns = Array(
+        repeating: GridItem(.flexible(), spacing: 4),
+        count: 7
+    )
+
+    init(
+        displayedMonth: Binding<Date>,
+        chartDay: Binding<Date?>,
+        selectedDay: Binding<ReadingDay?>,
+        books: [Book],
+        calendar: Calendar
+    ) {
+        self._displayedMonth = displayedMonth
+        self._chartDay = chartDay
+        self._selectedDay = selectedDay
+        self.books = books
+        self.calendar = calendar
+        let month = displayedMonth.wrappedValue
+        let interval = calendar.dateInterval(of: .month, for: month)
+        let start = interval?.start ?? month
+        let end = interval?.end ?? month.addingTimeInterval(32 * 86_400)
+        self._records = Query(
+            filter: #Predicate<ReadingRecord> { $0.day >= start && $0.day < end },
+            sort: \ReadingRecord.day,
+            order: .reverse
+        )
+    }
+
+    // 图表结束拖动时系统会写回 nil，保留最后一次选中日期供另一张图对照。
+    private var chartSelection: Binding<Date?> {
+        Binding(get: { chartDay }, set: { date in
+            if let date, calendar.isDate(date, equalTo: displayedMonth, toGranularity: .month) {
+                chartDay = calendar.startOfDay(for: date)
+            }
+        })
+    }
+
+    var body: some View {
+        let summary = ReadingSummary(records: records, month: displayedMonth, calendar: calendar)
+        let charts = ReadingChartData(records: records, month: displayedMonth, calendar: calendar)
+        VStack(spacing: 16) {
+            calendarCard(summary)
+            if summary.days.isEmpty {
+                Text("\(monthTitle)没有阅读记录").foregroundStyle(.secondary)
+            } else {
+                HStack {
+                    Text("\(monthTitle) · 阅读时长").font(.headline)
+                    Spacer()
+                    if chartDay != nil {
+                        Button("清除选择") { chartDay = nil }.font(.subheadline)
+                    }
+                }
+                DailyDurationChartCard(data: charts, selectedDay: chartSelection)
+                CumulativeDurationChartCard(data: charts, selectedDay: chartSelection)
+            }
+        }
     }
 
     // MARK: - 月历
@@ -436,17 +501,6 @@ struct StatsView: View {
         return .primary
     }
 
-    private var statsBackground: some View {
-        ZStack {
-            Color(.systemGroupedBackground)
-            LinearGradient(
-                colors: [Color.accentColor.opacity(0.14), .clear],
-                startPoint: .topLeading,
-                endPoint: .center
-            )
-        }
-    }
-
     // MARK: - 日历计算
 
     private var monthTitle: String {
@@ -481,10 +535,58 @@ struct StatsView: View {
             displayedMonth = next
         }
     }
+}
 
-    private static func monthStart(for date: Date) -> Date {
-        let cal = Calendar.current
-        return cal.date(from: cal.dateComponents([.year, .month], from: date)) ?? date
+/// 单条阅读记录的精简值类型，供跨线程聚合（CR-415）。
+struct ReadingActivityPoint: Sendable {
+    let day: Date
+    let duration: Double
+}
+
+/// 统计页全部时间指标的纯值快照（CR-415）。
+struct StatsAggregates: Equatable, Sendable {
+    var totalDuration: Double = 0
+    var activeDayCount: Int = 0
+    var average: Double = 0
+    var todayDuration: Double = 0
+    var streak: Int = 0
+    var readToday: Bool = false
+    var currentWeekDuration: Double = 0
+    var previousWeekDuration: Double = 0
+}
+
+enum ReadingActivityAggregator {
+    static func aggregate(points: [ReadingActivityPoint], now: Date, calendar: Calendar) -> StatsAggregates {
+        var result = StatsAggregates()
+        let today = calendar.startOfDay(for: now)
+        let weekStart = calendar.dateInterval(of: .weekOfYear, for: today)?.start
+        let previousWeekStart = weekStart.flatMap { calendar.date(byAdding: .weekOfYear, value: -1, to: $0) }
+        var activeDays = Set<Date>()
+        for point in points where point.duration > 0 {
+            let day = calendar.startOfDay(for: point.day)
+            activeDays.insert(day)
+            result.totalDuration += point.duration
+            if day == today { result.todayDuration += point.duration }
+            if let weekStart, let previousWeekStart {
+                if day >= weekStart {
+                    result.currentWeekDuration += point.duration
+                } else if day >= previousWeekStart {
+                    result.previousWeekDuration += point.duration
+                }
+            }
+        }
+        result.activeDayCount = activeDays.count
+        result.average = activeDays.isEmpty ? 0 : result.totalDuration / Double(activeDays.count)
+        result.readToday = activeDays.contains(today)
+        var cursor = result.readToday ? today : (calendar.date(byAdding: .day, value: -1, to: today) ?? today)
+        var count = 0
+        while activeDays.contains(cursor) {
+            count += 1
+            guard let previous = calendar.date(byAdding: .day, value: -1, to: cursor) else { break }
+            cursor = previous
+        }
+        result.streak = count
+        return result
     }
 }
 

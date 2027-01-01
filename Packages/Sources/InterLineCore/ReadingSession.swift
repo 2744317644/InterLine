@@ -26,6 +26,11 @@ public enum ReadingCompletion {
     }
 }
 
+public enum ReadingActivityNotifications {
+    /// 阅读时长/进度成功落库后发出，统计页据此刷新聚合快照（CR-415）。
+    public static let didChange = Notification.Name("ReadingActivity.didChange")
+}
+
 /// 同一段前台阅读只结算一次，跨日按本地日历切分。保存失败保留待提交的时间段。
 @MainActor
 public final class ReadingSession {
@@ -124,6 +129,7 @@ public final class ReadingSession {
             book.lastOpenedAt = .now
             try commit(context)
             pending.removeAll()
+            NotificationCenter.default.post(name: ReadingActivityNotifications.didChange, object: nil)
         } catch {
             (book.locatorJSON, book.totalProgression, book.currentPageIndex, book.pageCount,
              book.currentPageOffsetFraction, book.lastOpenedAt, book.finishedAt, book.progressUpdatedAt) = previous

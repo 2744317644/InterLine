@@ -501,6 +501,36 @@ final class SettingsAndStatsTests: XCTestCase {
         XCTAssertEqual(summary.total, 600)
     }
 
+    func testReadingActivityAggregatorMatchesLegacyTotalsAndStreaks() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        calendar.firstWeekday = 2
+        let now = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 3, day: 12, hour: 10)))
+        let today = calendar.startOfDay(for: now)
+        func day(_ offset: Int) -> Date {
+            calendar.date(byAdding: .day, value: offset, to: today) ?? today
+        }
+        let points = [
+            ReadingActivityPoint(day: day(0), duration: 600),
+            ReadingActivityPoint(day: day(0), duration: 300),
+            ReadingActivityPoint(day: day(-1), duration: 900),
+            ReadingActivityPoint(day: day(-2), duration: 0),
+            ReadingActivityPoint(day: day(-3), duration: 300),
+            ReadingActivityPoint(day: day(-7), duration: 1800),
+            ReadingActivityPoint(day: day(-10), duration: 7200)
+        ]
+        let result = ReadingActivityAggregator.aggregate(points: points, now: now, calendar: calendar)
+        XCTAssertEqual(result.totalDuration, 11100)
+        XCTAssertEqual(result.activeDayCount, 5)
+        XCTAssertEqual(result.average, 2220, accuracy: 0.001)
+        XCTAssertEqual(result.todayDuration, 900)
+        XCTAssertEqual(result.streak, 2)
+        XCTAssertTrue(result.readToday)
+        // now 为 2026-03-12（周四）：本周从 3/9 起，上周从 3/2 起。
+        XCTAssertEqual(result.currentWeekDuration, 2100)
+        XCTAssertEqual(result.previousWeekDuration, 1800)
+    }
+
     // MARK: - 修复清单 P0 回归：恢复合并、偏好语义与字体回滚
 
     func testRestoreMergesRecordsForExistingBookAndUsesReplacePreferences() async throws {
