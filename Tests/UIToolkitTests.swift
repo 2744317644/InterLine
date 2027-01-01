@@ -280,39 +280,7 @@ final class UIToolkitTests: XCTestCase {
 
     /// `AppConfigKeys` 的 rawKey 必须互不重复，避免复制粘贴造成键名漂移。
     func testAppConfigKeysRawKeysAreUnique() {
-        let keys: [String] = [
-            AppConfigKeys.appTheme.rawKey,
-            AppConfigKeys.appTint.rawKey,
-            AppConfigKeys.appHaptics.rawKey,
-            AppConfigKeys.highRefreshLock.rawKey,
-            AppConfigKeys.shelfStyle.rawKey,
-            AppConfigKeys.shelfLastReadCard.rawKey,
-            AppConfigKeys.shelfRotateFolderCover.rawKey,
-            AppConfigKeys.shelfShowFormatBadge.rawKey,
-            AppConfigKeys.shelfShowProgressBadge.rawKey,
-            AppConfigKeys.shelfSort.rawKey,
-            AppConfigKeys.shelfFilter.rawKey,
-            AppConfigKeys.libraryDetailOnOpen.rawKey,
-            AppConfigKeys.readingEdge.rawKey,
-            AppConfigKeys.readingVolumeKeys.rawKey,
-            AppConfigKeys.readingAwake.rawKey,
-            AppConfigKeys.readingLockPortrait.rawKey,
-            AppConfigKeys.readingBrightness.rawKey,
-            AppConfigKeys.hudShowProgress.rawKey,
-            AppConfigKeys.hudShowBattery.rawKey,
-            AppConfigKeys.hudShowTime.rawKey,
-            AppConfigKeys.hudBatteryStyle.rawKey,
-            AppConfigKeys.hudProgressStyle.rawKey,
-            AppConfigKeys.readerStatusBarMode.rawKey,
-            AppConfigKeys.comicAutoDouble.rawKey,
-            AppConfigKeys.comicDoubleTapZoom.rawKey,
-            AppConfigKeys.comicZoom.rawKey,
-            AppConfigKeys.comicFit.rawKey,
-            AppConfigKeys.dailyGoalMinutes.rawKey,
-            AppConfigKeys.readerSettingsV2.rawKey,
-            AppConfigKeys.comicSettingsV1.rawKey,
-            AppConfigKeys.curlLogEnabled.rawKey,
-        ]
+        let keys = AppConfigKeys.allRawKeys
         XCTAssertEqual(keys.count, 31)
         XCTAssertEqual(Set(keys).count, keys.count, "AppConfigKeys 出现重复 rawKey")
         XCTAssertEqual(keys, [
@@ -384,8 +352,23 @@ final class UIToolkitTests: XCTestCase {
         store[AppConfigKeys.comicZoom] = 3.0
         store[AppConfigKeys.comicFit] = "适宽"
         store[AppConfigKeys.dailyGoalMinutes] = 45
+        store[AppConfigKeys.readerSettingsV2] = Data([1, 2, 3])
+        store[AppConfigKeys.comicSettingsV1] = Data([4, 5, 6])
 
         let snapshot = LibraryBackup.PreferencesSnapshot.capture(from: defaults)
+        // CR-507：遍历注册全集减去显式不备份集合，任何一个键漏进快照都会在此暴露。
+        let excluded = AppConfigKeys.excludedFromBackupRawKeys
+        XCTAssertEqual(excluded, [
+            "reading.brightness", "library.detailOnOpen", "shelf.sort", "shelf.filter",
+            "reading.curl.log.enabled",
+        ])
+        for rawKey in AppConfigKeys.allRawKeys {
+            if excluded.contains(rawKey) {
+                XCTAssertFalse(snapshot.containsValue(forRawKey: rawKey), "不备份键不应出现在快照中: \(rawKey)")
+            } else {
+                XCTAssertTrue(snapshot.containsValue(forRawKey: rawKey), "备份键未进入 PreferencesSnapshot: \(rawKey)")
+            }
+        }
         XCTAssertEqual(snapshot.appTheme, "dark")
         XCTAssertEqual(snapshot.appTint, "蓝")
         XCTAssertEqual(snapshot.appHaptics, false)

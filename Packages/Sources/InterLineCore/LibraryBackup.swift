@@ -185,6 +185,41 @@ public struct LibraryBackup: Codable, Sendable {
             )
         }
 
+        /// 诊断用：该偏好键在快照中是否有非 nil 字段值（CR-507 覆盖测试遍历 `AppConfigKeys.allRawKeys` 使用）。
+        public func containsValue(forRawKey rawKey: String) -> Bool {
+            switch rawKey {
+            case AppConfigKeys.readerSettingsV2.rawKey: return readerSettings != nil
+            case AppConfigKeys.comicSettingsV1.rawKey: return comicSettings != nil
+            case "reader.tapZones.v1": return tapZones != nil
+            case "reader.tapZones.comic.v1": return comicTapZones != nil
+            case AppConfigKeys.appTheme.rawKey: return appTheme != nil
+            case AppConfigKeys.appTint.rawKey: return appTint != nil
+            case AppConfigKeys.appHaptics.rawKey: return appHaptics != nil
+            case AppConfigKeys.shelfStyle.rawKey: return shelfStyle != nil
+            case AppConfigKeys.shelfLastReadCard.rawKey: return shelfLastReadCard != nil
+            case AppConfigKeys.shelfShowFormatBadge.rawKey: return shelfShowFormatBadge != nil
+            case AppConfigKeys.shelfShowProgressBadge.rawKey: return shelfShowProgressBadge != nil
+            case AppConfigKeys.shelfRotateFolderCover.rawKey: return shelfRotateFolderCover != nil
+            case AppConfigKeys.readingEdge.rawKey: return readingEdge != nil
+            case AppConfigKeys.readingAwake.rawKey: return readingAwake != nil
+            case AppConfigKeys.readingVolumeKeys.rawKey: return readingVolumeKeys != nil
+            case AppConfigKeys.readingLockPortrait.rawKey: return readingLockPortrait != nil
+            case AppConfigKeys.hudShowProgress.rawKey: return hudShowProgress != nil
+            case AppConfigKeys.hudShowBattery.rawKey: return hudShowBattery != nil
+            case AppConfigKeys.hudShowTime.rawKey: return hudShowTime != nil
+            case AppConfigKeys.hudBatteryStyle.rawKey: return hudBatteryStyle != nil
+            case AppConfigKeys.hudProgressStyle.rawKey: return hudProgressStyle != nil
+            case AppConfigKeys.readerStatusBarMode.rawKey: return statusBarMode != nil
+            case AppConfigKeys.highRefreshLock.rawKey: return displayHighRefreshLock != nil
+            case AppConfigKeys.comicAutoDouble.rawKey: return comicAutoDouble != nil
+            case AppConfigKeys.comicDoubleTapZoom.rawKey: return comicDoubleTapZoom != nil
+            case AppConfigKeys.comicZoom.rawKey: return comicZoom != nil
+            case AppConfigKeys.comicFit.rawKey: return comicFit != nil
+            case AppConfigKeys.dailyGoalMinutes.rawKey: return dailyGoalMinutes != nil
+            default: return false
+            }
+        }
+
         /// 整库恢复：替换语义。快照管理的 28 个键里，非 nil 写回，nil 清除以回到默认值；快照之外的键不动。
         public func applyRestore(to defaults: UserDefaults = .standard) {
             func restore<T>(_ value: T?, _ key: String) {

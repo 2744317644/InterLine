@@ -21,8 +21,8 @@
 | 第二批：设置、账户与同步一致性（P1） | CR-201 ~ CR-224 | 24 | 24（CI 单测通过 run 53169623712，待真机冒烟） |
 | 第三批：解析预算与交互状态机（P1/P2） | CR-301 ~ CR-352 | 52 | 52（已推送 6720713，CI run 53180489181 复核中） |
 | 第四批：壳层体验、规范与性能（P2） | CR-401 ~ CR-420 | 20 | 15（401/402/403/405/406/407/408/410/411/412/413/414/415/419/420；409/416/417/418 部分完成待收尾） |
-| 第五批：清理与测试补强（P3） | CR-501 ~ CR-507 | 7 | 3（501/502/503；504~507 待补测） |
-| **合计** | — | **112 项 + 5 决策** | **103 / 112 项 + 5 决策** |
+| 第五批：清理与测试补强（P3） | CR-501 ~ CR-507 | 7 | 4（501/502/503/507；504~506 待补测） |
+| **合计** | — | **112 项 + 5 决策** | **104 / 112 项 + 5 决策** |
 
 ---
 
@@ -628,6 +628,7 @@
 > - 2027-01-02 CR-411：`ReaderSettingsStore`/`ComicSettingsStore` 的全局构造支持 `init(defaults:)` 注入偏好域；`ReaderViewModel` 新增 `defaults`（默认 `.standard`），`ReaderViewModel(+Navigation/+Curl)` 的边缘点击阈值改读注入域；新增 `testReaderSettingsStoreUsesInjectedDefaults` 与 `testComicSettingsStoreUsesInjectedDefaults`；`xtool dev build` 通过（19.18 secs）。
 > - 2027-01-02 CR-412：`SettingsSearchIndex` 关键词补齐控件完整原标题（阅读主题/主题跟随系统、自动夜间、屏幕常亮/锁定竖屏、显示电量/显示进度、恢复默认设置等），匹配改为双向（keyword 包含查询词或查询词包含 keyword）；`SettingsSearchItem` 新增可选 `subpage`（`ebookAdvancedTypography`/`ebookImportedFonts`/`comicTapZones`），搜索命中先推入所属父页面再推三级页；校正 `comic.image`/`comic.zoom` 路径文案并新增 `ebook.reset`/`comic.reset`；`SettingsView` 新增 `SettingsSearchItem` 导航目的地并导入 `EpubFeature`；新增 `testSettingsSearchIndexMatchesControlTitlesAndSubpageRoutes`（含双向匹配与三级直达断言）；`xtool dev build` 通过（9.53 secs），改动文件 parse 0 错。
 > - 2027-01-02 CR-415：`StatsView` 的全局 `@Query` 改为后台 `ModelContext` 一次取全表并聚合为 `StatsAggregates` 纯值快照（`ReadingActivityAggregator`：累计/日均/活跃天数/今日/连续天数/本周/上周），主线程只发布快照；月历与图表拆到 `MonthStatsSection`，按月谓词 `day >= start && day < end` 查询并随切月重建，图表/日历不再扫描历史全表；`ReadingSession.save` 成功后发 `ReadingActivityNotifications.didChange`，统计页结合 `LibraryChanges.didChange` 与 `onAppear` 刷新；新增 `testReadingActivityAggregatorMatchesLegacyTotalsAndStreaks`；`xtool dev build` 通过（24.98 secs），改动文件 parse 0 错。
+> - 2027-01-02 CR-507：`AppConfigKeys` 新增 `allRawKeys`（全部 31 个注册键）与 `excludedFromBackupRawKeys`（显式排除 `reading.brightness`/`library.detailOnOpen`/`shelf.sort`/`shelf.filter`/`reading.curl.log.enabled` 并注释原因）；`PreferencesSnapshot.containsValue(forRawKey:)` 供覆盖测试逐键校验；`testAppConfigKeysRawKeysAreUnique` 改为遍历 `allRawKeys`，`testBackupSnapshotCapturesEveryRegisteredScalarKey` 遍历全集减排除集合断言全部进入快照且排除键不出现（并写入两份 Data 偏好）；`xtool dev build` 通过（24.88 secs），改动文件 parse 0 错。
 > - 验证：`swiftc -parse -swift-version 5` 全量 0 错；WSL `xtool dev build` 通过（16.58 secs；CR-419 后增量编译 0 error）。
 > - 2027-01-02 第二批（CR-401/402）：`BookStorage.beginStaging` 在回调线程同步开启安全作用域并在后台任务中持有到拷贝结束、支持取消清理；`LibraryChanges` 增加 `waitUntilIdle/beginWaiting` 挂起排队（取消安全），`FolderChanges`/`BookMetadataChanges` 增加 `waitAnd*` 异步接口，`PendingDeletion.settle` 遇 `.busy` 挂起等待不再耗尽重试，UI 移动/新建/重命名/编辑/刮削落库统一改走 `waitAnd*`；新增 2 个回归单测（挂起移动遇锁等待、延迟删除遇锁不复活）。`xtool dev build` 通过（17.88 secs），改动文件 parse 0 错。
 
@@ -804,7 +805,7 @@
     7. **设置取消状态机**：初始独立→切非独立改全局→取消；面板改完下滑 vs 点 × 一致性；非独立子 Store 在 `shared` 外部 `reloadFromDefaults` 后立即跟随且不反向写回（对应 CR-201~204）。
   - 验收：按类落地，Xcode/CI 全量测试通过。
 
-- [ ] **CR-507 [低·S] 偏好键覆盖测试改为遍历 `AppConfigKeys` 全集减显式不备份集合**（来源：§5.2 #7；与 §4 联动总表）
+- [x] **CR-507 [低·S] 偏好键覆盖测试改为遍历 `AppConfigKeys` 全集减显式不备份集合**（来源：§5.2 #7；与 §4 联动总表）
   - 内容：`Tests/UIToolkitTests.swift:283-408` 目前手列键名白名单，建议遍历 `AppConfigKeys` 注册全集减去显式声明的不备份集合（设计排除项：`reading.brightness`、`library.detailOnOpen` 等设备本地状态需注释/文档说明，见 `AppConfigStore.swift:123` 注释只标了 `shelf.sort/filter` 不备份、UI 无提示）。
   - 验收：新增键若遗漏快照/索引/热更新会被测试暴露；设计排除项在文档/注释中显式列表。
 

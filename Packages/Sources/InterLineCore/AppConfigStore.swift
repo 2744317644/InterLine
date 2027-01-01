@@ -141,6 +141,29 @@ public enum AppConfigKeys {
     public static let readerSettingsV2 = AppConfigKey<Data>("reader.settings.v2", default: Data())
     public static let comicSettingsV1 = AppConfigKey<Data>("comic.settings.v1", default: Data())
     public static let curlLogEnabled = AppConfigKey<Bool>("reading.curl.log.enabled", default: false)
+
+    /// 全部已注册偏好键（新增键必须同步加入本列表，整库备份覆盖测试会逐键校验）。
+    public static let allRawKeys: [String] = [
+        appTheme.rawKey, appTint.rawKey, appHaptics.rawKey, highRefreshLock.rawKey,
+        shelfStyle.rawKey, shelfLastReadCard.rawKey, shelfRotateFolderCover.rawKey,
+        shelfShowFormatBadge.rawKey, shelfShowProgressBadge.rawKey, libraryDetailOnOpen.rawKey,
+        readingEdge.rawKey, readingVolumeKeys.rawKey, readingAwake.rawKey,
+        readingLockPortrait.rawKey, readingBrightness.rawKey,
+        hudShowProgress.rawKey, hudShowBattery.rawKey, hudShowTime.rawKey,
+        comicAutoDouble.rawKey, comicDoubleTapZoom.rawKey, comicZoom.rawKey, comicFit.rawKey,
+        hudBatteryStyle.rawKey, hudProgressStyle.rawKey, readerStatusBarMode.rawKey,
+        shelfSort.rawKey, shelfFilter.rawKey, dailyGoalMinutes.rawKey,
+        readerSettingsV2.rawKey, comicSettingsV1.rawKey, curlLogEnabled.rawKey,
+    ]
+
+    /// 显式不进入整库备份的键（设备本地状态 / 视图状态 / 诊断开关），与 `PreferencesSnapshot` 字段一一对应排除。
+    public static let excludedFromBackupRawKeys: Set<String> = [
+        readingBrightness.rawKey,    // 屏幕亮度：按设备本地保存
+        libraryDetailOnOpen.rawKey,  // 点开书籍的默认去向：设备视图偏好
+        shelfSort.rawKey,            // 书架排序：视图状态
+        shelfFilter.rawKey,          // 书架筛选：视图状态
+        curlLogEnabled.rawKey,       // 卷页日志开关：诊断用，不跨设备同步
+    ]
 }
 
 /// 统一类型安全配置仓库：集中读写 `UserDefaults` 偏好，支持单测隔离注入自定义 `UserDefaults(suiteName:)`。
