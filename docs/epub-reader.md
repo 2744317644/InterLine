@@ -2,7 +2,7 @@
 
 > **返回总文档**：[DEVELOPMENT.md](../DEVELOPMENT.md)
 
-本文档说明基于 Readium Swift Toolkit `3.11.1` 构建的 EPUB 阅读引擎、样式注入管线、手势/进度控制、Apple Books 风格阅读设置流，以及自研 Metal 交互式卷页引擎（`Packages/Sources/EpubFeature/Reader/Curl/`）的设计要点。
+本文档说明基于 Readium Swift Toolkit `3.11.1` 构建的 EPUB 阅读引擎、样式注入管线、手势/进度控制、Apple Books 风格阅读设置流，以及自研 Metal 交互式卷页引擎（独立模块 `Packages/Sources/CurlEngine/`，EPUB 侧协调代码位于 `Packages/Sources/EpubFeature/Reader/Engine/Curl/`）的设计要点。
 
 ---
 
@@ -20,8 +20,8 @@ flowchart LR
 
 - **二级目录分层**：
   - `Packages/Sources/EpubFeature/Reader/ReaderScreen.swift`：全屏阅读入口，协调引擎视口、HUD 与设置弹窗。
-  - `Packages/Sources/EpubFeature/Reader/Engine/`：Readium 托管（`NavigatorContainer.swift`）、核心状态与生命周期（`ReaderViewModel.swift`）、整页底色与章节分页协调器（`PageCanvasCoordinator.swift`）、连点翻页队列协调器（`TurnQueueCoordinator.swift`）、翻页/目录/书签/预览文本（`ReaderViewModel+Navigation.swift`）、下滑阅读越界垂直切章（`ScrollChapterTransition.swift`）、样式与排版注入（`EastAsianCSS.swift`、`PublisherPanel.swift`、`ImageCentering.swift`、`ImportedFont.swift`、`ReaderContentsIndex.swift`）以及卷页引擎子目录 `Engine/Curl/`。
-  - `Packages/Sources/EpubFeature/Reader/Controls/`：偏好模型与 Apple Books 风格设置流（`ReaderSettings.swift`、`ReaderSettingsFlow.swift`、`ReaderCustomizeSheet.swift`、`ReaderSettingsComponents.swift`、`ReaderQuickSettings.swift`、`ReaderSettingsView.swift`、`ReadingOptionPicker.swift`）、HUD（`ReaderHUD.swift`、`ReadingHUDSettings.swift`）、目录（`TableOfContentsView.swift`）与脚注弹窗（`FootnotePopupView.swift`）。
+  - `Packages/Sources/EpubFeature/Reader/Engine/`：Readium 托管与位置桥接（`NavigatorContainer.swift`、`Book+Readium.swift`）、核心状态与生命周期（`ReaderViewModel.swift`）、整页底色与章节分页协调器（`PageCanvasCoordinator.swift`）、连点翻页队列协调器（`TurnQueueCoordinator.swift`）、翻页/目录/书签/预览文本（`ReaderViewModel+Navigation.swift`）、下滑阅读越界垂直切章（`ScrollChapterTransition.swift`）、章尾空白页防护（`TrailingBlankPageGuard.swift`）、样式与排版注入（`EastAsianCSS.swift`、`PublisherPanel.swift`、`ImageCentering.swift`、`ImportedFont+Readium.swift`、`ReaderContentsIndex.swift`）以及 EPUB 侧卷页协调子目录 `Engine/Curl/`（`CurlSyncCoordinator.swift`、`ReaderViewModel+Curl.swift`；卷页引擎本体位于 `Packages/Sources/CurlEngine/`，`ImportedFont.swift` 位于 `Packages/Sources/InterLineCore/ImportedFont.swift`）。
+  - `Packages/Sources/EpubFeature/Reader/Controls/`：偏好模型与 Apple Books 风格设置流（`ReaderSettings.swift`、`ReaderSettingsFlow.swift`、`ReaderCustomizeSheet.swift`、`ReaderSettingsComponents.swift`、`ReaderQuickSettings.swift`、`ReaderSettingsView.swift`、`ReadingOptionPicker.swift`）、HUD（EPUB 侧包装 `ReaderHUD.swift`，共享视图 `ReadingHUD.swift` 与设置模型 `ReadingHUDSettings.swift` 位于 `Packages/Sources/InterLineCore/`）、目录（`TableOfContentsView.swift`）与脚注弹窗（`FootnotePopupView.swift`）。
 
 ---
 
@@ -37,7 +37,7 @@ flowchart LR
    - **`EastAsianCSS.swift` & `Packages/Sources/EpubFeature/Resources/cjk.css`**：限定 `:lang(zh*)/:lang(ja)` 的东亚排版规则（避头尾、两端对齐、首行缩进排除标题/图注/居中段、着重号代替中文斜体同时保护西文斜体、防图片溢出与图文防跨页截断）。
    - **`PublisherPanel.swift`**：识别出版商彩底/红底/黑底面板并在分页边界处自然延伸至整页背景，避免半截色块割裂；`documentEnd` 仅在明确探测到特殊底色时早报（避免普通页与延迟样式章双发消息），`ReaderViewModel` 预缓存排序后的全书路径并推迟 120Hz 翻页动画期间的 `@Published pageBackground` / 隐藏态工具栏深浅色重建，杜绝特殊背景页翻页掉帧。
    - **`ImageCentering.swift`**：流式 EPUB 的纯图片章节自动水平垂直居中；深色模式下智能检测并提亮大面积透明插画中的深色线条。
-   - **`ImportedFont.swift`**：管理用户导入的 TTF/OTF 自定义字体（沙盒落盘、CoreText 预览注册与 Readium `fontFamily` 注入）。
+   - **`Packages/Sources/InterLineCore/ImportedFont.swift` & `ImportedFont+Readium.swift`**：管理用户导入的 TTF/OTF 自定义字体（前者位于 InterLineCore，负责沙盒落盘与 CoreText 预览注册；后者位于 `Engine/`，负责 Readium `fontFamily` 注入）。
 
 ---
 
@@ -51,7 +51,7 @@ flowchart LR
 | `Controls/ReaderCustomizeSheet.swift` | 全高 `.large`「自定义主题」弹窗（`ReaderCustomizeSheetContainer` & `ReaderCustomizeSettingsView`）：透明导航栏 + 顶部固定实时正文预览 + 合并后的字体/排版/页面卡片设置（手势统一归入全局设置）。 |
 | `Controls/ReaderSettingsComponents.swift` | 自定义主题复用原语：原生 `UILabel` + `NSParagraphStyle` 正文预览（`CustomizePreviewParagraph`）、Apple Books 滑块前置图标、内置与导入字体统一选择页（`ReaderFontPickerView`）。 |
 | `Controls/ReaderQuickSettings.swift` / `ReadingOptionPicker.swift` / `ReaderSettingsView.swift` | 通用阅读控件（主题色卡、字号控制、字体胶囊、选项器与导入字体管理），供全局电子书设置页等复用。 |
-| `Controls/ReaderHUD.swift`（Epub 侧包装） & `Packages/Sources/InterLineCore/ReadingHUD.swift` / `ReadingHUDSettings.swift` | 沉浸式底部状态行（进度/电量/时间）与状态栏显示策略设置；共用部分已下沉 `InterLineCore`，电子书与漫画共享。 |
+| `Controls/ReaderHUD.swift`（Epub 侧包装 `ReaderHUD`） & `Packages/Sources/InterLineCore/ReadingHUD.swift` / `Packages/Sources/InterLineCore/ReadingHUDSettings.swift` | 沉浸式底部状态行（进度/电量/时间）与状态栏显示策略设置；共用部分已下沉 `InterLineCore`，电子书与漫画共享。 |
 | `Controls/TableOfContentsView.swift` & `Engine/ReaderContentsIndex.swift` | 原生 `.sheet` 目录与书签页：目录树构建（无目录时自动回退 spine）、关键词搜索、当前章节定位按钮、目录/书签分段切换。 |
 | `Controls/FootnotePopupView.swift` | 拦截 `shouldNavigateToNoteAt`，以纯离线受限 CSP `WKWebView` 弹窗展示脚注并支持一键跳转原文。 |
 | `Packages/Sources/InterLineCore/ReaderControls.swift` | 底部紧凑进度条（触碰即拖、拖动时轨道放大、松手直入沉浸模式），气泡 `ScrubPopover` 采用 1×1 透明 `anchorView + sourceRect = .null`、动态边缘贴合箭头与 `hosting.view.backgroundColor = .clear`。 |
@@ -64,13 +64,13 @@ flowchart LR
 
 | 文件 | 职责说明 |
 | --- | --- |
-| `Engine/Curl/CurlGeometry.swift` | 纯几何数学、坐标/速度归一化、实体书脊前/后翻与卡片推叠进度映射、Apple Books 卷页/推叠响应曲线、锥化参数与内嵌 Metal Shader 源码（无状态，便于单测直接验证）。 |
-| `Engine/Curl/CurlPhysicsState.swift` | 纯 Swift 卷页物理步进器（无 UIKit 依赖）：封装提交/回弹阻尼弹簧刚度/阻尼计算、状态积分（`CurlSpringPhysicsState`）与退场叠页惯性步进（`CurlRetiringPhysicsState`），便于确定性单元测试。 |
-| `Engine/Curl/CurlMetalRenderer.swift` | Metal 渲染管线、动态 4x/2x/1x MSAA（Apple GPU `.memoryless` 零显存）、Mipmap + 8x 各向异性过滤采样器、72×96 卷曲网格与 2 三角形静止/推叠平面缓冲、后台执行守卫（`MetalExecutionGuard`）、温控/低电量/高刷自适应档位（`CurlQualityProfile`）、非阻塞三缓冲信号量与离屏回归渲染钩子（电子书与漫画共用）。 |
-| `Engine/Curl/MetalCurlPager.swift` | 自研 Metal 交互式翻页控制器（支持 `.curl` 卷页与 `.slide` Apple Books 卡片推叠无缝热切换）：手势状态机（支持 `canBeginDrag` 缩放拦截与选字手柄放行）、实体书脊与卡片推叠双模式调度、空闲透传显隐管理、120Hz `CADisplayLink` 弹簧/定时动画与边界软弹簧回弹。 |
-| `Engine/Curl/CurlSyncCoordinator.swift` | 卷页同步与预捕获状态机：独占管理取消令牌 `captureToken`、代次 `turnGeneration`、票据 `turnTicket`、预取任务、遮罩守卫与退避自愈计数。 |
-| `Engine/Curl/ReaderViewModel+Curl.swift` | 宿主协同层：快照合成、程序化并行预取、往返预捕获与视口锚点校验、遮罩态统一同步（`syncCurlMaskingState`）、手势提交防竞态、视觉变更实时失效重捕与遮罩期链接/脚注点击透传。 |
-| `Engine/Curl/CurlDiagnostics.swift` | 卷页诊断日志薄封装（`CurlLog`），转发至统一诊断日志 `DiagnosticsLog`。 |
+| `Packages/Sources/CurlEngine/CurlGeometry.swift` | 纯几何数学、坐标/速度归一化、实体书脊前/后翻与卡片推叠进度映射、Apple Books 卷页/推叠响应曲线、锥化参数与内嵌 Metal Shader 源码（无状态，便于单测直接验证）。 |
+| `Packages/Sources/CurlEngine/CurlPhysicsState.swift` | 纯 Swift 卷页物理步进器（无 UIKit 依赖）：封装提交/回弹阻尼弹簧刚度/阻尼计算、状态积分（`CurlSpringPhysicsState`）与退场叠页惯性步进（`CurlRetiringPhysicsState`），便于确定性单元测试。 |
+| `Packages/Sources/CurlEngine/CurlMetalRenderer.swift` | Metal 渲染管线、动态 4x/2x/1x MSAA（Apple GPU `.memoryless` 零显存）、Mipmap + 8x 各向异性过滤采样器、72×96 卷曲网格与 2 三角形静止/推叠平面缓冲、后台执行守卫（`MetalExecutionGuard`）、温控/低电量/高刷自适应档位（`CurlQualityProfile`）、非阻塞三缓冲信号量与离屏回归渲染钩子（电子书与漫画共用）。 |
+| `Packages/Sources/CurlEngine/MetalCurlPager.swift` | 自研 Metal 交互式翻页控制器（支持 `.curl` 卷页与 `.slide` Apple Books 卡片推叠无缝热切换）：手势状态机（支持 `canBeginDrag` 缩放拦截与选字手柄放行）、实体书脊与卡片推叠双模式调度、空闲透传显隐管理、120Hz `CADisplayLink` 弹簧/定时动画与边界软弹簧回弹。 |
+| `Packages/Sources/EpubFeature/Reader/Engine/Curl/CurlSyncCoordinator.swift` | 卷页同步与预捕获状态机：独占管理取消令牌 `captureToken`、代次 `turnGeneration`、票据 `turnTicket`、预取任务、遮罩守卫与退避自愈计数。 |
+| `Packages/Sources/EpubFeature/Reader/Engine/Curl/ReaderViewModel+Curl.swift` | 宿主协同层：快照合成、程序化并行预取、往返预捕获与视口锚点校验、遮罩态统一同步（`syncCurlMaskingState`）、手势提交防竞态、视觉变更实时失效重捕与遮罩期链接/脚注点击透传。 |
+| `Packages/Sources/CurlEngine/CurlDiagnostics.swift` | 卷页诊断日志薄封装（`CurlLog`），转发至统一诊断日志 `DiagnosticsLog`。 |
 
 ```mermaid
 flowchart LR

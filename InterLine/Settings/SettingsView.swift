@@ -315,28 +315,7 @@ private struct DisplayAppearanceSettings: View {
 private struct ShelfSettingsView: View {
     @Environment(AppConfigStore.self) private var config
     private var style: String {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.shelfStyle] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.shelfStyle] = newValue } }
-    }
-    private var lastReadCard: Bool {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.shelfLastReadCard] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.shelfLastReadCard] = newValue } }
-    }
-    private var showFormatBadge: Bool {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.shelfShowFormatBadge] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.shelfShowFormatBadge] = newValue } }
-    }
-    private var showProgressBadge: Bool {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.shelfShowProgressBadge] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.shelfShowProgressBadge] = newValue } }
-    }
-    private var rotateFolderCover: Bool {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.shelfRotateFolderCover] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.shelfRotateFolderCover] = newValue } }
-    }
-    private var detailOnOpen: Bool {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.libraryDetailOnOpen] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.libraryDetailOnOpen] = newValue } }
+        MainActor.assumeIsolated { config[AppConfigKeys.shelfStyle] }
     }
 
     var body: some View {
@@ -375,21 +354,8 @@ private struct ShelfSettingsView: View {
 private struct GesturesAndActionsSettings: View {
     @EnvironmentObject private var interaction: ReaderInteractionStore
     @Environment(AppConfigStore.self) private var config
-    private var awake: Bool {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.readingAwake] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.readingAwake] = newValue } }
-    }
     private var edge: Double {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.readingEdge] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.readingEdge] = newValue } }
-    }
-    private var volumeKeys: Bool {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.readingVolumeKeys] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.readingVolumeKeys] = newValue } }
-    }
-    private var haptics: Bool {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.appHaptics] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.appHaptics] = newValue } }
+        MainActor.assumeIsolated { config[AppConfigKeys.readingEdge] }
     }
 
     var body: some View {

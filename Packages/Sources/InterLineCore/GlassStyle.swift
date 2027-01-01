@@ -261,8 +261,7 @@ private struct ConditionalHapticModifier<T: Equatable>: ViewModifier {
     let condition: (T, T) -> Bool
     @Environment(AppConfigStore.self) private var config
     private var enabled: Bool {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.appHaptics] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.appHaptics] = newValue } }
+        MainActor.assumeIsolated { config[AppConfigKeys.appHaptics] }
     }
 
     func body(content: Content) -> some View {

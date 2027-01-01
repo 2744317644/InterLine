@@ -1,3 +1,5 @@
+import Foundation
+import Observation
 import UIKit
 import XCTest
 @testable import InterLine
@@ -310,6 +312,36 @@ final class UIToolkitTests: XCTestCase {
         ]
         XCTAssertEqual(keys.count, 28)
         XCTAssertEqual(Set(keys).count, keys.count, "AppConfigKeys 出现重复 rawKey")
+        XCTAssertEqual(keys, [
+            "app.theme",
+            "app.tint",
+            "app.haptics",
+            "display.highRefreshLock",
+            "shelf.style",
+            "shelf.lastReadCard",
+            "shelf.rotateFolderCover",
+            "shelf.showFormatBadge",
+            "shelf.showProgressBadge",
+            "shelf.sort",
+            "shelf.filter",
+            "library.detailOnOpen",
+            "reading.edge",
+            "reading.volumeKeys",
+            "reading.awake",
+            "reading.lockPortrait",
+            "reading.brightness",
+            "hud.showProgress",
+            "hud.showBattery",
+            "hud.showTime",
+            "hud.batteryStyle",
+            "hud.progressStyle",
+            "reader.statusBarMode",
+            "comic.autoDouble",
+            "comic.doubleTapZoom",
+            "comic.zoom",
+            "comic.fit",
+            "stats.dailyGoalMinutes",
+        ])
     }
 
     /// 每个进入整库备份的标量偏好键，都必须能经 `AppConfigStore` 写入后被 `PreferencesSnapshot` 读到，
@@ -406,5 +438,131 @@ final class UIToolkitTests: XCTestCase {
         store.reset(AppConfigKeys.readerStatusBarMode)
         XCTAssertEqual(store[AppConfigKeys.readerStatusBarMode], .immersive)
         XCTAssertNil(defaults.string(forKey: "reader.statusBarMode"))
+    }
+
+    func testHighRefreshLockDefaultMatchesManagerDefault() throws {
+        let suiteName = "com.interline.tests.highrefresh.default.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        XCTAssertEqual(AppConfigKeys.highRefreshLock.rawKey, "display.highRefreshLock")
+        XCTAssertEqual(AppConfigKeys.highRefreshLock.rawKey, HighRefreshManager.defaultsKey)
+        XCTAssertTrue(AppConfigKeys.highRefreshLock.defaultValue)
+
+        let manager = HighRefreshManager(defaults: defaults)
+        XCTAssertTrue(manager.isEnabled, "键未写入时 HighRefreshManager 默认开启高刷")
+
+        defaults.set(false, forKey: AppConfigKeys.highRefreshLock.rawKey)
+        manager.reloadFromDefaults()
+        XCTAssertFalse(manager.isEnabled)
+
+        defaults.removeObject(forKey: AppConfigKeys.highRefreshLock.rawKey)
+        manager.reloadFromDefaults()
+        XCTAssertTrue(manager.isEnabled, "移除键后 reloadFromDefaults 应回退到默认 true")
+    }
+
+    func testAppConfigStoreSkipsRedundantWriteAndRedundantReset() async throws {
+        let suiteName = "com.interline.tests.configstore.skip.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = AppConfigStore(defaults: defaults)
+        XCTAssertTrue(store[AppConfigKeys.appHaptics])
+        XCTAssertNil(defaults.object(forKey: "app.haptics"))
+
+        // 1. 写入与当前默认值相等的值：不触发观测失效，也不落盘 UserDefaults。
+        let sameWriteExp = expectation(description: "same value write should not invalidate")
+        sameWriteExp.isInverted = true
+        withObservationTracking {
+            _ = store[AppConfigKeys.appHaptics]
+        } onChange: {
+            sameWriteExp.fulfill()
+        }
+        store[AppConfigKeys.appHaptics] = true
+        await fulfillment(of: [sameWriteExp], timeout: 0.2)
+        XCTAssertNil(defaults.object(forKey: "app.haptics"), "相等写入不应向 UserDefaults 落盘")
+
+        // 2. 写入不同值：触发观测失效并落盘（每次观测前重新订阅 withObservationTracking）。
+        let changedExp = expectation(description: "changed value invalidates")
+        withObservationTracking {
+            _ = store[AppConfigKeys.appHaptics]
+        } onChange: {
+            changedExp.fulfill()
+        }
+        store[AppConfigKeys.appHaptics] = false
+        await fulfillment(of: [changedExp], timeout: 1.0)
+        XCTAssertFalse(store[AppConfigKeys.appHaptics])
+        XCTAssertEqual(defaults.object(forKey: "app.haptics") as? Bool, false)
+
+        // 已落盘 false 后再次写 false 同样短路。
+        let samePersistedExp = expectation(description: "same persisted value write should not invalidate")
+        samePersistedExp.isInverted = true
+        withObservationTracking {
+            _ = store[AppConfigKeys.appHaptics]
+        } onChange: {
+            samePersistedExp.fulfill()
+        }
+        store[AppConfigKeys.appHaptics] = false
+        await fulfillment(of: [samePersistedExp], timeout: 0.2)
+        XCTAssertEqual(defaults.object(forKey: "app.haptics") as? Bool, false)
+
+        // 3. reset 未写入 defaults 的键：直接返回，不触发观测失效。
+        XCTAssertFalse(store.contains(AppConfigKeys.shelfStyle))
+        let resetAbsentExp = expectation(description: "reset absent key should not invalidate")
+        resetAbsentExp.isInverted = true
+        withObservationTracking {
+            _ = store[AppConfigKeys.shelfStyle]
+        } onChange: {
+            resetAbsentExp.fulfill()
+        }
+        store.reset(AppConfigKeys.shelfStyle)
+        await fulfillment(of: [resetAbsentExp], timeout: 0.2)
+
+        // 4. reset 已存在键：移除键并触发观测失效。
+        let resetPresentExp = expectation(description: "reset present key invalidates")
+        withObservationTracking {
+            _ = store[AppConfigKeys.appHaptics]
+        } onChange: {
+            resetPresentExp.fulfill()
+        }
+        store.reset(AppConfigKeys.appHaptics)
+        await fulfillment(of: [resetPresentExp], timeout: 1.0)
+        XCTAssertNil(defaults.object(forKey: "app.haptics"))
+        XCTAssertTrue(store[AppConfigKeys.appHaptics])
+    }
+
+    func testReadiumVersionPinnedConsistentlyBetweenPackageAndXcodeGen() throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let projectYMLURL = repoRoot.appendingPathComponent("project.yml")
+        XCTAssertTrue(
+            FileManager.default.fileExists(atPath: projectYMLURL.path),
+            "仓库根目录未找到 project.yml：\(projectYMLURL.path)"
+        )
+
+        let packageSwiftURL = repoRoot.appendingPathComponent("Packages/Package.swift")
+        let packageText = try String(contentsOf: packageSwiftURL, encoding: .utf8)
+        let projectText = try String(contentsOf: projectYMLURL, encoding: .utf8)
+
+        let packageRegex = try NSRegularExpression(pattern: #"swift-toolkit", exact: "([0-9]+\.[0-9]+\.[0-9]+)""#)
+        let projectRegex = try NSRegularExpression(pattern: #"swift-toolkit[\s\S]{0,200}?exactVersion:\s*["']?([0-9]+\.[0-9]+\.[0-9]+)"#)
+
+        let packageNSRange = NSRange(packageText.startIndex..., in: packageText)
+        let projectNSRange = NSRange(projectText.startIndex..., in: projectText)
+        let packageMatch = try XCTUnwrap(
+            packageRegex.firstMatch(in: packageText, range: packageNSRange),
+            "Package.swift 未匹配到 swift-toolkit exact 版本"
+        )
+        let projectMatch = try XCTUnwrap(
+            projectRegex.firstMatch(in: projectText, range: projectNSRange),
+            "project.yml 未匹配到 swift-toolkit exactVersion"
+        )
+
+        let packageVersion = (packageText as NSString).substring(with: packageMatch.range(at: 1))
+        let projectVersion = (projectText as NSString).substring(with: projectMatch.range(at: 1))
+        XCTAssertFalse(packageVersion.isEmpty)
+        XCTAssertFalse(projectVersion.isEmpty)
+        XCTAssertEqual(packageVersion, projectVersion)
     }
 }

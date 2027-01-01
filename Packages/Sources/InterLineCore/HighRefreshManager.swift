@@ -191,22 +191,22 @@ public final class HighRefreshManager: ObservableObject {
         }
     }
 
-    public func setForegroundForTesting(_ active: Bool) {
+    func setForegroundForTesting(_ active: Bool) {
         isForeground = active
         reconcileDisplayLink()
     }
 
-    public func setLowPowerModeForTesting(_ lowPower: Bool) {
+    func setLowPowerModeForTesting(_ lowPower: Bool) {
         isLowPowerMode = lowPower
         reconcileDisplayLink()
     }
 
-    public func setThermalStateForTesting(_ state: ProcessInfo.ThermalState) {
+    func setThermalStateForTesting(_ state: ProcessInfo.ThermalState) {
         thermalState = state
         reconcileDisplayLink()
     }
 
-    public func expirePulseForTesting() {
+    func expirePulseForTesting() {
         cooldownTask?.cancel()
         cooldownTask = nil
         pulseDeadline = 0

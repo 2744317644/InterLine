@@ -516,8 +516,7 @@ public struct ComicTapZoneSettings: View {
     @EnvironmentObject private var interaction: ReaderInteractionStore
     @Environment(AppConfigStore.self) private var config
     private var edge: Double {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.readingEdge] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.readingEdge] = newValue } }
+        MainActor.assumeIsolated { config[AppConfigKeys.readingEdge] }
     }
     @State private var confirmMerge = false
 

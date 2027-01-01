@@ -285,7 +285,7 @@ final class WebDAVTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         let secrets = InMemoryWebDAVSecretStore()
 
-        let store = WebDAVStore(defaults: defaults, secrets: secrets)
+        let store = WebDAVStore(defaults: defaults, secrets: secrets, reloadDefaults: {})
         let server = WebDAVServer(
             name: "家庭 NAS",
             baseURL: "http://192.168.1.50:5244/dav",
@@ -305,7 +305,7 @@ final class WebDAVTests: XCTestCase {
         XCTAssertFalse(String(decoding: rawConfigData, as: UTF8.self).contains(secretPassword))
 
         // 重载新实例可还原配置与钥匙串密码
-        let reloaded = WebDAVStore(defaults: defaults, secrets: secrets)
+        let reloaded = WebDAVStore(defaults: defaults, secrets: secrets, reloadDefaults: {})
         XCTAssertEqual(reloaded.servers.first?.name, "家庭 NAS")
         XCTAssertEqual(reloaded.password(for: server.id), secretPassword)
 
@@ -467,7 +467,8 @@ final class WebDAVTests: XCTestCase {
         let store = WebDAVStore(
             defaults: defaults,
             secrets: InMemoryWebDAVSecretStore(),
-            transportFactory: { _, _ in transport }
+            transportFactory: { _, _ in transport },
+            reloadDefaults: {}
         )
         let server = WebDAVServer(
             name: "测试云",
@@ -518,7 +519,8 @@ final class WebDAVTests: XCTestCase {
         let store = WebDAVStore(
             defaults: defaults,
             secrets: InMemoryWebDAVSecretStore(),
-            transportFactory: { _, _ in transport }
+            transportFactory: { _, _ in transport },
+            reloadDefaults: {}
         )
         let server = WebDAVServer(name: "NAS", baseURL: "https://dav.example.com/dav", username: "u")
         store.saveServer(server, password: "p")
@@ -540,6 +542,100 @@ final class WebDAVTests: XCTestCase {
         XCTAssertTrue(store.triggerAutoSyncOnForeground(container: container, minimumInterval: 60, now: t0))
         XCTAssertFalse(store.triggerAutoSyncOnForeground(container: container, minimumInterval: 60, now: t0.addingTimeInterval(30)))
         XCTAssertTrue(store.triggerAutoSyncOnForeground(container: container, minimumInterval: 60, now: t0.addingTimeInterval(65)))
+    }
+
+    // MARK: - 远端偏好写回与 reloadDefaults 回调
+
+    func testWebDAVSyncInvokesReloadDefaultsWhenApplyingRemotePreferences() async throws {
+        let (defaults, suite) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let container = try makeContainer()
+
+        let t0 = Date(timeIntervalSince1970: 1_767_000_000)
+        let remotePrefs = LibraryBackup.PreferencesSnapshot(appTheme: "dark", displayHighRefreshLock: false)
+        let remoteSnapshot = WebDAVSyncSnapshot(
+            version: 1,
+            updatedAt: t0.addingTimeInterval(3600),
+            books: [],
+            records: [],
+            preferences: remotePrefs
+        )
+        let remoteJSON = try JSONEncoder().encode(remoteSnapshot)
+        let transport = MockWebDAVTransport([
+            .init(status: 405),                   // MKCOL /InterLine/
+            .init(status: 200, body: remoteJSON)  // GET InterLine-sync.json
+        ])
+
+        var reloadCount = 0
+        let store = WebDAVStore(
+            defaults: defaults,
+            secrets: InMemoryWebDAVSecretStore(),
+            transportFactory: { _, _ in transport },
+            reloadDefaults: { reloadCount += 1 }
+        )
+        let server = WebDAVServer(
+            name: "测试云",
+            baseURL: "https://dav.example.com/dav",
+            username: "tester",
+            rootPath: "/",
+            syncPath: "/InterLine"
+        )
+        store.saveServer(server, password: "pw")
+        store.syncConfig.syncPreferences = true
+        store.syncConfig.lastSyncedAt = t0
+
+        let summary = try await store.syncProgressNow(container: container)
+        XCTAssertEqual(reloadCount, 1)
+        XCTAssertTrue(summary.contains("已同步全局设置"))
+        XCTAssertEqual(defaults.string(forKey: "app.theme"), "dark")
+        XCTAssertEqual(defaults.object(forKey: "display.highRefreshLock") as? Bool, false)
+
+        // 远端时间戳更新且本机无书籍/记录变更：只发 MKCOL + GET，不触发 PUT 上传
+        XCTAssertEqual(transport.requests.compactMap(\.httpMethod), ["MKCOL", "GET"])
+    }
+
+    func testWebDAVRestoreLibraryInvokesReloadDefaults() async throws {
+        let (defaults, suite) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let container = try makeContainer()
+
+        // LibraryBackup 无 memberwise init：由空容器构造后替换 preferences 快照
+        var remoteBackup = try LibraryBackup(context: ModelContext(container), defaults: defaults)
+        remoteBackup.preferences = LibraryBackup.PreferencesSnapshot(appTheme: "dark", displayHighRefreshLock: false)
+        remoteBackup.fonts = nil
+        XCTAssertTrue(remoteBackup.entries.isEmpty)
+        let manifestData = try JSONEncoder().encode(remoteBackup)
+
+        // entries 为空、fonts 为 nil：restoreLibraryFromWebDAV 只会请求 1 次 GET manifest
+        let transport = MockWebDAVTransport([.init(status: 200, body: manifestData)])
+        var reloadCount = 0
+        let store = WebDAVStore(
+            defaults: defaults,
+            secrets: InMemoryWebDAVSecretStore(),
+            transportFactory: { _, _ in transport },
+            reloadDefaults: { reloadCount += 1 }
+        )
+        let server = WebDAVServer(
+            name: "测试云",
+            baseURL: "https://dav.example.com/dav",
+            username: "tester",
+            rootPath: "/",
+            syncPath: "/InterLine"
+        )
+        store.saveServer(server, password: "pw")
+
+        XCTAssertNil(defaults.string(forKey: "app.theme"))
+        XCTAssertEqual(reloadCount, 0)
+
+        let summary = try await store.restoreLibraryFromWebDAV(container: container, onStatus: { _ in })
+
+        XCTAssertEqual(reloadCount, 1)
+        XCTAssertTrue(summary.contains("已还原全局设置"))
+        XCTAssertEqual(defaults.string(forKey: "app.theme"), "dark")
+        XCTAssertEqual(defaults.object(forKey: "display.highRefreshLock") as? Bool, false)
+        XCTAssertEqual(transport.requests.count, 1)
+        XCTAssertEqual(transport.requests.first?.httpMethod, "GET")
+        XCTAssertEqual(transport.requests.first?.url?.path, "/dav/InterLine/InterLine.json")
     }
 
     // MARK: - 设置搜索索引兼容性

@@ -7,8 +7,7 @@ import UIKit
 struct ReadingAwake: ViewModifier {
     @Environment(AppConfigStore.self) private var config
     private var awake: Bool {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.readingAwake] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.readingAwake] = newValue } }
+        MainActor.assumeIsolated { config[AppConfigKeys.readingAwake] }
     }
     @Environment(\.scenePhase) private var phase
 

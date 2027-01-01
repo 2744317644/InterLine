@@ -46,7 +46,7 @@ final class SettingsAndStatsTests: XCTestCase {
         let directory = try await backup.export()
         defer { try? FileManager.default.removeItem(at: directory) }
         let target = try container()
-        _ = try await LibraryBackup.restore(from: directory, container: target)
+        _ = try await LibraryBackup.restore(from: directory, container: target, reloadDefaults: {})
         let restoredContext = ModelContext(target)
         let restored = try XCTUnwrap(restoredContext.fetch(FetchDescriptor<Book>()).first)
         XCTAssertEqual(restored.title, book.title)
@@ -56,7 +56,7 @@ final class SettingsAndStatsTests: XCTestCase {
         XCTAssertEqual(try restoredContext.fetch(FetchDescriptor<ReadingRecord>()).count, 1)
         restored.totalProgression = 0.8
         try restoredContext.save()
-        _ = try await LibraryBackup.restore(from: directory, container: target)
+        _ = try await LibraryBackup.restore(from: directory, container: target, reloadDefaults: {})
         let check = ModelContext(target)
         XCTAssertEqual(try check.fetch(FetchDescriptor<Book>()).count, 1)
         XCTAssertEqual(try check.fetch(FetchDescriptor<Book>()).first?.totalProgression, 0.8)
@@ -73,7 +73,7 @@ final class SettingsAndStatsTests: XCTestCase {
         try JSONSerialization.data(withJSONObject: obj).write(to: root.appendingPathComponent("InterLine.json"))
         let target = try container()
         do {
-            _ = try await LibraryBackup.restore(from: root, container: target)
+            _ = try await LibraryBackup.restore(from: root, container: target, reloadDefaults: {})
             XCTFail("Should reject unsupported backup")
         } catch {
             XCTAssertEqual(try ModelContext(target).fetch(FetchDescriptor<Book>()).count, 0)
@@ -114,7 +114,7 @@ final class SettingsAndStatsTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: fontURL.path))
 
         let target = try container()
-        let report = try await LibraryBackup.restore(from: exported, container: target, defaults: targetDefaults)
+        let report = try await LibraryBackup.restore(from: exported, container: target, defaults: targetDefaults, reloadDefaults: {})
         XCTAssertTrue(report.contains("恢复 1 个字体"))
         XCTAssertTrue(report.contains("已还原全局设置"))
         XCTAssertTrue(FileManager.default.fileExists(atPath: fontURL.path))
@@ -127,6 +127,99 @@ final class SettingsAndStatsTests: XCTestCase {
         XCTAssertEqual(targetDefaults.object(forKey: "reading.lockPortrait") as? Bool, true)
         XCTAssertEqual(targetDefaults.object(forKey: "comic.doubleTapZoom") as? Bool, true)
         XCTAssertEqual(targetDefaults.object(forKey: "display.highRefreshLock") as? Bool, false)
+    }
+
+    func testBackupRestoreInvokesReloadDefaultsAndRefreshesStores() async throws {
+        let sourceSuite = "test.backup.reload.source.\(UUID().uuidString)"
+        let targetSuite = "test.backup.reload.target.\(UUID().uuidString)"
+        let sourceDefaults = try XCTUnwrap(UserDefaults(suiteName: sourceSuite))
+        let targetDefaults = try XCTUnwrap(UserDefaults(suiteName: targetSuite))
+        defer {
+            sourceDefaults.removePersistentDomain(forName: sourceSuite)
+            targetDefaults.removePersistentDomain(forName: targetSuite)
+        }
+
+        sourceDefaults.set("dark", forKey: "app.theme")
+        sourceDefaults.set(false, forKey: "display.highRefreshLock")
+
+        let source = try container()
+        let backup = try LibraryBackup(context: ModelContext(source), defaults: sourceDefaults)
+        let exported = try await backup.export()
+        defer { try? FileManager.default.removeItem(at: exported) }
+
+        let target = try container()
+        let targetConfig = AppConfigStore(defaults: targetDefaults)
+        let targetHighRefresh = HighRefreshManager(defaults: targetDefaults)
+        XCTAssertEqual(targetConfig[AppConfigKeys.appTheme], "auto")
+        XCTAssertTrue(targetHighRefresh.isEnabled)
+
+        var reloadCount = 0
+        let summary = try await LibraryBackup.restore(
+            from: exported,
+            container: target,
+            defaults: targetDefaults,
+            reloadDefaults: {
+                reloadCount += 1
+                targetConfig.reloadFromDefaults()
+                targetHighRefresh.reloadFromDefaults()
+            }
+        )
+
+        XCTAssertEqual(reloadCount, 1, "有 preferences 时 reloadDefaults 必须恰好调用一次")
+        XCTAssertTrue(summary.contains("已还原全局设置"))
+        XCTAssertEqual(targetDefaults.string(forKey: "app.theme"), "dark")
+        XCTAssertEqual(targetDefaults.object(forKey: "display.highRefreshLock") as? Bool, false)
+        XCTAssertEqual(targetConfig[AppConfigKeys.appTheme], "dark")
+        XCTAssertFalse(targetHighRefresh.isEnabled)
+    }
+
+    func testBackupRestoreWithoutPreferencesSkipsReloadDefaults() async throws {
+        let sourceSuite = "test.backup.noprefs.source.\(UUID().uuidString)"
+        let targetSuite = "test.backup.noprefs.target.\(UUID().uuidString)"
+        let sourceDefaults = try XCTUnwrap(UserDefaults(suiteName: sourceSuite))
+        let targetDefaults = try XCTUnwrap(UserDefaults(suiteName: targetSuite))
+        defer {
+            sourceDefaults.removePersistentDomain(forName: sourceSuite)
+            targetDefaults.removePersistentDomain(forName: targetSuite)
+        }
+
+        sourceDefaults.set("dark", forKey: "app.theme")
+        let source = try container()
+        var backup = try LibraryBackup(context: ModelContext(source), defaults: sourceDefaults)
+        backup.preferences = nil
+        backup.fonts = nil
+
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("backup-no-prefs-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try JSONEncoder().encode(backup).write(to: root.appendingPathComponent("InterLine.json"), options: .atomic)
+
+        let manifestURL = root.appendingPathComponent("InterLine.json")
+        let rawObject = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: manifestURL)) as? [String: Any])
+        XCTAssertTrue(rawObject["preferences"] == nil || rawObject["preferences"] is NSNull, "manifest 中不应包含非空 preferences")
+
+        targetDefaults.set("light", forKey: "app.theme")
+        let target = try container()
+        let targetConfig = AppConfigStore(defaults: targetDefaults)
+        let targetHighRefresh = HighRefreshManager(defaults: targetDefaults)
+
+        var reloadCount = 0
+        let summary = try await LibraryBackup.restore(
+            from: root,
+            container: target,
+            defaults: targetDefaults,
+            reloadDefaults: {
+                reloadCount += 1
+                targetConfig.reloadFromDefaults()
+                targetHighRefresh.reloadFromDefaults()
+            }
+        )
+
+        XCTAssertEqual(reloadCount, 0, "preferences == nil 时不应调用 reloadDefaults")
+        XCTAssertFalse(summary.contains("已还原全局设置"))
+        XCTAssertEqual(targetDefaults.string(forKey: "app.theme"), "light")
+        XCTAssertEqual(targetConfig[AppConfigKeys.appTheme], "light")
+        XCTAssertTrue(targetHighRefresh.isEnabled)
     }
     func testBackupPreservesComicFolderKindAndDecodesLegacyFolders() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -149,7 +242,7 @@ final class SettingsAndStatsTests: XCTestCase {
             let directory = try await backup.export()
             defer { try? FileManager.default.removeItem(at: directory) }
             let target = try container()
-            _ = try await LibraryBackup.restore(from: directory, container: target)
+            _ = try await LibraryBackup.restore(from: directory, container: target, reloadDefaults: {})
             let check = ModelContext(target)
             XCTAssertEqual(try check.fetch(FetchDescriptor<BookFolder>()).first?.contentKind, "comic")
             XCTAssertEqual(try check.fetch(FetchDescriptor<Book>()).first?.folderID, folder.id)
@@ -177,15 +270,15 @@ final class SettingsAndStatsTests: XCTestCase {
             let target = try container()
             try await BookStorage.$testRoot.withValue(clean) {
                 do {
-                    _ = try await LibraryBackup.restore(from: folder, container: target, commit: { _ in throw Failure.injected })
+                    _ = try await LibraryBackup.restore(from: folder, container: target, reloadDefaults: {}, commit: { _ in throw Failure.injected })
                     XCTFail("Expected failure")
                 } catch {}
                 XCTAssertFalse(FileManager.default.fileExists(atPath: BookStorage.fileURL(forHash: hash).path))
-                _ = try await LibraryBackup.restore(from: folder, container: target)
+                _ = try await LibraryBackup.restore(from: folder, container: target, reloadDefaults: {})
                 let url = BookStorage.fileURL(forHash: hash)
                 XCTAssertEqual(try Data(contentsOf: url), try Data(contentsOf: file))
                 try FileManager.default.removeItem(at: url)
-                _ = try await LibraryBackup.restore(from: folder, container: target)
+                _ = try await LibraryBackup.restore(from: folder, container: target, reloadDefaults: {})
                 XCTAssertEqual(try ModelContext(target).fetch(FetchDescriptor<Book>()).first?.totalProgression, 0.8)
                 XCTAssertEqual(try Data(contentsOf: url), try Data(contentsOf: file))
             }

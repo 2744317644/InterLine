@@ -13,8 +13,8 @@
 | 文件 | 职责说明 |
 | --- | --- |
 | `PDFComicPageSource.swift` | 基于 `PDFKit` 按目标像素尺寸离屏渲染，结合 `NSCache` 缓存与前后页预取。 |
-| `MOBIImageExtractor.swift` & `ComicBinaryReader.swift` | 纯 Swift 解析 PDB / MOBI / EXTH 头部（提取书名、作者、封面），检测加密字段拦截 DRM 保护文件，按图像魔数解包 JPEG/PNG/GIF/WebP 至缓存目录。 |
-| `EPUBImageExtractor.swift` & `EPUBPageOrder.swift` | 纯 Swift ZIP（系统 `Compression`）按 spine/章节页序提取 EPUB 漫画图片包至同一缓存目录。 |
+| `MOBIImageExtractor.swift` | 纯 Swift 解析 PDB / MOBI / EXTH 头部（提取书名、作者、封面），检测加密字段拦截 DRM 保护文件，按图像魔数解包 JPEG/PNG/GIF/WebP 至缓存目录（底层二进制读取原语位于 `Packages/Sources/InterLineCore/Data+BinaryReading.swift`）。 |
+| `EPUBImageExtractor.swift` & `Packages/Sources/InterLineCore/EPUBPageOrder.swift` | 纯 Swift ZIP（系统 `Compression`）按 spine/章节页序提取 EPUB 漫画图片包至同一缓存目录（页序解析 `EPUBPageOrder` 已下沉 `InterLineCore`）。 |
 | `ImageDirectoryComicPageSource.swift` & `ComicCache.swift` | 读取解包后的磁盘图片目录（`Caches/ComicPages/<sha256>/`），基于 `CGImageSource` 按屏幕尺寸降采样（流畅/高清两档）避免大图爆内存。 |
 | `ComicImageTrimmer.swift` | 可选「自动裁白边」：离屏检测页面四周近纯白边缘并记录裁剪框。 |
 | `ComicImporter.swift` | 漫画专用入库流程（提取封面、页数、SHA-256 分区去重与失败清理）。 |

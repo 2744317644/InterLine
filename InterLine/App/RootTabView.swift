@@ -18,16 +18,13 @@ struct RootTabView: View {
     @EnvironmentObject private var cloud: CloudDriveStore
     @Environment(AppConfigStore.self) private var config
     private var theme: String {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.appTheme] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.appTheme] = newValue } }
+        MainActor.assumeIsolated { config[AppConfigKeys.appTheme] }
     }
     private var tint: String {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.appTint] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.appTint] = newValue } }
+        MainActor.assumeIsolated { config[AppConfigKeys.appTint] }
     }
     private var hapticsEnabled: Bool {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.appHaptics] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.appHaptics] = newValue } }
+        MainActor.assumeIsolated { config[AppConfigKeys.appHaptics] }
     }
     @State private var selectedTab: RootTab = .library
     @StateObject private var shelf = ShelfModel()

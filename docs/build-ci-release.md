@@ -22,7 +22,7 @@
 
 ## 2. 测试体系（`Tests/`，按模块一对一对应）
 
-`Tests/` 按业务模块一一对应拆分为 8 个核心测试套件与 1 个公共固件（`EPUBFixture.swift`）。凡涉及业务逻辑、解析器、几何、持久化或交互状态机改动，必须补充或更新对应模块的 `XCTest` 用例：
+`Tests/` 按业务模块一一对应拆分为 9 个核心测试套件与 1 个公共固件（`EPUBFixture.swift`）。凡涉及业务逻辑、解析器、几何、持久化或交互状态机改动，必须补充或更新对应模块的 `XCTest` 用例：
 
 | 测试文件 | 对应代码模块 | 覆盖范围 |
 | --- | --- | --- |
@@ -31,9 +31,10 @@
 | `CurlEngineTests.swift` | `Packages/Sources/CurlEngine/` | Metal shader 运行时编译、64×64 纯白检测、实体书脊前/后翻离屏渲染、缩放不变性、RTL 轮转、弹簧交接、点击高度倾角、`applyPreferences` 视觉失效、空闲透传显隐、漫画缩放拖拽门槛与漫画快照合成。 |
 | `ReaderControlsTests.swift` | `Packages/Sources/EpubFeature/Reader/Controls/` | 真实模拟器加载 `ReaderSettingsFlow` 导出 `reader-panels` 截图、阅读主题/排版/字距/进度单位/自动翻页/单书覆盖与 HUD 留白模型。 |
 | `ComicReaderTests.swift` | `Packages/Sources/ComicFeature/` | PDF/MOBI/EPUB 多格式解包与诊断、自动裁白边、分页/条漫/对开/胶片条/UIKit 目录网格几何、漫画阅读状态与翻页效果（滑动/卷页/无动画）编解码。 |
-| `UIToolkitTests.swift` | `Packages/Sources/InterLineCore/` | 九宫格点击热区、自定义行高/列宽比例条、漫画独立热区覆盖与全局 ProMotion 刷新率锁。 |
-| `SettingsAndStatsTests.swift` | `InterLine/Settings/` & `InterLine/Stats/` | `LibraryBackup` 整库备份与恢复、EPUB 带元数据导出、`SettingsSearchIndex` 全文搜索、阅读会话跨零点拆分与月历图表统计。 |
+| `UIToolkitTests.swift` | `Packages/Sources/InterLineCore/` | 九宫格点击热区、自定义行高/列宽比例条、漫画独立热区覆盖、全局 ProMotion 刷新率锁与 `AppConfigStore` 键注册表/短路写入一致性。 |
+| `SettingsAndStatsTests.swift` | `InterLine/Settings/` & `InterLine/Stats/` | `LibraryBackup` 整库备份与恢复（含 `reloadDefaults` 刷新回调契约）、EPUB 带元数据导出、`SettingsSearchIndex` 全文搜索、阅读会话跨零点拆分与月历图表统计。 |
 | `CloudDriveTests.swift` | `Packages/Sources/RemoteSources/Cloud/` | 百度网盘 / 阿里云盘 OAuth 协议、令牌刷新、内置与自定义凭证优先级、文件大小汇总与下载测速。 |
+| `WebDAVTests.swift` | `Packages/Sources/RemoteSources/WebDAV/` | WebDAV 目录解析与下载、双向进度合并、远端偏好同步与整库恢复后 `reloadDefaults` 回调链路。 |
 | `EPUBFixture.swift` | 公共固件 | 内存合成流式/图片/繁中 EPUB 测试样本，供多个测试套件共用。 |
 
 ---

@@ -49,8 +49,7 @@ struct ShelfBookCell: View {
     var seriesName: String? = nil
     @Environment(AppConfigStore.self) private var config
     private var style: String {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.shelfStyle] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.shelfStyle] = newValue } }
+        MainActor.assumeIsolated { config[AppConfigKeys.shelfStyle] }
     }
 
     private var width: CGFloat { AppAppearance.width(style) }

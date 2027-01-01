@@ -7,12 +7,10 @@ struct ShelfCoverBadges: View {
     var progressAlignment: Alignment = .bottomTrailing
     @Environment(AppConfigStore.self) private var config
     private var showFormatBadge: Bool {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.shelfShowFormatBadge] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.shelfShowFormatBadge] = newValue } }
+        MainActor.assumeIsolated { config[AppConfigKeys.shelfShowFormatBadge] }
     }
     private var showProgressBadge: Bool {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.shelfShowProgressBadge] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.shelfShowProgressBadge] = newValue } }
+        MainActor.assumeIsolated { config[AppConfigKeys.shelfShowProgressBadge] }
     }
 
     var body: some View {

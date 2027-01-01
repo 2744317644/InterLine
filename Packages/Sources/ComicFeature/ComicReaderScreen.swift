@@ -137,12 +137,10 @@ private struct ComicReaderContent: View {
     @State private var pendingDismissAfterSaveFailure = false
     @Environment(AppConfigStore.self) private var config
     private var statusBarMode: ReaderStatusBarMode {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.readerStatusBarMode] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.readerStatusBarMode] = newValue } }
+        MainActor.assumeIsolated { config[AppConfigKeys.readerStatusBarMode] }
     }
     private var volumeKeys: Bool {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.readingVolumeKeys] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.readingVolumeKeys] = newValue } }
+        MainActor.assumeIsolated { config[AppConfigKeys.readingVolumeKeys] }
     }
 
     private var settings: ComicReaderSettings { settingsStore.settings }
@@ -1017,24 +1015,19 @@ private struct ComicPagedView: View {
     @EnvironmentObject private var highRefresh: HighRefreshManager
     @Environment(AppConfigStore.self) private var config
     private var autoDouble: Bool {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.comicAutoDouble] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.comicAutoDouble] = newValue } }
+        MainActor.assumeIsolated { config[AppConfigKeys.comicAutoDouble] }
     }
     private var doubleTapZoom: Bool {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.comicDoubleTapZoom] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.comicDoubleTapZoom] = newValue } }
+        MainActor.assumeIsolated { config[AppConfigKeys.comicDoubleTapZoom] }
     }
     private var doubleZoom: Double {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.comicZoom] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.comicZoom] = newValue } }
+        MainActor.assumeIsolated { config[AppConfigKeys.comicZoom] }
     }
     private var fit: String {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.comicFit] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.comicFit] = newValue } }
+        MainActor.assumeIsolated { config[AppConfigKeys.comicFit] }
     }
     private var edge: Double {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.readingEdge] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.readingEdge] = newValue } }
+        MainActor.assumeIsolated { config[AppConfigKeys.readingEdge] }
     }
 
     private var isDouble: Bool {
@@ -1104,12 +1097,10 @@ private struct ComicVerticalView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(AppConfigStore.self) private var config
     private var doubleTapZoom: Bool {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.comicDoubleTapZoom] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.comicDoubleTapZoom] = newValue } }
+        MainActor.assumeIsolated { config[AppConfigKeys.comicDoubleTapZoom] }
     }
     private var doubleZoom: Double {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.comicZoom] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.comicZoom] = newValue } }
+        MainActor.assumeIsolated { config[AppConfigKeys.comicZoom] }
     }
 
     private var verticalConfig: ComicVerticalConfig {

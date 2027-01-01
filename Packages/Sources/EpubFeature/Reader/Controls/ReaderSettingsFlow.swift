@@ -44,14 +44,6 @@ public enum ReaderSettingsResetKind {
 public struct ReaderQuickMenu: View {
     @ObservedObject public var store: ReaderSettingsStore
     @Environment(AppConfigStore.self) private var config
-    private var lockPortrait: Bool {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.readingLockPortrait] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.readingLockPortrait] = newValue } }
-    }
-    private var awake: Bool {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.readingAwake] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.readingAwake] = newValue } }
-    }
     public let onOpenSettings: () -> Void
 
     public var body: some View {

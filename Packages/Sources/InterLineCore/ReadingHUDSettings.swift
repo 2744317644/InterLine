@@ -52,28 +52,19 @@ public struct ReadingHUDSettings: View {
     @Environment(\.readingPanelRow) private var panelRow
     @Environment(AppConfigStore.self) private var config
     private var showProgress: Bool {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.hudShowProgress] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.hudShowProgress] = newValue } }
+        MainActor.assumeIsolated { config[AppConfigKeys.hudShowProgress] }
     }
     private var showBattery: Bool {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.hudShowBattery] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.hudShowBattery] = newValue } }
-    }
-    private var showTime: Bool {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.hudShowTime] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.hudShowTime] = newValue } }
+        MainActor.assumeIsolated { config[AppConfigKeys.hudShowBattery] }
     }
     private var batteryStyle: HUDBatteryStyle {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.hudBatteryStyle] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.hudBatteryStyle] = newValue } }
+        MainActor.assumeIsolated { config[AppConfigKeys.hudBatteryStyle] }
     }
     private var progressStyle: HUDProgressStyle {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.hudProgressStyle] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.hudProgressStyle] = newValue } }
+        MainActor.assumeIsolated { config[AppConfigKeys.hudProgressStyle] }
     }
     private var statusBarMode: ReaderStatusBarMode {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.readerStatusBarMode] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.readerStatusBarMode] = newValue } }
+        MainActor.assumeIsolated { config[AppConfigKeys.readerStatusBarMode] }
     }
 
     public var body: some View {

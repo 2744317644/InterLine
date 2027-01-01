@@ -29,7 +29,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .spm
-          key: spm-${{ runner.os }}-${{ hashFiles('project.yml') }}
+          key: spm-${{ runner.os }}-${{ hashFiles('project.yml', 'Packages/Package.swift') }}
           restore-keys: spm-${{ runner.os }}-
 
       - name: Archive (Release, unsigned)

@@ -38,23 +38,19 @@ struct LibraryView: View {
 
     @Environment(AppConfigStore.self) private var config
     private var shelfStyle: String {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.shelfStyle] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.shelfStyle] = newValue } }
+        MainActor.assumeIsolated { config[AppConfigKeys.shelfStyle] }
     }
     private var showLastRead: Bool {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.shelfLastReadCard] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.shelfLastReadCard] = newValue } }
+        MainActor.assumeIsolated { config[AppConfigKeys.shelfLastReadCard] }
     }
     private var rotateFolderCover: Bool {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.shelfRotateFolderCover] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.shelfRotateFolderCover] = newValue } }
+        MainActor.assumeIsolated { config[AppConfigKeys.shelfRotateFolderCover] }
     }
     private var columns: [GridItem] { AppAppearance.columns(shelfStyle) }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var sort: ShelfSort {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.shelfSort] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.shelfSort] = newValue } }
+        MainActor.assumeIsolated { config[AppConfigKeys.shelfSort] }
     }
     private var filter: ShelfReadingFilter {
         get { MainActor.assumeIsolated { config[AppConfigKeys.shelfFilter] } }
@@ -765,8 +761,7 @@ struct SelectionBadge: View {
 struct FolderCell: View {
     @Environment(AppConfigStore.self) private var config
     private var style: String {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.shelfStyle] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.shelfStyle] = newValue } }
+        MainActor.assumeIsolated { config[AppConfigKeys.shelfStyle] }
     }
     private var width: CGFloat { AppAppearance.width(style) }
     let folder: BookFolder

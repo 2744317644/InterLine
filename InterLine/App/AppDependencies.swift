@@ -33,8 +33,15 @@ final class AppDependencies {
         let comicSettings = comics ?? ComicSettingsStore()
         let highRefreshStore = highRefresh ?? HighRefreshManager()
         let interactionStore = interaction ?? ReaderInteractionStore()
-        let webdavStore = webdav ?? WebDAVStore()
         let config = configStore ?? AppConfigStore()
+        let reloadAll = Self.makeReloadDefaults(
+            settings: settings,
+            comics: comicSettings,
+            interaction: interactionStore,
+            highRefresh: highRefreshStore,
+            config: config
+        )
+        let webdavStore = webdav ?? WebDAVStore(reloadDefaults: reloadAll)
         self.modelContainer = modelContainer
         self.configStore = config
         self.settingsStore = settings
@@ -43,11 +50,23 @@ final class AppDependencies {
         self.interaction = interactionStore
         self.webdav = webdavStore
         self.cloud = cloud ?? CloudDriveStore()
-        webdavStore.reloadDefaults = {
+        webdavStore.reloadDefaults = reloadAll
+    }
+
+    /// 远端同步或整库备份写回 `UserDefaults` 后统一重载全部配置持有者的唯一闭包工厂：
+    /// 覆盖 `ReaderSettingsStore`、`ComicSettingsStore`、`ReaderInteractionStore`（含漫画点击热区）、`HighRefreshManager` 与 `AppConfigStore`。
+    static func makeReloadDefaults(
+        settings: ReaderSettingsStore,
+        comics: ComicSettingsStore,
+        interaction: ReaderInteractionStore,
+        highRefresh: HighRefreshManager,
+        config: AppConfigStore
+    ) -> @MainActor () -> Void {
+        {
             settings.reloadFromDefaults()
-            comicSettings.reloadFromDefaults()
-            interactionStore.reloadFromDefaults()
-            highRefreshStore.reloadFromDefaults()
+            comics.reloadFromDefaults()
+            interaction.reloadFromDefaults()
+            highRefresh.reloadFromDefaults()
             config.reloadFromDefaults()
         }
     }

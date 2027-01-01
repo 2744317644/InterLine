@@ -46,8 +46,7 @@ struct FolderBooksView: View {
 
     @Environment(AppConfigStore.self) private var config
     private var sort: ShelfSort {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.shelfSort] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.shelfSort] = newValue } }
+        MainActor.assumeIsolated { config[AppConfigKeys.shelfSort] }
     }
     private var books: [Book] {
         allBooks.filter {

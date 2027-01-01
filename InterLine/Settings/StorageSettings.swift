@@ -144,13 +144,13 @@ struct StorageSettings: View {
                 message = try await LibraryBackup.restore(
                     from: url,
                     container: context.container,
-                    reloadDefaults: {
-                        reader.reloadFromDefaults()
-                        comics.reloadFromDefaults()
-                        interaction.reloadFromDefaults()
-                        highRefresh.reloadFromDefaults()
-                        config.reloadFromDefaults()
-                    }
+                    reloadDefaults: AppDependencies.makeReloadDefaults(
+                        settings: reader,
+                        comics: comics,
+                        interaction: interaction,
+                        highRefresh: highRefresh,
+                        config: config
+                    )
                 )
             }
         }

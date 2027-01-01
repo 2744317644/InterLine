@@ -19,14 +19,6 @@ public struct ComicQuickMenu: View {
     public var compact = false
     public var icon = "ellipsis"
     @Environment(AppConfigStore.self) private var config
-    private var lockPortrait: Bool {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.readingLockPortrait] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.readingLockPortrait] = newValue } }
-    }
-    private var awake: Bool {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.readingAwake] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.readingAwake] = newValue } }
-    }
     public let onOpenSettings: () -> Void
 
     private var settings: ComicReaderSettings { settingsStore.settings }

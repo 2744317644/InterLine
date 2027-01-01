@@ -5,8 +5,7 @@ import InterLineCore
 struct ShelfSortMenu: View {
     @Environment(AppConfigStore.self) private var config
     private var sort: ShelfSort {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.shelfSort] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.shelfSort] = newValue } }
+        MainActor.assumeIsolated { config[AppConfigKeys.shelfSort] }
     }
 
     var body: some View {
@@ -27,16 +26,14 @@ struct ShelfSortMenu: View {
 struct ShelfMoreMenu: View {
     @Environment(AppConfigStore.self) private var config
     private var sort: ShelfSort {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.shelfSort] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.shelfSort] = newValue } }
+        MainActor.assumeIsolated { config[AppConfigKeys.shelfSort] }
     }
     private var filter: ShelfReadingFilter {
         get { MainActor.assumeIsolated { config[AppConfigKeys.shelfFilter] } }
         nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.shelfFilter] = newValue } }
     }
     private var style: String {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.shelfStyle] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.shelfStyle] = newValue } }
+        MainActor.assumeIsolated { config[AppConfigKeys.shelfStyle] }
     }
 
     var body: some View {
@@ -67,8 +64,7 @@ struct ShelfStatusBar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(AppConfigStore.self) private var config
     private var sort: ShelfSort {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.shelfSort] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.shelfSort] = newValue } }
+        MainActor.assumeIsolated { config[AppConfigKeys.shelfSort] }
     }
     private var filter: ShelfReadingFilter {
         get { MainActor.assumeIsolated { config[AppConfigKeys.shelfFilter] } }

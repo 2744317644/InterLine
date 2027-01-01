@@ -25,8 +25,7 @@ private struct BookOpenPresenterModifier: ViewModifier {
     @Binding var selectedBook: Book?
     @Environment(AppConfigStore.self) private var config
     private var detailOnOpen: Bool {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.libraryDetailOnOpen] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.libraryDetailOnOpen] = newValue } }
+        MainActor.assumeIsolated { config[AppConfigKeys.libraryDetailOnOpen] }
     }
 
     private var sheetBook: Binding<Book?> {

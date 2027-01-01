@@ -66,8 +66,7 @@ public struct ReadingBrightness: ViewModifier {
 public struct ReadingOrientationLock: ViewModifier {
     @Environment(AppConfigStore.self) private var config
     private var lockPortrait: Bool {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.readingLockPortrait] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.readingLockPortrait] = newValue } }
+        MainActor.assumeIsolated { config[AppConfigKeys.readingLockPortrait] }
     }
 
     public func body(content: Content) -> some View {
@@ -211,8 +210,7 @@ public struct ReadingBrightnessRow: View {
 public struct ReadingPortraitLockToggle: View {
     @Environment(AppConfigStore.self) private var config
     private var lockPortrait: Bool {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.readingLockPortrait] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.readingLockPortrait] = newValue } }
+        MainActor.assumeIsolated { config[AppConfigKeys.readingLockPortrait] }
     }
 
     public var body: some View {

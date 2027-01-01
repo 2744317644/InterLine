@@ -145,30 +145,30 @@ public struct LibraryBackup: Codable, Sendable {
                 comicSettings: defaults.data(forKey: "comic.settings.v1"),
                 tapZones: defaults.data(forKey: "reader.tapZones.v1"),
                 comicTapZones: defaults.data(forKey: "reader.tapZones.comic.v1"),
-                appTheme: defaults.string(forKey: "app.theme"),
-                appTint: defaults.string(forKey: "app.tint"),
-                appHaptics: defaults.object(forKey: "app.haptics") as? Bool,
-                shelfStyle: defaults.string(forKey: "shelf.style"),
-                shelfLastReadCard: defaults.object(forKey: "shelf.lastReadCard") as? Bool,
-                shelfShowFormatBadge: defaults.object(forKey: "shelf.showFormatBadge") as? Bool,
-                shelfShowProgressBadge: defaults.object(forKey: "shelf.showProgressBadge") as? Bool,
-                shelfRotateFolderCover: defaults.object(forKey: "shelf.rotateFolderCover") as? Bool,
-                readingEdge: defaults.object(forKey: "reading.edge") as? Double,
-                readingAwake: defaults.object(forKey: "reading.awake") as? Bool,
-                readingVolumeKeys: defaults.object(forKey: "reading.volumeKeys") as? Bool,
-                readingLockPortrait: defaults.object(forKey: "reading.lockPortrait") as? Bool,
-                hudShowProgress: defaults.object(forKey: "hud.showProgress") as? Bool,
-                hudShowBattery: defaults.object(forKey: "hud.showBattery") as? Bool,
-                hudShowTime: defaults.object(forKey: "hud.showTime") as? Bool,
-                hudBatteryStyle: defaults.string(forKey: "hud.batteryStyle"),
-                hudProgressStyle: defaults.string(forKey: "hud.progressStyle"),
-                statusBarMode: defaults.string(forKey: "reader.statusBarMode"),
-                displayHighRefreshLock: defaults.object(forKey: "display.highRefreshLock") as? Bool,
-                comicAutoDouble: defaults.object(forKey: "comic.autoDouble") as? Bool,
-                comicDoubleTapZoom: defaults.object(forKey: "comic.doubleTapZoom") as? Bool,
-                comicZoom: defaults.object(forKey: "comic.zoom") as? Double,
-                comicFit: defaults.string(forKey: "comic.fit"),
-                dailyGoalMinutes: defaults.object(forKey: "stats.dailyGoalMinutes") as? Int
+                appTheme: defaults.string(forKey: AppConfigKeys.appTheme.rawKey),
+                appTint: defaults.string(forKey: AppConfigKeys.appTint.rawKey),
+                appHaptics: defaults.object(forKey: AppConfigKeys.appHaptics.rawKey) as? Bool,
+                shelfStyle: defaults.string(forKey: AppConfigKeys.shelfStyle.rawKey),
+                shelfLastReadCard: defaults.object(forKey: AppConfigKeys.shelfLastReadCard.rawKey) as? Bool,
+                shelfShowFormatBadge: defaults.object(forKey: AppConfigKeys.shelfShowFormatBadge.rawKey) as? Bool,
+                shelfShowProgressBadge: defaults.object(forKey: AppConfigKeys.shelfShowProgressBadge.rawKey) as? Bool,
+                shelfRotateFolderCover: defaults.object(forKey: AppConfigKeys.shelfRotateFolderCover.rawKey) as? Bool,
+                readingEdge: defaults.object(forKey: AppConfigKeys.readingEdge.rawKey) as? Double,
+                readingAwake: defaults.object(forKey: AppConfigKeys.readingAwake.rawKey) as? Bool,
+                readingVolumeKeys: defaults.object(forKey: AppConfigKeys.readingVolumeKeys.rawKey) as? Bool,
+                readingLockPortrait: defaults.object(forKey: AppConfigKeys.readingLockPortrait.rawKey) as? Bool,
+                hudShowProgress: defaults.object(forKey: AppConfigKeys.hudShowProgress.rawKey) as? Bool,
+                hudShowBattery: defaults.object(forKey: AppConfigKeys.hudShowBattery.rawKey) as? Bool,
+                hudShowTime: defaults.object(forKey: AppConfigKeys.hudShowTime.rawKey) as? Bool,
+                hudBatteryStyle: defaults.string(forKey: AppConfigKeys.hudBatteryStyle.rawKey),
+                hudProgressStyle: defaults.string(forKey: AppConfigKeys.hudProgressStyle.rawKey),
+                statusBarMode: defaults.string(forKey: AppConfigKeys.readerStatusBarMode.rawKey),
+                displayHighRefreshLock: defaults.object(forKey: AppConfigKeys.highRefreshLock.rawKey) as? Bool,
+                comicAutoDouble: defaults.object(forKey: AppConfigKeys.comicAutoDouble.rawKey) as? Bool,
+                comicDoubleTapZoom: defaults.object(forKey: AppConfigKeys.comicDoubleTapZoom.rawKey) as? Bool,
+                comicZoom: defaults.object(forKey: AppConfigKeys.comicZoom.rawKey) as? Double,
+                comicFit: defaults.string(forKey: AppConfigKeys.comicFit.rawKey),
+                dailyGoalMinutes: defaults.object(forKey: AppConfigKeys.dailyGoalMinutes.rawKey) as? Int
             )
         }
 
@@ -177,30 +177,30 @@ public struct LibraryBackup: Codable, Sendable {
             if let comicSettings { defaults.set(comicSettings, forKey: "comic.settings.v1") }
             if let tapZones { defaults.set(tapZones, forKey: "reader.tapZones.v1") }
             if let comicTapZones { defaults.set(comicTapZones, forKey: "reader.tapZones.comic.v1") }
-            if let appTheme { defaults.set(appTheme, forKey: "app.theme") }
-            if let appTint { defaults.set(appTint, forKey: "app.tint") }
-            if let appHaptics { defaults.set(appHaptics, forKey: "app.haptics") }
-            if let shelfStyle { defaults.set(shelfStyle, forKey: "shelf.style") }
-            if let shelfLastReadCard { defaults.set(shelfLastReadCard, forKey: "shelf.lastReadCard") }
-            if let shelfShowFormatBadge { defaults.set(shelfShowFormatBadge, forKey: "shelf.showFormatBadge") }
-            if let shelfShowProgressBadge { defaults.set(shelfShowProgressBadge, forKey: "shelf.showProgressBadge") }
-            if let shelfRotateFolderCover { defaults.set(shelfRotateFolderCover, forKey: "shelf.rotateFolderCover") }
-            if let readingEdge { defaults.set(readingEdge, forKey: "reading.edge") }
-            if let readingAwake { defaults.set(readingAwake, forKey: "reading.awake") }
-            if let readingVolumeKeys { defaults.set(readingVolumeKeys, forKey: "reading.volumeKeys") }
-            if let readingLockPortrait { defaults.set(readingLockPortrait, forKey: "reading.lockPortrait") }
-            if let hudShowProgress { defaults.set(hudShowProgress, forKey: "hud.showProgress") }
-            if let hudShowBattery { defaults.set(hudShowBattery, forKey: "hud.showBattery") }
-            if let hudShowTime { defaults.set(hudShowTime, forKey: "hud.showTime") }
-            if let hudBatteryStyle { defaults.set(hudBatteryStyle, forKey: "hud.batteryStyle") }
-            if let hudProgressStyle { defaults.set(hudProgressStyle, forKey: "hud.progressStyle") }
-            if let statusBarMode { defaults.set(statusBarMode, forKey: "reader.statusBarMode") }
-            if let displayHighRefreshLock { defaults.set(displayHighRefreshLock, forKey: "display.highRefreshLock") }
-            if let comicAutoDouble { defaults.set(comicAutoDouble, forKey: "comic.autoDouble") }
-            if let comicDoubleTapZoom { defaults.set(comicDoubleTapZoom, forKey: "comic.doubleTapZoom") }
-            if let comicZoom { defaults.set(comicZoom, forKey: "comic.zoom") }
-            if let comicFit { defaults.set(comicFit, forKey: "comic.fit") }
-            if let dailyGoalMinutes { defaults.set(dailyGoalMinutes, forKey: "stats.dailyGoalMinutes") }
+            if let appTheme { defaults.set(appTheme, forKey: AppConfigKeys.appTheme.rawKey) }
+            if let appTint { defaults.set(appTint, forKey: AppConfigKeys.appTint.rawKey) }
+            if let appHaptics { defaults.set(appHaptics, forKey: AppConfigKeys.appHaptics.rawKey) }
+            if let shelfStyle { defaults.set(shelfStyle, forKey: AppConfigKeys.shelfStyle.rawKey) }
+            if let shelfLastReadCard { defaults.set(shelfLastReadCard, forKey: AppConfigKeys.shelfLastReadCard.rawKey) }
+            if let shelfShowFormatBadge { defaults.set(shelfShowFormatBadge, forKey: AppConfigKeys.shelfShowFormatBadge.rawKey) }
+            if let shelfShowProgressBadge { defaults.set(shelfShowProgressBadge, forKey: AppConfigKeys.shelfShowProgressBadge.rawKey) }
+            if let shelfRotateFolderCover { defaults.set(shelfRotateFolderCover, forKey: AppConfigKeys.shelfRotateFolderCover.rawKey) }
+            if let readingEdge { defaults.set(readingEdge, forKey: AppConfigKeys.readingEdge.rawKey) }
+            if let readingAwake { defaults.set(readingAwake, forKey: AppConfigKeys.readingAwake.rawKey) }
+            if let readingVolumeKeys { defaults.set(readingVolumeKeys, forKey: AppConfigKeys.readingVolumeKeys.rawKey) }
+            if let readingLockPortrait { defaults.set(readingLockPortrait, forKey: AppConfigKeys.readingLockPortrait.rawKey) }
+            if let hudShowProgress { defaults.set(hudShowProgress, forKey: AppConfigKeys.hudShowProgress.rawKey) }
+            if let hudShowBattery { defaults.set(hudShowBattery, forKey: AppConfigKeys.hudShowBattery.rawKey) }
+            if let hudShowTime { defaults.set(hudShowTime, forKey: AppConfigKeys.hudShowTime.rawKey) }
+            if let hudBatteryStyle { defaults.set(hudBatteryStyle, forKey: AppConfigKeys.hudBatteryStyle.rawKey) }
+            if let hudProgressStyle { defaults.set(hudProgressStyle, forKey: AppConfigKeys.hudProgressStyle.rawKey) }
+            if let statusBarMode { defaults.set(statusBarMode, forKey: AppConfigKeys.readerStatusBarMode.rawKey) }
+            if let displayHighRefreshLock { defaults.set(displayHighRefreshLock, forKey: AppConfigKeys.highRefreshLock.rawKey) }
+            if let comicAutoDouble { defaults.set(comicAutoDouble, forKey: AppConfigKeys.comicAutoDouble.rawKey) }
+            if let comicDoubleTapZoom { defaults.set(comicDoubleTapZoom, forKey: AppConfigKeys.comicDoubleTapZoom.rawKey) }
+            if let comicZoom { defaults.set(comicZoom, forKey: AppConfigKeys.comicZoom.rawKey) }
+            if let comicFit { defaults.set(comicFit, forKey: AppConfigKeys.comicFit.rawKey) }
+            if let dailyGoalMinutes { defaults.set(dailyGoalMinutes, forKey: AppConfigKeys.dailyGoalMinutes.rawKey) }
         }
 
     public init(
@@ -385,7 +385,7 @@ public struct LibraryBackup: Codable, Sendable {
         from directory: URL,
         container: ModelContainer,
         defaults: UserDefaults = .standard,
-        reloadDefaults: @MainActor () -> Void = {},
+        reloadDefaults: @MainActor () -> Void,
         commit: (ModelContext) throws -> Void = { try $0.save() }
     ) async throws -> String {
         try LibraryChanges.begin()

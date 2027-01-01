@@ -48,17 +48,19 @@ public final class WebDAVStore: ObservableObject, ReadingSyncTriggering {
     private var lastBackgroundSyncAt: Date = .distantPast
     private var lastForegroundSyncAt: Date = .distantPast
     private var activeBackgroundTaskID: UIBackgroundTaskIdentifier = .invalid
-    /// 远端偏好写回 UserDefaults 后需要重新加载的仓库集合（由 App 壳层注入，避免反向依赖特性模块）。
-    public var reloadDefaults: @MainActor () -> Void = {}
+    /// 远端偏好写回 UserDefaults 后需要重新加载的仓库集合（由 App 壳层强制注入，避免反向依赖特性模块；禁止默认空实现静默漏刷新）。
+    public var reloadDefaults: @MainActor () -> Void
 
     public init(
         defaults: UserDefaults = .standard,
         secrets: CloudSecretStore = KeychainSecretStore(service: "com.interline.webdav"),
-        transportFactory: ((WebDAVServer, String) -> WebDAVHTTPTransport)? = nil
+        transportFactory: ((WebDAVServer, String) -> WebDAVHTTPTransport)? = nil,
+        reloadDefaults: @escaping @MainActor () -> Void
     ) {
         self.defaults = defaults
         self.secrets = secrets
         self.transportFactory = transportFactory
+        self.reloadDefaults = reloadDefaults
         reload()
     }
 

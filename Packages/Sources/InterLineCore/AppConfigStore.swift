@@ -86,7 +86,8 @@ public enum AppConfigKeys {
     public static let appTheme = AppConfigKey<String>("app.theme", default: "auto")
     public static let appTint = AppConfigKey<String>("app.tint", default: "默认")
     public static let appHaptics = AppConfigKey<Bool>("app.haptics", default: true)
-    public static let highRefreshLock = AppConfigKey<Bool>(HighRefreshManager.defaultsKey, default: false)
+    /// 与 `HighRefreshManager` 键不存在时默认开启（`isEnabled = true`）保持一致；运行期 UI 应读取 `HighRefreshManager.isEnabled`。
+    public static let highRefreshLock = AppConfigKey<Bool>(HighRefreshManager.defaultsKey, default: true)
 
     // 书架显示
     public static let shelfStyle = AppConfigKey<String>("shelf.style", default: "标准")
@@ -129,7 +130,7 @@ public enum AppConfigKeys {
 
 /// 统一类型安全配置仓库：集中读写 `UserDefaults` 偏好，支持单测隔离注入自定义 `UserDefaults(suiteName:)`。
 ///
-/// 以 `@Observable` 发布：视图通过 `@AppConfig` 包装器读取时自动建立观察依赖，
+/// 以 `@Observable` 发布：视图通过 `@Environment(AppConfigStore.self)` 读取时自动建立观察依赖，
 /// 写入 / 重置或外部写回后调用 `reloadFromDefaults()` 即可驱动 SwiftUI 刷新（替代 `@AppStorage` 的自动刷新）。
 @MainActor
 @Observable
@@ -149,6 +150,8 @@ public final class AppConfigStore {
             return Value.read(from: defaults, forKey: key.rawKey) ?? key.defaultValue
         }
         set {
+            let current = Value.read(from: defaults, forKey: key.rawKey) ?? key.defaultValue
+            guard current != newValue else { return }
             newValue.write(to: defaults, forKey: key.rawKey)
             revision &+= 1
         }
@@ -160,6 +163,7 @@ public final class AppConfigStore {
     }
 
     public func reset<Value: AppConfigStorable>(_ key: AppConfigKey<Value>) {
+        guard defaults.object(forKey: key.rawKey) != nil else { return }
         defaults.removeObject(forKey: key.rawKey)
         revision &+= 1
     }
@@ -177,5 +181,4 @@ public final class AppConfigStore {
         )
     }
 }
-
 

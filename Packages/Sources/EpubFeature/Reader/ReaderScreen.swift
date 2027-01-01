@@ -100,28 +100,22 @@ private struct ReaderContent: View {
     @State private var clock = Date()
     @Environment(AppConfigStore.self) private var config
     private var statusBarMode: ReaderStatusBarMode {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.readerStatusBarMode] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.readerStatusBarMode] = newValue } }
+        MainActor.assumeIsolated { config[AppConfigKeys.readerStatusBarMode] }
     }
     private var volumeKeys: Bool {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.readingVolumeKeys] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.readingVolumeKeys] = newValue } }
+        MainActor.assumeIsolated { config[AppConfigKeys.readingVolumeKeys] }
     }
     private var edgeWidth: Double {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.readingEdge] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.readingEdge] = newValue } }
+        MainActor.assumeIsolated { config[AppConfigKeys.readingEdge] }
     }
     private var hudShowProgress: Bool {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.hudShowProgress] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.hudShowProgress] = newValue } }
+        MainActor.assumeIsolated { config[AppConfigKeys.hudShowProgress] }
     }
     private var hudShowBattery: Bool {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.hudShowBattery] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.hudShowBattery] = newValue } }
+        MainActor.assumeIsolated { config[AppConfigKeys.hudShowBattery] }
     }
     private var hudShowTime: Bool {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.hudShowTime] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.hudShowTime] = newValue } }
+        MainActor.assumeIsolated { config[AppConfigKeys.hudShowTime] }
     }
 
     private var hasBottomHUD: Bool { hudShowProgress || hudShowBattery || hudShowTime }

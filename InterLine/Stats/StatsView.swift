@@ -24,8 +24,7 @@ struct StatsView: View {
     @State private var pendingOpenBook: Book?
     @Environment(AppConfigStore.self) private var config
     private var dailyGoalMinutes: Int {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.dailyGoalMinutes] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.dailyGoalMinutes] = newValue } }
+        MainActor.assumeIsolated { config[AppConfigKeys.dailyGoalMinutes] }
     }
     @State private var isGoalSheetPresented = false
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize

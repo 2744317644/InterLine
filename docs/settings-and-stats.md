@@ -21,7 +21,7 @@
 
 ### 新增偏好设置三处联动检查清单（强制规范）
 每次新增 `AppConfigKeys`（`UserDefaults`）或 `ReaderSettings` / `ComicReaderSettings` 字段时，**必须同步检查以下三处**：
-1. **整库备份与恢复（`Packages/Sources/InterLineCore/LibraryBackup.swift`）**：纳入 `PreferencesSnapshot`；恢复与远端同步写回偏好后统一调用 App 壳层注入的 `reloadDefaults` 闭包（`AppDependencies` 装配 `ReaderSettingsStore`、`ComicSettingsStore`、`ReaderInteractionStore`、`HighRefreshManager` 的 `reloadFromDefaults()`），避免内核/远端模块反向依赖特性层。
+1. **整库备份与恢复（`Packages/Sources/InterLineCore/LibraryBackup.swift`）**：纳入 `PreferencesSnapshot`（键名统一引用 `AppConfigKeys`）；恢复与远端同步写回偏好后统一调用 App 壳层强制注入的 `reloadDefaults` 闭包（`LibraryBackup.restore` 与 `WebDAVStore.init` 均无默认空闭包，防止漏传静默不刷新）。该闭包由唯一工厂 `AppDependencies.makeReloadDefaults(settings:comics:interaction:highRefresh:config:)` 生成，同时刷新 `ReaderSettingsStore`、`ComicSettingsStore`、`ReaderInteractionStore`（覆盖电子书与漫画点击热区）、`HighRefreshManager` 与 `AppConfigStore` 五处 `reloadFromDefaults()`，WebDAV 同步与「数据与存储」手动恢复共用同一实现，避免内核/远端模块反向依赖特性层。
 2. **设置全文搜索（`SettingsComponents.swift`）**：将新设置项及常用中英文关键词补充至 `SettingsSearchIndex.allItems`，确保用户搜索直达目标子页。
 3. **阅读器热更新**：若该偏好影响正在阅读的画面（如 HUD、亮度、点击区域、翻页动画等），确认阅读器视图监听变化并立即生效，不得要求退出重进书籍。
 

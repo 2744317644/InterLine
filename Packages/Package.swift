@@ -17,6 +17,7 @@ let package = Package(
         .library(name: "RemoteSources", targets: ["RemoteSources"]),
     ],
     dependencies: [
+        // 注意：Readium 版本必须与仓库根 `project.yml` 中 `packages.Readium.exactVersion` 保持完全一致（CI 缓存键已同时纳入本文件）。
         .package(url: "https://github.com/readium/swift-toolkit", exact: "3.11.1"),
     ],
     targets: [
