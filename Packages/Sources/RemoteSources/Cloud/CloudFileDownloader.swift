@@ -395,6 +395,7 @@ public final class CloudFileDownloader: NSObject, URLSessionDataDelegate, @unche
         let status = responseStatusCode
         let attempts = retryCount
         let scheduled = pendingRetry != nil
+        let expectedTotalSnapshot = expectedTotal
         lock.unlock()
 
         if cancelled {
@@ -430,6 +431,20 @@ public final class CloudFileDownloader: NSObject, URLSessionDataDelegate, @unche
         guard let status else {
             finish(.failure(CloudDriveError.invalidResponse))
             return
+        }
+        // 服务端可能不发错误帧就直接收尾：Content-Length 声明的字节数还没收齐时按中途掉线处理，
+        // 已落盘的字节以 Range 续传（第 2 次拿回 206 或忽略 Range 的 200 都由响应处理分支接管）。
+        if (200..<300).contains(status) {
+            let received = fileSize(at: partURL)
+            if let expected = expectedTotalSnapshot ?? expectedSize, expected > 0, received < expected,
+               attempts < retryPolicy.maxRetries, received > 0 {
+                lock.lock()
+                retryCount += 1
+                lock.unlock()
+                let delay = min(retryPolicy.baseDelay, retryPolicy.maxDelay)
+                scheduleRetry(after: delay, rangeFrom: received)
+                return
+            }
         }
         if !(200..<300).contains(status) {
             let body = (try? Data(contentsOf: partURL)) ?? Data()
