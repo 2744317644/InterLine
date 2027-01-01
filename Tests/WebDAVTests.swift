@@ -355,6 +355,34 @@ final class WebDAVTests: XCTestCase {
         )
     }
 
+    /// CR-506：文件上传先 PUT 到 .part 再 MOVE 覆盖目标，避免远端留下半个文件。
+    func testAtomicUploadWritesPartThenMovesWithOverwrite() async throws {
+        let server = WebDAVServer(
+            name: "测试",
+            baseURL: "https://dav.example.com/dav",
+            username: "alice",
+            rootPath: "/Books",
+            syncPath: "/InterLine"
+        )
+        let transport = MockWebDAVTransport([.init(status: 201), .init(status: 201)])
+        let client = try WebDAVClient(server: server, password: "secret", transport: transport)
+        let local = FileManager.default.temporaryDirectory
+            .appendingPathComponent("atomic-\(UUID().uuidString).epub")
+        defer { try? FileManager.default.removeItem(at: local) }
+        try Data("hello".utf8).write(to: local)
+
+        try await client.uploadFileAtomically(from: local, to: "/InterLine/books/book.epub")
+
+        let requests = transport.requests
+        XCTAssertEqual(requests.count, 2)
+        XCTAssertEqual(requests[0].httpMethod, "PUT")
+        XCTAssertTrue(requests[0].url?.path.hasSuffix("/InterLine/books/book.epub.part") == true)
+        XCTAssertEqual(requests[1].httpMethod, "MOVE")
+        XCTAssertTrue(requests[1].url?.path.hasSuffix("/InterLine/books/book.epub.part") == true)
+        XCTAssertTrue(requests[1].value(forHTTPHeaderField: "Destination")?.hasSuffix("/InterLine/books/book.epub") == true)
+        XCTAssertEqual(requests[1].value(forHTTPHeaderField: "Overwrite"), "T")
+    }
+
     func testClientConnectionEnsureDirectory429RetryAndErrorMapping() async throws {
         let server = WebDAVServer(
             name: "测试",
