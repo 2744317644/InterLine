@@ -152,8 +152,8 @@ final class ComicReaderTests: XCTestCase {
         XCTAssertTrue(ImportDiagnostics.reason(for: error).contains("全部无法解码"))
         XCTAssertTrue(ImportDiagnostics.detail(for: error)?.contains("OPS/A.png") == true)
     }
-    /// CR-506：本地头加密位与本地/中央目录文件名不一致时，拒绝该条目并在诊断中给出原因。
-    func testLocalHeaderEncryptionAndNameMismatchAreReported() throws {
+    /// CR-506：本地头加密位、本地/中央目录文件名不一致与本地头魔数损坏时，拒绝该条目并在诊断中给出原因。
+    func testLocalHeaderEncryptionNameMismatchAndBadSignatureAreReported() throws {
         let root = try makeRoot()
         defer { try? FileManager.default.removeItem(at: root) }
         let clean = root.appendingPathComponent("clean.epub")
@@ -184,6 +184,15 @@ final class ComicReaderTests: XCTestCase {
         let mismatchError = extractError(from: mismatchedFile, cache: root.appendingPathComponent("cache2", isDirectory: true))
         XCTAssertTrue(ImportDiagnostics.reason(for: mismatchError).contains("全部无法解码"))
         XCTAssertTrue(ImportDiagnostics.detail(for: mismatchError)?.contains("本地 OPS/X.png") == true)
+
+        // 3. 本地文件头魔数被破坏：拒绝并报告偏移，而不是按偏移继续读取。
+        var badSignature = cleanData
+        badSignature[localHeaderOffset..<localHeaderOffset + 4] = Data([0x51, 0x4B, 0x03, 0x04])
+        let badSignatureFile = root.appendingPathComponent("bad-magic.epub")
+        try badSignature.write(to: badSignatureFile)
+        let badSignatureError = extractError(from: badSignatureFile, cache: root.appendingPathComponent("cache3", isDirectory: true))
+        XCTAssertTrue(ImportDiagnostics.reason(for: badSignatureError).contains("全部无法解码"))
+        XCTAssertTrue(ImportDiagnostics.detail(for: badSignatureError)?.contains("不是本地文件头") == true)
     }
     func testValidFixtureStillExtractsEveryPage() throws {
         let root = try makeRoot()
