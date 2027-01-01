@@ -519,7 +519,7 @@ public final class BangumiBatchScrapeController: ObservableObject {
                         let detail = try await throttledFetchDetail(id: resolvedID)
                         if stopIfNeeded(token) { return }
                         let merged = BangumiVolumeMatcher.mergeFolderDraft(existing: existingFolderDraft, detail: detail)
-                        try FolderChanges.updateMetadata(
+                        try await FolderChanges.waitAndUpdateMetadata(
                             folderID,
                             draft: merged,
                             in: container,
@@ -689,7 +689,7 @@ public final class BangumiBatchScrapeController: ObservableObject {
                         existing: FolderMetadataDraft(folder: folder),
                         detail: detail
                     )
-                    try FolderChanges.updateMetadata(
+                    try await FolderChanges.waitAndUpdateMetadata(
                         folder.id,
                         draft: merged,
                         in: container,
@@ -857,7 +857,7 @@ public final class BangumiBatchScrapeController: ObservableObject {
             downloadedCover: coverData
         )
         do {
-            try BookMetadataChanges.save(
+            try await BookMetadataChanges.waitAndSave(
                 bookID: freshBook.id,
                 draft: merged,
                 in: container,

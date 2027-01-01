@@ -120,12 +120,49 @@ public enum BookMetadataChanges {
         bangumiMatchSource: String? = nil,
         clearBangumiAssociation: Bool = false
     ) throws {
+        try LibraryChanges.begin()
+        defer { LibraryChanges.end() }
+        try performSave(
+            bookID: bookID, draft: draft, in: container, save: save,
+            bangumiMatchConfirmed: bangumiMatchConfirmed,
+            bangumiMatchSource: bangumiMatchSource,
+            clearBangumiAssociation: clearBangumiAssociation
+        )
+    }
+
+    /// CR-402：遇锁时挂起等待而不是直接报忙。
+    public static func waitAndSave(
+        bookID: UUID,
+        draft: BookMetadataDraft,
+        in container: ModelContainer,
+        save: (ModelContext) throws -> Void = { try $0.save() },
+        bangumiMatchConfirmed: Bool? = nil,
+        bangumiMatchSource: String? = nil,
+        clearBangumiAssociation: Bool = false
+    ) async throws {
+        try await LibraryChanges.beginWaiting()
+        defer { LibraryChanges.end() }
+        try performSave(
+            bookID: bookID, draft: draft, in: container, save: save,
+            bangumiMatchConfirmed: bangumiMatchConfirmed,
+            bangumiMatchSource: bangumiMatchSource,
+            clearBangumiAssociation: clearBangumiAssociation
+        )
+    }
+
+    private static func performSave(
+        bookID: UUID,
+        draft: BookMetadataDraft,
+        in container: ModelContainer,
+        save: (ModelContext) throws -> Void,
+        bangumiMatchConfirmed: Bool?,
+        bangumiMatchSource: String?,
+        clearBangumiAssociation: Bool
+    ) throws {
         let title = draft.trimmedTitle
         let author = draft.trimmedAuthor
         guard !title.isEmpty else { throw Failure.emptyTitle }
 
-        try LibraryChanges.begin()
-        defer { LibraryChanges.end() }
         let context = ModelContext(container)
         context.autosaveEnabled = false
         let id = bookID

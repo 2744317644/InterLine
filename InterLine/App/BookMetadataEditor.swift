@@ -457,18 +457,23 @@ struct BookMetadataEditor: View {
         guard !draft.trimmedTitle.isEmpty else { return }
         focusedField = nil
         isSaving = true
-        defer { isSaving = false }
-        do {
-            try BookMetadataChanges.save(
-                bookID: book.id,
-                draft: draft,
-                in: context.container,
-                // CR-417：编辑器里清空邦古 ID 时显式解除旧关联。
-                clearBangumiAssociation: draft.bangumiSubjectID == nil
-            )
-            dismiss()
-        } catch {
-            errorMessage = error.localizedDescription
+        let bookID = book.id
+        let draft = self.draft
+        let container = context.container
+        Task { @MainActor in
+            defer { isSaving = false }
+            do {
+                try await BookMetadataChanges.waitAndSave(
+                    bookID: bookID,
+                    draft: draft,
+                    in: container,
+                    // CR-417：编辑器里清空邦古 ID 时显式解除旧关联。
+                    clearBangumiAssociation: draft.bangumiSubjectID == nil
+                )
+                dismiss()
+            } catch {
+                errorMessage = error.localizedDescription
+            }
         }
     }
 }

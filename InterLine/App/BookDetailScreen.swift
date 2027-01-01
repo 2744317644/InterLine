@@ -515,30 +515,43 @@ struct BookDetailScreen: View {
             showsRemoveOption: book.folderID != nil,
             folderLabel: section.folderLabel,
             onMove: { folder in
-                do {
-                    try FolderChanges.move([book.id], into: folder?.id, in: context.container)
-                } catch {
-                    errorMessage = error.localizedDescription
+                let container = context.container
+                let folderID = folder?.id
+                Task { @MainActor in
+                    do {
+                        try await FolderChanges.waitAndMove([book.id], into: folderID, in: container)
+                    } catch {
+                        errorMessage = error.localizedDescription
+                    }
                 }
             },
             onCreate: { name in
-                do {
-                    try FolderChanges.create(name, kind: book.contentKind, moving: [book.id], in: context.container)
-                } catch {
-                    errorMessage = error.localizedDescription
+                let container = context.container
+                let kind = book.contentKind
+                Task { @MainActor in
+                    do {
+                        try await FolderChanges.waitAndCreate(name, kind: kind, moving: [book.id], in: container)
+                    } catch {
+                        errorMessage = error.localizedDescription
+                    }
                 }
             }
         )
     }
 
     private func applyScrapedDraft(_ draft: BookMetadataDraft) {
-        do {
-            try BookMetadataChanges.save(bookID: book.id, draft: draft, in: context.container)
-            if draft.coverData != nil {
-                Task { await loadAccent() }
+        let container = context.container
+        let bookID = book.id
+        let hasCover = draft.coverData != nil
+        Task { @MainActor in
+            do {
+                try await BookMetadataChanges.waitAndSave(bookID: bookID, draft: draft, in: container)
+                if hasCover {
+                    await loadAccent()
+                }
+            } catch {
+                errorMessage = error.localizedDescription
             }
-        } catch {
-            errorMessage = error.localizedDescription
         }
     }
 

@@ -243,10 +243,13 @@ struct LibraryView: View {
         }
         .sheet(item: $scrapingFolder) { folder in
             BangumiFolderScraperSheet(folder: folder) { updatedDraft in
-                do {
-                    try FolderChanges.updateMetadata(folder.id, draft: updatedDraft, in: context.container)
-                } catch {
-                    deletionError = error.localizedDescription
+                let container = context.container
+                Task { @MainActor in
+                    do {
+                        try await FolderChanges.waitAndUpdateMetadata(folder.id, draft: updatedDraft, in: container)
+                    } catch {
+                        deletionError = error.localizedDescription
+                    }
                 }
             }
         }
@@ -675,18 +678,25 @@ struct LibraryView: View {
     }
 
     private func moveBooks(_ ids: Set<UUID>, to folder: BookFolder) {
-        do {
-            try FolderChanges.move(ids, into: folder.id, in: context.container)
-            finishMove()
-        } catch { deletionError = error.localizedDescription }
+        let container = context.container
+        let folderID = folder.id
+        Task { @MainActor in
+            do {
+                try await FolderChanges.waitAndMove(ids, into: folderID, in: container)
+                finishMove()
+            } catch { deletionError = error.localizedDescription }
+        }
     }
 
     private func createFolder(named name: String, moving ids: Set<UUID>) {
-        do {
-            try FolderChanges.create(name, kind: shelf.section.contentKind,
-                                     moving: ids, in: context.container)
-            if !ids.isEmpty { finishMove() }
-        } catch { deletionError = error.localizedDescription }
+        let container = context.container
+        let kind = shelf.section.contentKind
+        Task { @MainActor in
+            do {
+                try await FolderChanges.waitAndCreate(name, kind: kind, moving: ids, in: container)
+                if !ids.isEmpty { finishMove() }
+            } catch { deletionError = error.localizedDescription }
+        }
     }
 
     private func deleteSelection() {
@@ -725,10 +735,13 @@ struct LibraryView: View {
     private func renameFolder() {
         let name = renameText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, let folder = renamingFolder else { return }
-        do {
-            try FolderChanges.rename(folder.id, to: name, in: context.container)
-            renamingFolder = nil
-        } catch { deletionError = error.localizedDescription }
+        let container = context.container
+        Task { @MainActor in
+            do {
+                try await FolderChanges.waitAndRename(folder.id, to: name, in: container)
+                renamingFolder = nil
+            } catch { deletionError = error.localizedDescription }
+        }
     }
 }
 

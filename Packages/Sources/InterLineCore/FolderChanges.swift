@@ -59,6 +59,19 @@ public enum FolderChanges {
                      save: (ModelContext) throws -> Void = { try $0.save() }) throws {
         try LibraryChanges.begin()
         defer { LibraryChanges.end() }
+        try performMove(ids, into: folderID, in: container, save: save)
+    }
+
+    /// CR-402：遇锁时挂起等待而不是直接报忙。
+    public static func waitAndMove(_ ids: Set<UUID>, into folderID: UUID?, in container: ModelContainer,
+                     save: (ModelContext) throws -> Void = { try $0.save() }) async throws {
+        try await LibraryChanges.beginWaiting()
+        defer { LibraryChanges.end() }
+        try performMove(ids, into: folderID, in: container, save: save)
+    }
+
+    private static func performMove(_ ids: Set<UUID>, into folderID: UUID?, in container: ModelContainer,
+                     save: (ModelContext) throws -> Void) throws {
         let context = ModelContext(container)
         context.autosaveEnabled = false
         let books = try selected(ids, in: context)
@@ -77,6 +90,21 @@ public enum FolderChanges {
         guard !name.isEmpty else { throw Failure.emptyName }
         try LibraryChanges.begin()
         defer { LibraryChanges.end() }
+        try performCreate(name, kind: kind, moving: ids, in: container, save: save)
+    }
+
+    /// CR-402：遇锁时挂起等待而不是直接报忙。
+    public static func waitAndCreate(_ name: String, kind: String, moving ids: Set<UUID>, in container: ModelContainer,
+                       save: (ModelContext) throws -> Void = { try $0.save() }) async throws {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { throw Failure.emptyName }
+        try await LibraryChanges.beginWaiting()
+        defer { LibraryChanges.end() }
+        try performCreate(name, kind: kind, moving: ids, in: container, save: save)
+    }
+
+    private static func performCreate(_ name: String, kind: String, moving ids: Set<UUID>, in container: ModelContainer,
+                       save: (ModelContext) throws -> Void) throws {
         let context = ModelContext(container)
         context.autosaveEnabled = false
         let books = try selected(ids, in: context)
@@ -93,6 +121,19 @@ public enum FolderChanges {
         guard !name.isEmpty else { throw Failure.emptyName }
         try LibraryChanges.begin()
         defer { LibraryChanges.end() }
+        try performRename(id, to: name, in: container)
+    }
+
+    /// CR-402：遇锁时挂起等待而不是直接报忙。
+    public static func waitAndRename(_ id: UUID, to name: String, in container: ModelContainer) async throws {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { throw Failure.emptyName }
+        try await LibraryChanges.beginWaiting()
+        defer { LibraryChanges.end() }
+        try performRename(id, to: name, in: container)
+    }
+
+    private static func performRename(_ id: UUID, to name: String, in container: ModelContainer) throws {
         let context = ModelContext(container)
         context.autosaveEnabled = false
         guard let folder = try context.fetch(FetchDescriptor<BookFolder>()).first(where: { $0.id == id })
@@ -113,6 +154,37 @@ public enum FolderChanges {
         guard !name.isEmpty else { throw Failure.emptyName }
         try LibraryChanges.begin()
         defer { LibraryChanges.end() }
+        try performUpdateMetadata(id, draft: draft, in: container, save: save,
+                                  bangumiMatchConfirmed: bangumiMatchConfirmed, bangumiMatchSource: bangumiMatchSource)
+    }
+
+    /// CR-402：遇锁时挂起等待而不是直接报忙。
+    public static func waitAndUpdateMetadata(
+        _ id: UUID,
+        draft: FolderMetadataDraft,
+        in container: ModelContainer,
+        save: (ModelContext) throws -> Void = { try $0.save() },
+        bangumiMatchConfirmed: Bool? = nil,
+        bangumiMatchSource: String? = nil
+    ) async throws {
+        let name = draft.trimmedName
+        guard !name.isEmpty else { throw Failure.emptyName }
+        try await LibraryChanges.beginWaiting()
+        defer { LibraryChanges.end() }
+        try performUpdateMetadata(id, draft: draft, in: container, save: save,
+                                  bangumiMatchConfirmed: bangumiMatchConfirmed, bangumiMatchSource: bangumiMatchSource)
+    }
+
+    private static func performUpdateMetadata(
+        _ id: UUID,
+        draft: FolderMetadataDraft,
+        in container: ModelContainer,
+        save: (ModelContext) throws -> Void,
+        bangumiMatchConfirmed: Bool?,
+        bangumiMatchSource: String?
+    ) throws {
+        let name = draft.trimmedName
+        guard !name.isEmpty else { throw Failure.emptyName }
         let context = ModelContext(container)
         context.autosaveEnabled = false
         guard let folder = try context.fetch(FetchDescriptor<BookFolder>()).first(where: { $0.id == id })
@@ -143,6 +215,25 @@ public enum FolderChanges {
     ) throws {
         try LibraryChanges.begin()
         defer { LibraryChanges.end() }
+        try performClearMetadata(id, in: container, save: save)
+    }
+
+    /// CR-402：遇锁时挂起等待而不是直接报忙。
+    public static func waitAndClearMetadata(
+        _ id: UUID,
+        in container: ModelContainer,
+        save: (ModelContext) throws -> Void = { try $0.save() }
+    ) async throws {
+        try await LibraryChanges.beginWaiting()
+        defer { LibraryChanges.end() }
+        try performClearMetadata(id, in: container, save: save)
+    }
+
+    private static func performClearMetadata(
+        _ id: UUID,
+        in container: ModelContainer,
+        save: (ModelContext) throws -> Void
+    ) throws {
         let context = ModelContext(container)
         context.autosaveEnabled = false
         guard let folder = try context.fetch(FetchDescriptor<BookFolder>()).first(where: { $0.id == id })

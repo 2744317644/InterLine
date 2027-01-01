@@ -86,25 +86,55 @@ public enum BookStorage {
 
     /// 协调读取文件提供器（包括 iCloud），只在本应用新建的临时目录中操作。
     public static func stageImport(_ source: URL) async throws -> URL {
-        try await Task.detached(priority: .userInitiated) {
-            let scoped = source.startAccessingSecurityScopedResource()
+        let staged = beginStaging(source)
+        return try await staged.resolve()
+    }
+
+    /// CR-401：在收到外部 URL（`.fileImporter` / `.onOpenURL`）的回调第一时刻同步取得安全作用域访问权，
+    /// 并立即在后台开始复制到沙盒暂存目录；队列只接收暂存后的沙盒 URL。
+    public static func beginStaging(_ source: URL) -> StagedImport {
+        let scoped = source.startAccessingSecurityScopedResource()
+        let fm = FileManager.default
+        let folder = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let local = folder.appendingPathComponent(source.lastPathComponent)
+        let task = Task.detached(priority: .userInitiated) { () throws -> URL in
             defer { if scoped { source.stopAccessingSecurityScopedResource() } }
-            let fm = FileManager.default
-            let folder = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
-            let local = folder.appendingPathComponent(source.lastPathComponent)
-            var coordinationError: NSError?
-            var copyError: Error?
-            NSFileCoordinator().coordinate(readingItemAt: source, options: [], error: &coordinationError) { url in
-                do { try fm.copyItem(at: url, to: local) }
-                catch { copyError = error }
-            }
-            if let error = copyError ?? coordinationError {
+            do {
+                try Task.checkCancellation()
+                try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+                var coordinationError: NSError?
+                var copyError: Error?
+                NSFileCoordinator().coordinate(readingItemAt: source, options: [], error: &coordinationError) { url in
+                    do { try copyCancellable(from: url, to: local) }
+                    catch { copyError = error }
+                }
+                if let error = copyError ?? coordinationError { throw error }
+                try Task.checkCancellation()
+                return local
+            } catch {
                 try? fm.removeItem(at: folder)
                 throw error
             }
-            return local
-        }.value
+        }
+        return StagedImport(originalURL: source, task: task, cleanupFolder: folder)
+    }
+
+    /// 分块复制并检查取消，避免大文件导入取消后仍把文件拷完。
+    private static func copyCancellable(from url: URL, to destination: URL) throws {
+        let fm = FileManager.default
+        let input = try FileHandle(forReadingFrom: url)
+        defer { try? input.close() }
+        guard fm.createFile(atPath: destination.path, contents: nil) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        let output = try FileHandle(forWritingTo: destination)
+        defer { try? output.close() }
+        while true {
+            try Task.checkCancellation()
+            guard let chunk = try input.read(upToCount: 1 << 20), !chunk.isEmpty else { break }
+            try output.write(contentsOf: chunk)
+        }
+        try Task.checkCancellation()
     }
 
     /// 批量导入时在主线程之外逐个读取文件，SwiftData 操作仍由导入器在主线程处理。
@@ -125,6 +155,42 @@ public enum BookStorage {
             try await task.value
         } onCancel: {
             task.cancel()
+        }
+    }
+}
+
+/// CR-401：已同步取得安全作用域访问权、并已在后台开始复制到沙盒暂存目录的外部导入文件。
+/// 队列消费方通过 `resolve()` 取得沙盒内的暂存 URL；调用方负责清理该 URL 所在临时目录。
+public final class StagedImport: @unchecked Sendable {
+    public let originalURL: URL
+    private let task: Task<URL, Error>
+    private let cleanupFolder: URL
+
+    fileprivate init(originalURL: URL, task: Task<URL, Error>, cleanupFolder: URL) {
+        self.originalURL = originalURL
+        self.task = task
+        self.cleanupFolder = cleanupFolder
+    }
+
+    public var displayName: String { originalURL.lastPathComponent }
+
+    /// 等待后台复制完成并返回沙盒内暂存文件 URL。
+    public func resolve() async throws -> URL {
+        try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            cancel()
+        }
+    }
+
+    /// 取消后台复制并清理临时目录（无论复制是否已经完成）。
+    public func cancel() {
+        task.cancel()
+        let folder = cleanupFolder
+        let task = self.task
+        Task.detached(priority: .utility) {
+            _ = await task.result
+            try? FileManager.default.removeItem(at: folder)
         }
     }
 }

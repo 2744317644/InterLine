@@ -436,6 +436,60 @@ final class LibraryAndShelfTests: XCTestCase {
         XCTAssertEqual(try check.fetch(FetchDescriptor<BookFolder>()).count, 1)
         XCTAssertNil(try check.fetch(FetchDescriptor<Book>()).first?.folderID)
     }
+    func testFolderWaitOperationsSuspendWhileLibraryLockIsHeld() async throws {
+        let storage = try container()
+        let context = ModelContext(storage)
+        let comic = Book(fileHash: "comic-wait", title: "等待测试", contentKind: "comic")
+        let folder = BookFolder(name: "目标系列", contentKind: "comic")
+        context.insert(comic)
+        context.insert(folder)
+        try context.save()
+
+        try LibraryChanges.begin()
+        let moveTask = Task { @MainActor in
+            try await FolderChanges.waitAndMove([comic.id], into: folder.id, in: storage)
+        }
+        try await Task.sleep(for: .milliseconds(80))
+        // 持锁期间同步接口仍拒绝并发写入（CR-402 保留给明确的接口约束），挂起接口则排队等待而不是报忙。
+        XCTAssertThrowsError(try FolderChanges.move([comic.id], into: folder.id, in: storage)) { error in
+            guard case LibraryChanges.LibraryError.busy = error else {
+                return XCTFail("expected busy, got \(error)")
+            }
+        }
+        XCTAssertNil(try ModelContext(storage).fetch(FetchDescriptor<Book>()).first { $0.id == comic.id }?.folderID)
+        LibraryChanges.end()
+        try await moveTask.value
+        XCTAssertEqual(
+            try ModelContext(storage).fetch(FetchDescriptor<Book>()).first { $0.id == comic.id }?.folderID,
+            folder.id
+        )
+    }
+    func testPendingDeletionWaitsForHeldLibraryLockInsteadOfGivingUp() async throws {
+        let storage = try container()
+        let context = ModelContext(storage)
+        let book = Book(fileHash: "delete-wait", title: "等待删除")
+        context.insert(book)
+        try context.save()
+        let id = book.id
+
+        let deletion = PendingDeletion()
+        try LibraryChanges.begin()
+        deletion.schedule(message: "已删除", bookIDs: [id], delay: .milliseconds(20)) {
+            try LibraryChanges.delete(books: [id], in: storage)
+        }
+        try await Task.sleep(for: .milliseconds(250))
+        // 锁仍被占用：条目保持隐藏等待提交，不会因旧的重试次数耗尽而“复活”。
+        XCTAssertTrue(deletion.hiddenBookIDs.contains(id))
+        XCTAssertEqual(try ModelContext(storage).fetch(FetchDescriptor<Book>()).count, 1)
+        LibraryChanges.end()
+        for _ in 0 ..< 40 {
+            if (try? ModelContext(storage).fetch(FetchDescriptor<Book>()))?.isEmpty == true { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertTrue(try ModelContext(storage).fetch(FetchDescriptor<Book>()).isEmpty)
+        XCTAssertFalse(deletion.hiddenBookIDs.contains(id))
+        XCTAssertNil(deletion.failure)
+    }
     func testBangumiQueryNormalizerAndDetailDecoding() throws {
         XCTAssertEqual(BangumiQueryNormalizer.normalizedQuery(from: "[轻之国度]败犬女主太多了！_01"), "败犬女主太多了！")
         XCTAssertEqual(BangumiQueryNormalizer.normalizedQuery(from: "安可短篇集 第02卷 (EPUB)"), "安可短篇集")

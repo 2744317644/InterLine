@@ -76,6 +76,7 @@ public final class LibraryFiles {
 @MainActor
 public enum LibraryChanges {
     private static var writing = false
+    private static var waiters: [(id: UUID, continuation: CheckedContinuation<Void, Never>)] = []
     /// 书库文件/模型提交完成通知（数据与存储页据此刷新占用统计）。
     public static let didChange = Notification.Name("LibraryChanges.didChange")
 
@@ -84,9 +85,46 @@ public enum LibraryChanges {
         writing = true
     }
 
+    /// CR-402：挂起等待当前书库写入完成（不阻塞主线程），随后由调用方重新尝试取得写入权。
+    public static func waitUntilIdle() async {
+        guard writing else { return }
+        let id = UUID()
+        await withTaskCancellationHandler(operation: {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                if writing {
+                    waiters.append((id, continuation))
+                } else {
+                    continuation.resume()
+                }
+            }
+        }, onCancel: {
+            Task { @MainActor in
+                if let index = waiters.firstIndex(where: { $0.id == id }) {
+                    let continuation = waiters.remove(at: index).continuation
+                    continuation.resume()
+                }
+            }
+        })
+    }
+
+    /// CR-402：写入临界区的可挂起版本；遇到正在进行的写入时排队等待而不是直接抛 `.busy`。
+    public static func beginWaiting() async throws {
+        while true {
+            try Task.checkCancellation()
+            if !writing {
+                writing = true
+                return
+            }
+            await waitUntilIdle()
+        }
+    }
+
     public static func end() {
         guard writing else { return }
         writing = false
+        let pending = waiters
+        waiters.removeAll()
+        for entry in pending { entry.continuation.resume() }
         NotificationCenter.default.post(name: didChange, object: nil)
     }
 

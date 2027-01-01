@@ -726,10 +726,13 @@ struct FolderBooksView: View {
 
     private func removeBooksFromFolder(_ ids: Set<UUID>) {
         guard !ids.isEmpty else { return }
-        do {
-            try FolderChanges.move(ids, into: nil, in: context.container)
-            finishMove()
-        } catch { deletionError = error.localizedDescription }
+        let container = context.container
+        Task { @MainActor in
+            do {
+                try await FolderChanges.waitAndMove(ids, into: nil, in: container)
+                finishMove()
+            } catch { deletionError = error.localizedDescription }
+        }
     }
 
     private func beginMove(_ ids: Set<UUID>) {
@@ -744,18 +747,25 @@ struct FolderBooksView: View {
     }
 
     private func moveBooks(_ ids: Set<UUID>, to folder: BookFolder) {
-        do {
-            try FolderChanges.move(ids, into: folder.id, in: context.container)
-            finishMove()
-        } catch { deletionError = error.localizedDescription }
+        let container = context.container
+        let folderID = folder.id
+        Task { @MainActor in
+            do {
+                try await FolderChanges.waitAndMove(ids, into: folderID, in: container)
+                finishMove()
+            } catch { deletionError = error.localizedDescription }
+        }
     }
 
     private func createFolder(named name: String, moving ids: Set<UUID>) {
-        do {
-            try FolderChanges.create(name, kind: section.contentKind,
-                                     moving: ids, in: context.container)
-            if !ids.isEmpty { finishMove() }
-        } catch { deletionError = error.localizedDescription }
+        let container = context.container
+        let kind = section.contentKind
+        Task { @MainActor in
+            do {
+                try await FolderChanges.waitAndCreate(name, kind: kind, moving: ids, in: container)
+                if !ids.isEmpty { finishMove() }
+            } catch { deletionError = error.localizedDescription }
+        }
     }
 
     private func deleteSelectedBooks() {
@@ -795,24 +805,33 @@ struct FolderBooksView: View {
     private func renameFolder() {
         let name = renameText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, let folder = currentFolder else { return }
-        do { try FolderChanges.rename(folder.id, to: name, in: context.container) }
-        catch { deletionError = error.localizedDescription }
+        let container = context.container
+        Task { @MainActor in
+            do { try await FolderChanges.waitAndRename(folder.id, to: name, in: container) }
+            catch { deletionError = error.localizedDescription }
+        }
     }
 
     private func saveFolderMetadata(_ draft: FolderMetadataDraft) {
-        do {
-            try FolderChanges.updateMetadata(folderID, draft: draft, in: context.container)
-        } catch {
-            deletionError = error.localizedDescription
+        let container = context.container
+        Task { @MainActor in
+            do {
+                try await FolderChanges.waitAndUpdateMetadata(folderID, draft: draft, in: container)
+            } catch {
+                deletionError = error.localizedDescription
+            }
         }
     }
 
     private func clearFolderMetadata() {
-        do {
-            try FolderChanges.clearMetadata(folderID, in: context.container)
-            isSummaryExpanded = false
-        } catch {
-            deletionError = error.localizedDescription
+        let container = context.container
+        Task { @MainActor in
+            do {
+                try await FolderChanges.waitAndClearMetadata(folderID, in: container)
+                isSummaryExpanded = false
+            } catch {
+                deletionError = error.localizedDescription
+            }
         }
     }
 }

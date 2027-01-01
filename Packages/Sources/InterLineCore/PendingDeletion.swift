@@ -94,14 +94,19 @@ public final class PendingDeletion: ObservableObject {
     private func settle(_ batch: Batch) {
         commitTask = Task { @MainActor [weak self] in
             var lastError: Error?
-            for _ in 0 ..< 12 {
-                if Task.isCancelled { return }
+            var attempts = 0
+            while !Task.isCancelled {
                 do {
                     try batch.commit()
                     lastError = nil
                     break
+                } catch LibraryChanges.LibraryError.busy {
+                    // CR-402：书库正在写入时挂起等待（不耗尽重试让书复活），醒来后再尝试提交。
+                    await LibraryChanges.waitUntilIdle()
                 } catch {
                     lastError = error
+                    attempts += 1
+                    if attempts >= 12 { break }
                     try? await Task.sleep(for: .milliseconds(700))
                 }
             }

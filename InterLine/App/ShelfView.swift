@@ -141,6 +141,8 @@ final class ShelfModel: ObservableObject {
         }
         let source: Source
         let section: ShelfSection
+        /// CR-401：外部 URL 的回调第一时刻已开始的后台暂存任务；队列消费时再等待其沙盒结果。
+        var staged: StagedImport? = nil
     }
 
     private var queue: [QueuedItem] = []
@@ -149,7 +151,9 @@ final class ShelfModel: ObservableObject {
 
     func enqueue(_ urls: [URL], in section: ShelfSection, context: ModelContext) {
         guard !urls.isEmpty else { return }
-        start(urls.map { QueuedItem(source: .local($0), section: section) }, context: context)
+        // 回调第一时刻同步开启安全作用域并立即在后台复制到沙盒，队列只消费暂存后的沙盒 URL。
+        let items = urls.map { QueuedItem(source: .local($0), section: section, staged: BookStorage.beginStaging($0)) }
+        start(items, context: context)
     }
 
     func enqueueCloud(_ downloads: [CloudDownloadItem], in section: ShelfSection, context: ModelContext) {
@@ -178,7 +182,11 @@ final class ShelfModel: ObservableObject {
               result.failures.contains(where: { $0.id == failure.id }) else { return }
         isReportPresented = false
         report = nil
-        let replacement = QueuedItem(source: .local(url), section: failure.item.section)
+        let replacement = QueuedItem(
+            source: .local(url),
+            section: failure.item.section,
+            staged: BookStorage.beginStaging(url)
+        )
         start([replacement], context: context, unresolved: result.failures.filter { $0.id != failure.id })
     }
 
@@ -248,7 +256,11 @@ final class ShelfModel: ObservableObject {
                     switch item.source {
                     case .local(let url):
                         readingLocalSource = true
-                        local = try await BookStorage.stageImport(url)
+                        if let staged = item.staged {
+                            local = try await staged.resolve()
+                        } else {
+                            local = try await BookStorage.stageImport(url)
+                        }
                         readingLocalSource = false
                         cleanup = local.deletingLastPathComponent()
                     case .cloud(let download):
@@ -316,6 +328,13 @@ final class ShelfModel: ObservableObject {
             let cancelledCount = Task.isCancelled
                 ? max(0, batch.count - index) + queue.count
                 : 0
+            if Task.isCancelled {
+                // CR-401：取消尚未消费项的暂存复制并清理临时目录。
+                if index <= batch.count {
+                    for item in batch[index...] { item.staged?.cancel() }
+                }
+                for item in queue { item.staged?.cancel() }
+            }
             queue.removeAll()
             importTask = nil
             progress = nil

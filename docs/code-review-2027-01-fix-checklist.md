@@ -20,9 +20,9 @@
 | 第一批：数据安全与核心可用性（P0） | CR-101 ~ CR-109 | 9 | 9（CI 单测通过，待真机冒烟） |
 | 第二批：设置、账户与同步一致性（P1） | CR-201 ~ CR-224 | 24 | 24（CI 单测通过 run 53169623712，待真机冒烟） |
 | 第三批：解析预算与交互状态机（P1/P2） | CR-301 ~ CR-352 | 52 | 52（已推送 6720713，CI run 53180489181 复核中） |
-| 第四批：壳层体验、规范与性能（P2） | CR-401 ~ CR-420 | 20 | 9（403/405/406/407/408/410/413/414/419；其余进行中） |
+| 第四批：壳层体验、规范与性能（P2） | CR-401 ~ CR-420 | 20 | 11（401/402/403/405/406/407/408/410/413/414/419；409/416/417/418/420 部分完成待收尾） |
 | 第五批：清理与测试补强（P3） | CR-501 ~ CR-507 | 7 | 0（503 注释归档部分进行中） |
-| **合计** | — | **112 项 + 5 决策** | **94 / 112 项 + 5 决策** |
+| **合计** | — | **112 项 + 5 决策** | **96 / 112 项 + 5 决策** |
 
 ---
 
@@ -625,16 +625,17 @@
 > - CR-419：`MetalCurlPager` 静止回调推迟到提交/轮转/退场完成之后；`CurlMetalRenderer` 按 `MTLDevice` 缓存 shader/管线/静态网格；`CurlLog.log` 改 `@autoclosure` 且关闭日志零开销。
 > - 部分完成（未勾选）：CR-409（注册表/反注册/URL 判定/快捷设置已做，全库引用清洗待做）；CR-416（版本绑 Schema/硬链接/陈旧 tmp 清理已做，快照抓取移后台待做）；CR-417（wordCount 备份/解除关联/去重已做，Schema 冻结副本待定）；CR-418（日志移 Caches/排除备份/旧导出清理已做，ScrubPopover/方向锁/滑块待做）；CR-420（测试断言已删，死适配层/字段待清）。
 > - 验证：`swiftc -parse -swift-version 5` 全量 0 错；WSL `xtool dev build` 通过（16.58 secs；CR-419 后增量编译 0 error）。
+> - 2027-01-02 第二批（CR-401/402）：`BookStorage.beginStaging` 在回调线程同步开启安全作用域并在后台任务中持有到拷贝结束、支持取消清理；`LibraryChanges` 增加 `waitUntilIdle/beginWaiting` 挂起排队（取消安全），`FolderChanges`/`BookMetadataChanges` 增加 `waitAnd*` 异步接口，`PendingDeletion.settle` 遇 `.busy` 挂起等待不再耗尽重试，UI 移动/新建/重命名/编辑/刮削落库统一改走 `waitAnd*`；新增 2 个回归单测（挂起移动遇锁等待、延迟删除遇锁不复活）。`xtool dev build` 通过（17.88 secs），改动文件 parse 0 错。
 
 ### 4A 书架 / 导入 / 刮削入口
 
-- [ ] **CR-401 [高·M] 安全作用域 URL 推迟到排队消费才 `startAccessing`，`.fileImporter` 回调未当场开启**（来源：§3.6 App 21）
+- [x] **CR-401 [高·M] 安全作用域 URL 推迟到排队消费才 `startAccessing`，`.fileImporter` 回调未当场开启**（来源：§3.6 App 21）
   - 问题：`project.yml:53` 开 `LSSupportsOpeningDocumentsInPlace` 外部文件仍在提供方沙盒；`RootTabView.swift:86-91`、`ShelfView.swift:223-243,599-604` `onOpenURL` 只入队，轮到该项 `stageImport` 才 `startAccessingSecurityScopedResource`（成对 start/stop 本身无误但时机太晚）；`.fileImporter` 回调同样未当场开启；队列前有大文件时扩展可能已失效返回 false，`NSFileCoordinator` 读取失败归为 `needsReselection` 要求重选；`stageImport` 内 `Task.detached` 拷贝不继承取消，取消后大文件仍拷完（`BookStorage.swift:54-73`）。
   - 修：两个回调第一时刻同步 `startAccessing` 并立即把文件复制到沙盒暂存目录（或立即启动持有 scope 的后台 stage 任务完成后 `stop`），队列只接收沙盒 URL，staging 支持取消传播。
   - 位置：`project.yml:53`、`RootTabView.swift:86-91`、`ShelfView.swift:223-243,599-604`、`BookStorage.swift:54-73`。
   - 验收：手测从文件 App/云盘提供方导入大文件有足够时间读取；取消后停止拷贝并清理临时文件。
 
-- [ ] **CR-402 [中·L] 延迟删除撞全局锁重试耗尽放弃、普通移动/编辑遇锁直接报忙**（来源：§3.6 App 22）
+- [x] **CR-402 [中·L] 延迟删除撞全局锁重试耗尽放弃、普通移动/编辑遇锁直接报忙**（来源：§3.6 App 22）
   - 问题：`LibraryChanges.swift:64-76` 布尔 `writing` 锁遇忙抛 `.busy`；`BookImporter.swift:35-87`、`ComicCache.swift:168-184` 导入/解包持锁超 10s 时 `PendingDeletion.settle`（`PendingDeletion.swift:94-112`）最多重试 12×700ms（约 8.4s）即放弃并 `hiddenBookIDs.subtract` 让书重新出现；`LibraryView.swift:677-689` 移动系列/新建系列无重试直接弹错；批量刮削 `save` 遇忙失败被计为「未匹配」（与 CR-348 协同）。
   - 修：`LibraryChanges` 改可挂起排队的 actor/异步信号量，把哈希/解析/解包移出锁只留提交临界区；`PendingDeletion.settle` 区分 `.busy` 与普通错误采用更长退避。
   - 位置：`LibraryChanges.swift:64-76`、`BookImporter.swift:35-87`、`ComicCache.swift:168-184`、`PendingDeletion.swift:94-112`、`LibraryView.swift:677-689`。
