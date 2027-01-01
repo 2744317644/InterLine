@@ -119,7 +119,8 @@ public enum WebDAVXMLParser {
             qualifiedName qName: String?,
             attributes attributeDict: [String: String] = [:]
         ) {
-            let isDAV = namespaceURI == nil || namespaceURI == "DAV:"
+            // 无命名空间前缀的元素在部分平台上 namespaceURI 为 nil、部分为空串，二者都按无命名空间处理。
+            let isDAV = namespaceURI == nil || namespaceURI == "DAV:" || namespaceURI?.isEmpty == true
             davDepthStack.append(isDAV)
             textStack.append("")
             guard isDAV else { return }
