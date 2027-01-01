@@ -239,15 +239,15 @@ public final class WebDAVStore: ObservableObject, ReadingSyncTriggering {
         now: Date = Date()
     ) -> Bool {
         guard syncConfig.autoSyncOnExit, selectedSyncServer != nil else { return false }
-        if isSyncing || autoSyncTask != nil {
-            pendingAutoSync = true
-            return true
-        }
         if now.timeIntervalSince(lastForegroundSyncAt) < minimumInterval { return false }
         if let lastSyncedAt = syncConfig.lastSyncedAt, now.timeIntervalSince(lastSyncedAt) < minimumInterval {
             return false
         }
         lastForegroundSyncAt = now
+        if isSyncing || autoSyncTask != nil {
+            pendingAutoSync = true
+            return true
+        }
         scheduleAutoSync(container: container, delayMilliseconds: 0, needsBackgroundTask: false)
         return true
     }
@@ -305,8 +305,10 @@ public final class WebDAVStore: ObservableObject, ReadingSyncTriggering {
     public func syncProgressNow(
         container: ModelContainer
     ) async throws -> String {
-        // 已有同步在飞时等待其结束，再排队执行一次新的合并（手动同步返回真实结果而非伪“进行中”）。
-        while let existing = progressSyncTask {
+        // 已有同步在飞时等待其结束，再执行一次新的合并（手动同步返回真实结果而非伪“进行中”）。
+        // 注意只用一次等待而非 while 自旋：旧任务的清理发生在它自己的调用方恢复之后，
+        // 若这里反复检查已完成但尚未清理的旧任务，会忙等饿死主线程。
+        if let existing = progressSyncTask {
             _ = try? await existing.value
         }
         let token = UUID()

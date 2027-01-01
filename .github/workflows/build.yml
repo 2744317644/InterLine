@@ -9,6 +9,7 @@ on:
 jobs:
   build:
     runs-on: xcode-27
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -46,6 +47,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
 
       - name: Run settings and backup tests
+        timeout-minutes: 15
         run: |
           set -o pipefail
           xcodebuild test-without-building \
@@ -55,7 +57,10 @@ jobs:
             -clonedSourcePackagesDirPath .spm \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
             -resultBundlePath "$RUNNER_TEMP/InterLineTests.xcresult" \
-            -parallel-testing-enabled NO
+            -parallel-testing-enabled NO \
+            -test-timeouts-enabled YES \
+            -default-test-execution-time-allowance 120 \
+            -maximum-test-execution-time-allowance 240
 
       - name: Export reader panel test screenshots
         run: |
