@@ -791,6 +791,82 @@ final class WebDAVTests: XCTestCase {
         XCTAssertEqual(transport.requests.first?.url?.path, "/dav/InterLine/InterLine.json")
     }
 
+    /// CR-506：WebDAV 恢复时单本下载/校验失败只跳过该本，其余书仍正常恢复并写入摘要。
+    func testWebDAVRestoreSkipsCorruptBookWithoutVetoingLibrary() async throws {
+        let (defaults, suite) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let source = try makeContainer()
+        let context = ModelContext(source)
+        let goodData = Data("good-book-\(UUID().uuidString)".utf8)
+        let badData = Data("bad-book-\(UUID().uuidString)".utf8)
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("cr506-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let goodTemp = tempDir.appendingPathComponent("good.epub")
+        let badTemp = tempDir.appendingPathComponent("bad.epub")
+        try goodData.write(to: goodTemp)
+        try badData.write(to: badTemp)
+        let goodHash = try await BookStorage.sha256(of: goodTemp)
+        let badHash = try await BookStorage.sha256(of: badTemp)
+        try BookStorage.ensureDirectories()
+        let goodURL = BookStorage.fileURL(forHash: goodHash)
+        let badURL = BookStorage.fileURL(forHash: badHash)
+        try goodData.write(to: goodURL)
+        try badData.write(to: badURL)
+        defer {
+            try? FileManager.default.removeItem(at: goodURL)
+            try? FileManager.default.removeItem(at: badURL)
+        }
+        context.insert(Book(fileHash: goodHash, title: "完整的一本"))
+        context.insert(Book(fileHash: badHash, title: "损坏的一本"))
+        try context.save()
+
+        let backup = try LibraryBackup(context: context)
+        let directory = try await backup.export()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let manifestData = try Data(contentsOf: directory.appendingPathComponent("InterLine.json"))
+        let manifest = try JSONDecoder().decode(LibraryBackup.self, from: manifestData)
+        XCTAssertEqual(manifest.entries.count, 2)
+
+        // 模拟本机没有备份文件，恢复必须走云端下载。
+        try FileManager.default.removeItem(at: goodURL)
+        try FileManager.default.removeItem(at: badURL)
+
+        var stubs: [MockWebDAVTransport.Stub] = [.init(status: 200, body: manifestData)]
+        for entry in manifest.entries {
+            if entry.hash == goodHash {
+                stubs.append(.init(status: 200, body: goodData))
+                stubs.append(.init(status: 404)) // 主封面
+                stubs.append(.init(status: 404)) // 兼容旧封面
+            } else {
+                stubs.append(.init(status: 500)) // 第 1 次下载失败
+                stubs.append(.init(status: 500)) // 重试仍失败
+            }
+        }
+        let transport = MockWebDAVTransport(stubs)
+        let store = WebDAVStore(
+            defaults: defaults,
+            secrets: InMemoryWebDAVSecretStore(),
+            transportFactory: { _, _ in transport },
+            reloadDefaults: {}
+        )
+        let server = WebDAVServer(
+            name: "测试云",
+            baseURL: "https://dav.example.com/dav",
+            username: "tester",
+            rootPath: "/",
+            syncPath: "/InterLine"
+        )
+        store.saveServer(server, password: "pw")
+
+        let target = try makeContainer()
+        let summary = try await store.restoreLibraryFromWebDAV(container: target, onStatus: { _ in })
+        XCTAssertTrue(summary.contains("1 本下载校验失败已跳过"), summary)
+        XCTAssertTrue(summary.contains("损坏的一本"), summary)
+        let restored = try ModelContext(target).fetch(FetchDescriptor<Book>())
+        XCTAssertEqual(restored.map(\.title), ["完整的一本"])
+    }
+
     // MARK: - 设置搜索索引兼容性
 
     func testSettingsSearchIndexFindsWebDAVWithoutBreakingBackupPriority() {
