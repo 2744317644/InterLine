@@ -719,15 +719,15 @@ final class WebDAVTests: XCTestCase {
         let t0 = Date(timeIntervalSince1970: 1_767_000_000)
         let tNewer = t0.addingTimeInterval(3600)
         let localPrefs = LibraryBackup.PreferencesSnapshot(
+            comicTapZones: nil,
             appTheme: "light",
             displayHighRefreshLock: false,
-            comicDoubleTapZoom: true,
-            comicTapZones: nil
+            comicDoubleTapZoom: true
         )
         let remotePrefs = LibraryBackup.PreferencesSnapshot(
+            comicTapZones: Data("zones".utf8),
             appTheme: "dark",
             appTint: "松绿",
-            comicTapZones: Data("zones".utf8),
             displayHighRefreshLock: nil
         )
         let localSnap = WebDAVSyncSnapshot(version: 1, updatedAt: t0, books: [], records: [], preferences: localPrefs)

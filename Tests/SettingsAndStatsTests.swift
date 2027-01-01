@@ -572,7 +572,7 @@ final class SettingsAndStatsTests: XCTestCase {
             appTheme: "light", displayHighRefreshLock: false, comicDoubleTapZoom: true
         )
         let remote = LibraryBackup.PreferencesSnapshot(
-            appTheme: "dark", appTint: "松绿", comicTapZones: Data("zones".utf8)
+            comicTapZones: Data("zones".utf8), appTheme: "dark", appTint: "松绿"
         )
 
         let remoteNewer = LibraryBackup.PreferencesSnapshot.merge(
@@ -630,6 +630,7 @@ final class SettingsAndStatsTests: XCTestCase {
         do {
             _ = try await LibraryBackup.restore(
                 from: exported, container: target,
+                reloadDefaults: {},
                 commit: { _ in throw Failure.injected }
             )
             XCTFail("commit 失败必须抛出")
