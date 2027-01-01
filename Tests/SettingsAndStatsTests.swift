@@ -442,6 +442,53 @@ final class SettingsAndStatsTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: exportedURL) }
         XCTAssertTrue(FileManager.default.fileExists(atPath: exportedURL.path))
     }
+
+    /// CR-506：开启文件日志后超过 2MB 轮转到 interline-diag.1.log，当前文件受上限约束，追加与读取并发安全。
+    func testDiagnosticsLogFileRotationAndConcurrentRead() throws {
+        let prevEnabled = DiagnosticsLog.isFileLoggingEnabled
+        DiagnosticsLog.clear()
+        DiagnosticsLog.isFileLoggingEnabled = true
+        defer {
+            DiagnosticsLog.clear()
+            DiagnosticsLog.isFileLoggingEnabled = prevEnabled
+        }
+
+        let payload = String(repeating: "x", count: 4000)
+        for index in 0..<600 {
+            DiagnosticsLog.log(.lifecycle, "rotate-\(index)-\(payload)")
+        }
+        // collectRecentEvents 在串行 ioQueue 上同步，顺带排空已入队的落盘任务。
+        _ = DiagnosticsLog.collectRecentEvents()
+
+        let fm = FileManager.default
+        let rotated = DiagnosticsLog.fileURL.deletingLastPathComponent().appendingPathComponent("interline-diag.1.log")
+        XCTAssertTrue(fm.fileExists(atPath: rotated.path), "超过 2MB 应轮转到 interline-diag.1.log")
+        let currentSize = (try fm.attributesOfItem(atPath: DiagnosticsLog.fileURL.path)[.size] as? Int) ?? 0
+        XCTAssertGreaterThan(currentSize, 0)
+        XCTAssertLessThanOrEqual(currentSize, 2_000_000 + 8_192, "当前日志文件应受 2MB 上限约束")
+
+        let group = DispatchGroup()
+        let eventsLock = NSLock()
+        var snapshots: [[String]] = []
+        for worker in 0..<4 {
+            group.enter()
+            DispatchQueue.global().async {
+                for _ in 0..<5 {
+                    DiagnosticsLog.log(.lifecycle, "concurrent-\(worker)")
+                    let lines = DiagnosticsLog.collectRecentEvents()
+                    eventsLock.lock()
+                    snapshots.append(lines)
+                    eventsLock.unlock()
+                }
+                group.leave()
+            }
+        }
+        XCTAssertEqual(group.wait(timeout: .now() + 30), .success)
+        XCTAssertEqual(snapshots.count, 20)
+        let merged = DiagnosticsLog.collectRecentEvents().joined(separator: "\n")
+        XCTAssertTrue(merged.contains("concurrent-"), "并发追加的事件应出现在读取结果中")
+        XCTAssertTrue(merged.contains("rotate-599-"), "最新轮转批次的事件应保留在读取结果中")
+    }
     // MARK: - 阅读会话统计与月历图表
     func testReadingSessionCheckpointAndDurationCap() throws {
         var calendar = Calendar(identifier: .gregorian)
