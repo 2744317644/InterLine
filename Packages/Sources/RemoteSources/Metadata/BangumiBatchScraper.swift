@@ -118,7 +118,29 @@ public enum BangumiVolumeMatcher {
         return pool.first
     }
 
-    /// 从独立搜索结果中为单本书挑选高置信度匹配（若书名带卷号则要求精确卷号一致，避免误写入第 1 卷）。
+    /// CR-346：自动匹配必须通过书名相似度门槛，避免首次搜索的无关首条被永久写成已刮削。
+    public static func pickBestSeries(
+        from candidates: [BangumiSubjectSummary],
+        query: String,
+        contentKind: String
+    ) -> BangumiSubjectSummary? {
+        guard !candidates.isEmpty else { return nil }
+        let platformMatched = candidates.filter { matchesContentKind($0.platform, contentKind: contentKind) }
+        let pool = platformMatched.isEmpty ? candidates : platformMatched
+        let seriesOnly = pool.filter { $0.isSeries || ($0.volumeCount ?? 0) > 0 }
+        let ranked = BangumiClient.rankSeriesFirst(seriesOnly.isEmpty ? pool : seriesOnly)
+        var best: (item: BangumiSubjectSummary, score: Double)?
+        for candidate in ranked {
+            let score = titleSimilarity(query: query, candidate: candidate)
+            guard score >= 0.6 else { continue }
+            if best == nil || score > best!.score {
+                best = (candidate, score)
+            }
+        }
+        return best?.item
+    }
+
+    /// 从独立搜索结果中为单本书挑选高置信度匹配（书名相似度达标；若书名带卷号则要求精确卷号一致）。
     public static func pickBestStandaloneMatch(
         for title: String,
         contentKind: String,
@@ -128,10 +150,56 @@ public enum BangumiVolumeMatcher {
         let preferredPlatform = candidates.filter { matchesContentKind($0.platform, contentKind: contentKind) }
         let ordered = preferredPlatform + candidates.filter { !matchesContentKind($0.platform, contentKind: contentKind) }
 
+        let confident = ordered.filter { !$0.isSeries && titleSimilarity(query: title, candidate: $0) >= 0.6 }
         if let targetVolume = BangumiQueryNormalizer.extractVolumeNumber(from: title) {
-            return ordered.first { !$0.isSeries && $0.volumeNumber == targetVolume }
+            return confident.first { $0.volumeNumber == targetVolume }
         }
-        return ordered.first
+        return confident.first
+    }
+
+    /// CR-346：规范化书名相似度（0...1）。包含关系按长度比，其余用字符二元组 Dice 系数。
+    public static func titleSimilarity(query: String, candidate: BangumiSubjectSummary) -> Double {
+        let rawQuery = canonicalText(query)
+        let normalizedQuery = canonicalText(BangumiQueryNormalizer.normalizedQuery(from: query))
+        let queries = [rawQuery, normalizedQuery].filter { !$0.isEmpty }
+        let names = [candidate.displayTitle, candidate.name, candidate.nameCN]
+            .map(canonicalText)
+            .filter { !$0.isEmpty }
+        var best = 0.0
+        for q in queries {
+            for name in names {
+                best = max(best, textSimilarity(q, name))
+            }
+        }
+        return best
+    }
+
+    static func textSimilarity(_ a: String, _ b: String) -> Double {
+        guard !a.isEmpty, !b.isEmpty else { return 0 }
+        if a == b { return 1 }
+        let shorter = a.count <= b.count ? a : b
+        let longer = a.count <= b.count ? b : a
+        if longer.contains(shorter) {
+            return Double(shorter.count) / Double(longer.count)
+        }
+        let left = bigrams(of: a)
+        let right = bigrams(of: b)
+        guard !left.isEmpty, !right.isEmpty else { return 0 }
+        var remaining = right
+        var overlap = 0
+        for gram in left {
+            if let index = remaining.firstIndex(of: gram) {
+                remaining.remove(at: index)
+                overlap += 1
+            }
+        }
+        return 2.0 * Double(overlap) / Double(left.count + right.count)
+    }
+
+    private static func bigrams(of text: String) -> [String] {
+        let chars = Array(text)
+        guard chars.count >= 2 else { return chars.isEmpty ? [] : [text] }
+        return (0..<(chars.count - 1)).map { String(chars[$0...$0 + 1]) }
     }
 
     /// 合并单本书籍草稿：只补空字段、不覆盖本地书名与已有高清封面，并记录 Bangumi 条目 ID。
@@ -244,14 +312,33 @@ public final class BangumiBatchScrapeController: ObservableObject {
     @Published public private(set) var updatedFoldersCount = 0
     @Published public private(set) var skippedCount = 0
     @Published public private(set) var failedCount = 0
+    @Published public private(set) var networkFailureCount = 0
+    @Published public private(set) var storageFailureCount = 0
+    @Published public private(set) var notFoundCount = 0
     @Published public private(set) var currentItemTitle = ""
     @Published public private(set) var unmatchedItems: [String] = []
+    @Published public private(set) var pendingManualItems: [String] = []
 
+    private enum BookScrapeOutcome {
+        case updated
+        case notFound
+        case networkFailed
+        case storageFailed
+    }
+
+    private let client: BangumiClient
     private var task: Task<Void, Never>?
+    private var generation = UUID()
     private var seriesVolumesCache: [Int: [BangumiSubjectSummary]] = [:]
     private var standaloneSearchCache: [String: [BangumiSubjectSummary]] = [:]
 
+    public init(client: BangumiClient = .shared) {
+        self.client = client
+    }
+
     public var isRunning: Bool { phase == .running }
+
+    public var pendingManualCount: Int { pendingManualItems.count }
 
     public var progress: Double {
         guard totalCount > 0 else { return 0 }
@@ -259,10 +346,8 @@ public final class BangumiBatchScrapeController: ObservableObject {
     }
 
     public func cancel() {
+        guard phase == .running else { return }
         task?.cancel()
-        if phase == .running {
-            phase = .cancelled
-        }
     }
 
     /// 批量刮削单个系列文件夹：自动关联/补齐系列信息，并按卷号逐本刮削文件夹内单行本。
@@ -274,13 +359,15 @@ public final class BangumiBatchScrapeController: ObservableObject {
     ) {
         resetCounters()
         phase = .running
+        let token = generation
         task = Task { [weak self] in
             guard let self else { return }
             await self.runFolderBatch(
                 folderID: folderID,
                 skipScraped: skipScraped,
                 preferredSeriesName: preferredSeriesName,
-                container: container
+                container: container,
+                generation: token
             )
         }
     }
@@ -293,14 +380,17 @@ public final class BangumiBatchScrapeController: ObservableObject {
     ) {
         resetCounters()
         phase = .running
+        let token = generation
         task = Task { [weak self] in
             guard let self else { return }
-            await self.runLibraryBatch(includeFolders: includeFolders, skipScraped: skipScraped, container: container)
+            await self.runLibraryBatch(includeFolders: includeFolders, skipScraped: skipScraped, container: container, generation: token)
         }
     }
 
     private func resetCounters() {
+        generation = UUID()
         task?.cancel()
+        task = nil
         seriesVolumesCache.removeAll()
         standaloneSearchCache.removeAll()
         totalCount = 0
@@ -309,8 +399,68 @@ public final class BangumiBatchScrapeController: ObservableObject {
         updatedFoldersCount = 0
         skippedCount = 0
         failedCount = 0
+        networkFailureCount = 0
+        storageFailureCount = 0
+        notFoundCount = 0
         currentItemTitle = ""
         unmatchedItems = []
+        pendingManualItems = []
+    }
+
+    /// 旧任务在重置/取消后不得再写入共享进度或落库。
+    private func isStale(_ token: UUID) -> Bool {
+        generation != token
+    }
+
+    private func stopIfNeeded(_ token: UUID) -> Bool {
+        if generation != token {
+            return true
+        }
+        if Task.isCancelled {
+            task = nil
+            phase = .cancelled
+            return true
+        }
+        return false
+    }
+
+    private func finish(_ token: UUID, phase: Phase) {
+        guard generation == token else { return }
+        task = nil
+        if Task.isCancelled {
+            self.phase = .cancelled
+        } else {
+            self.phase = phase
+        }
+    }
+
+    private func countFailure(_ error: Error) {
+        if error is BangumiError || error is URLError {
+            networkFailureCount += 1
+        } else {
+            storageFailureCount += 1
+        }
+        failedCount += 1
+    }
+
+    private func record(_ outcome: BookScrapeOutcome, title: String) {
+        switch outcome {
+        case .updated:
+            updatedBooksCount += 1
+        case .notFound:
+            notFoundCount += 1
+            failedCount += 1
+            unmatchedItems.append(title)
+            pendingManualItems.append(title)
+        case .networkFailed:
+            networkFailureCount += 1
+            failedCount += 1
+            unmatchedItems.append(title)
+        case .storageFailed:
+            storageFailureCount += 1
+            failedCount += 1
+            unmatchedItems.append(title)
+        }
     }
 
     // MARK: - 文件夹批量刮削
@@ -319,12 +469,13 @@ public final class BangumiBatchScrapeController: ObservableObject {
         folderID: UUID,
         skipScraped: Bool,
         preferredSeriesName: String?,
-        container: ModelContainer
+        container: ModelContainer,
+        generation token: UUID
     ) async {
         do {
             let context = ModelContext(container)
             guard let folder = try context.fetch(FetchDescriptor<BookFolder>()).first(where: { $0.id == folderID }) else {
-                phase = .failed("未找到该系列文件夹。")
+                finish(token, phase: .failed("未找到该系列文件夹。"))
                 return
             }
             let folderBooks = try context.fetch(FetchDescriptor<Book>())
@@ -336,8 +487,12 @@ public final class BangumiBatchScrapeController: ObservableObject {
             let existingSubjectID = folder.bangumiSubjectID
             let folderNeedsMetadata = !folder.hasScrapedMetadata
             let existingFolderDraft = FolderMetadataDraft(folder: folder)
-
-            totalCount = folderBooks.count + (folderNeedsMetadata ? 1 : 0)
+            let pendingBooks = folderBooks.filter { !(skipScraped && $0.hasScrapedMetadata) }
+            totalCount = pendingBooks.count + (folderNeedsMetadata ? 1 : 0)
+            if totalCount == 0 {
+                finish(token, phase: .completed)
+                return
+            }
 
             // 1) 定位系列主条目 ID（若文件夹尚未刮削，先自动检索并写入系列信息）
             var seriesID = existingSubjectID
@@ -347,8 +502,8 @@ public final class BangumiBatchScrapeController: ObservableObject {
             if seriesID == nil {
                 currentItemTitle = "定位系列：\(folderName)"
                 let searchResults = try await throttledSearch(keyword: folderName, preferSeries: true)
-                guard !Task.isCancelled else { phase = .cancelled; return }
-                if let matchedSeries = BangumiVolumeMatcher.pickBestSeries(from: searchResults, contentKind: folderKind) {
+                if stopIfNeeded(token) { return }
+                if let matchedSeries = BangumiVolumeMatcher.pickBestSeries(from: searchResults, query: folderName, contentKind: folderKind) {
                     seriesID = matchedSeries.id
                     if inheritedPlatform.isEmpty { inheritedPlatform = matchedSeries.platform }
                     if !matchedSeries.displayTitle.isEmpty {
@@ -360,40 +515,64 @@ public final class BangumiBatchScrapeController: ObservableObject {
             if folderNeedsMetadata {
                 if let resolvedID = seriesID {
                     currentItemTitle = "刮削系列：\(folderName)"
-                    if let detail = try? await throttledFetchDetail(id: resolvedID) {
-                        guard !Task.isCancelled else { phase = .cancelled; return }
+                    do {
+                        let detail = try await throttledFetchDetail(id: resolvedID)
+                        if stopIfNeeded(token) { return }
                         let merged = BangumiVolumeMatcher.mergeFolderDraft(existing: existingFolderDraft, detail: detail)
-                        try? FolderChanges.updateMetadata(folderID, draft: merged, in: container)
+                        try FolderChanges.updateMetadata(
+                            folderID,
+                            draft: merged,
+                            in: container,
+                            bangumiMatchConfirmed: false,
+                            bangumiMatchSource: "auto"
+                        )
                         if inheritedPlatform.isEmpty { inheritedPlatform = detail.platform ?? "" }
                         if !detail.displayTitle.isEmpty {
                             canonicalSeriesName = detail.displayTitle
                         }
                         updatedFoldersCount += 1
+                    } catch is CancellationError {
+                        _ = stopIfNeeded(token)
+                        return
+                    } catch {
+                        if stopIfNeeded(token) { return }
+                        countFailure(error)
                     }
+                } else {
+                    pendingManualItems.append("系列：\(folderName)")
                 }
                 processedCount += 1
             }
 
-            guard !Task.isCancelled else { phase = .cancelled; return }
+            if stopIfNeeded(token) { return }
 
             guard let resolvedSeriesID = seriesID else {
                 for book in folderBooks {
-                    unmatchedItems.append(book.title)
-                    failedCount += 1
-                    processedCount += 1
+                    if skipScraped && book.hasScrapedMetadata {
+                        skippedCount += 1
+                        processedCount += 1
+                    } else {
+                        pendingManualItems.append(book.title)
+                        unmatchedItems.append(book.title)
+                        processedCount += 1
+                    }
                 }
-                phase = .completed
+                finish(token, phase: .completed)
                 return
             }
 
             // 2) 拉取系列下所有单行本（直接基于已选中的 Bangumi 系列主条目 ID，不受本地译名差异影响）
             currentItemTitle = "拉取「\(canonicalSeriesName)」单行本列表…"
-            let volumes = await cachedVolumes(for: resolvedSeriesID, inheritedPlatform: inheritedPlatform)
-            guard !Task.isCancelled else { phase = .cancelled; return }
+            guard let volumes = await cachedVolumes(for: resolvedSeriesID, inheritedPlatform: inheritedPlatform, generation: token) else {
+                if stopIfNeeded(token) { return }
+                finish(token, phase: .failed("无法获取系列单行本列表，请稍后重试。"))
+                return
+            }
+            if stopIfNeeded(token) { return }
 
             let siblingTitles = folderBooks.map(\.title)
             for book in folderBooks {
-                guard !Task.isCancelled else { phase = .cancelled; return }
+                if stopIfNeeded(token) { return }
                 currentItemTitle = book.title
 
                 if skipScraped && book.hasScrapedMetadata {
@@ -413,8 +592,13 @@ public final class BangumiBatchScrapeController: ObservableObject {
                 if matchedID == nil,
                    let targetVolume = BangumiQueryNormalizer.extractVolumeNumber(from: book.title) {
                     let seriesQuery = "\(canonicalSeriesName) \(targetVolume)"
-                    let candidates = await cachedStandaloneSearch(query: seriesQuery)
-                    guard !Task.isCancelled else { phase = .cancelled; return }
+                    guard let candidates = await cachedStandaloneSearch(query: seriesQuery, generation: token) else {
+                        if stopIfNeeded(token) { return }
+                        failedCount += 1
+                        processedCount += 1
+                        continue
+                    }
+                    if stopIfNeeded(token) { return }
                     if let fallback = BangumiVolumeMatcher.pickBestStandaloneMatch(
                         for: seriesQuery,
                         contentKind: book.contentKind,
@@ -426,34 +610,30 @@ public final class BangumiBatchScrapeController: ObservableObject {
 
                 guard let subjectID = matchedID else {
                     unmatchedItems.append(book.title)
+                    pendingManualItems.append(book.title)
                     failedCount += 1
                     processedCount += 1
                     continue
                 }
 
-                let ok = await scrapeAndSaveBook(
+                let outcome = await scrapeAndSaveBook(
                     book: book,
                     subjectID: subjectID,
                     fallbackSeriesName: canonicalSeriesName,
-                    container: container
+                    container: container,
+                    generation: token
                 )
-                guard !Task.isCancelled else { phase = .cancelled; return }
-                if ok {
-                    updatedBooksCount += 1
-                } else {
-                    unmatchedItems.append(book.title)
-                    failedCount += 1
-                }
+                if stopIfNeeded(token) { return }
+                record(outcome, title: book.title)
                 processedCount += 1
             }
 
-            phase = Task.isCancelled ? .cancelled : .completed
+            finish(token, phase: .completed)
+        } catch is CancellationError {
+            _ = stopIfNeeded(token)
         } catch {
-            if Task.isCancelled {
-                phase = .cancelled
-            } else {
-                phase = .failed(error.localizedDescription)
-            }
+            if stopIfNeeded(token) { return }
+            finish(token, phase: .failed(error.localizedDescription))
         }
     }
 
@@ -462,7 +642,8 @@ public final class BangumiBatchScrapeController: ObservableObject {
     private func runLibraryBatch(
         includeFolders: Bool,
         skipScraped: Bool,
-        container: ModelContainer
+        container: ModelContainer,
+        generation token: UUID
     ) async {
         do {
             let context = ModelContext(container)
@@ -471,51 +652,62 @@ public final class BangumiBatchScrapeController: ObservableObject {
             let books = try context.fetch(FetchDescriptor<Book>())
                 .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
 
-            let targetFolders = includeFolders ? folders : []
+            let targetFolders = (includeFolders ? folders : []).filter { !(skipScraped && $0.hasScrapedMetadata) }
+            let targetBooks = books.filter { !(skipScraped && $0.hasScrapedMetadata) }
+            let skippedTotal = (books.count - targetBooks.count) + ((includeFolders ? folders.count : 0) - targetFolders.count)
+            skippedCount += skippedTotal
+            processedCount += skippedTotal
             totalCount = targetFolders.count + books.count
 
-            let folderByID: [UUID: BookFolder] = Dictionary(uniqueKeysWithValues: folders.map { ($0.id, $0) })
+            let folderByID: [UUID: BookFolder] = Dictionary(
+                folders.map { ($0.id, $0) },
+                uniquingKeysWith: { first, _ in first }
+            )
             var resolvedSeriesByFolderID: [UUID: (subjectID: Int, name: String, platform: String)] = [:]
             for folder in folders {
-                if let subjectID = folder.bangumiSubjectID {
+                if let subjectID = folder.bangumiSubjectID, folder.isBangumiConfirmed {
                     resolvedSeriesByFolderID[folder.id] = (subjectID, folder.name, folder.trimmedPlatform ?? "")
                 }
             }
 
             // Phase 1: 系列文件夹刮削（同时为该文件夹内的单行本建立系列缓存）
             for folder in targetFolders {
-                guard !Task.isCancelled else { phase = .cancelled; return }
+                if stopIfNeeded(token) { return }
                 currentItemTitle = "系列：\(folder.name)"
-
-                if skipScraped && folder.hasScrapedMetadata {
-                    skippedCount += 1
-                    processedCount += 1
-                    continue
-                }
-
-                let searchResults = (try? await throttledSearch(keyword: folder.name, preferSeries: true)) ?? []
-                guard !Task.isCancelled else { phase = .cancelled; return }
-
-                if let matchedSeries = BangumiVolumeMatcher.pickBestSeries(from: searchResults, contentKind: folder.contentKind),
-                   let detail = try? await throttledFetchDetail(id: matchedSeries.id) {
-                    guard !Task.isCancelled else { phase = .cancelled; return }
+                do {
+                    let searchResults = try await throttledSearch(keyword: folder.name, preferSeries: true)
+                    if stopIfNeeded(token) { return }
+                    guard let matchedSeries = BangumiVolumeMatcher.pickBestSeries(from: searchResults, query: folder.name, contentKind: folder.contentKind) else {
+                        pendingManualItems.append("系列：\(folder.name)")
+                        failedCount += 1
+                        processedCount += 1
+                        continue
+                    }
+                    let detail = try await throttledFetchDetail(id: matchedSeries.id)
+                    if stopIfNeeded(token) { return }
                     let merged = BangumiVolumeMatcher.mergeFolderDraft(
                         existing: FolderMetadataDraft(folder: folder),
                         detail: detail
                     )
-                    if (try? FolderChanges.updateMetadata(folder.id, draft: merged, in: container)) != nil {
-                        updatedFoldersCount += 1
-                        resolvedSeriesByFolderID[folder.id] = (
-                            detail.id,
-                            folder.name,
-                            detail.platform ?? matchedSeries.platform
-                        )
-                    } else {
-                        failedCount += 1
-                    }
-                } else {
-                    unmatchedItems.append("系列：\(folder.name)")
-                    failedCount += 1
+                    try FolderChanges.updateMetadata(
+                        folder.id,
+                        draft: merged,
+                        in: container,
+                        bangumiMatchConfirmed: false,
+                        bangumiMatchSource: "auto"
+                    )
+                    updatedFoldersCount += 1
+                    resolvedSeriesByFolderID[folder.id] = (
+                        detail.id,
+                        folder.name,
+                        detail.platform ?? matchedSeries.platform
+                    )
+                } catch is CancellationError {
+                    _ = stopIfNeeded(token)
+                    return
+                } catch {
+                    if stopIfNeeded(token) { return }
+                    countFailure(error)
                 }
                 processedCount += 1
             }
@@ -529,37 +721,30 @@ public final class BangumiBatchScrapeController: ObservableObject {
             }
 
             // Phase 2: 逐本刮削未刮削书籍
-            for book in books {
-                guard !Task.isCancelled else { phase = .cancelled; return }
+            for book in targetBooks {
+                if stopIfNeeded(token) { return }
                 currentItemTitle = book.title
-
-                if skipScraped && book.hasScrapedMetadata {
-                    skippedCount += 1
-                    processedCount += 1
-                    continue
-                }
 
                 var matchedSubjectID: Int?
                 var fallbackSeriesName: String?
 
                 // 优先走所属系列文件夹的单行本精确映射
                 if let folderID = book.folderID {
-                    let folderName = folderByID[folderID]?.name
-                    fallbackSeriesName = folderName
+                    fallbackSeriesName = folderByID[folderID]?.name
 
                     if let seriesInfo = resolvedSeriesByFolderID[folderID] {
-                        let volumes = await cachedVolumes(
-                            for: seriesInfo.subjectID,
-                            inheritedPlatform: seriesInfo.platform
-                        )
-                        guard !Task.isCancelled else { phase = .cancelled; return }
-                        if let match = BangumiVolumeMatcher.matchBook(
-                            title: book.title,
-                            in: volumes,
-                            seriesTitle: seriesInfo.name,
-                            siblingTitles: siblingTitlesByFolder[folderID] ?? [book.title]
-                        ) {
-                            matchedSubjectID = match.id
+                        if let volumes = await cachedVolumes(for: seriesInfo.subjectID, inheritedPlatform: seriesInfo.platform, generation: token) {
+                            if stopIfNeeded(token) { return }
+                            if let match = BangumiVolumeMatcher.matchBook(
+                                title: book.title,
+                                in: volumes,
+                                seriesTitle: seriesInfo.name,
+                                siblingTitles: siblingTitlesByFolder[folderID] ?? [book.title]
+                            ) {
+                                matchedSubjectID = match.id
+                            }
+                        } else if stopIfNeeded(token) {
+                            return
                         }
                     }
                 }
@@ -568,50 +753,52 @@ public final class BangumiBatchScrapeController: ObservableObject {
                 if matchedSubjectID == nil {
                     let query = BangumiQueryNormalizer.initialSearchQuery(from: book.title)
                     if !query.isEmpty {
-                        let candidates = await cachedStandaloneSearch(query: query)
-                        guard !Task.isCancelled else { phase = .cancelled; return }
-                        if let match = BangumiVolumeMatcher.pickBestStandaloneMatch(
-                            for: book.title,
-                            contentKind: book.contentKind,
-                            candidates: candidates
-                        ) {
-                            matchedSubjectID = match.id
+                        if let candidates = await cachedStandaloneSearch(query: query, generation: token) {
+                            if stopIfNeeded(token) { return }
+                            if let match = BangumiVolumeMatcher.pickBestStandaloneMatch(
+                                for: book.title,
+                                contentKind: book.contentKind,
+                                candidates: candidates
+                            ) {
+                                matchedSubjectID = match.id
+                            }
+                        } else {
+                            if stopIfNeeded(token) { return }
+                            failedCount += 1
+                            processedCount += 1
+                            continue
                         }
                     }
                 }
 
-                guard !Task.isCancelled else { phase = .cancelled; return }
+                if stopIfNeeded(token) { return }
 
                 guard let subjectID = matchedSubjectID else {
                     unmatchedItems.append(book.title)
+                    pendingManualItems.append(book.title)
                     failedCount += 1
                     processedCount += 1
                     continue
                 }
 
-                let ok = await scrapeAndSaveBook(
+                let outcome = await scrapeAndSaveBook(
                     book: book,
                     subjectID: subjectID,
                     fallbackSeriesName: fallbackSeriesName,
-                    container: container
+                    container: container,
+                    generation: token
                 )
-                guard !Task.isCancelled else { phase = .cancelled; return }
-                if ok {
-                    updatedBooksCount += 1
-                } else {
-                    unmatchedItems.append(book.title)
-                    failedCount += 1
-                }
+                if stopIfNeeded(token) { return }
+                record(outcome, title: book.title)
                 processedCount += 1
             }
 
-            phase = Task.isCancelled ? .cancelled : .completed
+            finish(token, phase: .completed)
+        } catch is CancellationError {
+            _ = stopIfNeeded(token)
         } catch {
-            if Task.isCancelled {
-                phase = .cancelled
-            } else {
-                phase = .failed(error.localizedDescription)
-            }
+            if stopIfNeeded(token) { return }
+            finish(token, phase: .failed(error.localizedDescription))
         }
     }
 
@@ -621,95 +808,122 @@ public final class BangumiBatchScrapeController: ObservableObject {
         book: Book,
         subjectID: Int,
         fallbackSeriesName: String?,
-        container: ModelContainer
-    ) async -> Bool {
-        guard let detail = try? await throttledFetchDetail(id: subjectID) else {
-            return false
+        container: ModelContainer,
+        generation token: UUID
+    ) async -> BookScrapeOutcome {
+        let detail: BangumiSubjectDetail
+        do {
+            detail = try await throttledFetchDetail(id: subjectID)
+        } catch is CancellationError {
+            return .networkFailed
+        } catch BangumiError.httpStatus(404) {
+            return .notFound
+        } catch {
+            return .networkFailed
         }
-        guard !Task.isCancelled else { return false }
+        if stopIfNeeded(token) { return .networkFailed }
 
         var coverData: Data?
         if !book.hasCover, let coverURL = detail.coverURL {
-            coverData = try? await BangumiClient.shared.downloadCover(from: coverURL)
+            do {
+                coverData = try await client.downloadCover(from: coverURL)
+            } catch is CancellationError {
+                return .networkFailed
+            } catch {
+                coverData = nil
+            }
         }
         // 封面下载可能耗时数十秒：用户点停止或关闭界面后不得再落库覆盖草稿。
-        guard !Task.isCancelled else { return false }
+        if stopIfNeeded(token) { return .networkFailed }
+
+        // 落库前重新读取最新书籍，避免用任务开始时的旧快照覆盖用户在等待期间的手工编辑。
+        let freshBook: Book
+        do {
+            let context = ModelContext(container)
+            guard let fetched = try context.fetch(FetchDescriptor<Book>()).first(where: { $0.id == book.id }) else {
+                return .storageFailed
+            }
+            freshBook = fetched
+        } catch {
+            return .storageFailed
+        }
+        if stopIfNeeded(token) { return .networkFailed }
 
         let merged = BangumiVolumeMatcher.mergeBookDraft(
-            existing: BookMetadataDraft(book: book),
+            existing: BookMetadataDraft(book: freshBook),
             detail: detail,
             fallbackSeriesName: fallbackSeriesName,
-            hasExistingCover: book.hasCover,
+            hasExistingCover: freshBook.hasCover,
             downloadedCover: coverData
         )
         do {
-            try BookMetadataChanges.save(bookID: book.id, draft: merged, in: container)
-            return true
+            try BookMetadataChanges.save(
+                bookID: freshBook.id,
+                draft: merged,
+                in: container,
+                bangumiMatchConfirmed: false,
+                bangumiMatchSource: "auto"
+            )
+            return .updated
         } catch {
-            return false
+            return .storageFailed
         }
     }
 
-    private func cachedVolumes(for seriesID: Int, inheritedPlatform: String) async -> [BangumiSubjectSummary] {
+    /// 仅成功时写缓存；失败返回 nil 交由调用方区分网络失败与未匹配。
+    private func cachedVolumes(
+        for seriesID: Int,
+        inheritedPlatform: String,
+        generation token: UUID
+    ) async -> [BangumiSubjectSummary]? {
         if let cached = seriesVolumesCache[seriesID] {
             return cached
         }
-        await politePause()
-        let relations = (try? await retryOnRateLimit {
-            try await BangumiClient.shared.fetchRelatedSubjects(
+        do {
+            let relations = try await client.fetchRelatedSubjects(
                 subjectID: seriesID,
                 inheritedPlatform: inheritedPlatform
             )
-        }) ?? BangumiSubjectRelations(volumes: [], parentSeriesID: nil)
-        guard !Task.isCancelled else { return [] }
-        seriesVolumesCache[seriesID] = relations.volumes
-        return relations.volumes
+            if stopIfNeeded(token) { return nil }
+            seriesVolumesCache[seriesID] = relations.volumes
+            return relations.volumes
+        } catch is CancellationError {
+            _ = stopIfNeeded(token)
+            return nil
+        } catch {
+            if stopIfNeeded(token) { return nil }
+            networkFailureCount += 1
+            return nil
+        }
     }
 
-    private func cachedStandaloneSearch(query: String) async -> [BangumiSubjectSummary] {
+    private func cachedStandaloneSearch(query: String, generation token: UUID) async -> [BangumiSubjectSummary]? {
         let key = query.lowercased()
         if let cached = standaloneSearchCache[key] {
             return cached
         }
-        let results = (try? await throttledSearch(keyword: query, preferSeries: false)) ?? []
-        guard !Task.isCancelled else { return [] }
-        standaloneSearchCache[key] = results
-        return results
+        do {
+            let results = try await throttledSearch(keyword: query, preferSeries: false)
+            if stopIfNeeded(token) { return nil }
+            standaloneSearchCache[key] = results
+            return results
+        } catch is CancellationError {
+            _ = stopIfNeeded(token)
+            return nil
+        } catch {
+            if stopIfNeeded(token) { return nil }
+            networkFailureCount += 1
+            return nil
+        }
     }
 
     private func throttledSearch(keyword: String, preferSeries: Bool) async throws -> [BangumiSubjectSummary] {
         try Task.checkCancellation()
-        await politePause()
-        try Task.checkCancellation()
-        return try await retryOnRateLimit {
-            try await BangumiClient.shared.searchBooks(keyword: keyword, preferSeries: preferSeries)
-        }
+        return try await client.searchBooks(keyword: keyword, preferSeries: preferSeries)
     }
 
     private func throttledFetchDetail(id: Int) async throws -> BangumiSubjectDetail {
         try Task.checkCancellation()
-        await politePause()
-        try Task.checkCancellation()
-        return try await retryOnRateLimit {
-            try await BangumiClient.shared.fetchDetail(id: id)
-        }
-    }
-
-    private func politePause() async {
-        guard !Task.isCancelled else { return }
-        try? await Task.sleep(nanoseconds: 320_000_000)
-    }
-
-    private func retryOnRateLimit<T>(_ operation: () async throws -> T) async throws -> T {
-        do {
-            return try await operation()
-        } catch BangumiError.httpStatus(429) {
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
-            guard !Task.isCancelled else { throw CancellationError() }
-            return try await operation()
-        }
-    }
-
-    public init() {
+        return try await client.fetchDetail(id: id)
     }
 }

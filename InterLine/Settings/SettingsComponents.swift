@@ -131,10 +131,13 @@ struct StorageBreakdown: Equatable, Sendable {
         let fontsDir = ImportedFont.directory
         return await Task.detached(priority: .utility) {
             func bytes(in directory: URL) -> Int64 {
-                let files = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: [.fileSizeKey])
+                let files = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey, .totalFileAllocatedSizeKey])
                 var total: Int64 = 0
                 while let file = files?.nextObject() as? URL {
-                    total += Int64((try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+                    // CR-413：目录自身不占文件字节；优先使用磁盘实际分配大小。
+                    let values = try? file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .totalFileAllocatedSizeKey])
+                    guard values?.isRegularFile == true else { continue }
+                    total += Int64(values?.totalFileAllocatedSize ?? values?.fileSize ?? 0)
                 }
                 return total
             }

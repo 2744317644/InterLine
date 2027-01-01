@@ -292,9 +292,12 @@ private struct ReaderContent: View {
                 .preferredColorScheme(controlsScheme)
         }
         .sheet(item: $viewModel.footnote) { footnote in
-            FootnotePopupView(footnote: footnote) {
-                viewModel.go(to: footnote.link)
-            }
+            // CR-408：关闭弹窗即回到打开脚注前的阅读位置，不再跳到注释本体而丢失返回位置。
+            FootnotePopupView(
+                footnote: footnote,
+                publication: viewModel.publication,
+                colorScheme: controlsScheme
+            ) {}
             .preferredColorScheme(controlsScheme)
         }
         .sheet(isPresented: $isSettingsPresented) {

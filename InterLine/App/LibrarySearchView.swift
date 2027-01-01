@@ -23,7 +23,7 @@ struct LibrarySearchView: View {
     }
 
     private var folderNames: [UUID: String] {
-        Dictionary(uniqueKeysWithValues: visibleFolders.map { ($0.id, $0.name) })
+        Dictionary(visibleFolders.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
     }
 
     private var recentBooks: [Book] {

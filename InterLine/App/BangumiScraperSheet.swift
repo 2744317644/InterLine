@@ -26,6 +26,7 @@ struct BangumiScraperSheet: View {
     @State private var hasSearched = false
     @State private var errorMessage: String?
     @State private var searchTask: Task<Void, Never>?
+    @State private var isApplyBusy = false
 
     init(
         initialQuery: String,
@@ -69,6 +70,7 @@ struct BangumiScraperSheet: View {
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("取消") { dismiss() }
+                            .disabled(isApplyBusy)
                     }
                     ToolbarItem(placement: .topBarTrailing) {
                         Button("搜索") { runSearch(query) }
@@ -79,6 +81,7 @@ struct BangumiScraperSheet: View {
                     BangumiApplyView(
                         subject: subject,
                         preferredVolume: activeVolumeHint,
+                        isApplying: $isApplyBusy,
                         currentDraft: currentDraft,
                         hasExistingCover: hasExistingCover
                     ) { updatedDraft in
@@ -384,6 +387,7 @@ struct BangumiResultRow: View {
 private struct BangumiApplyView: View {
     let subject: BangumiSubjectSummary
     let preferredVolume: Int?
+    @Binding var isApplying: Bool
     let currentDraft: BookMetadataDraft
     let hasExistingCover: Bool
     let onConfirm: (BookMetadataDraft) -> Void
@@ -391,7 +395,6 @@ private struct BangumiApplyView: View {
     @State private var detail: BangumiSubjectDetail?
     @State private var relatedVolumes: [BangumiSubjectSummary] = []
     @State private var isLoading = true
-    @State private var isApplying = false
     @State private var applyTask: Task<Void, Never>?
     @State private var errorMessage: String?
 

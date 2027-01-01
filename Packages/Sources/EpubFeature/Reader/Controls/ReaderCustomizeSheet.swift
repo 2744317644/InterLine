@@ -663,7 +663,7 @@ private struct ReaderCustomizeSettingsView: View {
 
     private var currentFontLabel: String {
         if store.settings.usePublisherStyles { return "原始" }
-        if let imported = store.settings.importedFont { return imported.name }
+        if let imported = store.settings.importedFont, imported.url != nil { return imported.name }
         return store.settings.font.displayName
     }
 

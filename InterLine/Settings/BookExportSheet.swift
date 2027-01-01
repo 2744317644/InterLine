@@ -57,7 +57,7 @@ struct BookExportSheet: View {
     }
 
     private var folderNameByID: [UUID: String] {
-        Dictionary(uniqueKeysWithValues: allFolders.map { ($0.id, $0.name) })
+        Dictionary(allFolders.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
     }
 
     private var targetBooks: [Book] {

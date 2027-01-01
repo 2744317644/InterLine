@@ -160,11 +160,13 @@ public struct ReaderFontChips: View {
     public var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                if let imported = settings.importedFont {
-                    chip(imported.name, font: .custom(imported.name, size: 15), isSelected: true) {}
+                if let imported = settings.importedFont, imported.url != nil {
+                    chip(imported.name, font: .custom(imported.name, size: 15), isSelected: true) {
+                        imported.registerPreview()
+                    }
                 }
                 ForEach(ReaderFont.allCases) { font in
-                    let selected = settings.importedFont == nil && settings.font == font
+                    let selected = settings.importedFont?.url == nil && settings.font == font
                     chip(font.displayName, font: previewFont(font), isSelected: selected) {
                         if !selected { tapTick += 1 }
                         var updated = settings

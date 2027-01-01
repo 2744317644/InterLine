@@ -105,7 +105,9 @@ public enum FolderChanges {
         _ id: UUID,
         draft: FolderMetadataDraft,
         in container: ModelContainer,
-        save: (ModelContext) throws -> Void = { try $0.save() }
+        save: (ModelContext) throws -> Void = { try $0.save() },
+        bangumiMatchConfirmed: Bool? = nil,
+        bangumiMatchSource: String? = nil
     ) throws {
         let name = draft.trimmedName
         guard !name.isEmpty else { throw Failure.emptyName }
@@ -121,7 +123,16 @@ public enum FolderChanges {
         folder.platform = BookMetadataDraft.clean(draft.platform)
         folder.summary = BookMetadataDraft.clean(draft.summary)
         folder.bangumiScore = draft.bangumiScore
+        let previousSubjectID = folder.bangumiSubjectID
         folder.bangumiSubjectID = draft.bangumiSubjectID
+        if let bangumiMatchConfirmed {
+            folder.bangumiMatchConfirmed = bangumiMatchConfirmed
+            folder.bangumiMatchSource = bangumiMatchSource
+        } else if let currentSubjectID = folder.bangumiSubjectID,
+                  currentSubjectID != previousSubjectID || folder.bangumiMatchConfirmed == false {
+            folder.bangumiMatchConfirmed = true
+            folder.bangumiMatchSource = bangumiMatchSource ?? "manual"
+        }
         do { try save(context) } catch { context.rollback(); throw error }
     }
 

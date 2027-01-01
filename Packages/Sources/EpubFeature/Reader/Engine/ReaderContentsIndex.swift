@@ -3,7 +3,14 @@ import ReadiumShared
 
 public enum ReaderContentsIndex {
     /// 同一 XHTML 可以包含多个章节，优先匹配锚点与标题，避免整页同时高亮。
-    public static func currentEntry(in entries: [TOCEntry], locator: Locator?) -> TOCEntry? {
+    /// CR-410：`positions`（条目 ID → 起始 position）用于同一 XHTML 多锚点条目在
+    /// fragment 与 title 都未命中时的回退——取「不超过当前位置的最后一个起始点」，
+    /// 避免无论读到后半哪一节都高亮并滚回第一节。
+    public static func currentEntry(
+        in entries: [TOCEntry],
+        locator: Locator?,
+        positions: [UUID: Int] = [:]
+    ) -> TOCEntry? {
         guard let locator else { return nil }
         let candidates = entries.filter { resource($0.link.url().string) == resource(locator.href.string) }
         let fragments = Set(locator.locations.fragments + (fragment(locator.href.string).map { [$0] } ?? []))
@@ -11,6 +18,17 @@ public enum ReaderContentsIndex {
             fragment($0.link.url().string).map { fragments.contains($0) } ?? false
         }) { return exact }
         if let title = locator.title, let exact = candidates.last(where: { $0.title == title }) { return exact }
+        if let current = locator.locations.position {
+            let positioned = candidates.compactMap { entry in
+                positions[entry.id].map { (entry: entry, start: $0) }
+            }
+            if !positioned.isEmpty {
+                if let passed = positioned.filter({ $0.start <= current }).max(by: { $0.start < $1.start }) {
+                    return passed.entry
+                }
+                return positioned.min(by: { $0.start < $1.start })?.entry
+            }
+        }
         return candidates.first
     }
 

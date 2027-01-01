@@ -14,6 +14,8 @@ public struct LibraryBackup: Codable, Sendable {
         public let page, count: Int
         public let progress: Double
         public let locator, bookmarks, preferences: Data?
+        /// CR-417：旧备份没有该字段，缺省时恢复为 0；新备份保留字数统计。
+        public var wordCount: Int? = nil
         public var bangumiSubjectID: Int? = nil
         public var bangumiMatchConfirmed: Bool? = nil
         public var bangumiMatchSource: String? = nil
@@ -50,6 +52,7 @@ public struct LibraryBackup: Codable, Sendable {
             locator = book.locatorJSON
             bookmarks = book.bookmarkData
             preferences = book.readingPreferences
+            wordCount = book.wordCount
             bangumiSubjectID = book.bangumiSubjectID
             bangumiMatchConfirmed = book.bangumiMatchConfirmed
             bangumiMatchSource = book.bangumiMatchSource
@@ -360,7 +363,8 @@ public struct LibraryBackup: Codable, Sendable {
     public var fonts: [FontFile]? = nil
 
     @MainActor public init(context: ModelContext, defaults: UserDefaults = .standard) throws {
-        version = 1
+        // CR-416：清单版本跟随当前 SwiftData Schema 主版本，不再硬编码。
+        version = Self.manifestVersion
         entries = try context.fetch(FetchDescriptor<Book>()).map { Entry($0) }
         folders = try context.fetch(FetchDescriptor<BookFolder>()).map {
             Folder(
@@ -392,7 +396,13 @@ public struct LibraryBackup: Codable, Sendable {
             for item in entries {
                 let destination = root.appendingPathComponent(item.filename)
                 if !fm.fileExists(atPath: destination.path) {
-                    try fm.copyItem(at: BookStorage.fileURL(forHash: item.hash, fileFormat: item.format), to: destination)
+                    let source = BookStorage.fileURL(forHash: item.hash, fileFormat: item.format)
+                    // CR-416：同卷优先硬链接，避免导出期间磁盘占用翻倍；跨卷/失败回退复制。
+                    do {
+                        try fm.linkItem(at: source, to: destination)
+                    } catch {
+                        try fm.copyItem(at: source, to: destination)
+                    }
                 }
                 // CR-351：备份封面按条目的书籍 ID 命名，同一 hash 的不同书各自独立。
                 let copy = root.appendingPathComponent("\(item.id.uuidString).jpg")
@@ -428,9 +438,31 @@ public struct LibraryBackup: Codable, Sendable {
         }
     }
 
+    /// CR-416：当前备份清单版本，与 SwiftData Schema 主版本绑定。
+    public static var manifestVersion: Int { InterLineSchemaV1.versionIdentifier.major }
+
+    /// CR-416：启动时清理被强杀/未呈现遗留的临时导出目录（保留 24 小时内）。
+    public static func cleanupStaleExports(olderThan interval: TimeInterval = 24 * 60 * 60) {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory
+        guard let items = try? fm.contentsOfDirectory(
+            at: tmp,
+            includingPropertiesForKeys: [.contentModificationDateKey, .isDirectoryKey],
+            options: [.skipsHiddenFiles]
+        ) else { return }
+        let cutoff = Date().addingTimeInterval(-interval)
+        for item in items {
+            let values = try? item.resourceValues(forKeys: [.isDirectoryKey, .contentModificationDateKey])
+            guard values?.isDirectory == true,
+                  (item.lastPathComponent.hasPrefix("行间备份-") || item.lastPathComponent.hasPrefix("InterLineExport-")),
+                  let modified = values?.contentModificationDate, modified < cutoff else { continue }
+            try? fm.removeItem(at: item)
+        }
+    }
+
     /// 只校验清单本身（不读取备份目录里的文件），供本地恢复与 WebDAV 下载前预检共用。
     public func validateManifest() throws {
-        guard version == 1,
+        guard version == Self.manifestVersion || version == 1,
               Set(entries.map(\.id)).count == entries.count,
               Set(entries.map(\.key)).count == entries.count,
               Set(folders.map(\.id)).count == folders.count,
@@ -549,7 +581,11 @@ public struct LibraryBackup: Codable, Sendable {
         for book in existing {
             book.hasCover = BookStorage.existingCoverURL(forHash: book.fileHash, bookID: book.id) != nil
         }
-        var folders = Dictionary(uniqueKeysWithValues: try context.fetch(FetchDescriptor<BookFolder>()).map { ($0.id, $0.contentKind) })
+        // CR-417：重复 ID 的脏数据不应让恢复过程崩溃，保留先出现的条目。
+        var folders = Dictionary(
+            try context.fetch(FetchDescriptor<BookFolder>()).map { ($0.id, $0.contentKind) },
+            uniquingKeysWith: { first, _ in first }
+        )
         for folder in backup.folders where folders[folder.id] == nil {
             let kind = folder.kind ?? "book"
             folders[folder.id] = kind
@@ -579,7 +615,8 @@ public struct LibraryBackup: Codable, Sendable {
                             fileFormat: item.format, contentKind: item.kind, currentPageIndex: item.page, pageCount: item.count,
                             series: item.series, seriesIndex: item.seriesIndex, publisher: item.publisher,
                             publishDate: item.publishDate, isbn: item.isbn, subjects: item.subjects,
-                            summary: item.summary, bangumiSubjectID: item.bangumiSubjectID,
+                            summary: item.summary, wordCount: item.wordCount ?? 0,
+                            bangumiSubjectID: item.bangumiSubjectID,
                             bangumiMatchConfirmed: item.bangumiMatchConfirmed,
                             bangumiMatchSource: item.bangumiMatchSource)
             book.bookmarkData = item.bookmarks

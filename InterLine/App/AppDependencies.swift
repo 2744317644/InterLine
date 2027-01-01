@@ -50,7 +50,10 @@ final class AppDependencies {
         self.interaction = interactionStore
         self.webdav = webdavStore
         self.cloud = cloud ?? CloudDriveStore()
-        webdavStore.reloadDefaults = reloadAll
+        // CR-416：清理异常退出的陈年备份/导出临时目录。
+        LibraryBackup.cleanupStaleExports()
+        // CR-409：启动时统一幂等注册已导入字体，不再散落在各 View body。
+        ImportedFont.registerAllInstalled()
     }
 
     /// 远端同步或整库备份写回 `UserDefaults` 后统一重载全部配置持有者的唯一闭包工厂：

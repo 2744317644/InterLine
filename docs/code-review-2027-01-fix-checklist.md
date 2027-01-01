@@ -19,10 +19,10 @@
 | 前置决策项 | D1–D5 | 5 | 5（全部已定） |
 | 第一批：数据安全与核心可用性（P0） | CR-101 ~ CR-109 | 9 | 9（CI 单测通过，待真机冒烟） |
 | 第二批：设置、账户与同步一致性（P1） | CR-201 ~ CR-224 | 24 | 24（CI 单测通过 run 53169623712，待真机冒烟） |
-| 第三批：解析预算与交互状态机（P1/P2） | CR-301 ~ CR-352 | 52 | 52（本地构建/语法检查通过，待 CI 单测复核） |
-| 第四批：壳层体验、规范与性能（P2） | CR-401 ~ CR-420 | 20 | 0 |
-| 第五批：清理与测试补强（P3） | CR-501 ~ CR-507 | 7 | 0 |
-| **合计** | — | **112 项 + 5 决策** | **85 / 112 项 + 5 决策** |
+| 第三批：解析预算与交互状态机（P1/P2） | CR-301 ~ CR-352 | 52 | 52（已推送 6720713，CI run 53180489181 复核中） |
+| 第四批：壳层体验、规范与性能（P2） | CR-401 ~ CR-420 | 20 | 9（403/405/406/407/408/410/413/414/419；其余进行中） |
+| 第五批：清理与测试补强（P3） | CR-501 ~ CR-507 | 7 | 0（503 注释归档部分进行中） |
+| **合计** | — | **112 项 + 5 决策** | **94 / 112 项 + 5 决策** |
 
 ---
 
@@ -613,6 +613,19 @@
 
 ## 第四批：壳层体验、规范与性能（P2）
 
+> **第四批实施记录（2027-01-02，进行中；未提交）**
+> - CR-403：`FolderCover.onReceive(CoverImages.didInvalidate)`，播放任务 id 带 revision。
+> - CR-405：`Book.matchesShelfSearch` 纳入 `series`，补系列匹配测试。
+> - CR-406：`BangumiBatchScraper` 系列默认勾选按本地字段为空；编辑器以最新 draft 增量合并并校验未变；应用 Task 可取消、应用期间禁关闭、迟到结果丢弃。
+> - CR-407：详情页移除非全出血隐藏导航玻璃；编辑器有改动时取消弹确认；详情页监听封面失效刷新主色；导入进度浮层补 `.accessibilityHidden`/`.isModal`；删除重复 `reloadDefaults` 赋值。
+> - CR-408：脚注弹窗「查看原文」改为关闭回原位且保留返回；图片内联 `data:`（≤8MB）并跟随阅读器配色。
+> - CR-410：`ReaderContentsIndex.currentEntry` 增加位置表回退（不超过当前位置的最晚锚点）；目录回写 `tocEntries`；`ReaderSettingsFlow` 误导参数改为 `openedDirectly`。
+> - CR-413：`StorageBreakdown.measure` 过滤目录并统计 allocated size；存储页 `task(id: refreshGeneration)` + `onAppear` + `LibraryChanges.didChange` 刷新。
+> - CR-414：`ReadingSession.save` 按本地日区间匹配；日明细按 `bookID` 聚合计数。
+> - CR-419：`MetalCurlPager` 静止回调推迟到提交/轮转/退场完成之后；`CurlMetalRenderer` 按 `MTLDevice` 缓存 shader/管线/静态网格；`CurlLog.log` 改 `@autoclosure` 且关闭日志零开销。
+> - 部分完成（未勾选）：CR-409（注册表/反注册/URL 判定/快捷设置已做，全库引用清洗待做）；CR-416（版本绑 Schema/硬链接/陈旧 tmp 清理已做，快照抓取移后台待做）；CR-417（wordCount 备份/解除关联/去重已做，Schema 冻结副本待定）；CR-418（日志移 Caches/排除备份/旧导出清理已做，ScrubPopover/方向锁/滑块待做）；CR-420（测试断言已删，死适配层/字段待清）。
+> - 验证：`swiftc -parse -swift-version 5` 全量 0 错；WSL `xtool dev build` 通过（16.58 secs；CR-419 后增量编译 0 error）。
+
 ### 4A 书架 / 导入 / 刮削入口
 
 - [ ] **CR-401 [高·M] 安全作用域 URL 推迟到排队消费才 `startAccessing`，`.fileImporter` 回调未当场开启**（来源：§3.6 App 21）
@@ -627,7 +640,7 @@
   - 位置：`LibraryChanges.swift:64-76`、`BookImporter.swift:35-87`、`ComicCache.swift:168-184`、`PendingDeletion.swift:94-112`、`LibraryView.swift:677-689`。
   - 验收：单测：删除撞导入锁时最终成功不复活；移动/新建系列遇忙可等待完成。
 
-- [ ] **CR-403 [中·S] 系列卡片 `FolderCover` 换封面后不刷新**（来源：§3.6 App 23）
+- [x] **CR-403 [中·S] 系列卡片 `FolderCover` 换封面后不刷新**（来源：§3.6 App 23）
   - 问题：`FolderCover.swift:36,49-62,80-90` `@State cover` 优先短路显示，`playback` 只含 `hashes` 与 `active`，不监听 `CoverImages.didInvalidate`，重跑 task 时旧 `cover.hash` 仍在列表也不清空；换某书封面要等 6s 轮换或关闭轮换/单书系列/减弱动态效果下永远旧图直到视图销毁。
   - 修：`.onReceive(CoverImages.didInvalidate)` 匹配当前 hash 清空 `cover`；revision 纳入 task id 重载。
   - 位置：`InterLine/App/FolderCover.swift:36,49-62,80-90`。
@@ -639,19 +652,19 @@
   - 位置：`LibraryView.swift:15-16,114-141,333-343,524-527`、`FolderBooksView.swift:18,51-57`、`LibrarySearchView.swift:17-54,91-123`、`Book.swift:29-32`。
   - 验收：大量书籍下列表滚动/搜索击键响应改善（Instruments 验证）。
 
-- [ ] **CR-405 [中·S] 搜索承诺搜「系列」但 `book.series` 不参与匹配**（来源：§3.6 App 25）
+- [x] **CR-405 [中·S] 搜索承诺搜「系列」但 `book.series` 不参与匹配**（来源：§3.6 App 25）
   - 问题：`LibrarySearchView.swift:5,63` prompt「搜索书名、作者或系列」vs `ShelfHeader.swift:113-115` 只匹配 `title` 与 `author`；未归入 `BookFolder` 的散书即使 `series` 有值也搜不到，文件夹内书 `series` 与文件夹名不同也搜不到。
   - 修：`matchesShelfSearch` 加入 `series` 字段匹配并补测试。
   - 位置：`LibrarySearchView.swift:5,63`、`ShelfHeader.swift:113-115`。
   - 验收：单测 `book.series` 可搜索。
 
-- [ ] **CR-406 [中·M] 单书刮削应用托管 Task/编辑器草稿保护；系列刮削默认不覆盖已有作者/出版社**（来源：§3.6 App 26；与 CR-108 协同）
+- [x] **CR-406 [中·M] 单书刮削应用托管 Task/编辑器草稿保护；系列刮削默认不覆盖已有作者/出版社**（来源：§3.6 App 26；与 CR-108 协同）
   - 问题：`BangumiScraperSheet.swift:71,572-574,638-665`、`BookMetadataEditor.swift:91-96`、`BookDetailScreen.swift:179-181,532-535`、`BangumiFolderAndBatchSheets.swift:394,450-471`：应用 task 迟到覆盖编辑器中继续输入或详情页关闭后静默落库（取消检查见 CR-108）；编辑器回调应基于最新 draft 增量合并并校验未变；系列刮削 `applyAuthor`/`applyPublisher` 默认等于 `fetched.author != nil`，不看本地是否已有值，一键应用覆盖用户手改的作者/出版社（单书刮削已按本地为空才默认勾选，行为不一致）。
   - 修：系列刮削默认值改为对应本地字段为空；`applySelection` 回调改增量合并，详情页 sheet 已关闭丢弃迟到结果；`isApplying` 禁用取消/下拉关闭。
   - 位置：`BangumiScraperSheet.swift:71,572-574,638-665`、`BookMetadataEditor.swift:91-96`、`BookDetailScreen.swift:179-181,532-535`、`BangumiFolderAndBatchSheets.swift:394,450-471`。
   - 验收：单测/手动：系列应用默认不勾选覆盖已有字段；应用期间继续编辑+取消不丢新输入。
 
-- [ ] **CR-407 [中·M] 原生规范红线与详情页细节整改**（来源：§3.6 App 27；对照 `docs/native-ui-guidelines.md:26-30`）
+- [x] **CR-407 [中·M] 原生规范红线与详情页细节整改**（来源：§3.6 App 27；对照 `docs/native-ui-guidelines.md:26-30`）
   - 问题：`BookDetailScreen.swift:142,566-574`、`FolderBooksView.swift:118-120` 详情/系列页非全出血画布却隐藏导航栏背景与 `scrollEdgeEffectHidden`，滚动文字穿顶，绕过 Liquid Glass 过渡与降低透明度适配；`RootTabView.swift:47-63,200-205` 导入进度浮层手搓 `Color.black.opacity(0.32)` + 实色圆角卡片，底层 tabs 未 `.accessibilityHidden`、浮层未 `.isModal`，VoiceOver 穿透；`BookMetadataEditor.swift:64-67` 有改动时禁下拉关闭但左上角「取消」无二次确认一键丢弃；`BookDetailScreen` 只在 onAppear/刮削回调重算封面 `accent` 主色，编辑器换封面后 `ambientBackground` 仍旧色（漏 `didInvalidate`）；`AppDependencies.swift:44,53` 对 `reloadDefaults` 重复赋值（已核实无循环引用）。
   - 修：详情页去掉隐藏玻璃（氛围背景可放 `safeAreaBar`）；导入浮层改原生不可下滑 `.sheet` 或补 `.accessibilityHidden(shelf.progress != nil)` + `.isModal`；编辑器 `hasChanges` 时取消弹 `.confirmationDialog`；详情页监听 `CoverImages.didInvalidate` 刷新 accent；删除重复赋值。
   - 位置：`BookDetailScreen.swift:142,566-574`、`FolderBooksView.swift:118-120`、`RootTabView.swift:47-63,200-205`、`BookMetadataEditor.swift:64-67`、`AppDependencies.swift:44,53`。
@@ -659,7 +672,7 @@
 
 ### 4B Epub 控件与体验
 
-- [ ] **CR-408 [中·S] 脚注弹窗「查看原文」跳向注释本体并清返回位置；含图脚注被 CSP 拦截**（来源：§3.3 Epub 19）
+- [x] **CR-408 [中·S] 脚注弹窗「查看原文」跳向注释本体并清返回位置；含图脚注被 CSP 拦截**（来源：§3.3 Epub 19）
   - 问题：`FootnotePopupView.swift:25,78,94-97`、`ReaderScreen.swift:282-286`、`ReaderViewModel.swift:28,33,720`、`ReaderViewModel+Navigation.swift:885` 按钮「查看原文」执行 `viewModel.go(to: footnote.link)`（`link` 是尾注目标 `notes.xhtml#note1`）把读者拉到书末尾注页且 `go(to:)` 先 `clearJumpBack()` 清掉工具栏「返回原位置」，`Footnote.referrer` 存了从未用；`loadHTMLString(wrappedHTML, baseURL: nil)` 使相对路径插图无基准 URL，CSP `img-src data:` 禁止非 data 图，含图脚注永远裂图；`:root { color-scheme: light dark; }` 跟系统而非阅读器 `controlsScheme` 可能黑字落深色底。
   - 修：「查看原文」直接关闭弹窗回原文或跳回打开时记录的 `currentLocator` 并保留 `jumpBack`；图片内联为 `data:` 或传受限 fileURL baseURL 并放行；配色跟随 `controlsScheme`。
   - 位置：`Controls/FootnotePopupView.swift:25,78,94-97`、`ReaderScreen.swift:282-286`、`ReaderViewModel.swift:28,33,720`、`ReaderViewModel+Navigation.swift:885`。
@@ -671,7 +684,7 @@
   - 位置：`InterLineCore/ImportedFont.swift:37-39,52-55`、`Controls/ReaderSettingsComponents.swift:296`、`ReaderSettingsView.swift:58-67`、`ReaderCustomizeSheet.swift:654,722`、`ReaderQuickSettings.swift:163-164`、`ReaderSettings.swift:370,813`。
   - 验收：单测/手动：重复注册幂等；删除后其他书不再引用且重启前即失效；快捷设置导入可用。
 
-- [ ] **CR-410 [中·S] 目录同文件多锚点高亮固定回退第一节 & 参数死代码**（来源：§3.3 Epub 21）
+- [x] **CR-410 [中·S] 目录同文件多锚点高亮固定回退第一节 & 参数死代码**（来源：§3.3 Epub 21）
   - 问题：`Engine/ReaderContentsIndex.swift:14`、`Controls/TableOfContentsView.swift:18-20,136-143` `currentEntry` 在 fragment 与 title 都不匹配时返回 `candidates.first`，读同一 XHTML 后半小节时目录始终高亮并滚回第一小节；`Controls/ReaderSettingsFlow.swift:127,132` `ReaderSettingsFlow(initialCategory:)` 仅判断 `!= nil` 设置 `openedDirectly`，具体 `.appearance`/`.typography` 被忽略（误导性参数）。
   - 修：回退用位置表/各候选起始 `totalProgression` 取「不超过当前位置的最晚一项」；实现 `initialCategory` 路由或删除参数。
   - 位置：`Engine/ReaderContentsIndex.swift:14`、`Controls/TableOfContentsView.swift:18-20,136-143`、`ReaderSettingsFlow.swift:127,132`。
@@ -691,13 +704,13 @@
   - 位置：`SettingsComponents.swift:201-204,217,261-270`、`GlobalReadingSettings.swift:95,122,471,481`、`ReadingHUDSettings.swift:84,91`。
   - 验收：单测遍历所有控件原标题可搜到且跳转目标正确（三级直达）。
 
-- [ ] **CR-413 [中·S] 存储分析不刷新、字节统计含目录自身**（来源：§3.6 App 29）
+- [x] **CR-413 [中·S] 存储分析不刷新、字节统计含目录自身**（来源：§3.6 App 29）
   - 问题：`StorageSettings.swift:18,116,203-205` `StorageBreakdown.measure()` 放 `Task.detached` 正确，但触发时机只有首次 `.task` 与本页 `perform` 收尾；Tab 保活期间书架删书/导入/WebDAV 恢复后不重测，存储条长期旧值；`SettingsComponents.swift:133-139` `bytes(in:)` 统计所有枚举 URL 的 `fileSizeKey`（含目录项 inode 大小，未用 `totalFileAllocatedSizeKey`）。
   - 修：加 `.onAppear` 节流刷新 + 书库变更/缓存清理通知驱动刷新；统计过滤目录并考虑 allocated size。
   - 位置：`StorageSettings.swift:18,116,203-205`、`SettingsComponents.swift:133-139`。
   - 验收：手动：删书/导入后切回存储页数字更新。
 
-- [ ] **CR-414 [中·M] `ReadingSession.save` 按绝对时间戳精确匹配 `day`，跨时区同书同日拆多条**（来源：§3.6 App 31）
+- [x] **CR-414 [中·M] `ReadingSession.save` 按绝对时间戳精确匹配 `day`，跨时区同书同日拆多条**（来源：§3.6 App 31）
   - 问题：`ReadingSession.swift:37,58-69`、`ReadingRecord.swift:12`、`LibraryBackup.swift:459-460`、`StatsView.swift:344,542-546` `day` 存「当地 00:00」对应绝对 `Date`（北京 00:00 是 16:00Z，纽约 00:00 是 05:00Z），备份恢复保留原 `row.day`；跨时区恢复或旅行继续读同书，`$0.day == day` 精确相等匹配不到同自然日旧记录新建第二条；`fetch.first` 只累加其中一条；`StatsView` 用 `calendar.startOfDay(for:)` 分组把两条放同一天，日明细出现同书两行且标题「\\(records.count) 本」虚增本数。
   - 修：查询改区间 `day >= startOfDay && day < endOfDay`（或持久化本地 `yyyy-MM-dd` 串作分桶键）；日明细按 `bookID` 聚合后统计本数；备份合并时按目标时区归一化（与 CR-102 协同）。
   - 位置：`Packages/Sources/InterLineCore/ReadingSession.swift:37,58-69`、`ReadingRecord.swift:12`、`LibraryBackup.swift:459-460`、`StatsView.swift:344,542-546`。
@@ -729,7 +742,7 @@
   - 位置：`ReaderControls.swift:494-534`、`ReadingEnvironment.swift:76-86`、`ReaderTapZones.swift:417-449`、`DiagnosticsLog.swift:164-172,201-209`、`ReaderViewModel.swift:680`。
   - 验收：手动：连续拖动始终有气泡；多窗口方向锁互不影响；滑块斜起手可横向拖且不瞬移；日志不进备份。
 
-- [ ] **CR-419 [低·S] CurlEngine 收尾时序与 Shader/管线缓存**（来源：§3.2 Curl 8）
+- [x] **CR-419 [低·S] CurlEngine 收尾时序与 Shader/管线缓存**（来源：§3.2 Curl 8）
   - 问题：`MetalCurlPager.swift:714-715,1124-1130` `onAnimationSettled` 在提交和 `rotate` 之前触发，宿主依赖它判断「已静止」会在半卷态收到回调；Shader/管线/静态网格每次 `make()` 重新编译创建（`CurlMetalRenderer.swift:220-337`），开关卷页时主线程同步 `makeLibrary(source:)` 有百毫秒级卡顿风险；`CurlLog.log`（`CurlDiagnostics.swift:6-9`）参数非 `@autoclosure`，关闭落盘也先拼字符串、加锁写环形缓冲并读 `UserDefaults`（高频路径固定开销）。死代码部分见 CR-501。
   - 修：`onAnimationSettled` 移到提交与轮转完成后再发；Shader/管线按 `MTLDevice` 缓存共享；`CurlLog` 改 `@autoclosure`。
   - 位置：`MetalCurlPager.swift:714-715,1124-1130`、`CurlMetalRenderer.swift:220-337`、`CurlDiagnostics.swift:6-9`。

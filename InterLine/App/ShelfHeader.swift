@@ -111,7 +111,10 @@ struct ShelfStatusBar: View {
 
 extension Book {
     func matchesShelfSearch(_ query: String) -> Bool {
-        query.isEmpty || title.localizedStandardContains(query) || author.localizedStandardContains(query)
+        query.isEmpty
+            || title.localizedStandardContains(query)
+            || author.localizedStandardContains(query)
+            || (series?.localizedStandardContains(query) ?? false)
     }
 }
 

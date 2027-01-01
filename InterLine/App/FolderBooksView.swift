@@ -115,7 +115,6 @@ struct FolderBooksView: View {
         }
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(isSelecting)
-        .toolbarBackground(.hidden, for: .navigationBar)
         .toolbar { folderToolbar }
         .toolbar(.hidden, for: .tabBar)
         .safeAreaInset(edge: .bottom) {

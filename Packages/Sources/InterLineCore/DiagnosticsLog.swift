@@ -167,13 +167,23 @@ public enum DiagnosticsLog {
     }
 
     public static var fileURL: URL {
-        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("interline-diag.log")
+        diagnosticsDirectory.appendingPathComponent("interline-diag.log")
     }
 
     public static var legacyFileURL: URL {
-        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("curl-diag.log")
+        diagnosticsDirectory.appendingPathComponent("curl-diag.log")
+    }
+
+    /// CR-418：诊断日志不再写入会被 iCloud/iTunes 备份的 Documents，改放 Caches 并排除备份。
+    private static var diagnosticsDirectory: URL {
+        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Diagnostics", isDirectory: true)
+        try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        var mutable = base
+        try? mutable.setResourceValues(values)
+        return base
     }
 
     public static func log(_ category: DiagnosticCategory, _ message: String) {
@@ -213,6 +223,21 @@ public enum DiagnosticsLog {
         let body = buildReportText(extraContext: extraContext)
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("interline-diag-export", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        // CR-418：按秒命名的旧导出文件从不清理会堆积；只保留最近 10 份。
+        if let existing = try? FileManager.default.contentsOfDirectory(
+            at: dir,
+            includingPropertiesForKeys: [.contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        ) {
+            let sorted = existing.sorted {
+                let lhs = (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                let rhs = (try? $1.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                return lhs > rhs
+            }
+            for old in sorted.dropFirst(10) {
+                try? FileManager.default.removeItem(at: old)
+            }
+        }
         let stamp = exportStampFormatter.string(from: Date())
         let url = dir.appendingPathComponent("InterLine-diag-\(stamp).log")
         try? Data(body.utf8).write(to: url, options: .atomic)

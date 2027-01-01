@@ -744,7 +744,7 @@ public final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
         activeProgrammaticID = nil
         animation = nil
         if !preserveRetiring {
-            stopDisplayLinkIfIdle()
+            stopDisplayLinkIfIdle(notify: false)
         }
         logAnimationStats(kind: "timed")
         if suppressCommit {
@@ -753,8 +753,9 @@ public final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
             progress = 0
             curlForward = nil
             isBoundaryTug = false
-            stopDisplayLinkIfIdle()
+            stopDisplayLinkIfIdle(notify: false)
             syncVisibility(renderIfRevealed: true)
+            notifySettledIfIdle()
             return
         }
         if finished {
@@ -766,7 +767,7 @@ public final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
             if !retiringSheets.isEmpty {
                 startDisplayLink()
             } else {
-                stopDisplayLinkIfIdle()
+                stopDisplayLinkIfIdle(notify: false)
             }
             // 若宿主回调里已调用 rotate() 完成新页绘制，则跳过同帧多余的第二次 nextDrawable 抢占。
             if renderGeneration == beforeGen {
@@ -777,10 +778,12 @@ public final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
             progress = 0
             curlForward = nil
             isBoundaryTug = false
-            stopDisplayLinkIfIdle()
+            stopDisplayLinkIfIdle(notify: false)
             syncVisibility(renderIfRevealed: true)
             onTurnInterrupted?()
         }
+        // CR-419：等提交、轮转（render）与打断回调全部完成后再通知宿主「已静止」。
+        notifySettledIfIdle()
     }
 
     /// 新手势到来时若上一页正在飞向提交态（target=1），将上一页转入退场叠页继续优雅飞出，
@@ -803,13 +806,13 @@ public final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
             if !retiringSheets.isEmpty {
                 startDisplayLink()
             } else {
-                stopDisplayLinkIfIdle()
+                stopDisplayLinkIfIdle(notify: false)
             }
             if renderGeneration == beforeGen {
                 render()
             }
         } else {
-            stopDisplayLinkIfIdle()
+            stopDisplayLinkIfIdle(notify: false)
             curlTilt = 0
             isBoundaryTug = false
             progress = 0
@@ -817,6 +820,7 @@ public final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
             syncVisibility(renderIfRevealed: true)
             applyPendingCurrentIfNeeded()
         }
+        notifySettledIfIdle()
     }
 
     public func reset() {
@@ -1242,13 +1246,19 @@ public final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
         needsDragRender = false
     }
 
-    private func stopDisplayLinkIfIdle() {
+    private func stopDisplayLinkIfIdle(notify: Bool = true) {
         guard animation == nil, retiringSheets.isEmpty, !dragLocked else { return }
         let wasRunning = displayLink != nil
         stopDisplayLink()
-        if wasRunning {
+        if wasRunning && notify {
             onAnimationSettled?()
         }
+    }
+
+    /// CR-419：仅在动画、提交渲染与退场叠页都结束后发出一次静止回调。
+    private func notifySettledIfIdle() {
+        guard animation == nil, retiringSheets.isEmpty, !dragLocked, displayLink == nil else { return }
+        onAnimationSettled?()
     }
 
     /// 优雅从容的手势提交弹簧刚度（委托至纯值类型 `CurlPhysicsMath`）。
@@ -1320,7 +1330,7 @@ public final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
         dragConeFactor = physics.dragConeFactor
         if reachedTarget {
             self.animation = nil
-            stopDisplayLinkIfIdle()
+            stopDisplayLinkIfIdle(notify: false)
             logAnimationStats(kind: "spring")
             isBoundaryTug = false
             if target == 1, let commit {
@@ -1337,6 +1347,7 @@ public final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
                 syncVisibility(renderIfRevealed: true)
                 applyPendingCurrentIfNeeded()
             }
+            notifySettledIfIdle()
             return true
         }
         self.animation = .spring(target: target, velocity: physics.velocity, stiffness: stiffness, commit: commit)
@@ -1380,7 +1391,7 @@ public final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
                 finishProgrammaticTurn(finished: true, id: id)
             } else {
                 self.animation = nil
-                stopDisplayLinkIfIdle()
+                stopDisplayLinkIfIdle(notify: false)
                 logAnimationStats(kind: "timed")
                 curlForward = nil
                 let beforeGen = renderGeneration
@@ -1389,6 +1400,7 @@ public final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
                     render()
                 }
             }
+            notifySettledIfIdle()
             return true
         }
 

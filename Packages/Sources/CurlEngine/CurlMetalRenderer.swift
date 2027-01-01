@@ -265,9 +265,55 @@ public final class CurlMetalRenderer {
         self.qualityProfile = qualityProfile
     }
 
+    /// CR-419：按 MTLDevice 缓存编译好的 shader 库、管线状态与静态网格，
+    /// 反复开关卷页时不再每次 `makeLibrary(source:)` 触发百毫秒级主线程编译。
+    private struct SharedResources {
+        let pipelinesBySampleCount: [Int: MTLRenderPipelineState]
+        let samplerState: MTLSamplerState
+        let depthState: MTLDepthStencilState
+        let flatDepthState: MTLDepthStencilState
+        let vertexBuffer: MTLBuffer
+        let indexBuffer: MTLBuffer
+        let indexCount: Int
+        let flatVertexBuffer: MTLBuffer
+        let flatIndexBuffer: MTLBuffer
+    }
+
+    private static let sharedLock = NSLock()
+    private static var sharedCache: [ObjectIdentifier: SharedResources] = [:]
+
+    private static func makeRenderer(device: MTLDevice, queue: MTLCommandQueue, resources: SharedResources) -> CurlMetalRenderer? {
+        let initialProfile = CurlQualityProfile.resolve(
+            thermalState: ProcessInfo.processInfo.thermalState,
+            isLowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled,
+            supportsSampleCount: { resources.pipelinesBySampleCount[$0] != nil }
+        )
+        return CurlMetalRenderer(
+            device: device,
+            queue: queue,
+            pipelinesBySampleCount: resources.pipelinesBySampleCount,
+            samplerState: resources.samplerState,
+            depthState: resources.depthState,
+            flatDepthState: resources.flatDepthState,
+            vertexBuffer: resources.vertexBuffer,
+            indexBuffer: resources.indexBuffer,
+            indexCount: resources.indexCount,
+            flatVertexBuffer: resources.flatVertexBuffer,
+            flatIndexBuffer: resources.flatIndexBuffer,
+            qualityProfile: initialProfile
+        )
+    }
+
     public static func make() -> CurlMetalRenderer? {
         guard let device = MTLCreateSystemDefaultDevice(),
               let queue = device.makeCommandQueue() else { return nil }
+        let cacheKey = ObjectIdentifier(device)
+        sharedLock.lock()
+        let cached = sharedCache[cacheKey]
+        sharedLock.unlock()
+        if let cached {
+            return makeRenderer(device: device, queue: queue, resources: cached)
+        }
 
         // shader 源码内嵌、运行时编译：不依赖构建工具链的 metal 编译器，
         // 编译失败时 init 返回 nil，ViewModel 自动回退系统卷页。
@@ -384,15 +430,7 @@ public final class CurlMetalRenderer {
             options: .storageModeShared
         ) else { return nil }
 
-        let initialProfile = CurlQualityProfile.resolve(
-            thermalState: ProcessInfo.processInfo.thermalState,
-            isLowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled,
-            supportsSampleCount: { pipelines[$0] != nil }
-        )
-
-        return CurlMetalRenderer(
-            device: device,
-            queue: queue,
+        let built = SharedResources(
             pipelinesBySampleCount: pipelines,
             samplerState: samplerState,
             depthState: depthState,
@@ -401,9 +439,18 @@ public final class CurlMetalRenderer {
             indexBuffer: indexBuffer,
             indexCount: indices.count,
             flatVertexBuffer: flatVertexBuffer,
-            flatIndexBuffer: flatIndexBuffer,
-            qualityProfile: initialProfile
+            flatIndexBuffer: flatIndexBuffer
         )
+        sharedLock.lock()
+        let stored: SharedResources
+        if let existing = sharedCache[cacheKey] {
+            stored = existing
+        } else {
+            sharedCache[cacheKey] = built
+            stored = built
+        }
+        sharedLock.unlock()
+        return makeRenderer(device: device, queue: queue, resources: stored)
     }
 
     public func supportsSampleCount(_ sampleCount: Int) -> Bool {

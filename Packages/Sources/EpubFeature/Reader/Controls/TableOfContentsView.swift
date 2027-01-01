@@ -16,7 +16,11 @@ public struct TableOfContentsView: View {
     @State private var parentIDs: Set<UUID> = []
 
     private var currentID: UUID? {
-        ReaderContentsIndex.currentEntry(in: entries, locator: viewModel.currentLocator)?.id
+        ReaderContentsIndex.currentEntry(
+            in: entries,
+            locator: viewModel.currentLocator,
+            positions: viewModel.tocStartingPositions
+        )?.id
     }
 
     private var displayEntries: [TOCEntry] {
@@ -36,6 +40,8 @@ public struct TableOfContentsView: View {
         .task {
             await viewModel.loadPositionCount()
             entries = await viewModel.tableOfContents()
+            // CR-411：目录视图自拉 TOC 时回写共享目录，滚动到下一章时标题不再缺失。
+            if viewModel.tocEntries.isEmpty { viewModel.tocEntries = entries }
             parentIDs = ReaderContentsIndex.parentIDs(in: entries)
             isLoading = false
         }

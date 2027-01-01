@@ -15,10 +15,12 @@ struct BookMetadataEditor: View {
     @State private var draft: BookMetadataDraft
     @State private var existingCover: UIImage?
     @State private var newCover: UIImage?
+    @State private var scrapeBaseDraft: BookMetadataDraft?
     @State private var pickerItem: PhotosPickerItem?
     @State private var isLoadingCover = false
     @State private var isSaving = false
     @State private var isScraping = false
+    @State private var showDiscardDialog = false
     @State private var errorMessage: String?
 
     private enum Field: Hashable {
@@ -62,7 +64,9 @@ struct BookMetadataEditor: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
+                    Button("取消") {
+                        if hasChanges { showDiscardDialog = true } else { dismiss() }
+                    }
                         .disabled(isSaving)
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
@@ -89,11 +93,20 @@ struct BookMetadataEditor: View {
                     hasExistingCover: newCover != nil || existingCover != nil || book.hasCover,
                     parentFolderID: book.folderID
                 ) { updated in
-                    draft = updated
-                    if let data = updated.coverData, let image = UIImage(data: data) {
-                        newCover = image
-                    }
+                    // CR-406：基于最新 draft 增量合并本次刮削实际修改的字段，不覆盖用户继续输入的内容。
+                    mergeScrapedDraft(updated, base: scrapeBaseDraft ?? draft)
                 }
+                .onAppear {
+                    if scrapeBaseDraft == nil { scrapeBaseDraft = draft }
+                }
+            }
+            .onChange(of: isScraping) { _, isPresented in
+                if !isPresented { scrapeBaseDraft = nil }
+            }
+            // CR-407：有未保存修改时取消/返回需二次确认，避免一键丢弃。
+            .confirmationDialog("放弃对书籍信息的修改？", isPresented: $showDiscardDialog, titleVisibility: .visible) {
+                Button("放弃修改", role: .destructive) { dismiss() }
+                Button("继续编辑", role: .cancel) {}
             }
             .alert("保存失败", isPresented: Binding(
                 get: { errorMessage != nil },
@@ -421,6 +434,25 @@ struct BookMetadataEditor: View {
 
     // MARK: - 保存
 
+    private func mergeScrapedDraft(_ updated: BookMetadataDraft, base: BookMetadataDraft) {
+        var merged = draft
+        if updated.title != base.title { merged.title = updated.title }
+        if updated.author != base.author { merged.author = updated.author }
+        if updated.series != base.series { merged.series = updated.series }
+        if updated.seriesIndex != base.seriesIndex { merged.seriesIndex = updated.seriesIndex }
+        if updated.publisher != base.publisher { merged.publisher = updated.publisher }
+        if updated.publishDate != base.publishDate { merged.publishDate = updated.publishDate }
+        if updated.language != base.language { merged.language = updated.language }
+        if updated.isbn != base.isbn { merged.isbn = updated.isbn }
+        if updated.subjects != base.subjects { merged.subjects = updated.subjects }
+        if updated.summary != base.summary { merged.summary = updated.summary }
+        if updated.bangumiSubjectID != base.bangumiSubjectID { merged.bangumiSubjectID = updated.bangumiSubjectID }
+        draft = merged
+        if updated.coverData != base.coverData, let data = updated.coverData, let image = UIImage(data: data) {
+            newCover = image
+        }
+    }
+
     private func save() {
         guard !draft.trimmedTitle.isEmpty else { return }
         focusedField = nil
@@ -430,7 +462,9 @@ struct BookMetadataEditor: View {
             try BookMetadataChanges.save(
                 bookID: book.id,
                 draft: draft,
-                in: context.container
+                in: context.container,
+                // CR-417：编辑器里清空邦古 ID 时显式解除旧关联。
+                clearBangumiAssociation: draft.bangumiSubjectID == nil
             )
             dismiss()
         } catch {

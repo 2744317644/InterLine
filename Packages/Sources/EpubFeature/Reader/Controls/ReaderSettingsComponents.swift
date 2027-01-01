@@ -194,7 +194,7 @@ public struct ReaderFontPickerView: View {
         Form {
             Section("内置字体") {
                 ForEach(ReaderFont.allCases) { font in
-                    let selected = store.settings.importedFont == nil && store.settings.font == font
+                    let selected = store.settings.importedFont?.url == nil && store.settings.font == font
                     Button {
                         var next = store.settings
                         next.importedFont = nil
@@ -220,7 +220,7 @@ public struct ReaderFontPickerView: View {
 
             Section {
                 ForEach(installedFonts, id: \.file) { font in
-                    let selected = store.settings.importedFont == font
+                    let selected = store.settings.importedFont?.url != nil && store.settings.importedFont == font
                     Button {
                         font.registerPreview()
                         store.settings.importedFont = font
@@ -307,4 +307,3 @@ public struct ReaderFontPickerView: View {
     public init() {
     }
 }
-

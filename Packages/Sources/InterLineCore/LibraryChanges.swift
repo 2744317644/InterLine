@@ -76,13 +76,19 @@ public final class LibraryFiles {
 @MainActor
 public enum LibraryChanges {
     private static var writing = false
+    /// 书库文件/模型提交完成通知（数据与存储页据此刷新占用统计）。
+    public static let didChange = Notification.Name("LibraryChanges.didChange")
 
     public static func begin() throws {
         guard !writing else { throw LibraryError.busy }
         writing = true
     }
 
-    public static func end() { writing = false }
+    public static func end() {
+        guard writing else { return }
+        writing = false
+        NotificationCenter.default.post(name: didChange, object: nil)
+    }
 
     public enum LibraryError: LocalizedError {
         case busy

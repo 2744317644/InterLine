@@ -83,7 +83,13 @@ public final class ReadingSession {
         do {
             let id = book.id
             for (day, seconds) in durations() {
-                let query = FetchDescriptor<ReadingRecord>(predicate: #Predicate { $0.bookID == id && $0.day == day })
+                // CR-414：ReadingRecord.day 存的是「当地 00:00」对应的绝对时间。
+                // 跨时区恢复/旅行后同一自然日的旧记录绝对时刻不同，按区间匹配才能累加到同一条。
+                let nextDay = Calendar.current.date(byAdding: .day, value: 1, to: day)
+                    ?? day.addingTimeInterval(86_400)
+                let query = FetchDescriptor<ReadingRecord>(
+                    predicate: #Predicate { $0.bookID == id && $0.day >= day && $0.day < nextDay }
+                )
                 if let record = try context.fetch(query).first {
                     existing.append((record, record.duration, record.updatedAt))
                     record.duration += seconds

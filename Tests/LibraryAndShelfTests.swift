@@ -85,6 +85,9 @@ final class LibraryAndShelfTests: XCTestCase {
         XCTAssertTrue(book.matchesShelfSearch("星"))
         XCTAssertTrue(book.matchesShelfSearch("alice"))
         XCTAssertFalse(book.matchesShelfSearch("Bob"))
+        let seriesBook = Book(fileHash: "2", title: "无名", author: "Bob", series: "银河英雄传说", contentKind: "book")
+        XCTAssertTrue(seriesBook.matchesShelfSearch("银河英雄"))
+        XCTAssertFalse(seriesBook.matchesShelfSearch("基地"))
     }
     func testBookFolderAndComicCardsHaveTheSameHeight() {
         let originalStyle = UserDefaults.standard.object(forKey: "shelf.style")

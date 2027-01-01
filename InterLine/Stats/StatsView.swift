@@ -341,7 +341,7 @@ struct StatsView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(date.formatted(.dateTime.month().day().weekday(.wide)))
                         .font(.subheadline.weight(.medium))
-                    Text("\(entries.count) 本")
+                    Text("\(Set(entries.map(\.bookID)).count) 本")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -535,15 +535,37 @@ private struct ReadingDayDetailView: View {
 
     private var total: Double { records.reduce(0) { $0 + $1.duration } }
 
+    /// CR-414：同一自然日可能因跨时区存在多条同书记录，按 bookID 聚合成一行。
+    private var aggregated: [ReadingDayBook] {
+        var order: [UUID] = []
+        var byID: [UUID: ReadingDayBook] = [:]
+        for record in records {
+            if var existing = byID[record.bookID] {
+                existing.duration += record.duration
+                if existing.author.isEmpty { existing.author = record.bookAuthor }
+                byID[record.bookID] = existing
+            } else {
+                order.append(record.bookID)
+                byID[record.bookID] = ReadingDayBook(
+                    bookID: record.bookID,
+                    title: record.bookTitle,
+                    author: record.bookAuthor,
+                    duration: record.duration
+                )
+            }
+        }
+        return order.compactMap { byID[$0] }
+    }
+
     var body: some View {
         NavigationStack {
             List {
                 Section {
-                    ForEach(records) { record in
-                        row(record)
+                    ForEach(aggregated) { entry in
+                        row(entry)
                     }
                 } header: {
-                    Text("共 \(ReadingTimeFormat.string(from: total)) · \(records.count) 本")
+                    Text("共 \(ReadingTimeFormat.string(from: total)) · \(aggregated.count) 本")
                 }
             }
             .navigationTitle(date.formatted(date: .abbreviated, time: .omitted))
@@ -560,7 +582,7 @@ private struct ReadingDayDetailView: View {
     }
 
     @ViewBuilder
-    private func row(_ record: ReadingRecord) -> some View {
+    private func row(_ record: ReadingDayBook) -> some View {
         let book = books.first { $0.id == record.bookID }
         Button {
             if let book { onOpen(book) }
@@ -577,10 +599,10 @@ private struct ReadingDayDetailView: View {
                         .frame(width: 34, height: 49)
                 }
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(record.bookTitle)
+                    Text(record.title)
                         .lineLimit(2)
-                    if !record.bookAuthor.isEmpty {
-                        Text(record.bookAuthor)
+                    if !record.author.isEmpty {
+                        Text(record.author)
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -603,6 +625,14 @@ private struct ReadingDayDetailView: View {
         .disabled(book == nil)
         .accessibilityHint(book == nil ? "该书已不在书架" : "继续阅读")
     }
+}
+
+private struct ReadingDayBook: Identifiable {
+    let bookID: UUID
+    let title: String
+    var author: String
+    var duration: Double
+    var id: UUID { bookID }
 }
 
 private struct StatCard: View {

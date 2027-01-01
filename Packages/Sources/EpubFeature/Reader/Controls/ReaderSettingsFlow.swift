@@ -125,11 +125,11 @@ public struct ReaderSettingsFlow: View {
     private let fontRange: ClosedRange<Double> = 0.6...2.4
 
     public init(
-        initialCategory: ReaderSettingsCategory? = nil,
+        openedDirectly: Bool = false,
         previewTextProvider: (() async -> String?)? = nil
     ) {
         self.previewTextProvider = previewTextProvider
-        self.openedDirectly = initialCategory != nil
+        self.openedDirectly = openedDirectly
     }
 
     private var rootDetents: Set<PresentationDetent> {
@@ -531,4 +531,3 @@ private struct LegacyThemesSheetBackground: ViewModifier {
         }
     }
 }
-

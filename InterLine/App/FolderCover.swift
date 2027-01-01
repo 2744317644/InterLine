@@ -39,6 +39,7 @@ struct FolderCover: View {
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var cover: Cover?
+    @State private var revision = 0
 
     private struct Cover {
         let hash: String
@@ -49,6 +50,7 @@ struct FolderCover: View {
     private struct Playback: Equatable {
         let items: [FolderCoverCycle.Item]
         let active: Bool
+        let revision: Int
     }
 
     var body: some View {
@@ -57,7 +59,8 @@ struct FolderCover: View {
             .sorted { $0.bookID.uuidString < $1.bookID.uuidString }
         let playback = Playback(
             items: items,
-            active: rotating && phase == .active && !reduceMotion
+            active: rotating && phase == .active && !reduceMotion,
+            revision: revision
         )
         let displayed: Cover? = {
             if let cover, items.contains(where: { $0.bookID == cover.bookID && $0.hash == cover.hash }) { return cover }
@@ -86,6 +89,13 @@ struct FolderCover: View {
                 }
             }
             .task(id: playback) { await play(playback, initial: displayed) }
+            .onReceive(NotificationCenter.default.publisher(for: CoverImages.didInvalidate)) { note in
+                let invalidatedHash = note.object as? String
+                if invalidatedHash == nil || cover?.hash == invalidatedHash {
+                    cover = nil
+                }
+                revision &+= 1
+            }
     }
 
     @MainActor

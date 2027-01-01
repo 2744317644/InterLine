@@ -274,6 +274,7 @@ private struct BangumiFolderApplyView: View {
     @State private var detail: BangumiSubjectDetail?
     @State private var isLoading = true
     @State private var errorMessage: String?
+    @State private var isApplying = false
 
     @State private var applySummary = true
     @State private var applyAuthor = false
@@ -420,7 +421,7 @@ private struct BangumiFolderApplyView: View {
             ToolbarItem(placement: .confirmationAction) {
                 Button(alsoScrapeBooks ? "应用并匹配" : "应用") { applySelection() }
                     .fontWeight(.semibold)
-                    .disabled(!hasAnySelection || isLoading)
+                    .disabled(!hasAnySelection || isLoading || isApplying)
             }
         }
         .task(id: subject.id) {
@@ -448,8 +449,9 @@ private struct BangumiFolderApplyView: View {
             let fetched = try await BangumiClient.shared.fetchDetail(id: subject.id)
             detail = fetched
             applySummary = fetched.summary != nil
-            applyAuthor = fetched.author != nil
-            applyPublisher = fetched.publisher != nil
+            // CR-406：默认不覆盖本地已有的作者/出版社，只在本地为空时勾选。
+            applyAuthor = fetched.author != nil && currentDraft.author.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            applyPublisher = fetched.publisher != nil && currentDraft.publisher.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             applyPlatformAndScore = fetched.platform != nil || (fetched.score ?? 0) > 0
             applyName = currentDraft.trimmedName.isEmpty && !fetched.displayTitle.isEmpty
             alsoScrapeBooks = unscrapedBookCount > 0
@@ -461,7 +463,9 @@ private struct BangumiFolderApplyView: View {
     }
 
     private func applySelection() {
-        guard let detail else { return }
+        guard let detail, !isApplying else { return }
+        isApplying = true
+        defer { isApplying = false }
         var next = currentDraft
         if applySummary, let summary = detail.summary { next.summary = summary }
         if applyAuthor, let author = detail.author { next.author = author }
@@ -672,8 +676,14 @@ struct BangumiBatchScrapeSheet: View {
             }
             LabeledContent("已更新书籍", value: "\(controller.updatedBooksCount) 本")
             LabeledContent("已跳过", value: "\(controller.skippedCount) 项")
-            if controller.failedCount > 0 {
-                LabeledContent("未匹配", value: "\(controller.failedCount) 项")
+            if controller.pendingManualCount > 0 {
+                LabeledContent("待人工确认", value: "\(controller.pendingManualCount) 项")
+            }
+            if controller.networkFailureCount > 0 {
+                LabeledContent("网络/限流失败", value: "\(controller.networkFailureCount) 项")
+            }
+            if controller.storageFailureCount > 0 {
+                LabeledContent("保存失败", value: "\(controller.storageFailureCount) 项")
             }
         }
     }
@@ -702,7 +712,18 @@ struct BangumiBatchScrapeSheet: View {
             }
             LabeledContent("成功更新书籍", value: "\(controller.updatedBooksCount) 本")
             LabeledContent("已跳过（已刮削）", value: "\(controller.skippedCount) 项")
-            LabeledContent("未找到精确匹配", value: "\(controller.failedCount) 项")
+            if controller.pendingManualCount > 0 {
+                LabeledContent("待人工确认", value: "\(controller.pendingManualCount) 项")
+            }
+            if controller.notFoundCount > 0 {
+                LabeledContent("未找到精确匹配", value: "\(controller.notFoundCount) 项")
+            }
+            if controller.networkFailureCount > 0 {
+                LabeledContent("网络/限流失败", value: "\(controller.networkFailureCount) 项")
+            }
+            if controller.storageFailureCount > 0 {
+                LabeledContent("保存失败", value: "\(controller.storageFailureCount) 项")
+            }
         }
 
         if !controller.unmatchedItems.isEmpty {

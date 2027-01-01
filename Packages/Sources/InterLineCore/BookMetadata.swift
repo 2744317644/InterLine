@@ -1,4 +1,5 @@
 import Foundation
+import ImageIO
 import SwiftData
 import UIKit
 
@@ -114,7 +115,10 @@ public enum BookMetadataChanges {
         bookID: UUID,
         draft: BookMetadataDraft,
         in container: ModelContainer,
-        save: (ModelContext) throws -> Void = { try $0.save() }
+        save: (ModelContext) throws -> Void = { try $0.save() },
+        bangumiMatchConfirmed: Bool? = nil,
+        bangumiMatchSource: String? = nil,
+        clearBangumiAssociation: Bool = false
     ) throws {
         let title = draft.trimmedTitle
         let author = draft.trimmedAuthor
@@ -152,8 +156,25 @@ public enum BookMetadataChanges {
             book.isbn = BookMetadataDraft.clean(draft.isbn)
             book.subjects = BookMetadataDraft.normalizedSubjects(draft.subjects)
             book.summary = BookMetadataDraft.clean(draft.summary)
-            if let bangumiID = draft.bangumiSubjectID {
+            let previousSubjectID = book.bangumiSubjectID
+            if clearBangumiAssociation {
+                // CR-417：显式解除错误刮削关联（手动清空必邦古 ID 时走这里）。
+                book.bangumiSubjectID = nil
+                book.bangumiMatchConfirmed = nil
+                book.bangumiMatchSource = nil
+            } else if let bangumiID = draft.bangumiSubjectID {
                 book.bangumiSubjectID = bangumiID
+            }
+            // CR-346：自动批量匹配传入明确的确认标记；手工应用/手动编辑保存的关联视为已确认。
+            if clearBangumiAssociation {
+                // 已在上方整体清零。
+            } else if let bangumiMatchConfirmed {
+                book.bangumiMatchConfirmed = bangumiMatchConfirmed
+                book.bangumiMatchSource = bangumiMatchSource
+            } else if let currentSubjectID = book.bangumiSubjectID,
+                      currentSubjectID != previousSubjectID || book.bangumiMatchConfirmed == false {
+                book.bangumiMatchConfirmed = true
+                book.bangumiMatchSource = bangumiMatchSource ?? "manual"
             }
             let records = try context.fetch(
                 FetchDescriptor<ReadingRecord>(predicate: #Predicate { $0.bookID == id })
@@ -195,5 +216,25 @@ public enum BookMetadataChanges {
             image.draw(in: CGRect(origin: .zero, size: target))
         }
         return resized.jpegData(compressionQuality: 0.85)
+    }
+
+    /// CR-347：非隔离的 ImageIO 下采样编码（不依赖 UIKit 渲染上下文，可在后台线程调用）。
+    public nonisolated static func encodeCover(data: Data, maxPixelSize: Int = 900) -> Data? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: max(1, maxPixelSize)
+        ]
+        guard let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+            return nil
+        }
+        let output = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(output, "public.jpeg" as CFString, 1, nil) else {
+            return nil
+        }
+        CGImageDestinationAddImage(destination, thumbnail, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else { return nil }
+        return output as Data
     }
 }

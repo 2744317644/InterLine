@@ -653,6 +653,36 @@ public enum BangumiInfoboxParser {
     }
 }
 
+/// CR-347：所有 Bangumi 请求共用的节流闸门——同一时刻只放行一个请求，且前后间隔不少于 `minInterval`。
+actor BangumiRequestGate {
+    private var busy = false
+    private var lastFinished: Date = .distantPast
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func waitForTurn(minInterval: TimeInterval) async {
+        if busy {
+            await withCheckedContinuation { continuation in
+                waiters.append(continuation)
+            }
+        }
+        busy = true
+        let elapsed = Date().timeIntervalSince(lastFinished)
+        if elapsed < minInterval {
+            let nanoseconds = UInt64((minInterval - elapsed) * 1_000_000_000)
+            try? await Task.sleep(nanoseconds: nanoseconds)
+        }
+    }
+
+    func release() {
+        busy = false
+        lastFinished = Date()
+        if !waiters.isEmpty {
+            let next = waiters.removeFirst()
+            next.resume()
+        }
+    }
+}
+
 /// Bangumi 公开 v0 API 客户端（无需登录即可检索书籍条目、展开系列单行本与拉取简介/出版信息）。
 public actor BangumiClient {
     public static let shared = BangumiClient()
@@ -660,9 +690,59 @@ public actor BangumiClient {
     public static let userAgent = "2744317644/InterLine (https://github.com/2744317644/InterLine)"
 
     private let session: URLSession
+    private let gate = BangumiRequestGate()
+    /// CR-347：统一节流间隔 ≥600ms，429 最多重试 3 次。
+    private let minRequestInterval: TimeInterval = 0.62
+    private let maxRetries = 3
 
     public init(session: URLSession = .shared) {
         self.session = session
+    }
+
+    /// 所有网络请求的唯一出口：排队节流 + 429/Retry-After 退避重试。
+    private func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        var attempt = 0
+        while true {
+            try Task.checkCancellation()
+            await gate.waitForTurn(minInterval: minRequestInterval)
+            let result: (Data, URLResponse)
+            do {
+                result = try await session.data(for: request)
+            } catch {
+                await gate.release()
+                throw error
+            }
+            await gate.release()
+
+            if let http = result.1 as? HTTPURLResponse,
+               http.statusCode == 429 || http.statusCode == 503,
+               attempt < maxRetries {
+                let delay = Self.retryDelay(response: http, attempt: attempt)
+                try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                attempt += 1
+                continue
+            }
+            return result
+        }
+    }
+
+    /// 解析 Retry-After（秒数或 HTTP 日期），缺失时按 1s、2s、4s 指数退避，单次上限 30s。
+    public static func retryDelay(response: HTTPURLResponse, attempt: Int) -> TimeInterval {
+        if let raw = response.value(forHTTPHeaderField: "Retry-After")?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           !raw.isEmpty {
+            if let seconds = Double(raw), seconds >= 0 {
+                return min(seconds, 30)
+            }
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.timeZone = TimeZone(identifier: "GMT")
+            formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+            if let date = formatter.date(from: raw) {
+                return min(max(date.timeIntervalSinceNow, 0), 30)
+            }
+        }
+        return min(pow(2, Double(attempt)), 30)
     }
 
     /// 搜索书籍类条目（type = 1，涵盖轻小说、小说与漫画）。
@@ -726,23 +806,33 @@ public actor BangumiClient {
         var expandedVolumes: [BangumiSubjectSummary] = []
 
         if !seriesCandidates.isEmpty {
-            let collected = await withTaskGroup(of: (Int, [BangumiSubjectSummary]).self) { group in
-                for (index, candidate) in seriesCandidates.enumerated() {
-                    group.addTask {
-                        let relations = (try? await self.fetchRelatedSubjects(
-                            subjectID: candidate.id,
-                            inheritedPlatform: candidate.platform
-                        )) ?? BangumiSubjectRelations(volumes: [], parentSeriesID: nil)
-                        return (index, relations.volumes)
+            // CR-347：系列展开也走 actor 节流通道，并且每组最多并发 2 个。
+            var collected: [(Int, [BangumiSubjectSummary])] = []
+            var start = 0
+            while start < seriesCandidates.count {
+                let end = min(start + 2, seriesCandidates.count)
+                let slice = Array(seriesCandidates[start..<end])
+                let pairs = await withTaskGroup(of: (Int, [BangumiSubjectSummary]).self) { group in
+                    for (offset, candidate) in slice.enumerated() {
+                        let index = start + offset
+                        group.addTask {
+                            let relations = (try? await self.fetchRelatedSubjects(
+                                subjectID: candidate.id,
+                                inheritedPlatform: candidate.platform
+                            )) ?? BangumiSubjectRelations(volumes: [], parentSeriesID: nil)
+                            return (index, relations.volumes)
+                        }
                     }
+                    var out: [(Int, [BangumiSubjectSummary])] = []
+                    for await pair in group {
+                        out.append(pair)
+                    }
+                    return out
                 }
-                var pairs: [(Int, [BangumiSubjectSummary])] = []
-                for await pair in group {
-                    pairs.append(pair)
-                }
-                return pairs.sorted { $0.0 < $1.0 }.flatMap { $0.1 }
+                collected.append(contentsOf: pairs)
+                start = end
             }
-            expandedVolumes = collected
+            expandedVolumes = collected.sorted { $0.0 < $1.0 }.flatMap { $0.1 }
         }
 
         var merged = Self.mergeAndRankResults(
@@ -791,7 +881,7 @@ public actor BangumiClient {
         let payload = SearchRequestBody(keyword: keyword, filter: .init(type: [1]))
         request.httpBody = try JSONEncoder().encode(payload)
 
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await send(request)
         try validate(response: response)
         return try Self.decodeSearchPageResponse(data, offset: offset)
     }
@@ -805,7 +895,7 @@ public actor BangumiClient {
         request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
 
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await send(request)
         try validate(response: response)
         return try Self.decodeRelatedSubjectsResponse(data, inheritedPlatform: inheritedPlatform)
     }
@@ -860,7 +950,7 @@ public actor BangumiClient {
         request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
 
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await send(request)
         try validate(response: response)
         return try Self.decodeDetailResponse(data)
     }
@@ -870,10 +960,12 @@ public actor BangumiClient {
         var request = URLRequest(url: url)
         request.timeoutInterval = 20
         request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await send(request)
         try validate(response: response)
-        guard let image = UIImage(data: data),
-              let encoded = await MainActor.run(body: { BookMetadataChanges.encodeCover(image) }) else {
+        // CR-347：封面缩放与 JPEG 编码在后台用 ImageIO 完成，不再阻塞主线程。
+        guard let encoded = await Task.detached(priority: .utility, operation: {
+            BookMetadataChanges.encodeCover(data: data, maxPixelSize: 900)
+        }).value else {
             throw BangumiError.coverDownloadFailed
         }
         return encoded

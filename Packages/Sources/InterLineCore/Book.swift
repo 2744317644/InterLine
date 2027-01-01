@@ -134,6 +134,7 @@ extension Book {
 
     /// 是否已经具备刮削元数据（已记录 Bangumi 条目 ID，或已有非空简介）。
     public var hasScrapedMetadata: Bool {
+        guard isBangumiConfirmed else { return false }
         if bangumiSubjectID != nil { return true }
         return !(summary?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
     }

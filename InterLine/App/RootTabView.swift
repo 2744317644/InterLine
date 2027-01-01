@@ -33,6 +33,7 @@ struct RootTabView: View {
 
     var body: some View {
         tabs
+        .accessibilityHidden(shelf.progress != nil)
         .modifier(TabBarMinimizeModifier())
         .preferredColorScheme(theme == "auto" ? nil : (theme == "dark" ? .dark : .light))
         .tint(AppAppearance.color(tint))
@@ -64,6 +65,7 @@ struct RootTabView: View {
                     ImportProgressCard(progress: progress) {
                         shelf.cancelImport()
                     }
+                    .accessibilityAddTraits(.isModal)
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)))
                 }
             }

@@ -372,7 +372,7 @@ private struct PanelFixture: View {
         }
         .preferredColorScheme(dark ? .dark : .light)
         .sheet(isPresented: $showing) {
-            ReaderSettingsFlow(initialCategory: category)
+            ReaderSettingsFlow(openedDirectly: true)
                 .preferredColorScheme(dark ? .dark : .light)
         }
         .onAppear { showing = true }

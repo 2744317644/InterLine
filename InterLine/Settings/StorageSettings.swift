@@ -113,7 +113,12 @@ struct StorageSettings: View {
         .navigationTitle("数据与存储")
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(working != nil)
-        .task { await refresh() }
+        .task(id: refreshGeneration) { await refresh() }
+        .onAppear { refreshGeneration &+= 1 }
+        .onReceive(NotificationCenter.default.publisher(for: LibraryChanges.didChange)) { _ in
+            // 书库变更/清理后重新统计（task(id:) 会自动取消上一次尚未完成的测量）。
+            refreshGeneration &+= 1
+        }
         .overlay {
             if let working {
                 ProgressView(working).padding(24)
@@ -160,7 +165,7 @@ struct StorageSettings: View {
                     try LibraryChanges.begin()
                     defer { LibraryChanges.end() }
                     let active = ImageDirectoryComicPageSource.activeComicCacheDirectories
-                    try await Task.detached {
+                    await Task.detached {
                         let root = BookStorage.comicPagesRoot
                         let fm = FileManager.default
                         guard let names = try? fm.contentsOfDirectory(atPath: root.path) else { return }
@@ -206,6 +211,8 @@ struct StorageSettings: View {
     private func refresh() async {
         breakdown = await StorageBreakdown.measure()
     }
+
+    @State private var refreshGeneration = 0
 }
 
 /// 仿 iOS「iPhone 储存空间」彩色分段占用条与图例。

@@ -79,7 +79,8 @@ extension BookFolder {
 
     /// 是否已有刮削到的系列元数据。
     public var hasScrapedMetadata: Bool {
-        bangumiSubjectID != nil
+        guard isBangumiConfirmed else { return false }
+        return bangumiSubjectID != nil
             || trimmedSummary != nil
             || trimmedAuthor != nil
             || trimmedPublisher != nil

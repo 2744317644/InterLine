@@ -369,7 +369,7 @@ public struct ReaderSettings: Codable, Equatable {
     /// 当前主题是否在字体、字重或间距上做过个性化微调（用于卡片右上角 `*` 标记）。
     public var isActivePresetCustomized: Bool {
         let preset = resolvedThemePreset
-        return importedFont != nil
+        return importedFont?.url != nil
             || font != preset.defaultFont
             || fontWeight != preset.defaultFontWeight
             || isLineHeightEnabled

@@ -135,11 +135,9 @@ struct BookDetailScreen: View {
                 .padding(.bottom, 32)
             }
             .scrollIndicators(.hidden)
-            .topScrollEdgeEffectHidden()
             .background { ambientBackground }
             .navigationTitle("书籍详情")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button { dismiss() } label: {
@@ -188,7 +186,11 @@ struct BookDetailScreen: View {
         } message: {
             Text(errorMessage ?? "")
         }
-        .task { await loadAccent() }
+            .task { await loadAccent() }
+            // CR-407：封面在编辑器/刮削中更换后刷新详情页主色。
+            .onReceive(NotificationCenter.default.publisher(for: CoverImages.didInvalidate)) { _ in
+                Task { await loadAccent() }
+            }
         .task { await loadReadingSeconds() }
         .task { await backfillWordCount() }
         .onChange(of: isReading) { _, active in

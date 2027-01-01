@@ -35,7 +35,37 @@ public struct ImportedFont: Codable, Equatable {
     }
 
     public func registerPreview() {
-        if let url { CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil) }
+        guard let url else { return }
+        Self.registerIfNeeded(url)
+    }
+
+    /// CR-409：进程内幂等注册表——同一字体文件只向 CoreText 注册一次。
+    private static let registryLock = NSLock()
+    private static var registeredURLs: Set<String> = []
+
+    private static func registerIfNeeded(_ url: URL) {
+        let key = url.standardizedFileURL.path
+        registryLock.lock()
+        if registeredURLs.contains(key) {
+            registryLock.unlock()
+            return
+        }
+        var error: Unmanaged<CFError>?
+        let didRegister = CTFontManagerRegisterFontsForURL(url as CFURL, .process, &error)
+        if didRegister || (error?.takeRetainedValue()).map({ CFErrorGetCode($0) == 105 }) == true {
+            // 105 = kCTFontManagerErrorAlreadyRegistered
+            registeredURLs.insert(key)
+        } else {
+            _ = error?.takeRetainedValue()
+        }
+        registryLock.unlock()
+    }
+
+    /// 启动或恢复后统一注册已导入字体，避免散落在 View 的 body 中反复调用。
+    public static func registerAllInstalled() {
+        for font in installed() {
+            if let url = font.url { registerIfNeeded(url) }
+        }
     }
 
     public static func installed() -> [ImportedFont] {
@@ -51,6 +81,10 @@ public struct ImportedFont: Codable, Equatable {
 
     public func delete() {
         guard let url else { return }
+        CTFontManagerUnregisterFontsForURL(url as CFURL, .process, nil)
+        Self.registryLock.lock()
+        Self.registeredURLs.remove(url.standardizedFileURL.path)
+        Self.registryLock.unlock()
         try? FileManager.default.removeItem(at: url)
     }
 

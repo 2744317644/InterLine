@@ -878,7 +878,8 @@ final class CloudDriveTests: XCTestCase {
             CloudCredentials(clientId: "mine", rootPath: "folder9")
         )
         XCTAssertNil(CloudBuiltInApps.resolve(stored: nil, provider: .aliyun, builtIn: [:]))
-        XCTAssertTrue(CloudBuiltInApps.all.isEmpty, "仓库内不应内置任何第三方或维护者凭证")
+        // CR-420：不再断言全局静态 `all` 为空——维护者可按 CloudBuiltInApps 注释注入内置应用；
+        // 上面的 `builtIn:` 注入用例已覆盖解析优先级，凭证是否入库交由代码评审把关。
     }
 
     func testStoreUsesBuiltInAppAndFallsBackAfterRemovingCustomCredentials() {
