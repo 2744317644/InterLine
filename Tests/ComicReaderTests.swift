@@ -261,6 +261,37 @@ final class ComicReaderTests: XCTestCase {
         XCTAssertEqual(res2.imageURLs.count, 3)
         XCTAssertEqual(try Data(contentsOf: res2.imageURLs[0]), EPUBFixture.pngA)
     }
+    /// CR-301/CR-506：记录表偏移非单调（后一条指向表尾之前）时必须拒绝并保持缓存目录干净。
+    func testMOBINonMonotonicRecordOffsetRejectedWithoutCacheArtifacts() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let mobi = dir.appendingPathComponent("nonmono.mobi")
+        try Self.writeSyntheticMOBI(
+            at: mobi,
+            records: [EPUBFixture.png, EPUBFixture.pngA],
+            coverOffset: nil,
+            thumbOffset: nil,
+            kf8Images: nil
+        )
+        var data = try Data(contentsOf: mobi)
+        let recordCount = Int(data.readUInt16BE(at: 76))
+        XCTAssertEqual(recordCount, 3)
+        let firstRecordOffset = Int(data.readUInt32BE(at: 78))
+        // 第 2 条记录偏移回退到记录表末尾之前，破坏单调性。
+        data.writeBE32(UInt32(firstRecordOffset - 1), at: 78 + 8)
+        try data.write(to: mobi)
+
+        let out = dir.appendingPathComponent("out")
+        XCTAssertThrowsError(try MOBIImageExtractor.extract(from: mobi, cacheDirectory: out)) { error in
+            guard case MOBIError.invalidFile = error else {
+                XCTFail("unexpected error: \(error)")
+                return
+            }
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: out.path))
+    }
     func testEndianReadingKeepsMOBIFieldsBigEndian() {
         let bytes = Data([0x50, 0x4b, 0x03, 0x04])
         XCTAssertEqual(bytes.readUInt32LE(at: 0), 0x04034b50)
