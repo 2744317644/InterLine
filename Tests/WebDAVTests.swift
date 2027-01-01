@@ -212,6 +212,73 @@ final class WebDAVTests: XCTestCase {
         }
     }
 
+    /// CR-506：href 中字面 %/%2F/%23/%3F 不被重复解码；重复 response 去重；非 DAV 命名空间元素不干扰字段解析。
+    func testXMLParserPreservesPercentLiteralHrefsDedupesResponsesAndIgnoresForeignNamespaces() throws {
+        let xml = """
+        <?xml version="1.0" encoding="utf-8"?>
+        <D:multistatus xmlns:D="DAV:" xmlns:X="urn:foreign">
+          <D:response>
+            <D:href>/dav/Books/100%25.pdf</D:href>
+            <D:propstat>
+              <D:prop><D:getcontentlength>10</D:getcontentlength></D:prop>
+              <D:status>HTTP/1.1 200 OK</D:status>
+            </D:propstat>
+          </D:response>
+          <D:response>
+            <D:href>https://dav.example.com/dav/Books/a%252Fb%2523c%253Fd.pdf</D:href>
+            <D:propstat>
+              <D:prop>
+                <D:getcontentlength>20</D:getcontentlength>
+                <X:getcontentlength>999</X:getcontentlength>
+              </D:prop>
+              <D:status>HTTP/1.1 200 OK</D:status>
+            </D:propstat>
+          </D:response>
+          <D:response>
+            <D:href>/dav/Books/dup.pdf</D:href>
+            <D:propstat>
+              <D:prop><D:getcontentlength>5</D:getcontentlength></D:prop>
+              <D:status>HTTP/1.1 200 OK</D:status>
+            </D:propstat>
+          </D:response>
+          <D:response>
+            <D:href>/dav/Books/dup.pdf</D:href>
+            <D:propstat>
+              <D:prop><D:getcontentlength>9</D:getcontentlength></D:prop>
+              <D:status>HTTP/1.1 200 OK</D:status>
+            </D:propstat>
+          </D:response>
+          <X:response>
+            <D:href>/dav/Books/foreign.pdf</D:href>
+            <X:propstat>
+              <X:prop><X:getcontentlength>77</X:getcontentlength></X:prop>
+              <X:status>HTTP/1.1 200 OK</X:status>
+            </X:propstat>
+          </X:response>
+        </D:multistatus>
+        """
+        let baseURL = URL(string: "https://dav.example.com/dav")!
+        let entries = try WebDAVXMLParser.parseEntries(
+            from: Data(xml.utf8),
+            baseURL: baseURL,
+            requestedDirectoryPath: "/Books"
+        )
+        XCTAssertEqual(entries.count, 3)
+
+        let percent = try XCTUnwrap(entries.first { $0.path == "/Books/100%.pdf" })
+        XCTAssertEqual(percent.name, "100%.pdf")
+        XCTAssertEqual(percent.size, 10)
+
+        let escaped = try XCTUnwrap(entries.first { $0.path == "/Books/a%2Fb%23c%3Fd.pdf" })
+        XCTAssertEqual(escaped.name, "a%2Fb%23c%3Fd.pdf")
+        XCTAssertEqual(escaped.size, 20)
+
+        let duplicates = entries.filter { $0.path == "/Books/dup.pdf" }
+        XCTAssertEqual(duplicates.count, 1)
+        XCTAssertEqual(duplicates.first?.size, 5)
+        XCTAssertNil(entries.first { $0.path == "/Books/foreign.pdf" })
+    }
+
     // MARK: - 跨 Host 重定向安全与客户端协议
 
     func testCrossHostRedirectStripsAuthorizationHeader() {
