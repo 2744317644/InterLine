@@ -58,7 +58,7 @@ extension ReaderViewModel {
     public func turnPage(forward: Bool, animated: Bool? = nil, originYRatio: Float? = nil) async -> Bool {
         let pace = turnQueue.recordTap()
         // 串行化 + 单槽覆盖：
-        // - 动画时长严格短于点击间隔（卷页 0.36s→0.085s / 滑动 0.30s→0.085s），正常至快速连点几乎零积压；
+        // - 动画时长（`PageTurnPaceTracker`：单次卷页 0.24–0.42s / 滑动 0.22–0.36s）短于一般连点节奏，连翻时收紧到最快约 0.24s / 0.22s；
         // - 若恰逢前一次尚未落定（或跨章加载），立刻把在飞动画无级加速到 45–100ms 收尾，
         //   且待播槽位只保留最新 1 击，确保「最后按下的那一刻就是最后一次翻页」。
         if let active = turnQueue.activeTask {

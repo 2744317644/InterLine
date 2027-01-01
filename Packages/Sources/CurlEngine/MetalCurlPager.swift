@@ -161,7 +161,6 @@ public final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
     private var highRefreshCancellable: AnyCancellable?
     private var programmaticTurnID = 0
     private var activeProgrammaticID: Int?
-    private var suppressCommit = false
     private var lastRenderBlock: String?
     /// 每次成功提交一帧 Metal 绘制后自增，用于避免同帧 `finishProgrammatic` + `rotate` 连续抢占两次 `nextDrawable`。
     private var renderGeneration = 0
@@ -443,7 +442,6 @@ public final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
         activeProgrammaticID = nil
         animation = nil
         stopDisplayLinkIfIdle()
-        suppressCommit = false
         onTurnInterrupted?()
     }
 
@@ -512,41 +510,6 @@ public final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
         CurlMetalRenderer.isBlank(cgImage)
     }
 
-    public static func pixelPoint(_ point: CGPoint, bounds: CGSize, drawableSize: SIMD2<Float>) -> SIMD2<Float> {
-        CurlGeometry.pixelPoint(point, bounds: bounds, drawableSize: drawableSize)
-    }
-
-    public static func normalizedSwipeVelocity(
-        _ velocity: CGPoint,
-        normal: SIMD2<Float>,
-        bounds: CGSize,
-        drawableSize: SIMD2<Float>
-    ) -> Float {
-        CurlGeometry.normalizedSwipeVelocity(velocity, normal: normal, bounds: bounds, drawableSize: drawableSize)
-    }
-
-    public static func rgbaComponents(of color: UIColor) -> SIMD4<Float> {
-        CurlGeometry.rgbaComponents(of: color)
-    }
-
-    public static func curlRadius(progress: Float, width: Float) -> Float {
-        CurlGeometry.curlRadius(progress: progress, width: width)
-    }
-
-    public static func creaseOrigin(progress: Float, rightSide: Bool, anchorY: Float, size: SIMD2<Float>, radius: Float) -> SIMD2<Float> {
-        CurlGeometry.creaseOrigin(progress: progress, rightSide: rightSide, anchorY: anchorY, size: size, radius: radius)
-    }
-
-    public static func dragMetrics(
-        from start: SIMD2<Float>,
-        to current: SIMD2<Float>,
-        rightSide: Bool,
-        anchorY: Float,
-        size: SIMD2<Float>
-    ) -> (progress: Float, tilt: Float) {
-        CurlGeometry.dragMetrics(from: start, to: current, rightSide: rightSide, anchorY: anchorY, size: size)
-    }
-
     // MARK: - 拖拽几何映射
 
     private var drawableSize: SIMD2<Float> {
@@ -613,7 +576,6 @@ public final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
         programmaticTurnID += 1
         let id = programmaticTurnID
         activeProgrammaticID = id
-        suppressCommit = false
         isBoundaryTug = false
         isRapidPlaceholderTurn = usingPlaceholder
         let size = drawableSize
@@ -732,7 +694,7 @@ public final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
 
     private func finishProgrammaticTurn(finished: Bool, id: Int, preserveRetiring: Bool = false) {
         guard activeProgrammaticID == id else { return }
-        CurlLog.log("finishProgrammatic: finished=\(finished) suppress=\(suppressCommit) overlap=\(preserveRetiring)")
+        CurlLog.log("finishProgrammatic: finished=\(finished) overlap=\(preserveRetiring)")
         // 方向取自定时动画自身：动画期间的手指事件会把 curlForward 清空，
         // 用它提交会把「向后翻」变成「向前翻」，收尾那帧也会露出错误的下层页。
         let direction: Bool
@@ -747,17 +709,6 @@ public final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
             stopDisplayLinkIfIdle(notify: false)
         }
         logAnimationStats(kind: "timed")
-        if suppressCommit {
-            suppressCommit = false
-            retiringSheets.removeAll()
-            progress = 0
-            curlForward = nil
-            isBoundaryTug = false
-            stopDisplayLinkIfIdle(notify: false)
-            syncVisibility(renderIfRevealed: true)
-            notifySettledIfIdle()
-            return
-        }
         if finished {
             progress = preserveRetiring ? 0 : 1
             curlForward = direction
@@ -828,7 +779,6 @@ public final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
         hasPendingCurrent = false
         pendingCurrentView = nil
         retiringSheets.removeAll()
-        suppressCommit = activeProgrammaticID != nil
         activeProgrammaticID = nil
         animation = nil
         curlForward = nil

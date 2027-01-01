@@ -223,13 +223,6 @@ public enum CurlGeometry {
         return min(rise, fall)
     }
 
-    /// 沿折痕轴向的轻量锥化强度参考值（兼容既有调用方）。
-    public static func coneTaper(anchorY: Float, height: Float, rightSide: Bool) -> Float {
-        let normY = min(max(anchorY / max(height, 1), 0), 1) - 0.5
-        let sign: Float = rightSide ? -1 : 1
-        return min(max(normY * 0.24 * sign, -0.12), 0.12)
-    }
-
     /// 计算真实可展 3D 圆锥面的顶点坐标与半顶角正弦：
     /// - `dragConeFactor` = 1（手动拖拽）时允许锥顶贴近边界，形成「一端尖细、另一端舒展甩出」的强烈圆锥扭转；
     /// - `dragConeFactor` = 0（常规点击翻页）时保持克制微锥，与 Apple Books 正常点击翻页一致；

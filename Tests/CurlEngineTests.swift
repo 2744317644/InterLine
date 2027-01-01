@@ -141,11 +141,11 @@ final class CurlEngineTests: XCTestCase {
 
         for scale in [Float(1), Float(2), Float(3)] {
             let drawable = SIMD2<Float>(Float(bounds.width) * scale, Float(bounds.height) * scale)
-            let px = MetalCurlPager.pixelPoint(point, bounds: bounds, drawableSize: drawable)
+            let px = CurlGeometry.pixelPoint(point, bounds: bounds, drawableSize: drawable)
             XCTAssertEqual(px.x / drawable.x, Float(point.x / bounds.width), accuracy: 1e-4, "scale=\(scale) x 归一化坐标必须一致")
             XCTAssertEqual(px.y / drawable.y, Float(point.y / bounds.height), accuracy: 1e-4, "scale=\(scale) y 归一化坐标必须一致")
 
-            let vx = MetalCurlPager.normalizedSwipeVelocity(velocity, normal: normal, bounds: bounds, drawableSize: drawable)
+            let vx = CurlGeometry.normalizedSwipeVelocity(velocity, normal: normal, bounds: bounds, drawableSize: drawable)
             XCTAssertEqual(vx, Float(500.0 / 390.0), accuracy: 1e-3, "scale=\(scale) 归一化甩页速度必须一致")
         }
     }
@@ -195,22 +195,22 @@ final class CurlEngineTests: XCTestCase {
     }
 
     func testCanvasColorRGBAHandlesGrayscaleAndDisplayP3() {
-        let white = MetalCurlPager.rgbaComponents(of: .white)
+        let white = CurlGeometry.rgbaComponents(of: .white)
         XCTAssertEqual(white.x, 1, accuracy: 1e-3)
         XCTAssertEqual(white.y, 1, accuracy: 1e-3)
         XCTAssertEqual(white.z, 1, accuracy: 1e-3)
 
-        let black = MetalCurlPager.rgbaComponents(of: .black)
+        let black = CurlGeometry.rgbaComponents(of: .black)
         XCTAssertEqual(black.x, 0, accuracy: 1e-3)
         XCTAssertEqual(black.y, 0, accuracy: 1e-3)
         XCTAssertEqual(black.z, 0, accuracy: 1e-3)
 
-        let gray = MetalCurlPager.rgbaComponents(of: UIColor(white: 0.25, alpha: 1))
+        let gray = CurlGeometry.rgbaComponents(of: UIColor(white: 0.25, alpha: 1))
         XCTAssertEqual(gray.x, 0.25, accuracy: 1e-2)
         XCTAssertEqual(gray.y, 0.25, accuracy: 1e-2)
         XCTAssertEqual(gray.z, 0.25, accuracy: 1e-2)
 
-        let p3 = MetalCurlPager.rgbaComponents(of: UIColor(displayP3Red: 0.9, green: 0.85, blue: 0.75, alpha: 1))
+        let p3 = CurlGeometry.rgbaComponents(of: UIColor(displayP3Red: 0.9, green: 0.85, blue: 0.75, alpha: 1))
         XCTAssertGreaterThan(p3.x, 0.8)
         XCTAssertGreaterThan(p3.y, 0.75)
         XCTAssertGreaterThan(p3.z, 0.65)
@@ -236,7 +236,7 @@ final class CurlEngineTests: XCTestCase {
         let size = SIMD2<Float>(1179, 2556) // 3x iPhone
         let start = SIMD2<Float>(900, 1400) // 屏幕中部起手
         let moved = SIMD2<Float>(879, 1400) // 左滑 7pt (21px)
-        let metrics = MetalCurlPager.dragMetrics(
+        let metrics = CurlGeometry.dragMetrics(
             from: start,
             to: moved,
             rightSide: true,
@@ -250,11 +250,11 @@ final class CurlEngineTests: XCTestCase {
 
     func testCreaseOriginOvershootsOppositeEdgeAtFullProgress() {
         let size = SIMD2<Float>(400, 800)
-        let r = MetalCurlPager.curlRadius(progress: 1.0, width: size.x)
-        let originRight = MetalCurlPager.creaseOrigin(progress: 1.0, rightSide: true, anchorY: 400, size: size, radius: r)
+        let r = CurlGeometry.curlRadius(progress: 1.0, width: size.x)
+        let originRight = CurlGeometry.creaseOrigin(progress: 1.0, rightSide: true, anchorY: 400, size: size, radius: r)
         XCTAssertLessThan(originRight.x + r, 0, "右侧起卷在 progress=1 时整个卷筒必须彻底移出左边界")
 
-        let originLeft = MetalCurlPager.creaseOrigin(progress: 1.0, rightSide: false, anchorY: 400, size: size, radius: r)
+        let originLeft = CurlGeometry.creaseOrigin(progress: 1.0, rightSide: false, anchorY: 400, size: size, radius: r)
         XCTAssertGreaterThan(originLeft.x - r, size.x, "左侧起卷在 progress=1 时整个卷筒必须彻底移出右边界")
     }
 
@@ -1101,7 +1101,7 @@ final class CurlEngineTests: XCTestCase {
         // 2. 手动抓右下角往左上斜拉：折痕可自然偏折 > 35°（> 0.60 rad），与向上拖拽物理方向一致
         let start = SIMD2<Float>(1020, 2180)
         let movedUpLeft = SIMD2<Float>(420, 1300)
-        let cornerMetrics = MetalCurlPager.dragMetrics(
+        let cornerMetrics = CurlGeometry.dragMetrics(
             from: start,
             to: movedUpLeft,
             rightSide: true,
@@ -1115,7 +1115,7 @@ final class CurlEngineTests: XCTestCase {
         // 抓右上角往左下斜拉：对称产生大幅负向偏折
         let topStart = SIMD2<Float>(1020, 360)
         let topMovedDownLeft = SIMD2<Float>(420, 1240)
-        let topMetrics = MetalCurlPager.dragMetrics(
+        let topMetrics = CurlGeometry.dragMetrics(
             from: topStart,
             to: topMovedDownLeft,
             rightSide: true,

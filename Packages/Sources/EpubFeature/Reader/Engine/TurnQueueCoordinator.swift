@@ -68,10 +68,6 @@ public final class TurnQueueCoordinator {
         return pending.removeFirst()
     }
 
-    public func clearPending() {
-        pending.removeAll()
-    }
-
     /// 开始新一轮翻页运行，返回本次运行代次。
     public func beginRun() -> Int {
         nextRunID += 1

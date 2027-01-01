@@ -59,7 +59,7 @@ public enum ComicCurlSnapshotComposer {
         if isDouble, rendered.count != pages.count { return nil }
 
         let bgColor = config.background.uiColor.resolvedColor(with: traitCollection)
-        let bgRGBA = MetalCurlPager.rgbaComponents(of: bgColor)
+        let bgRGBA = CurlGeometry.rgbaComponents(of: bgColor)
         let bounds = CGRect(origin: .zero, size: viewport)
 
         // 优先走离主线程单缓冲 CGContext 合成 + Metal 纹理直传（要求所有图方向为 .up 且有 cgImage）。

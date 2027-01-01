@@ -187,10 +187,6 @@ public final class ComicReaderViewModel {
         saveBookmarks(updated)
     }
 
-    public func deleteBookmark(_ page: Int) {
-        saveBookmarks(bookmarks.filter { $0 != page })
-    }
-
     private func saveBookmarks(_ updated: [Int]) {
         guard canSaveBookmarks else {
             bookmarkError = "原有书签无法完整读取，暂时无法修改。"

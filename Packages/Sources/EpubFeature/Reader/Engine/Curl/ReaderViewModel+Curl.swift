@@ -1030,7 +1030,7 @@ extension ReaderViewModel {
         for webView in visible {
             guard let image = try? await webView.takeSnapshot(configuration: nil),
                   let cgImage = image.cgImage else { continue }
-            let bgColor = MetalCurlPager.rgbaComponents(of: self.canvasColor(for: webView))
+            let bgColor = CurlGeometry.rgbaComponents(of: self.canvasColor(for: webView))
             if items.isEmpty {
                 primaryHref = webView.url?.lastPathComponent ?? ""
             }
