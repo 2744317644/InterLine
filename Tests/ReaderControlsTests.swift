@@ -372,6 +372,37 @@ final class ReaderControlsTests: XCTestCase {
         XCTAssertEqual(shared.settings.fontSize, 2.0, accuracy: 0.0001, "提交草稿后写入全局")
     }
 
+    /// CR-506 设置取消状态机：面板内「独立→非独立」切换与全局修改在取消后全部回滚，提交后才落盘。
+    func testReaderSettingsDraftCancelRevertsIndependentSwitchAndGlobalPreferenceChanges() throws {
+        let suite = "test.reader.settings.cancel.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let shared = ReaderSettingsStore(defaults: defaults)
+        shared.settings.fontSize = 1.0
+        let book = Book(fileHash: "reader-cancel", title: "Cancel")
+        let local = ReaderSettingsStore(book: book, shared: shared, defaults: defaults)
+        XCTAssertFalse(local.isIndependent)
+        local.setIndependent(true)
+        local.settings.fontSize = 1.8
+
+        local.beginDraft()
+        local.setIndependent(false)
+        XCTAssertFalse(local.isIndependent)
+        XCTAssertEqual(local.settings.fontSize, 1.0, accuracy: 0.0001, "草稿中切回全局应立即显示全局值")
+        shared.settings.fontSize = 1.3
+        local.discardDraft()
+        XCTAssertTrue(local.isIndependent, "取消应恢复草稿前的独立状态")
+        XCTAssertEqual(local.settings.fontSize, 1.8, accuracy: 0.0001, "取消应恢复草稿前的书级设置")
+
+        shared.settings.fontSize = 1.2
+        local.beginDraft()
+        local.setIndependent(false)
+        local.commitDraft()
+        XCTAssertFalse(local.isIndependent)
+        XCTAssertNil(book.readingPreferences, "提交切回全局后应清除书级覆盖")
+    }
+
     func testAppConfigStoreDraftsDoNotWriteUntilCommit() throws {
         let suite = "test.appconfig.draft.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
