@@ -9,7 +9,7 @@ on:
 jobs:
   build:
     runs-on: xcode-27
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
@@ -47,7 +47,9 @@ jobs:
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
 
       - name: Run settings and backup tests
-        timeout-minutes: 15
+        # 全量模拟器单测在托管 runner 上约 12–16 分钟（WebKit 冷启动波动大），
+        # 15 分钟会误杀正常运行的套件；保留上限避免真正挂死。
+        timeout-minutes: 30
         run: |
           set -o pipefail
           xcodebuild test-without-building \
