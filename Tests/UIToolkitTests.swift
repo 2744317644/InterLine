@@ -356,7 +356,8 @@ final class UIToolkitTests: XCTestCase {
         store[AppConfigKeys.appTheme] = "dark"
         store[AppConfigKeys.appTint] = "蓝"
         store[AppConfigKeys.appHaptics] = false
-        store[AppConfigKeys.highRefreshLock] = true
+        // 高刷默认 true，写入非默认值 false 确保真实落盘并被快照捕获（写相等默认值会被短路不落盘）。
+        store[AppConfigKeys.highRefreshLock] = false
         store[AppConfigKeys.shelfStyle] = "列表"
         store[AppConfigKeys.shelfLastReadCard] = false
         store[AppConfigKeys.shelfRotateFolderCover] = false
@@ -382,7 +383,7 @@ final class UIToolkitTests: XCTestCase {
         XCTAssertEqual(snapshot.appTheme, "dark")
         XCTAssertEqual(snapshot.appTint, "蓝")
         XCTAssertEqual(snapshot.appHaptics, false)
-        XCTAssertEqual(snapshot.displayHighRefreshLock, true)
+        XCTAssertEqual(snapshot.displayHighRefreshLock, false)
         XCTAssertEqual(snapshot.shelfStyle, "列表")
         XCTAssertEqual(snapshot.shelfLastReadCard, false)
         XCTAssertEqual(snapshot.shelfRotateFolderCover, false)
