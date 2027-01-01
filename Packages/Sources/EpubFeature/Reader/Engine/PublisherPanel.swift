@@ -152,7 +152,7 @@ public enum PublisherPanel {
             return (parseFloat(s.marginLeft) || 0) <= 2 && (parseFloat(s.marginRight) || 0) <= 2;
         }
 
-        public let lastNotifiedKey = undefined;
+        let lastNotifiedKey = undefined;
         function notifyCanvas(canvas) {
             const key = canvas ? canvas.rgb.join(',') : 'none';
             if (key === lastNotifiedKey) return;
@@ -270,7 +270,7 @@ public enum PublisherPanel {
             const original = root.getAttribute('style');
             const cjk = document.getElementById('epub-reader-cjk')?.sheet;
             const wasDisabled = cjk?.disabled;
-            public let styles = [], framed = false, canvas = null, bodyColor = null;
+            let styles = [], framed = false, canvas = null, bodyColor = null;
             try {
                 if (cjk) cjk.disabled = true;
                 for (const key of ['appearance','textColor','backgroundColor','fontOverride','advancedSettings','fontSize']) {
@@ -318,7 +318,7 @@ public enum PublisherPanel {
         function detectCanvasEarly() {
             const shortPage = body.getElementsByTagName('*').length <= 450 && body.textContent.length <= 4500;
             const original = root.getAttribute('style');
-            public let earlyCanvas = null;
+            let earlyCanvas = null;
             try {
                 for (const key of ['appearance','textColor','backgroundColor','fontOverride','advancedSettings','fontSize']) {
                     root.style.removeProperty('--USER__' + key);

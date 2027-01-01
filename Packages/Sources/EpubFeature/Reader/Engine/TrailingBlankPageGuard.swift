@@ -61,9 +61,9 @@ public enum TrailingBlankPageGuard {
             // 整页本身无可见内容（刻意留白页）时不做裁剪。
             if (!hasVisibleText(body.textContent) && !hasNonTextContent(body)) return;
 
-            public let trimmed = 0;
+            let trimmed = 0;
             function walkContainer(container) {
-                public let node = container.lastChild;
+                let node = container.lastChild;
                 while (node) {
                     const prev = node.previousSibling;
                     if (node.nodeType === 8) {
@@ -107,7 +107,7 @@ public enum TrailingBlankPageGuard {
             const isScrollMode = getComputedStyle(root).getPropertyValue('--USER__view').trim() === 'readium-scroll-on';
 
             // 消除末块及其尾部包装容器上可能顶出空白新列的强制换页与逻辑块尾间距。
-            public let cur = lastVisible;
+            let cur = lastVisible;
             while (cur && cur !== root) {
                 if (cur instanceof HTMLElement) {
                     cur.style.setProperty('break-after', 'auto', 'important');

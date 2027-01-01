@@ -319,7 +319,7 @@ public enum CurlGeometry {
     // - 真实透视相机投影呈现上下拱形开口立体感；
     // - 纸背洁白通透、透墨强度随单页/连翻动态控制；三层软阴影随局部锥径自然扩散。
 
-    public struct CurlUniforms {
+    struct CurlUniforms {
         float2 viewport;
         float progress;
         float radius;
@@ -335,11 +335,11 @@ public enum CurlGeometry {
         float backBleed;
     };
 
-    public struct VertexIn {
+    struct VertexIn {
         float2 position [[attribute(0)]];
     };
 
-    public struct VertexOut {
+    struct VertexOut {
         float4 position [[position]];
         float2 uv;
         float3 normal;
