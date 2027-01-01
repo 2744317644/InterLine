@@ -1303,6 +1303,44 @@ final class CurlEngineTests: XCTestCase {
         }
     }
 
+    /// CR-506：未放大态单击不等待双击（双击放大开启时也不延迟单击翻页/菜单），仅放大后才要求单指等待双击。
+    func testSingleTapIsNotDelayedByDoubleTapWhenNotZoomed() throws {
+        let source = CurlTestComicSource(colors: [.red, .blue])
+        let config = ComicPagerConfig(
+            layout: ComicSpread(count: 2, double: false, coverAlone: false),
+            rtl: false,
+            fit: "完整显示",
+            doubleTapZoomEnabled: true,
+            doubleZoom: 2.0,
+            renderOptions: ComicPageRenderOptions(),
+            background: .white,
+            pageTurnStyle: .slide,
+            edgeRatio: 0.3,
+            tapZones: ReaderTapZoneLayout()
+        )
+        let vc = ComicPagerHostController(
+            source: source,
+            initialPage: 0,
+            config: config,
+            onPageChanged: { _ in },
+            onToggleChrome: {},
+            onHideChrome: {}
+        )
+        vc.loadViewIfNeeded()
+        vc.view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        vc.view.layoutIfNeeded()
+        let gestures = vc.view.gestureRecognizers ?? []
+        let taps = gestures.compactMap { $0 as? UITapGestureRecognizer }
+        let single = try XCTUnwrap(taps.first { $0.numberOfTapsRequired == 1 })
+        let double = try XCTUnwrap(taps.first { $0.numberOfTapsRequired == 2 })
+        XCTAssertTrue(double.isEnabled, "单页且开启双击放大时双击手势应启用")
+        XCTAssertFalse(
+            vc.gestureRecognizer(single, shouldBeRequiredToFailBy: double),
+            "未放大态单击不应等待双击，否则翻页/菜单会被硬性延迟"
+        )
+        XCTAssertFalse(vc.gestureRecognizer(double, shouldBeRequiredToFailBy: single))
+    }
+
     func testBackgroundGuardThermalProfileAndMipmapPipeline() throws {
         // 1. 前后台 MetalExecutionGuard 拦截验证：退后台时拒绝任何 GPU 提交，回前台恢复。
         let guardObj = MetalExecutionGuard()
