@@ -334,7 +334,6 @@ final class UIToolkitTests: XCTestCase {
         store[AppConfigKeys.readingVolumeKeys] = true
         store[AppConfigKeys.readingAwake] = true
         store[AppConfigKeys.readingLockPortrait] = true
-        store[AppConfigKeys.readingBrightness] = 0.5
         store[AppConfigKeys.hudShowProgress] = false
         store[AppConfigKeys.hudShowBattery] = false
         store[AppConfigKeys.hudShowTime] = false
@@ -361,7 +360,7 @@ final class UIToolkitTests: XCTestCase {
         XCTAssertEqual(snapshot.readingVolumeKeys, true)
         XCTAssertEqual(snapshot.readingAwake, true)
         XCTAssertEqual(snapshot.readingLockPortrait, true)
-        XCTAssertEqual(snapshot.readingBrightness, 0.5)
+        // reading.brightness / library.detailOnOpen / shelf.sort / shelf.filter 属设备本地或视图状态，本就不进整库备份。
         XCTAssertEqual(snapshot.hudShowProgress, false)
         XCTAssertEqual(snapshot.hudShowBattery, false)
         XCTAssertEqual(snapshot.hudShowTime, false)
