@@ -91,11 +91,14 @@ public final class CurlSyncCoordinator {
     /// 程序化卷页 continuation 的归属次号：迟到的预取收尾只能恢复自己那一轮。
     public var turnTicket = 0
     public var activeTurnTicket: Int?
+    /// 程序化翻页 continuation 的兜底看门狗：即使 pager 回调与超时全部失效，也保证等待者一定被唤醒。
+    public var turnWatchdogTask: Task<Void, Never>?
 
     deinit {
         captureTask?.cancel()
         commitTask?.cancel()
         resyncTask?.cancel()
+        turnWatchdogTask?.cancel()
         turnContinuation?.resume(returning: false)
     }
 
@@ -132,15 +135,25 @@ public final class CurlSyncCoordinator {
         }
     }
 
-    public func beginTurnTicket() -> Int {
+    public func beginTurnTicket(timeout: TimeInterval = 4.0) -> Int {
         resumeTurnContinuation(false)
         turnTicket += 1
         activeTurnTicket = turnTicket
-        return turnTicket
+        let ticket = turnTicket
+        turnWatchdogTask?.cancel()
+        turnWatchdogTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(timeout))
+            guard !Task.isCancelled, let self else { return }
+            CurlLog.log("turn: watchdog released continuation ticket=\(ticket) timeout=\(timeout)")
+            self.resumeTurnContinuation(false, ticket: ticket)
+        }
+        return ticket
     }
 
     public func resumeTurnContinuation(_ moved: Bool, ticket: Int? = nil) {
         if let ticket, ticket != activeTurnTicket { return }
+        turnWatchdogTask?.cancel()
+        turnWatchdogTask = nil
         activeTurnTicket = nil
         turnContinuation?.resume(returning: moved)
         turnContinuation = nil
@@ -166,8 +179,69 @@ public final class CurlSyncCoordinator {
         if resetCommitResync {
             commitNeedsResync = false
         }
+        // 任何在途状态被作废都意味着等待翻页结果的 continuation 不会再有回调，必须立即唤醒，
+        // 否则 turnTask 永久挂起，后续点击只会排队等待同一个永不返回的任务。
+        resumeTurnContinuation(false)
     }
 
     public init() {
+    }
+
+    /// 等待一个任务完成，最多等待 `timeout` 秒；超时返回 false，且不会取消目标任务。
+    @MainActor
+    public static func waitForCompletion<T>(of task: Task<T, Never>?, timeout: Double) async -> Bool {
+        guard let task else { return true }
+        let gate = CurlWaitGate<Bool>()
+        Task { @MainActor in
+            _ = await task.value
+            gate.resolve(true)
+        }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(Int(timeout * 1000)))
+            gate.resolve(false)
+        }
+        return await gate.wait() ?? false
+    }
+
+    /// 等待一个带返回值的任务，最多等待 `timeout` 秒；超时返回 nil（任务本身不被取消）。
+    @MainActor
+    public static func waitForValue<T>(of task: Task<T, Never>?, timeout: Double) async -> T? {
+        guard let task else { return nil }
+        let gate = CurlWaitGate<T>()
+        Task { @MainActor in
+            let value = await task.value
+            gate.resolve(value)
+        }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(Int(timeout * 1000)))
+            gate.resolve(nil)
+        }
+        return await gate.wait()
+    }
+}
+
+/// 单次恢复的等待闸门：保证 continuation 在「任务完成」与「超时」两条路径竞争时只恢复一次。
+@MainActor
+public final class CurlWaitGate<T: Sendable> {
+    private var continuation: CheckedContinuation<T?, Never>?
+    private var resolved = false
+    private var value: T?
+
+    public init() {}
+
+    public func resolve(_ value: T?) {
+        guard !resolved else { return }
+        resolved = true
+        self.value = value
+        let pending = continuation
+        continuation = nil
+        pending?.resume(returning: value)
+    }
+
+    public func wait() async -> T? {
+        if resolved { return value }
+        return await withCheckedContinuation { (continuation: CheckedContinuation<T?, Never>) in
+            self.continuation = continuation
+        }
     }
 }

@@ -199,9 +199,10 @@ final class ShelfModel: ObservableObject {
     }
 
     private func start(_ items: [QueuedItem], context: ModelContext, unresolved: [ImportFailure] = []) {
-        let begin = queue.isEmpty
         queue.append(contentsOf: items)
-        guard begin else { return }
+        // 以 importTask 判断是否已有活动消费者：收尾 sleep 窗口里 queue 可能暂时为空，
+        // 新任务会被追加进队列等待下一批，旧消费者不能因此把新任务误判为“无消费者”而丢弃。
+        guard importTask == nil else { return }
 
         toast = nil
         importSummary = nil
@@ -218,15 +219,23 @@ final class ShelfModel: ObservableObject {
             var repaired = 0
             var duplicates = 0
             var failures = unresolved
+            var batch: [QueuedItem] = []
             var index = 0
             let clients = CloudClientCache()
-            while index < queue.count {
+            while true {
                 if Task.isCancelled { break }
-                let item = queue[index]
+                if index >= batch.count {
+                    // 原子交换当前批次：取出后立即清空 queue，后续新入队任务进入下一批。
+                    batch = queue
+                    queue.removeAll()
+                    guard !batch.isEmpty else { break }
+                    index = 0
+                }
+                let item = batch[index]
                 let name = displayName(of: item)
                 progress = ImportProgress(
                     completed: index,
-                    total: queue.count,
+                    total: batch.count,
                     section: item.section,
                     filename: name,
                     itemFraction: 0.1
@@ -293,18 +302,20 @@ final class ShelfModel: ObservableObject {
                 index += 1
                 progress = ImportProgress(
                     completed: index,
-                    total: queue.count,
+                    total: batch.count,
                     section: item.section,
                     filename: name,
                     itemFraction: 0
                 )
+                if index >= batch.count, !Task.isCancelled {
+                    // 让进度条平滑到达 100% 再收起弹窗并展示导入总结；
+                    // 收尾窗口内若有新任务入队（例如 .onOpenURL 追加），继续处理下一批。
+                    try? await Task.sleep(for: .milliseconds(180))
+                }
             }
-            let total = queue.count
-            let cancelledCount = Task.isCancelled ? max(0, total - index) : 0
-            if !Task.isCancelled && total > 0 {
-                // 让进度条平滑到达 100% 再收起弹窗并展示导入总结。
-                try? await Task.sleep(for: .milliseconds(180))
-            }
+            let cancelledCount = Task.isCancelled
+                ? max(0, batch.count - index) + queue.count
+                : 0
             queue.removeAll()
             importTask = nil
             progress = nil

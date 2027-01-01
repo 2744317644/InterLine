@@ -87,6 +87,7 @@ extension ReaderViewModel {
             }
             return await active.value
         }
+        let runID = turnQueue.beginRun()
         let task = Task { [weak self] () -> Bool in
             guard let self else { return false }
             self.curlSync.healAttempts = 0
@@ -105,7 +106,10 @@ extension ReaderViewModel {
                     pace: next.pace
                 )
             }
-            self.turnQueue.activeTask = nil
+            // 只有当前运行代次才能清理 activeTask 并刷新延迟 UI：取消后新起的任务可能已经接管，
+            // 旧任务离场时不得把新任务的 activeTask 清空，也不能抢跑新运行代次的 UI 刷新。
+            let ownsRun = self.turnQueue.finishRun(runID)
+            guard ownsRun else { return moved }
             self.flushDeferredRapidLocationUIIfNeeded()
             self.flushDeferredPageBackgroundSyncIfIdle()
             // 快翻连点或跨章单页翻页停手后若邻页纹理空缺，立即在后台静默补齐，确保下一次单点或手动拖页 0 延迟起手。
@@ -164,9 +168,20 @@ extension ReaderViewModel {
         let style = settingsStore.settings.resolvedPageTurnStyle
 
         if shouldAnimate, !settingsStore.settings.scroll, (style == .curl || style == .slide), let pager = curlPager {
-            // 先等上一次手势翻页的真实翻页落定（它结束时会启动新一轮预捕获），再等预捕获完成。
-            await curlSync.commitTask?.value
-            await curlSync.captureTask?.value
+            // 先等上一次手势翻页的真实翻页落定（它结束时会启动新一轮预捕获），再等预捕获完成；
+            // 两个等待都带超时，避免旧任务永不返回时把新一轮翻页永远堵死。
+            let commitFinished = await CurlSyncCoordinator.waitForCompletion(of: curlSync.commitTask, timeout: 2.5)
+            if !commitFinished {
+                CurlLog.log("turn: wait commit timeout")
+                curlSync.commitTask?.cancel()
+                curlSync.commitTask = nil
+                curlSync.commitNeedsResync = true
+            }
+            let captureFinished = await CurlSyncCoordinator.waitForCompletion(of: curlSync.captureTask, timeout: 3.0)
+            if !captureFinished {
+                CurlLog.log("turn: wait capture timeout")
+                curlSync.invalidateInFlightState(clearSnapshotLocator: true, resetCommitResync: false)
+            }
             guard !Task.isCancelled else { return false }
             // 仅在「上次快翻/跨章确实跳过了对应侧邻页捕获」且「未到达全书首/末页」时才允许占位起飞；
             // 真正停在第一页往回翻或最后一页往前翻时绝不空播任何翻页动画。
@@ -279,9 +294,19 @@ extension ReaderViewModel {
         view.addSubview(overlay)
         pageTurnOverlay = overlay
 
-        let moved = forward
-            ? await navigator.goForward(options: options)
-            : await navigator.goBackward(options: options)
+        let navTask = Task { @MainActor [weak self] in
+            guard let self else { return false }
+            return forward
+                ? await self.navigator.goForward(options: options)
+                : await self.navigator.goBackward(options: options)
+        }
+        guard let moved = await CurlSyncCoordinator.waitForValue(of: navTask, timeout: 2.0) else {
+            navTask.cancel()
+            overlay.removeFromSuperview()
+            if pageTurnOverlay === overlay { pageTurnOverlay = nil }
+            CurlLog.log("turn: slide navigator go timeout forward=\(forward)")
+            return false
+        }
         guard moved else {
             overlay.removeFromSuperview()
             if pageTurnOverlay === overlay { pageTurnOverlay = nil }
@@ -318,6 +343,17 @@ extension ReaderViewModel {
         }
         slideAnimator = animator
         CurlLog.log("turn: slide stepless forward=\(forward) rtl=\(isRTL) shiftX=\(Int(shiftX)) dur=\(String(format: "%.3f", duration))")
+        // 动画完成回调若因意外被跳过，看门狗兜底清理覆盖层并恢复等待者，防止点按永久停摆。
+        let watchdog = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(Int((duration + 0.9) * 1000)))
+            guard let self, !Task.isCancelled,
+                  self.pageTurnOverlay === overlay,
+                  self.slideTransitionContinuation != nil else { return }
+            CurlLog.log("turn: slide completion watchdog forward=\(forward)")
+            if let animator = self.slideAnimator { animator.stopAnimation(true) }
+            self.slideAnimator = nil
+            self.finishSlideOverlay(overlay, animator: nil)
+        }
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             slideTransitionContinuation = continuation
             animator.addCompletion { [weak self] _ in
@@ -327,6 +363,7 @@ extension ReaderViewModel {
             }
             animator.startAnimation()
         }
+        watchdog.cancel()
         return true
     }
 

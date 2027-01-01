@@ -38,10 +38,17 @@ struct RootTabView: View {
         .environmentObject(shelf)
         .environmentObject(pendingDeletion)
         .onChange(of: scenePhase, initial: true) { _, phase in
-            if phase != .active {
+            // 只有真正进入后台才提交待删除；`.inactive`（下拉通知中心、来电、切换器预览）
+            // 不代表用户离开，不应提前提交删除或触发前台同步。
+            switch phase {
+            case .background:
                 pendingDeletion.flush()
-            } else {
+            case .active:
                 webdav.triggerAutoSyncOnForeground(container: context.container)
+            case .inactive:
+                break
+            @unknown default:
+                break
             }
         }
         .overlay {

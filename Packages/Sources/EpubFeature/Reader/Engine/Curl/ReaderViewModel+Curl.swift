@@ -79,14 +79,44 @@ extension ReaderViewModel {
             self.curlSync.commitID += 1
             let commitID = self.curlSync.commitID
             self.curlSync.commitTask = Task { @MainActor [weak self] in
-                await previousCommit?.value
-                await previousCapture?.value
+                let previousCommitFinished = await CurlSyncCoordinator.waitForCompletion(of: previousCommit, timeout: 2.5)
+                if !previousCommitFinished {
+                    CurlLog.log("commit: previous commit wait timeout forward=\(forward)")
+                    previousCommit?.cancel()
+                }
+                let previousCaptureFinished = await CurlSyncCoordinator.waitForCompletion(of: previousCapture, timeout: 3.0)
+                if !previousCaptureFinished {
+                    CurlLog.log("commit: previous capture wait timeout forward=\(forward)")
+                    previousCapture?.cancel()
+                }
                 guard let self else { return }
+                guard !Task.isCancelled else {
+                    self.curlSync.resumeTurnContinuation(false)
+                    if self.curlSync.commitID == commitID {
+                        self.curlSync.commitTask = nil
+                    }
+                    self.syncCurlMaskingState()
+                    return
+                }
                 let beforeAnchor = self.currentCurlScrollAnchor()
                 let options = NavigatorGoOptions(animated: false)
-                let moved = forward
-                    ? await self.navigator.goForward(options: options)
-                    : await self.navigator.goBackward(options: options)
+                let navTask = Task { @MainActor [weak self] in
+                    guard let self else { return false }
+                    return forward
+                        ? await self.navigator.goForward(options: options)
+                        : await self.navigator.goBackward(options: options)
+                }
+                guard let moved = await CurlSyncCoordinator.waitForValue(of: navTask, timeout: 2.0) else {
+                    navTask.cancel()
+                    CurlLog.log("commit: navigator go timeout forward=\(forward)")
+                    self.curlSync.commitNeedsResync = true
+                    self.curlSync.resumeTurnContinuation(false)
+                    if self.curlSync.commitID == commitID {
+                        self.curlSync.commitTask = nil
+                    }
+                    self.syncCurlMaskingState()
+                    return
+                }
                 if moved {
                     if self.hasLoadingVisibleWebView() {
                         await self.waitCurlRender(sameChapterFast: false)
@@ -130,7 +160,11 @@ extension ReaderViewModel {
             let previous = self.curlSync.lastCaptureTask
             let restore = self.currentLocator
             Task { @MainActor [weak self] in
-                await previous?.value
+                let exited = await CurlSyncCoordinator.waitForCompletion(of: previous, timeout: 2.5)
+                if !exited {
+                    CurlLog.log("restore: previous capture wait timeout")
+                    previous?.cancel()
+                }
                 guard let self, self.curlSync.captureToken == token else { return }
                 if let restore,
                    !Self.isSameCurlPosition(self.navigator.currentLocation ?? restore, restore) {
@@ -363,7 +397,7 @@ extension ReaderViewModel {
     /// 且紧随其后的点击能直接开始下一次卷页。
     public func finishCurlPrefetch(_ prefetch: CurlSyncCoordinator.Prefetch, pager: MetalCurlPager, generation: Int) {
         Task { @MainActor [weak self] in
-            await prefetch.task?.value
+            let prefetchFinished = await CurlSyncCoordinator.waitForCompletion(of: prefetch.task, timeout: 3.0)
             guard let self else { return }
             defer {
                 if generation == self.curlSync.turnGeneration {
@@ -371,12 +405,22 @@ extension ReaderViewModel {
                 }
                 self.syncCurlMaskingState()
             }
+            guard prefetchFinished else {
+                CurlLog.log("prefetch: wait timeout forward=\(prefetch.forward) token=\(prefetch.token)")
+                prefetch.task?.cancel()
+                self.curlSync.invalidateInFlightState(clearSnapshotLocator: true, resetCommitResync: true)
+                self.curlSync.resumeTurnContinuation(false, ticket: prefetch.ticket)
+                return
+            }
             guard prefetch.token == self.curlSync.captureToken, self.curlPager === pager else {
                 self.curlSync.resumeTurnContinuation(false, ticket: prefetch.ticket)
                 return
             }
             // 预取落地前已有新的卷页提交接管：不再覆盖当前状态。
-            guard generation == self.curlSync.turnGeneration else { return }
+            guard generation == self.curlSync.turnGeneration else {
+                self.curlSync.resumeTurnContinuation(false, ticket: prefetch.ticket)
+                return
+            }
             let result = prefetch.result
             if result.moved {
                 // 预取期间位置回调被抑制；设置短窗口吸收 Readium 随后异步回报的新位置，

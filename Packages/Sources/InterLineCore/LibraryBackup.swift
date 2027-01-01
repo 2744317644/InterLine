@@ -172,7 +172,43 @@ public struct LibraryBackup: Codable, Sendable {
             )
         }
 
-        public func apply(to defaults: UserDefaults = .standard) {
+        /// 整库恢复：替换语义。快照管理的 28 个键里，非 nil 写回，nil 清除以回到默认值；快照之外的键不动。
+        public func applyRestore(to defaults: UserDefaults = .standard) {
+            func restore<T>(_ value: T?, _ key: String) {
+                if let value { defaults.set(value, forKey: key) } else { defaults.removeObject(forKey: key) }
+            }
+            restore(readerSettings, "reader.settings.v2")
+            restore(comicSettings, "comic.settings.v1")
+            restore(tapZones, "reader.tapZones.v1")
+            restore(comicTapZones, "reader.tapZones.comic.v1")
+            restore(appTheme, AppConfigKeys.appTheme.rawKey)
+            restore(appTint, AppConfigKeys.appTint.rawKey)
+            restore(appHaptics, AppConfigKeys.appHaptics.rawKey)
+            restore(shelfStyle, AppConfigKeys.shelfStyle.rawKey)
+            restore(shelfLastReadCard, AppConfigKeys.shelfLastReadCard.rawKey)
+            restore(shelfShowFormatBadge, AppConfigKeys.shelfShowFormatBadge.rawKey)
+            restore(shelfShowProgressBadge, AppConfigKeys.shelfShowProgressBadge.rawKey)
+            restore(shelfRotateFolderCover, AppConfigKeys.shelfRotateFolderCover.rawKey)
+            restore(readingEdge, AppConfigKeys.readingEdge.rawKey)
+            restore(readingAwake, AppConfigKeys.readingAwake.rawKey)
+            restore(readingVolumeKeys, AppConfigKeys.readingVolumeKeys.rawKey)
+            restore(readingLockPortrait, AppConfigKeys.readingLockPortrait.rawKey)
+            restore(hudShowProgress, AppConfigKeys.hudShowProgress.rawKey)
+            restore(hudShowBattery, AppConfigKeys.hudShowBattery.rawKey)
+            restore(hudShowTime, AppConfigKeys.hudShowTime.rawKey)
+            restore(hudBatteryStyle, AppConfigKeys.hudBatteryStyle.rawKey)
+            restore(hudProgressStyle, AppConfigKeys.hudProgressStyle.rawKey)
+            restore(statusBarMode, AppConfigKeys.readerStatusBarMode.rawKey)
+            restore(displayHighRefreshLock, AppConfigKeys.highRefreshLock.rawKey)
+            restore(comicAutoDouble, AppConfigKeys.comicAutoDouble.rawKey)
+            restore(comicDoubleTapZoom, AppConfigKeys.comicDoubleTapZoom.rawKey)
+            restore(comicZoom, AppConfigKeys.comicZoom.rawKey)
+            restore(comicFit, AppConfigKeys.comicFit.rawKey)
+            restore(dailyGoalMinutes, AppConfigKeys.dailyGoalMinutes.rawKey)
+        }
+
+        /// WebDAV 增量同步：合并语义。只写非 nil 字段，nil 表示「这一端未设置」而非清除。
+        public func applyMerge(to defaults: UserDefaults = .standard) {
             if let readerSettings { defaults.set(readerSettings, forKey: "reader.settings.v2") }
             if let comicSettings { defaults.set(comicSettings, forKey: "comic.settings.v1") }
             if let tapZones { defaults.set(tapZones, forKey: "reader.tapZones.v1") }
@@ -201,6 +237,48 @@ public struct LibraryBackup: Codable, Sendable {
             if let comicZoom { defaults.set(comicZoom, forKey: AppConfigKeys.comicZoom.rawKey) }
             if let comicFit { defaults.set(comicFit, forKey: AppConfigKeys.comicFit.rawKey) }
             if let dailyGoalMinutes { defaults.set(dailyGoalMinutes, forKey: AppConfigKeys.dailyGoalMinutes.rawKey) }
+        }
+
+        /// 逐字段合并：双方都有值时取 `updatedAt` 较新快照的值，只有一方有值时取该值（nil 不覆盖非 nil）。
+        public static func merge(
+            local: PreferencesSnapshot?,
+            remote: PreferencesSnapshot?,
+            remoteIsNewer: Bool
+        ) -> PreferencesSnapshot {
+            let l = local ?? PreferencesSnapshot()
+            let r = remote ?? PreferencesSnapshot()
+            let primary = remoteIsNewer ? r : l
+            let secondary = remoteIsNewer ? l : r
+            return PreferencesSnapshot(
+                readerSettings: primary.readerSettings ?? secondary.readerSettings,
+                comicSettings: primary.comicSettings ?? secondary.comicSettings,
+                tapZones: primary.tapZones ?? secondary.tapZones,
+                comicTapZones: primary.comicTapZones ?? secondary.comicTapZones,
+                appTheme: primary.appTheme ?? secondary.appTheme,
+                appTint: primary.appTint ?? secondary.appTint,
+                appHaptics: primary.appHaptics ?? secondary.appHaptics,
+                shelfStyle: primary.shelfStyle ?? secondary.shelfStyle,
+                shelfLastReadCard: primary.shelfLastReadCard ?? secondary.shelfLastReadCard,
+                shelfShowFormatBadge: primary.shelfShowFormatBadge ?? secondary.shelfShowFormatBadge,
+                shelfShowProgressBadge: primary.shelfShowProgressBadge ?? secondary.shelfShowProgressBadge,
+                shelfRotateFolderCover: primary.shelfRotateFolderCover ?? secondary.shelfRotateFolderCover,
+                readingEdge: primary.readingEdge ?? secondary.readingEdge,
+                readingAwake: primary.readingAwake ?? secondary.readingAwake,
+                readingVolumeKeys: primary.readingVolumeKeys ?? secondary.readingVolumeKeys,
+                readingLockPortrait: primary.readingLockPortrait ?? secondary.readingLockPortrait,
+                hudShowProgress: primary.hudShowProgress ?? secondary.hudShowProgress,
+                hudShowBattery: primary.hudShowBattery ?? secondary.hudShowBattery,
+                hudShowTime: primary.hudShowTime ?? secondary.hudShowTime,
+                hudBatteryStyle: primary.hudBatteryStyle ?? secondary.hudBatteryStyle,
+                hudProgressStyle: primary.hudProgressStyle ?? secondary.hudProgressStyle,
+                statusBarMode: primary.statusBarMode ?? secondary.statusBarMode,
+                displayHighRefreshLock: primary.displayHighRefreshLock ?? secondary.displayHighRefreshLock,
+                comicAutoDouble: primary.comicAutoDouble ?? secondary.comicAutoDouble,
+                comicDoubleTapZoom: primary.comicDoubleTapZoom ?? secondary.comicDoubleTapZoom,
+                comicZoom: primary.comicZoom ?? secondary.comicZoom,
+                comicFit: primary.comicFit ?? secondary.comicFit,
+                dailyGoalMinutes: primary.dailyGoalMinutes ?? secondary.dailyGoalMinutes
+            )
         }
 
     public init(
@@ -337,23 +415,60 @@ public struct LibraryBackup: Codable, Sendable {
         }
     }
 
-    public static func read(_ directory: URL) async throws -> LibraryBackup {
-        let file = directory.appendingPathComponent("InterLine.json")
-        let bundle = try JSONDecoder().decode(Self.self, from: Data(contentsOf: file))
-        guard bundle.version == 1,
-              Set(bundle.entries.map(\.id)).count == bundle.entries.count,
-              Set(bundle.entries.map(\.key)).count == bundle.entries.count,
-              Set(bundle.folders.map(\.id)).count == bundle.folders.count,
-              bundle.folders.allSatisfy({ $0.kind == nil || ["book", "comic"].contains($0.kind ?? "") }),
-              bundle.records.allSatisfy({ $0.seconds >= 0 && $0.seconds <= 172800 }) else {
+    /// 只校验清单本身（不读取备份目录里的文件），供本地恢复与 WebDAV 下载前预检共用。
+    public func validateManifest() throws {
+        guard version == 1,
+              Set(entries.map(\.id)).count == entries.count,
+              Set(entries.map(\.key)).count == entries.count,
+              Set(folders.map(\.id)).count == folders.count,
+              folders.allSatisfy({ $0.kind == nil || ["book", "comic"].contains($0.kind ?? "") }),
+              records.allSatisfy({ $0.seconds >= 0 && $0.seconds <= 172800 }) else {
             throw CocoaError(.fileReadCorruptFile)
         }
-        for item in bundle.entries {
+        for item in entries {
             guard item.hash.utf8.count == 64, item.hash.allSatisfy({ $0.isHexDigit && $0.isASCII }),
                   ["book", "comic"].contains(item.kind), ["epub", "mobi", "pdf"].contains(item.format),
                   (0...1).contains(item.progress), item.count >= 0, item.page >= 0,
                   item.page < max(item.count, 1) else { throw CocoaError(.fileReadCorruptFile) }
-            let file = directory.appendingPathComponent(item.filename)
+        }
+        if let fonts {
+            guard Set(fonts.map(\.file)).count == fonts.count else { throw CocoaError(.fileReadCorruptFile) }
+            for font in fonts {
+                let ext = (font.file as NSString).pathExtension.lowercased()
+                guard (font.file as NSString).lastPathComponent == font.file,
+                      !font.file.contains("/"), !font.file.contains("\\"),
+                      font.file != ".", font.file != "..",
+                      ["ttf", "otf"].contains(ext),
+                      font.hash.utf8.count == 64,
+                      font.hash.allSatisfy({ $0.isHexDigit && $0.isASCII }) else {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+            }
+        }
+    }
+
+    /// 把清单中的文件名解析为 `root` 下的直接子路径；任何分隔符、`..` 或越界路径都视为损坏清单。
+    public static func stagedURL(in root: URL, name: String) throws -> URL {
+        guard !name.isEmpty,
+              (name as NSString).lastPathComponent == name,
+              !name.contains("/"), !name.contains("\\"),
+              name != ".", name != ".." else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        let base = root.standardizedFileURL
+        let url = base.appendingPathComponent(name).standardizedFileURL
+        guard url.path.hasPrefix(base.path.hasSuffix("/") ? base.path : base.path + "/") else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        return url
+    }
+
+    public static func read(_ directory: URL) async throws -> LibraryBackup {
+        let file = directory.appendingPathComponent("InterLine.json")
+        let bundle = try JSONDecoder().decode(Self.self, from: Data(contentsOf: file))
+        try bundle.validateManifest()
+        for item in bundle.entries {
+            let file = try stagedURL(in: directory, name: item.filename)
             guard try file.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true,
                   try file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true,
                   try await BookStorage.sha256(of: file) == item.hash else {
@@ -363,14 +478,7 @@ public struct LibraryBackup: Codable, Sendable {
         if let fonts = bundle.fonts {
             let fontsDir = directory.appendingPathComponent("fonts", isDirectory: true)
             for font in fonts {
-                let ext = (font.file as NSString).pathExtension.lowercased()
-                guard (font.file as NSString).lastPathComponent == font.file,
-                      ["ttf", "otf"].contains(ext),
-                      font.hash.utf8.count == 64,
-                      font.hash.allSatisfy({ $0.isHexDigit && $0.isASCII }) else {
-                    throw CocoaError(.fileReadCorruptFile)
-                }
-                let fontURL = fontsDir.appendingPathComponent(font.file)
+                let fontURL = try stagedURL(in: fontsDir, name: font.file)
                 guard try fontURL.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true,
                       try fontURL.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true,
                       try await BookStorage.sha256(of: fontURL) == font.hash else {
@@ -398,16 +506,19 @@ public struct LibraryBackup: Codable, Sendable {
         let context = ModelContext(container)
         context.autosaveEnabled = false
         let existing = try context.fetch(FetchDescriptor<Book>())
-        let keys = Set(existing.map { "\($0.contentKind):\($0.fileHash)" })
-        let ids = Set(existing.map(\.id))
+        let existingByKey = Dictionary(existing.map { ("\($0.contentKind):\($0.fileHash)", $0) }, uniquingKeysWith: { first, _ in first })
+        let existingByID = Dictionary(existing.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let keys = Set(existingByKey.keys)
+        let ids = Set(existingByID.keys)
         let newItems = backup.entries.filter { !keys.contains($0.key) && !ids.contains($0.id) }
         let newIDs = Set(newItems.map(\.id))
         var repaired = 0
         for item in backup.entries where newIDs.contains(item.id) || keys.contains(item.key) {
-            let changed = try await files.installBook(directory.appendingPathComponent(item.filename),
+            let stagedBook = try Self.stagedURL(in: directory, name: item.filename)
+            let changed = try await files.installBook(stagedBook,
                                                       hash: item.hash, format: item.format, copy: true)
             if changed && !newIDs.contains(item.id) { repaired += 1 }
-            let cover = directory.appendingPathComponent(item.hash + ".jpg")
+            let cover = try Self.stagedURL(in: directory, name: item.hash + ".jpg")
             if FileManager.default.fileExists(atPath: cover.path) {
                 let info = try cover.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
                 guard info.isRegularFile == true, info.isSymbolicLink != true else { throw CocoaError(.fileReadCorruptFile) }
@@ -453,32 +564,71 @@ public struct LibraryBackup: Codable, Sendable {
             context.insert(book)
             inserted[book.id] = book
         }
-        var recordIDs = Set(try context.fetch(FetchDescriptor<ReadingRecord>()).map(\.id))
-        for row in backup.records {
-            guard let book = inserted[row.book], recordIDs.insert(row.id).inserted else { continue }
-            context.insert(ReadingRecord(id: row.id, bookID: book.id, bookTitle: book.title,
-                                         bookAuthor: book.author, day: row.day, duration: row.seconds, updatedAt: row.updated))
+        // 备份里的阅读记录引用的是备份条目的 id：既有书按 id/内容键映射到本机实体，新书映射到刚插入的实体。
+        var bookByEntryID: [UUID: Book] = [:]
+        for item in backup.entries {
+            if let book = inserted[item.id] ?? existingByID[item.id] ?? existingByKey[item.key] {
+                bookByEntryID[item.id] = book
+            }
         }
-        do { try commit(context) } catch { context.rollback(); throw error }
-        files.commit()
+        let calendar = Calendar.current
+        func dayStamp(_ date: Date) -> Int64 {
+            Int64(calendar.startOfDay(for: date).timeIntervalSince1970)
+        }
+        let existingRecords = try context.fetch(FetchDescriptor<ReadingRecord>())
+        var recordIDs = Set(existingRecords.map(\.id))
+        var recordBySlot: [String: ReadingRecord] = [:]
+        for record in existingRecords {
+            let slot = "\(record.bookID.uuidString)|\(dayStamp(record.day))"
+            if let current = recordBySlot[slot] {
+                if record.duration > current.duration { recordBySlot[slot] = record }
+            } else {
+                recordBySlot[slot] = record
+            }
+        }
+        var mergedRecords = 0
+        for row in backup.records {
+            guard let book = bookByEntryID[row.book] else { continue }
+            let day = calendar.startOfDay(for: row.day)
+            let slot = "\(book.id.uuidString)|\(dayStamp(day))"
+            if let existingRecord = recordBySlot[slot] {
+                // 同一本书同一天已有记录：取较大时长，不重复插入，重复恢复保持幂等。
+                if row.seconds > existingRecord.duration + 0.5 {
+                    existingRecord.duration = row.seconds
+                    existingRecord.updatedAt = max(existingRecord.updatedAt, row.updated)
+                    mergedRecords += 1
+                }
+            } else {
+                let recordID = recordIDs.contains(row.id) ? UUID() : row.id
+                recordIDs.insert(recordID)
+                let record = ReadingRecord(id: recordID, bookID: book.id, bookTitle: book.title,
+                                           bookAuthor: book.author, day: day, duration: row.seconds, updatedAt: row.updated)
+                context.insert(record)
+                recordBySlot[slot] = record
+                mergedRecords += 1
+            }
+        }
         var restoredFonts = 0
         if let fonts = backup.fonts, !fonts.isEmpty {
             let fm = FileManager.default
             try fm.createDirectory(at: ImportedFont.directory, withIntermediateDirectories: true)
             let fontsDir = directory.appendingPathComponent("fonts", isDirectory: true)
             for font in fonts {
-                let target = ImportedFont.directory.appendingPathComponent(font.file)
-                if !fm.fileExists(atPath: target.path) {
-                    try fm.copyItem(at: fontsDir.appendingPathComponent(font.file), to: target)
-                    restoredFonts += 1
-                }
+                let source = try Self.stagedURL(in: fontsDir, name: font.file)
+                if try files.installFont(source, file: font.file) { restoredFonts += 1 }
             }
         }
+        do { try commit(context) } catch { context.rollback(); throw error }
+        files.commit()
+        // 数据与文件提交之后只剩不可失败的收尾：偏好还原不能被字体安装失败跳过。
         if let prefs = backup.preferences {
-            prefs.apply(to: defaults)
+            prefs.applyRestore(to: defaults)
             reloadDefaults()
         }
         var summary = "恢复 \(newItems.count) 本，修复 \(repaired) 本，跳过 \(backup.entries.count - newItems.count - repaired) 本"
+        if mergedRecords > 0 {
+            summary += "，合并 \(mergedRecords) 条阅读记录"
+        }
         if restoredFonts > 0 {
             summary += "，恢复 \(restoredFonts) 个字体"
         }

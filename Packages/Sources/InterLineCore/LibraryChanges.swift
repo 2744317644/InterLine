@@ -42,6 +42,18 @@ public final class LibraryFiles {
         } catch { return false }
     }
 
+    /// 导入字体的安装也登记到同一个事务，失败或取消时由 rollback 还原。
+    public func installFont(_ source: URL, file: String) throws -> Bool {
+        let target = ImportedFont.directory.appendingPathComponent(file)
+        if fm.fileExists(atPath: target.path) { return false }
+        try fm.createDirectory(at: ImportedFont.directory, withIntermediateDirectories: true)
+        let temp = target.deletingLastPathComponent().appendingPathComponent(".font-" + UUID().uuidString)
+        defer { try? fm.removeItem(at: temp) }
+        try fm.copyItem(at: source, to: temp)
+        try install(temp, at: target)
+        return true
+    }
+
     public func commit() {
         for (_, old) in changes { if let old { try? fm.removeItem(at: old) } }
         changes.removeAll()

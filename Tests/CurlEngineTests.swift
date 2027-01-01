@@ -1462,6 +1462,65 @@ final class CurlEngineTests: XCTestCase {
         XCTAssertEqual(sync.settlingTurnUntil, 0)
     }
 
+    func testCurlSyncInvalidateResumesPendingTurnContinuationAndTimeoutWaiters() async throws {
+        let sync = CurlSyncCoordinator()
+        let ticket = sync.beginTurnTicket(timeout: 10.0)
+        let waiter = Task { @MainActor in
+            await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+                sync.turnContinuation = continuation
+            }
+        }
+        for _ in 0..<100 {
+            if sync.turnContinuation != nil { break }
+            await Task.yield()
+        }
+        XCTAssertNotNil(sync.turnContinuation, "等待中的卷页 continuation 应已登记")
+        sync.invalidateInFlightState(clearSnapshotLocator: true, resetCommitResync: true)
+        let moved = await waiter.value
+        XCTAssertFalse(moved, "在途状态失效必须以 false 唤醒等待者")
+        XCTAssertNil(sync.turnContinuation)
+        XCTAssertNil(sync.turnWatchdogTask)
+        XCTAssertNil(sync.activeTurnTicket)
+        XCTAssertEqual(ticket, 1)
+
+        // 新票据会释放旧 continuation，且过期票据不得恢复当前票据。
+        let oldTicket = sync.beginTurnTicket(timeout: 10.0)
+        let newTicket = sync.beginTurnTicket(timeout: 10.0)
+        XCTAssertGreaterThan(newTicket, oldTicket)
+        sync.resumeTurnContinuation(true, ticket: oldTicket)
+        XCTAssertEqual(sync.activeTurnTicket, newTicket, "过期票据不得恢复当前票据")
+        sync.resumeTurnContinuation(false, ticket: newTicket)
+        XCTAssertNil(sync.activeTurnTicket)
+        XCTAssertNil(sync.turnWatchdogTask)
+
+        // 看门狗必须兜底唤醒（使用极短超时避免拖慢测试）。
+        let watchdogTicket = sync.beginTurnTicket(timeout: 0.5)
+        let watchdogWaiter = Task { @MainActor in
+            await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+                sync.turnContinuation = continuation
+            }
+        }
+        for _ in 0..<100 {
+            if sync.turnContinuation != nil { break }
+            await Task.yield()
+        }
+        let watchdogMoved = await watchdogWaiter.value
+        XCTAssertFalse(watchdogMoved)
+        XCTAssertNil(sync.activeTurnTicket, "watchdog ticket=\(watchdogTicket)")
+        XCTAssertNil(sync.turnWatchdogTask)
+
+        // waitForCompletion / waitForValue 超时返回 false / nil，且不取消目标任务。
+        let longTask = Task<Int, Never> {
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            return 7
+        }
+        let completed = await CurlSyncCoordinator.waitForCompletion(of: longTask, timeout: 0.05)
+        XCTAssertFalse(completed)
+        let value = await CurlSyncCoordinator.waitForValue(of: Task<Int, Never> { 42 }, timeout: 10.0)
+        XCTAssertEqual(value, 42)
+        longTask.cancel()
+    }
+
     func testCurlPhysicsStateDeterministicSpringAndRetiringInertia() {
         // 1. 提交态弹簧（target=1）：保留低阻尼斜角惯性顺势飞出且零超调落定。
         var commitSpring = CurlSpringPhysicsState(

@@ -473,4 +473,171 @@ final class SettingsAndStatsTests: XCTestCase {
         XCTAssertEqual(summary.monthTotal, 360)
         XCTAssertEqual(summary.total, 600)
     }
+
+    // MARK: - 修复清单 P0 回归：恢复合并、偏好语义与字体回滚
+
+    func testRestoreMergesRecordsForExistingBookAndUsesReplacePreferences() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try await BookStorage.$testRoot.withValue(root) {
+            let sourceSuite = "test.backup.merge.source.\(UUID().uuidString)"
+            let targetSuite = "test.backup.merge.target.\(UUID().uuidString)"
+            let sourceDefaults = try XCTUnwrap(UserDefaults(suiteName: sourceSuite))
+            let targetDefaults = try XCTUnwrap(UserDefaults(suiteName: targetSuite))
+            defer {
+                sourceDefaults.removePersistentDomain(forName: sourceSuite)
+                targetDefaults.removePersistentDomain(forName: targetSuite)
+            }
+            sourceDefaults.set("dark", forKey: "app.theme")
+            targetDefaults.set("light", forKey: "app.theme")
+            targetDefaults.set("松绿", forKey: "app.tint")
+            targetDefaults.set(Data([1, 2, 3]), forKey: "reader.tapZones.comic.v1")
+            targetDefaults.set(true, forKey: "custom.keep")
+
+            let data = Data(UUID().uuidString.utf8)
+            let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try data.write(to: temporary)
+            defer { try? FileManager.default.removeItem(at: temporary) }
+            let hash = try await BookStorage.sha256(of: temporary)
+            try BookStorage.ensureDirectories()
+            let sourceFile = BookStorage.fileURL(forHash: hash)
+            try data.write(to: sourceFile)
+
+            let day = Calendar.current.startOfDay(for: Date(timeIntervalSince1970: 1_700_000_000))
+            let source = try container()
+            let sourceContext = ModelContext(source)
+            let sourceBook = Book(fileHash: hash, title: "Source", totalProgression: 0.4)
+            sourceContext.insert(sourceBook)
+            let sourceRecord = ReadingRecord(
+                bookID: sourceBook.id, bookTitle: sourceBook.title, day: day,
+                duration: 120, updatedAt: day.addingTimeInterval(120)
+            )
+            sourceContext.insert(sourceRecord)
+            try sourceContext.save()
+            let backup = try LibraryBackup(context: sourceContext, defaults: sourceDefaults)
+            let exported = try await backup.export()
+            defer { try? FileManager.default.removeItem(at: exported) }
+
+            let target = try container()
+            let targetContext = ModelContext(target)
+            let existing = Book(fileHash: hash, title: "Existing")
+            targetContext.insert(existing)
+            let existingRecord = ReadingRecord(
+                bookID: existing.id, bookTitle: existing.title, day: day,
+                duration: 30, updatedAt: day.addingTimeInterval(30)
+            )
+            targetContext.insert(existingRecord)
+            try targetContext.save()
+
+            var reloadCount = 0
+            let firstReport = try await LibraryBackup.restore(
+                from: exported, container: target, defaults: targetDefaults,
+                reloadDefaults: { reloadCount += 1 }
+            )
+
+            let check = ModelContext(target)
+            let books = try check.fetch(FetchDescriptor<Book>())
+            XCTAssertEqual(books.count, 1, "同 kind+hash 的既有书不得被重复插入")
+            XCTAssertEqual(books.first?.id, existing.id)
+            let records = try check.fetch(FetchDescriptor<ReadingRecord>())
+            XCTAssertEqual(records.count, 1, "同一本书同一天的记录必须合并而不是并存")
+            XCTAssertEqual(records.first?.bookID, existing.id)
+            XCTAssertEqual(records.first?.duration ?? 0, 120, accuracy: 1e-6, "合并取较长时长")
+            XCTAssertTrue(firstReport.contains("合并 1 条阅读记录"), firstReport)
+
+            // 整库恢复为替换语义：快照中缺省（nil）的受管键要清回默认，快照外键保留。
+            XCTAssertEqual(targetDefaults.string(forKey: "app.theme"), "dark")
+            XCTAssertNil(targetDefaults.string(forKey: "app.tint"))
+            XCTAssertNil(targetDefaults.data(forKey: "reader.tapZones.comic.v1"))
+            XCTAssertEqual(targetDefaults.bool(forKey: "custom.keep"), true)
+            XCTAssertEqual(reloadCount, 1)
+
+            // 重复恢复幂等。
+            let secondReport = try await LibraryBackup.restore(
+                from: exported, container: target, defaults: targetDefaults,
+                reloadDefaults: {}
+            )
+            let recheck = ModelContext(target)
+            XCTAssertEqual(try recheck.fetch(FetchDescriptor<Book>()).count, 1)
+            let recheckRecords = try recheck.fetch(FetchDescriptor<ReadingRecord>())
+            XCTAssertEqual(recheckRecords.count, 1)
+            XCTAssertEqual(recheckRecords.first?.duration ?? 0, 120, accuracy: 1e-6)
+            XCTAssertFalse(secondReport.contains("合并"), secondReport)
+        }
+    }
+
+    func testPreferencesSnapshotMergeAndApplySemantics() throws {
+        let local = LibraryBackup.PreferencesSnapshot(
+            appTheme: "light", displayHighRefreshLock: false, comicDoubleTapZoom: true
+        )
+        let remote = LibraryBackup.PreferencesSnapshot(
+            appTheme: "dark", appTint: "松绿", comicTapZones: Data("zones".utf8)
+        )
+
+        let remoteNewer = LibraryBackup.PreferencesSnapshot.merge(
+            local: local, remote: remote, remoteIsNewer: true
+        )
+        XCTAssertEqual(remoteNewer.appTheme, "dark")
+        XCTAssertEqual(remoteNewer.appTint, "松绿")
+        XCTAssertEqual(remoteNewer.displayHighRefreshLock, false)
+        XCTAssertTrue(remoteNewer.comicDoubleTapZoom == true)
+        XCTAssertEqual(remoteNewer.comicTapZones, Data("zones".utf8))
+
+        let localNewer = LibraryBackup.PreferencesSnapshot.merge(
+            local: local, remote: remote, remoteIsNewer: false
+        )
+        XCTAssertEqual(localNewer.appTheme, "light")
+        XCTAssertEqual(localNewer.appTint, "松绿", "一方缺省时保留另一方非 nil 值")
+        XCTAssertEqual(localNewer.comicTapZones, Data("zones".utf8))
+
+        let suite = "test.backup.apply.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("old", forKey: "app.theme")
+        defaults.set("old-tint", forKey: "app.tint")
+        defaults.set(true, forKey: "display.highRefreshLock")
+        defaults.set("keep", forKey: "custom.unmanaged")
+
+        let snapshot = LibraryBackup.PreferencesSnapshot(appTheme: "dark")
+        snapshot.applyMerge(to: defaults)
+        XCTAssertEqual(defaults.string(forKey: "app.theme"), "dark")
+        XCTAssertEqual(defaults.string(forKey: "app.tint"), "old-tint", "增量合并的 nil 不得清除本机值")
+        XCTAssertEqual(defaults.object(forKey: "display.highRefreshLock") as? Bool, true)
+
+        snapshot.applyRestore(to: defaults)
+        XCTAssertEqual(defaults.string(forKey: "app.theme"), "dark")
+        XCTAssertNil(defaults.string(forKey: "app.tint"), "整库恢复的 nil 受管字段应删除回默认")
+        XCTAssertNil(defaults.object(forKey: "display.highRefreshLock"))
+        XCTAssertEqual(defaults.string(forKey: "custom.unmanaged"), "keep", "快照外键不得被动")
+    }
+
+    func testRestoreRollsBackInstalledFontWhenCommitFails() async throws {
+        try FileManager.default.createDirectory(at: ImportedFont.directory, withIntermediateDirectories: true)
+        let fontFilename = "rollback-\(UUID().uuidString).ttf"
+        let fontURL = ImportedFont.directory.appendingPathComponent(fontFilename)
+        let fontData = Data("font-rollback-\(UUID().uuidString)".utf8)
+        try fontData.write(to: fontURL)
+        defer { try? FileManager.default.removeItem(at: fontURL) }
+
+        let source = try container()
+        let backup = try LibraryBackup(context: ModelContext(source))
+        let exported = try await backup.export()
+        defer { try? FileManager.default.removeItem(at: exported) }
+        try FileManager.default.removeItem(at: fontURL)
+
+        let target = try container()
+        do {
+            _ = try await LibraryBackup.restore(
+                from: exported, container: target,
+                commit: { _ in throw Failure.injected }
+            )
+            XCTFail("commit 失败必须抛出")
+        } catch {
+            XCTAssertFalse(
+                FileManager.default.fileExists(atPath: fontURL.path),
+                "字体必须在数据库提交前安装并纳入 LibraryFiles 回滚，失败后不得残留"
+            )
+        }
+    }
 }

@@ -712,4 +712,95 @@ final class WebDAVTests: XCTestCase {
         try await cloudSource.download(item: item, to: tmpDest) { _, _ in }
         XCTAssertEqual(try String(contentsOf: tmpDest, encoding: .utf8), "https://download.example.com/f1")
     }
+
+    // MARK: - P0 回归：字段级偏好合并与清单预检
+
+    func testSyncMergerMergesPreferencesFieldByFieldWithoutNilWipe() {
+        let t0 = Date(timeIntervalSince1970: 1_767_000_000)
+        let tNewer = t0.addingTimeInterval(3600)
+        let localPrefs = LibraryBackup.PreferencesSnapshot(
+            appTheme: "light",
+            displayHighRefreshLock: false,
+            comicDoubleTapZoom: true,
+            comicTapZones: nil
+        )
+        let remotePrefs = LibraryBackup.PreferencesSnapshot(
+            appTheme: "dark",
+            appTint: "松绿",
+            comicTapZones: Data("zones".utf8),
+            displayHighRefreshLock: nil
+        )
+        let localSnap = WebDAVSyncSnapshot(version: 1, updatedAt: t0, books: [], records: [], preferences: localPrefs)
+        let remoteSnap = WebDAVSyncSnapshot(version: 1, updatedAt: tNewer, books: [], records: [], preferences: remotePrefs)
+
+        let remoteNewer = WebDAVSyncMerger.merge(local: localSnap, remote: remoteSnap, syncPreferences: true, now: tNewer)
+        let mergedPrefs = remoteNewer.mergedSnapshot.preferences
+        XCTAssertEqual(mergedPrefs?.appTheme, "dark", "双方都有值时较新快照胜出")
+        XCTAssertEqual(mergedPrefs?.appTint, "松绿", "较新快照独有的字段必须并入")
+        XCTAssertEqual(mergedPrefs?.displayHighRefreshLock, false, "较新快照缺省时保留旧快照值，不得被 nil 抹掉")
+        XCTAssertTrue(mergedPrefs?.comicDoubleTapZoom == true)
+        XCTAssertEqual(mergedPrefs?.comicTapZones, Data("zones".utf8), "本机未设置的键由远端补齐")
+        XCTAssertTrue(remoteNewer.applyRemotePreferences)
+        XCTAssertTrue(remoteNewer.shouldUpload, "合并结果与本机/远端都不同，需要上传合并后的快照")
+        XCTAssertEqual(remoteNewer.mergedSnapshot.version, 1)
+
+        // 本机快照更新时以本机冲突值为准，但远端独有字段仍保留。
+        let localNewerSnap = WebDAVSyncSnapshot(version: 1, updatedAt: tNewer, books: [], records: [], preferences: localPrefs)
+        let remoteOlderSnap = WebDAVSyncSnapshot(version: 1, updatedAt: t0, books: [], records: [], preferences: remotePrefs)
+        let localNewer = WebDAVSyncMerger.merge(local: localNewerSnap, remote: remoteOlderSnap, syncPreferences: true, now: tNewer)
+        XCTAssertEqual(localNewer.mergedSnapshot.preferences?.appTheme, "light")
+        XCTAssertEqual(localNewer.mergedSnapshot.preferences?.appTint, "松绿")
+        XCTAssertEqual(localNewer.mergedSnapshot.preferences?.comicTapZones, Data("zones".utf8))
+        XCTAssertFalse(localNewer.applyRemotePreferences, "本机已是合并后的并集，无需回写本机")
+
+        // 关闭同步时偏好不参与合并也不上传。
+        let disabled = WebDAVSyncMerger.merge(local: localSnap, remote: remoteSnap, syncPreferences: false, now: tNewer)
+        XCTAssertNil(disabled.mergedSnapshot.preferences)
+    }
+
+    func testWebDAVRestoreRejectsTamperedManifestBeforeAnyFileDownload() async throws {
+        let container = try makeContainer()
+        let baseBackup = try LibraryBackup(context: ModelContext(container))
+        let baseObject = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: JSONEncoder().encode(baseBackup)) as? [String: Any]
+        )
+        let tamperedFonts: [[String: String]] = [
+            ["file": "../evil.ttf", "hash": String(repeating: "a", count: 64)],
+            ["file": "/tmp/evil.ttf", "hash": String(repeating: "a", count: 64)],
+            ["file": "evil.exe", "hash": String(repeating: "a", count: 64)],
+            ["file": "evil.ttf", "hash": "zz"]
+        ]
+
+        for font in tamperedFonts {
+            let (defaults, suite) = makeDefaults()
+            defer { defaults.removePersistentDomain(forName: suite) }
+            var obj = baseObject
+            obj["fonts"] = [font]
+            let manifestData = try JSONSerialization.data(withJSONObject: obj)
+            XCTAssertNoThrow(try JSONDecoder().decode(LibraryBackup.self, from: manifestData))
+            let transport = MockWebDAVTransport([.init(status: 200, body: manifestData)])
+            let store = WebDAVStore(
+                defaults: defaults,
+                secrets: InMemoryWebDAVSecretStore(),
+                transportFactory: { _, _ in transport },
+                reloadDefaults: {}
+            )
+            let server = WebDAVServer(
+                name: "测试云", baseURL: "https://dav.example.com/dav", username: "tester",
+                rootPath: "/", syncPath: "/InterLine"
+            )
+            store.saveServer(server, password: "pw")
+
+            do {
+                _ = try await store.restoreLibraryFromWebDAV(container: container, onStatus: { _ in })
+                XCTFail("篡改清单必须被拒绝：\(font["file"] ?? "")")
+            } catch let error as WebDAVError {
+                if case .invalidBackup = error {} else {
+                    XCTFail("期望 invalidBackup，实际 \(error)")
+                }
+            }
+            XCTAssertEqual(transport.requests.count, 1, "预检失败必须在下载任何文件之前终止")
+            XCTAssertEqual(transport.requests.first?.httpMethod, "GET")
+        }
+    }
 }

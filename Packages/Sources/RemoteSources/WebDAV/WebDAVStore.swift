@@ -379,8 +379,8 @@ public final class WebDAVStore: ObservableObject, ReadingSyncTriggering {
             try context.save()
         }
 
-        if merged.applyRemotePreferences, let remotePrefs = merged.mergedSnapshot.preferences {
-            remotePrefs.apply(to: defaults)
+        if merged.applyRemotePreferences, let mergedPrefs = merged.mergedSnapshot.preferences {
+            mergedPrefs.applyMerge(to: defaults)
             reloadDefaults()
         }
 
@@ -520,6 +520,11 @@ public final class WebDAVStore: ObservableObject, ReadingSyncTriggering {
         } catch {
             throw WebDAVError.invalidBackup("无法解码云端清单 \(Self.backupManifestFilename)。")
         }
+        do {
+            try backup.validateManifest()
+        } catch {
+            throw WebDAVError.invalidBackup("云端清单校验失败，已取消恢复：\(Self.backupManifestFilename)。")
+        }
 
         let fm = FileManager.default
         let stagingDir = fm.temporaryDirectory.appendingPathComponent("webdav-restore-\(UUID().uuidString)", isDirectory: true)
@@ -534,7 +539,7 @@ public final class WebDAVStore: ObservableObject, ReadingSyncTriggering {
 
         for (idx, item) in backup.entries.enumerated() {
             try Task.checkCancellation()
-            let stagedBook = stagingDir.appendingPathComponent(item.filename)
+            let stagedBook = try LibraryBackup.stagedURL(in: stagingDir, name: item.filename)
             let localExisting = BookStorage.fileURL(forHash: item.hash, fileFormat: item.format)
             // 本机已有相同 SHA-256 的原书直接复用，免去重复下载流量。
             if fm.fileExists(atPath: localExisting.path),
@@ -551,7 +556,7 @@ public final class WebDAVStore: ObservableObject, ReadingSyncTriggering {
             }
 
             let coverName = "\(item.hash).jpg"
-            let stagedCover = stagingDir.appendingPathComponent(coverName)
+            let stagedCover = try LibraryBackup.stagedURL(in: stagingDir, name: coverName)
             let localCover = BookStorage.coverURL(forHash: item.hash)
             if fm.fileExists(atPath: localCover.path) {
                 if !fm.fileExists(atPath: stagedCover.path) {
@@ -571,9 +576,10 @@ public final class WebDAVStore: ObservableObject, ReadingSyncTriggering {
             for font in fonts {
                 try Task.checkCancellation()
                 onStatus("正在下载字体 \(font.file)…")
+                let stagedFont = try LibraryBackup.stagedURL(in: stagedFontsDir, name: font.file)
                 try await client.downloadFile(
                     at: WebDAVServer.joinPath(fontsDir, child: font.file),
-                    to: stagedFontsDir.appendingPathComponent(font.file)
+                    to: stagedFont
                 )
             }
         }

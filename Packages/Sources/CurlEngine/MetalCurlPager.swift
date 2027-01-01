@@ -788,6 +788,7 @@ public final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
     }
 
     public func reset() {
+        let hadActiveProgrammaticTurn = activeProgrammaticID != nil
         hasPendingCurrent = false
         pendingCurrentView = nil
         retiringSheets.removeAll()
@@ -807,6 +808,11 @@ public final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
         isRapidPlaceholderTurn = false
         stopDisplayLink()
         syncVisibility(renderIfRevealed: true)
+        // reset 会直接清掉在飞程序化翻页的 activeProgrammaticID 与 animation；
+        // 若此时不回调 onTurnInterrupted，等待翻页结果的 continuation 将永远不会恢复。
+        if hadActiveProgrammaticTurn {
+            onTurnInterrupted?()
+        }
     }
 
     private static var isHapticsEnabled: Bool {

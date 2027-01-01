@@ -453,14 +453,20 @@ public enum WebDAVSyncMerger {
         var mergedPrefs: LibraryBackup.PreferencesSnapshot? = remote.preferences
         var applyRemotePrefs = false
         if syncPreferences {
-            if let remotePrefs = remote.preferences, remote.updatedAt > local.updatedAt {
-                mergedPrefs = remotePrefs
-                applyRemotePrefs = remotePrefs != local.preferences
-            } else if let localPrefs = local.preferences {
-                mergedPrefs = localPrefs
-                if localPrefs != remote.preferences {
+            if local.preferences != nil || remote.preferences != nil {
+                // 逐字段合并：nil 不清掉另一端已有值，双方都有值时取 updatedAt 较新快照的值。
+                let merged = LibraryBackup.PreferencesSnapshot.merge(
+                    local: local.preferences,
+                    remote: remote.preferences,
+                    remoteIsNewer: remote.updatedAt > local.updatedAt
+                )
+                mergedPrefs = merged
+                applyRemotePrefs = merged != local.preferences
+                if merged != remote.preferences {
                     shouldUpload = true
                 }
+            } else {
+                mergedPrefs = nil
             }
         }
 

@@ -392,6 +392,7 @@ private struct BangumiApplyView: View {
     @State private var relatedVolumes: [BangumiSubjectSummary] = []
     @State private var isLoading = true
     @State private var isApplying = false
+    @State private var applyTask: Task<Void, Never>?
     @State private var errorMessage: String?
 
     @State private var applySummary = true
@@ -589,6 +590,10 @@ private struct BangumiApplyView: View {
         .task(id: subject.id) {
             await loadDetail()
         }
+        .interactiveDismissDisabled(isApplying)
+        .onDisappear {
+            applyTask?.cancel()
+        }
     }
 
     private func fieldToggle(_ title: String, preview: String, lineLimit: Int = 2, isOn: Binding<Bool>) -> some View {
@@ -636,9 +641,14 @@ private struct BangumiApplyView: View {
     }
 
     private func applySelection() {
-        guard let detail else { return }
+        guard let detail, !isApplying else { return }
         isApplying = true
-        Task { @MainActor in
+        errorMessage = nil
+        applyTask = Task { @MainActor in
+            defer {
+                isApplying = false
+                applyTask = nil
+            }
             var next = currentDraft
             if applySummary, let summary = detail.summary { next.summary = summary }
             if applyAuthor, let author = detail.author { next.author = author }
@@ -654,12 +664,14 @@ private struct BangumiApplyView: View {
                 do {
                     next.coverData = try await BangumiClient.shared.downloadCover(from: coverURL)
                 } catch {
-                    errorMessage = error.localizedDescription
-                    isApplying = false
+                    if !Task.isCancelled {
+                        errorMessage = error.localizedDescription
+                    }
                     return
                 }
             }
-            isApplying = false
+            // 视图已关闭或任务被取消时丢弃结果，避免迟到写库/覆盖编辑器草稿。
+            guard !Task.isCancelled else { return }
             onConfirm(next)
         }
     }

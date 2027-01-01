@@ -361,6 +361,7 @@ public final class BangumiBatchScrapeController: ObservableObject {
                 if let resolvedID = seriesID {
                     currentItemTitle = "刮削系列：\(folderName)"
                     if let detail = try? await throttledFetchDetail(id: resolvedID) {
+                        guard !Task.isCancelled else { phase = .cancelled; return }
                         let merged = BangumiVolumeMatcher.mergeFolderDraft(existing: existingFolderDraft, detail: detail)
                         try? FolderChanges.updateMetadata(folderID, draft: merged, in: container)
                         if inheritedPlatform.isEmpty { inheritedPlatform = detail.platform ?? "" }
@@ -413,6 +414,7 @@ public final class BangumiBatchScrapeController: ObservableObject {
                    let targetVolume = BangumiQueryNormalizer.extractVolumeNumber(from: book.title) {
                     let seriesQuery = "\(canonicalSeriesName) \(targetVolume)"
                     let candidates = await cachedStandaloneSearch(query: seriesQuery)
+                    guard !Task.isCancelled else { phase = .cancelled; return }
                     if let fallback = BangumiVolumeMatcher.pickBestStandaloneMatch(
                         for: seriesQuery,
                         contentKind: book.contentKind,
@@ -435,6 +437,7 @@ public final class BangumiBatchScrapeController: ObservableObject {
                     fallbackSeriesName: canonicalSeriesName,
                     container: container
                 )
+                guard !Task.isCancelled else { phase = .cancelled; return }
                 if ok {
                     updatedBooksCount += 1
                 } else {
@@ -495,6 +498,7 @@ public final class BangumiBatchScrapeController: ObservableObject {
 
                 if let matchedSeries = BangumiVolumeMatcher.pickBestSeries(from: searchResults, contentKind: folder.contentKind),
                    let detail = try? await throttledFetchDetail(id: matchedSeries.id) {
+                    guard !Task.isCancelled else { phase = .cancelled; return }
                     let merged = BangumiVolumeMatcher.mergeFolderDraft(
                         existing: FolderMetadataDraft(folder: folder),
                         detail: detail
@@ -548,6 +552,7 @@ public final class BangumiBatchScrapeController: ObservableObject {
                             for: seriesInfo.subjectID,
                             inheritedPlatform: seriesInfo.platform
                         )
+                        guard !Task.isCancelled else { phase = .cancelled; return }
                         if let match = BangumiVolumeMatcher.matchBook(
                             title: book.title,
                             in: volumes,
@@ -564,6 +569,7 @@ public final class BangumiBatchScrapeController: ObservableObject {
                     let query = BangumiQueryNormalizer.initialSearchQuery(from: book.title)
                     if !query.isEmpty {
                         let candidates = await cachedStandaloneSearch(query: query)
+                        guard !Task.isCancelled else { phase = .cancelled; return }
                         if let match = BangumiVolumeMatcher.pickBestStandaloneMatch(
                             for: book.title,
                             contentKind: book.contentKind,
@@ -589,6 +595,7 @@ public final class BangumiBatchScrapeController: ObservableObject {
                     fallbackSeriesName: fallbackSeriesName,
                     container: container
                 )
+                guard !Task.isCancelled else { phase = .cancelled; return }
                 if ok {
                     updatedBooksCount += 1
                 } else {
@@ -625,6 +632,8 @@ public final class BangumiBatchScrapeController: ObservableObject {
         if !book.hasCover, let coverURL = detail.coverURL {
             coverData = try? await BangumiClient.shared.downloadCover(from: coverURL)
         }
+        // 封面下载可能耗时数十秒：用户点停止或关闭界面后不得再落库覆盖草稿。
+        guard !Task.isCancelled else { return false }
 
         let merged = BangumiVolumeMatcher.mergeBookDraft(
             existing: BookMetadataDraft(book: book),
@@ -652,6 +661,7 @@ public final class BangumiBatchScrapeController: ObservableObject {
                 inheritedPlatform: inheritedPlatform
             )
         }) ?? BangumiSubjectRelations(volumes: [], parentSeriesID: nil)
+        guard !Task.isCancelled else { return [] }
         seriesVolumesCache[seriesID] = relations.volumes
         return relations.volumes
     }
@@ -662,25 +672,31 @@ public final class BangumiBatchScrapeController: ObservableObject {
             return cached
         }
         let results = (try? await throttledSearch(keyword: query, preferSeries: false)) ?? []
+        guard !Task.isCancelled else { return [] }
         standaloneSearchCache[key] = results
         return results
     }
 
     private func throttledSearch(keyword: String, preferSeries: Bool) async throws -> [BangumiSubjectSummary] {
+        try Task.checkCancellation()
         await politePause()
+        try Task.checkCancellation()
         return try await retryOnRateLimit {
             try await BangumiClient.shared.searchBooks(keyword: keyword, preferSeries: preferSeries)
         }
     }
 
     private func throttledFetchDetail(id: Int) async throws -> BangumiSubjectDetail {
+        try Task.checkCancellation()
         await politePause()
+        try Task.checkCancellation()
         return try await retryOnRateLimit {
             try await BangumiClient.shared.fetchDetail(id: id)
         }
     }
 
     private func politePause() async {
+        guard !Task.isCancelled else { return }
         try? await Task.sleep(nanoseconds: 320_000_000)
     }
 

@@ -29,6 +29,9 @@ public final class TurnQueueCoordinator {
     }
 
     public var activeTask: Task<Bool, Never>?
+    /// 运行代次：每次开始新一轮翻页都会递增；旧任务离场时只能清理属于自己的状态。
+    public var nextRunID = 0
+    public var activeRunID: Int?
     public var pending: [Request] = []
     public var paceTracker = PageTurnPaceTracker()
     /// 高频连点翻页期间推迟的非关键 UI 刷新（章节名 / 分页查询 / 剩余页数 / 进度防抖落盘）标记。
@@ -69,10 +72,31 @@ public final class TurnQueueCoordinator {
         pending.removeAll()
     }
 
+    /// 开始新一轮翻页运行，返回本次运行代次。
+    public func beginRun() -> Int {
+        nextRunID += 1
+        activeRunID = nextRunID
+        return nextRunID
+    }
+
+    public func isCurrentRun(_ runID: Int) -> Bool {
+        activeRunID == runID
+    }
+
+    /// 仅当该代次仍是当前运行代次时清理 `activeTask`，并返回是否由自己完成了清理。
+    @discardableResult
+    public func finishRun(_ runID: Int) -> Bool {
+        guard activeRunID == runID else { return false }
+        activeRunID = nil
+        activeTask = nil
+        return true
+    }
+
     /// 取消在途翻页任务、清空待播槽位并复位连点节奏。
     public func cancelAll() {
         pending.removeAll()
         paceTracker.reset()
+        activeRunID = nil
         activeTask?.cancel()
         activeTask = nil
     }

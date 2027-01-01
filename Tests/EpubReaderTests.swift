@@ -760,4 +760,26 @@ final class EpubReaderTests: XCTestCase, WKNavigationDelegate {
         XCTAssertNotNil(deps.modelContainer)
         XCTAssertTrue(deps.highRefresh.isEnabled)
     }
+
+    func testTurnQueueRunOwnershipPreventsStaleTaskFromClearingNewRun() throws {
+        let queue = TurnQueueCoordinator()
+        let firstRun = queue.beginRun()
+        queue.activeTask = Task { true }
+        let secondRun = queue.beginRun()
+        XCTAssertNotEqual(firstRun, secondRun)
+        XCTAssertFalse(queue.finishRun(firstRun), "旧运行离场不得清掉新运行的 activeTask")
+        XCTAssertTrue(queue.isActive)
+        XCTAssertTrue(queue.isCurrentRun(secondRun))
+        XCTAssertTrue(queue.finishRun(secondRun))
+        XCTAssertNil(queue.activeTask)
+        XCTAssertFalse(queue.isActive)
+        XCTAssertFalse(queue.finishRun(firstRun))
+
+        let thirdRun = queue.beginRun()
+        queue.activeTask = Task { true }
+        queue.cancelAll()
+        XCTAssertNil(queue.activeTask)
+        XCTAssertNil(queue.activeRunID)
+        XCTAssertFalse(queue.finishRun(thirdRun))
+    }
 }
