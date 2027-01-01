@@ -19,10 +19,10 @@
 | 前置决策项 | D1–D5 | 5 | 5（全部已定） |
 | 第一批：数据安全与核心可用性（P0） | CR-101 ~ CR-109 | 9 | 9（CI 单测通过，待真机冒烟） |
 | 第二批：设置、账户与同步一致性（P1） | CR-201 ~ CR-224 | 24 | 24（CI 单测通过 run 53169623712，待真机冒烟） |
-| 第三批：解析预算与交互状态机（P1/P2） | CR-301 ~ CR-352 | 52 | 52（已推送 6720713，CI run 53180489181 复核中） |
+| 第三批：解析预算与交互状态机（P1/P2） | CR-301 ~ CR-352 | 52 | 52（CI run 53200893214 通过） |
 | 第四批：壳层体验、规范与性能（P2） | CR-401 ~ CR-420 | 20 | 20 |
-| 第五批：清理与测试补强（P3） | CR-501 ~ CR-507 | 7 | 6（501/502/503/504/505/507；506 待补测） |
-| **合计** | — | **112 项 + 5 决策** | **111 / 112 项 + 5 决策** |
+| 第五批：清理与测试补强（P3） | CR-501 ~ CR-507 | 7 | 7（CI run 53200893214 通过） |
+| **合计** | — | **112 项 + 5 决策** | **112 / 112 项 + 5 决策**（CR 全部关闭；V-4 真机冒烟待设备） |
 
 ---
 
@@ -801,7 +801,7 @@
   - 内容：`Tests/ReaderControlsTests.swift` 当前大部分测 `ReaderSettings` 模型，几乎没测 `ReadingScrubber`（拖动方向拒绝、取消清理）、`ScrubPopover`（present/dismiss 状态机）、`VolumeKeyControl`（全工程零测试）、`ReadingHUD`/`BatteryMonitor`；把 `VolumeKeyControl` 自写过滤/恢复顺序抽纯逻辑层补测（对应 CR-221）。
   - 验收：新增用例覆盖上述控件核心分支。
 
-- [ ] **CR-506 [中·L] 高价值回归场景测试（7 类）**（来源：§5.2）
+- [x] **CR-506 [中·L] 高价值回归场景测试（7 类）**（来源：§5.2）
   - 内容：
     1. **翻页并发与 continuation 配对**：预置挂起 `turnContinuation` + 在飞 `pager` 动画时调用 `applyPreferences`/`invalidateCurlSnapshotsForVisualChange`，断言超时内以 false 恢复、`activeTask` 归零；`cancelPendingTurns` 后立即二次翻页交错（对应 CR-105/106）。
     2. **备份恢复边界**：同 hash 书 0/部分记录合并幂等；快照 nil 键清旧值（如 `comicTapZones`）；提交前字体失败回滚一致性；WebDAV 恢复含非空 entries/原书/封面/字体的端到端（现有 `testWebDAVRestoreLibraryInvokesReloadDefaults` 用空 entries）；远端半截书 `.part` 重传与单本损坏不否决全库（对应 CR-101~104、CR-214）。
@@ -819,7 +819,7 @@
     - 第 5 类：新增 `SettingsAndStatsTests.testDiagnosticsLogFileRotationAndConcurrentRead`（`8ba5137`）；跨时区 `day` 拆分已有 `testSessionSplitsAtMidnightAndRetryDoesNotDoubleCount`。
     - 第 6 类：新增 `ComicReaderTests.testMOBINonMonotonicRecordOffsetRejectedWithoutCacheArtifacts`（`bce36a1`）、`testLocalHeaderEncryptionNameMismatchAndBadSignatureAreReported`（本地头加密位/文件名不一致/魔数损坏）、`testDeclaredEntrySizeOverSinglePageLimitIsRejected`（声明单页大小超 32MB 上限拒绝）、`testCumulativeExtractionBudgetAndPageLimitAbortWithoutLeavingCache`（`45aea5d`，注入小预算验证累计写出超限清理缓存与页数上限拒绝）、`CurlEngineTests.testSingleTapIsNotDelayedByDoubleTapWhenNotZoomed`、`testPagerDidFinishAnimatingReconcilesVisibleControllerAnchor`（`621ad2a`）、`testComicCurlSnapshotComposerTargetPixelSizeMatchesDoubleSpreadSizingAndCoverAlone`（`659c1e9`，双页对开含封面按半宽目标尺寸、封面单页按适宽×缩放的请求与 `ComicPagedSizing.targetPixelSize` 一致）；ZIP 累计预算与双页快照目标尺寸已覆盖。
     - 第 7 类：新增 `ReaderControlsTests.testReaderSettingsDraftCancelRevertsIndependentSwitchAndGlobalPreferenceChanges`（`d6e6c22`），加上原有 `testReaderSettingsStoreFollowsSharedChangesAndDrafts`/`testAppConfigStoreDraftsDoNotWriteUntilCommit`；下滑与点 × 的 UI 一致性待真机/模拟器验证。
-    - 备注：以上新增用例均已通过本地 `swiftc -parse`；因 GitHub Actions 队列拥堵，CI 全量实测结果待跑出后补记。
+    - 备注：以上新增用例均已通过本地 `swiftc -parse`；2027-01-02 全量 CI（run `53200893214`，提交 `c00ba44`）303 个单测 0 失败，覆盖本批新增用例。真实 `URLSession` 委托下的 Digest 多轮认证与面板下滑/× UI 一致性仍需模拟器/真机复核（见 V-4）。
 
 - [x] **CR-507 [低·S] 偏好键覆盖测试改为遍历 `AppConfigKeys` 全集减显式不备份集合**（来源：§5.2 #7；与 §4 联动总表）
   - 内容：`Tests/UIToolkitTests.swift:283-408` 目前手列键名白名单，建议遍历 `AppConfigKeys` 注册全集减去显式声明的不备份集合（设计排除项：`reading.brightness`、`library.detailOnOpen` 等设备本地状态需注释/文档说明，见 `AppConfigStore.swift:123` 注释只标了 `shelf.sort/filter` 不备份、UI 无提示）。
@@ -832,12 +832,12 @@
 - [x] **V-1 交叉编译**（2027-01-01 通过）：WSL `Ubuntu-24.04` 中 `/home/fzy/interline-xtool` 执行 `xtool dev build` 成功；**无需手工设置 `DEVELOPER_DIR`**（xtool 自带工具链，显式指向 bundle 反而报 `platform 'com.apple.platform.macosx' already registered`）；构建脚本与缓存不要放 `/tmp`（WSL tmpfs 空闲退出会清空）。
 - [x] **V-2 语法检查**（2027-01-02 复跑通过）：`swiftc -parse -swift-version 5` 覆盖 146 个 Swift 文件，0 错（含 P2 新增 `ReadingPositionIndex.swift` 与测试更新）。
 - [x] **V-3 单元测试**（2027-01-01 通过）：GitHub Actions `Build` 全量执行 232 个单测 0 失败（run `53150459794`，提交 `39f8b71`）；WSL 无 iOS UIKit/Metal 运行时，本地未执行 XCTest。
-- [ ] **V-4 手工冒烟（按批次）**：
+- [ ] **V-4 手工冒烟（按批次）**（本环境无 iOS 模拟器/真机运行时，待人工在设备上执行）：
   - 批次一：篡改 WebDAV 清单恢复被拒；已有书恢复记录保留；主题/字号修改中翻页不卡死；导入收尾窗口追加文件不丢。
   - 批次二：备份恢复/WebDAV 同步后阅读页设置热更新；网盘并发刷新不登出；跨设备进度/书签正确合并；通知中心下拉不误翻页。
   - 批次三：导入恶意/极端 MOBI/EPUB/PDF 不失控；纯白页正常卷页；后台返回无重建闪烁；漫画拖拽中外部跳页不错位；条漫触底重进位置正确。
   - 批次四：外部文件导入正常；刮削取消不落库；脚注/设置搜索/统计正常。
-- [x] **V-5 CI 核实**（2027-01-02 更新）：`v1.7.1` 标签 Release 流水线基线成功（run `53125171774`）；`main` 推送 `Build`（含单测）绿：P0 提交 `39f8b71` run `53150459794`；P1 提交 `799dd05` run `53169623712` attempt 5 成功（2027-01-02 02:13）。P2 批次 CI 结果待记录。
+- [x] **V-5 CI 核实**（2027-01-02 更新）：`v1.7.1` 标签 Release 流水线基线成功（run `53125171774`）；`main` 推送 `Build`（含单测）绿：P0 提交 `39f8b71` run `53150459794`；P1 提交 `799dd05` run `53169623712` attempt 5 成功（2027-01-02 02:13）；P2/P3 及其后修复提交随 `c00ba44` 在 run `53200893214` 全量通过（303 个单测 0 失败，2027-01-02 05:26 +08；期间托管 runner 排队/取消的中间运行不计）。
 
 ---
 
