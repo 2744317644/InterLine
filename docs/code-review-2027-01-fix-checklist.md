@@ -17,7 +17,7 @@
 | 分组 | 任务区间 | 数量 | 完成 |
 | --- | --- | --- | --- |
 | 前置决策项 | D1–D5 | 5 | 5（全部已定） |
-| 第一批：数据安全与核心可用性（P0） | CR-101 ~ CR-109 | 9 | 9（待 CI 单测与真机冒烟） |
+| 第一批：数据安全与核心可用性（P0） | CR-101 ~ CR-109 | 9 | 9（CI 单测通过，待真机冒烟） |
 | 第二批：设置、账户与同步一致性（P1） | CR-201 ~ CR-224 | 24 | 0 |
 | 第三批：解析预算与交互状态机（P1/P2） | CR-301 ~ CR-352 | 52 | 0 |
 | 第四批：壳层体验、规范与性能（P2） | CR-401 ~ CR-420 | 20 | 0 |
@@ -43,7 +43,7 @@
 
 ## 第一批：数据安全与核心可用性（P0，对应原报告 §6 第一批）
 
-> **实施记录（2027-01-01，代码已改；CI 单测与真机冒烟待执行）**
+> **实施记录（2027-01-01；CI 单测通过，真机冒烟待执行）**
 > - CR-101：新增 `LibraryBackup.validateManifest()` + `stagedURL(in:name:)`，`read()` 与 WebDAV 恢复共用；`WebDAVStore.restoreLibraryFromWebDAV` 解码后、任何下载前调用；`BookStorage` 对 hash/format 做白名单夹紧。
 > - CR-102：恢复时建立备份 `entry.id` → 本机既有/新建书籍映射；记录按 `(bookID, 本地日)` 合并（取较长时长），摘要新增「合并 N 条阅读记录」。
 > - CR-103：字体改用 `LibraryFiles.installFont` 在 `commit(context)` 前安装（随 `files.rollback()` 回滚），`files.commit()` 后再 `commit(context)`；提交后 `prefs.applyRestore` + `reloadDefaults` 不再被字体异常打断。
@@ -53,7 +53,7 @@
 > - CR-107：`ShelfModel.start` 改用 `importTask == nil` 判活；队列按批次原子 `batch = queue; queue.removeAll()` 消费，180ms 窗口后重新取批次。
 > - CR-108：`BangumiApplyView` 将 apply `Task` 存入 `@State applyTask`、`onDisappear` 取消、`interactiveDismissDisabled(isApplying)`、封面下载后与 `onConfirm` 前查取消；批量刮削各 `await` 后与写库前补取消检查；编辑器增量合并见 CR-406。
 > - CR-109：`RootTabView` 仅 `.background` 调 `pendingDeletion.flush()`，`.active` 触发前台同步，`.inactive` 不触发。
-> - 验证：WSL `Ubuntu-24.04` `xtool dev build` 通过（`Build complete! (3.09 secs)`，写出 `InterLine.app`）；`swiftc -parse -swift-version 5` 覆盖 144 个文件 0 错 0 警告；新增回归单测 7 个（`SettingsAndStatsTests` 3、`WebDAVTests` 2、`EpubReaderTests` 1、`CurlEngineTests` 1），WSL 无 iOS 运行时**未执行**，待 macOS/CI（V-3）与冒烟（V-4）。
+> - 验证：WSL `Ubuntu-24.04` `xtool dev build` 通过（`Build complete! (3.09 secs)`，写出 `InterLine.app`）；`swiftc -parse -swift-version 5` 覆盖 144 个文件 0 错 0 警告；新增回归单测 7 个（`SettingsAndStatsTests` 3、`WebDAVTests` 2、`EpubReaderTests` 1、`CurlEngineTests` 1），2027-01-01 GitHub Actions `Build` 全量 **232 个单测 0 失败**（run `53150459794`）；真机冒烟（V-4）待执行。
 
 - [x] **CR-101 [高·M] WebDAV 恢复下载前预校验清单字段与路径范围**（来源：S4）
   - 问题：`WebDAVStore.swift:519` 解码远端清单后，`:537-576` 直接用未校验的 `item.filename`/`item.hash`/`font.file` 拼本地路径下载；`WebDAVClient.swift:324-328` 先删已存在目标文件再 move。被篡改清单用 `hash = "../../..."` 可在 `:582` 进入 `LibraryBackup.restore` 校验前覆盖损坏沙盒内既有书籍/封面/字体/配置库。
@@ -777,13 +777,13 @@
 
 - [x] **V-1 交叉编译**（2027-01-01 通过）：WSL `Ubuntu-24.04` 中 `/home/fzy/interline-xtool` 执行 `xtool dev build` 成功；**无需手工设置 `DEVELOPER_DIR`**（xtool 自带工具链，显式指向 bundle 反而报 `platform 'com.apple.platform.macosx' already registered`）；构建脚本与缓存不要放 `/tmp`（WSL tmpfs 空闲退出会清空）。
 - [x] **V-2 语法检查**（2027-01-01 通过）：`swiftc -parse -swift-version 5` 覆盖 144 个 Swift 文件，0 错 0 警告（含新增回归测试）。
-- [ ] **V-3 单元测试**（已新增 7 个回归用例，WSL 无 iOS UIKit/Metal 运行时**未执行**）：需在 Xcode/CI 执行全量 `Build`（含单元测试）；关注新增回归用例与既有测试。
+- [x] **V-3 单元测试**（2027-01-01 通过）：GitHub Actions `Build` 全量执行 232 个单测 0 失败（run `53150459794`，提交 `39f8b71`）；WSL 无 iOS UIKit/Metal 运行时，本地未执行 XCTest。
 - [ ] **V-4 手工冒烟（按批次）**：
   - 批次一：篡改 WebDAV 清单恢复被拒；已有书恢复记录保留；主题/字号修改中翻页不卡死；导入收尾窗口追加文件不丢。
   - 批次二：备份恢复/WebDAV 同步后阅读页设置热更新；网盘并发刷新不登出；跨设备进度/书签正确合并；通知中心下拉不误翻页。
   - 批次三：导入恶意/极端 MOBI/EPUB/PDF 不失控；纯白页正常卷页；后台返回无重建闪烁；漫画拖拽中外部跳页不错位；条漫触底重进位置正确。
   - 批次四：外部文件导入正常；刮削取消不落库；脚注/设置搜索/统计正常。
-- [ ] **V-5 CI 核实**：`v1.7.1` 标签 Release 流水线基线成功；改动分支 `Build`（含单测）绿。注意基线 HEAD `dc29f39` 的 Build 推送任务在 CI 曾 22s 取消（非编译失败），需重新跑绿。
+- [x] **V-5 CI 核实**（2027-01-01）：`v1.7.1` 标签 Release 流水线基线成功（run `53125171774`）；`main` 推送 `Build`（含单测）绿（run `53150459794`）。
 
 ---
 
