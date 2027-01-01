@@ -427,7 +427,7 @@ final class ComicReaderTests: XCTestCase {
         layout.pageCount = 3
         layout.spacing = 10
         layout.zoomScale = 1.0
-        layout.aspectRatio = { _ in 1.5 }
+        layout.aspectRatios = [1.5, 1.5, 1.5]
 
         let collection = UICollectionView(frame: CGRect(x: 0, y: 0, width: 400, height: 800), collectionViewLayout: layout)
         layout.prepare()

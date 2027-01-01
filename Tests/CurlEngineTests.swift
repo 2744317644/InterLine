@@ -1654,7 +1654,7 @@ final class CurlEngineTests: XCTestCase {
     func testTransitionModeSwitchInterruptsActiveAnimationAndGestureLimits() throws {
         let pager = try XCTUnwrap(MetalCurlPager.make())
         pager.setCurrent(view: solidView(.red))
-        pager.setNext(view: solidView(.blue))
+        pager.setNext(solidView(.blue))
         var interrupted = 0
         pager.onTurnInterrupted = { interrupted += 1 }
         XCTAssertTrue(pager.canAnimateTurn(forward: true), "有当前页与下一页纹理时应允许动画")
@@ -1667,7 +1667,7 @@ final class CurlEngineTests: XCTestCase {
 
     func testDegradedPagerWithoutCurrentTextureRefusesCommit() throws {
         let pager = try XCTUnwrap(MetalCurlPager.make())
-        pager.setNext(view: solidView(.blue))
+        pager.setNext(solidView(.blue))
         var willCommit = 0
         pager.onWillCommitTurn = { _ in willCommit += 1 }
         XCTAssertFalse(pager.canAnimateTurn(forward: true), "缺当前页纹理时不得允许程序化卷页")
