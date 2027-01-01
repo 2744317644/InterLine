@@ -1,5 +1,6 @@
 import CoreText
 import Foundation
+import SwiftData
 
 public struct ImportedFont: Codable, Equatable {
     public let file: String
@@ -86,6 +87,27 @@ public struct ImportedFont: Codable, Equatable {
         Self.registeredURLs.remove(url.standardizedFileURL.path)
         Self.registryLock.unlock()
         try? FileManager.default.removeItem(at: url)
+    }
+
+    /// CR-409：删除字体文件后，清洗全库书籍独立阅读样式中的失效引用。
+    /// 只移除 `importedFont` 字段，其余阅读偏好保持不变；引用不存在或已不是该字体时跳过。
+    @MainActor
+    public static func removeReferences(to font: ImportedFont, in context: ModelContext) {
+        let descriptor = FetchDescriptor<Book>()
+        guard let books = try? context.fetch(descriptor) else { return }
+        var changed = false
+        for book in books {
+            guard let data = book.readingPreferences,
+                  var object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                  let reference = object["importedFont"] as? [String: Any],
+                  (reference["file"] as? String) == font.file else { continue }
+            object.removeValue(forKey: "importedFont")
+            if let updated = try? JSONSerialization.data(withJSONObject: object) {
+                book.readingPreferences = updated
+                changed = true
+            }
+        }
+        if changed { try? context.save() }
     }
 
     private static func fontName(at url: URL) -> String? {

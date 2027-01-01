@@ -20,9 +20,9 @@
 | 第一批：数据安全与核心可用性（P0） | CR-101 ~ CR-109 | 9 | 9（CI 单测通过，待真机冒烟） |
 | 第二批：设置、账户与同步一致性（P1） | CR-201 ~ CR-224 | 24 | 24（CI 单测通过 run 53169623712，待真机冒烟） |
 | 第三批：解析预算与交互状态机（P1/P2） | CR-301 ~ CR-352 | 52 | 52（已推送 6720713，CI run 53180489181 复核中） |
-| 第四批：壳层体验、规范与性能（P2） | CR-401 ~ CR-420 | 20 | 17（401/402/403/405/406/407/408/410/411/412/413/414/415/416/417/419/420；409/418 部分完成待收尾） |
+| 第四批：壳层体验、规范与性能（P2） | CR-401 ~ CR-420 | 20 | 18（401/402/403/405/406/407/408/409/410/411/412/413/414/415/416/417/419/420；418 部分完成待收尾） |
 | 第五批：清理与测试补强（P3） | CR-501 ~ CR-507 | 7 | 4（501/502/503/507；504~506 待补测） |
-| **合计** | — | **112 项 + 5 决策** | **106 / 112 项 + 5 决策** |
+| **合计** | — | **112 项 + 5 决策** | **107 / 112 项 + 5 决策** |
 
 ---
 
@@ -631,6 +631,7 @@
 > - 2027-01-02 CR-507：`AppConfigKeys` 新增 `allRawKeys`（全部 31 个注册键）与 `excludedFromBackupRawKeys`（显式排除 `reading.brightness`/`library.detailOnOpen`/`shelf.sort`/`shelf.filter`/`reading.curl.log.enabled` 并注释原因）；`PreferencesSnapshot.containsValue(forRawKey:)` 供覆盖测试逐键校验；`testAppConfigKeysRawKeysAreUnique` 改为遍历 `allRawKeys`，`testBackupSnapshotCapturesEveryRegisteredScalarKey` 遍历全集减排除集合断言全部进入快照且排除键不出现（并写入两份 Data 偏好）；`xtool dev build` 通过（24.88 secs），改动文件 parse 0 错。
 > - 2027-01-02 CR-416 收尾：`LibraryBackup.init(context:defaults:)` 去掉 `@MainActor`、`Entry.init(_:)` 放开隔离，新增 `LibraryBackup.snapshot(container:defaults:)` 在 `Task.detached` 中用独立 `ModelContext` 后台抓取全库快照（清单版本绑 Schema、同卷硬链接优先/失败回退复制、`cleanupStaleExports` 启动清理此前已完成）；存储页「导出书架备份」改调 `LibraryBackup.snapshot(container:)` 不再在主线程整表 fetch；`xtool dev build` 通过（16.37 secs）。
 > - 2027-01-02 CR-417 收尾：新增 `testCR417BackupKeepsWordCountSupportsClearingAssociationAndLegacyDecoding`（备份保留 `wordCount` 并兼容旧清单缺省字段；`clearBangumiAssociation` 同时清空 `bangumiSubjectID`/`bangumiMatchConfirmed`/`bangumiMatchSource` 且保留字数）；`docs/shelf-and-library.md` 补充 V1 未固化副本的既有说明、`currentPageOffsetFraction` 字段与 `resolvedContentKind`/`resolvedFileFormat` 强类型视图的写入/回退语义（原始字符串仍作为 SwiftData 谓词与兼容存储）；去重合并（`uniquingKeysWith`）与手册清关联入口（`clearBangumiAssociation`）此前已落盘。
+> - 2027-01-02 CR-409 收尾：`ImportedFont.removeReferences(to:in:)` 删除前清洗全库 `Book.readingPreferences` 中指向已删字体文件的 `importedFont` 字段（保留其余样式）；`ImportedFontsView` 与 `ReaderFontPickerView` 删除时先清洗全库再反注册/删文件并改用 `importedFont?.url != nil` 判定勾选；新增 `testRemovingImportedFontCleansAllBookPreferencesAndKeepsOtherFields`；`xtool dev build` 通过（26.87 secs）。
 > - 验证：`swiftc -parse -swift-version 5` 全量 0 错；WSL `xtool dev build` 通过（16.58 secs；CR-419 后增量编译 0 error）。
 > - 2027-01-02 第二批（CR-401/402）：`BookStorage.beginStaging` 在回调线程同步开启安全作用域并在后台任务中持有到拷贝结束、支持取消清理；`LibraryChanges` 增加 `waitUntilIdle/beginWaiting` 挂起排队（取消安全），`FolderChanges`/`BookMetadataChanges` 增加 `waitAnd*` 异步接口，`PendingDeletion.settle` 遇 `.busy` 挂起等待不再耗尽重试，UI 移动/新建/重命名/编辑/刮削落库统一改走 `waitAnd*`；新增 2 个回归单测（挂起移动遇锁等待、延迟删除遇锁不复活）。`xtool dev build` 通过（17.88 secs），改动文件 parse 0 错。
 
@@ -686,7 +687,7 @@
   - 位置：`Controls/FootnotePopupView.swift:25,78,94-97`、`ReaderScreen.swift:282-286`、`ReaderViewModel.swift:28,33,720`、`ReaderViewModel+Navigation.swift:885`。
   - 验收：单测/手动：点「查看原文」回正文原位且返回按钮仍可用；含图脚注正常显示；深色弹窗配色正确。
 
-- [ ] **CR-409 [中·M] 自定义字体注册散落、删除不反注册 CoreText、其他书残留失效引用**（来源：§3.3 Epub 20）
+- [x] **CR-409 [中·M] 自定义字体注册散落、删除不反注册 CoreText、其他书残留失效引用**（来源：§3.3 Epub 20）
   - 问题：`ImportedFont.swift:37-39,52-55`、`ReaderSettingsComponents.swift:296`、`ReaderSettingsView.swift:58-67`、`ReaderCustomizeSheet.swift:654,722`、`ReaderQuickSettings.swift:163-164`、`ReaderSettings.swift:370,813`：`CTFontManagerRegisterFontsForURL` 在 body/`updateUIView` 反复调用且忽略重复注册返回码；`delete()` 只删文件不 `CTFontManagerUnregisterFontsForURL`（字体驻留至重启），只把当前 store 的 `importedFont` 置 nil，其他书独立样式仍保留已删引用；渲染层 `preferences` 有 `url == nil` 兜底但 `currentFontLabel`/`ReaderFontChips`/`isActivePresetCustomized` 只看 `importedFont != nil`，继续显示已删字体名/星号；`ReaderQuickSettings.swift:164` 导入字体胶囊 action 空闭包 `{}` 且未 `registerPreview()`。
   - 修：进程内幂等注册表、启动与恢复后统一注册、删除前反注册并清洗全库引用，UI 判断统一用 `importedFont?.url != nil`，补全快捷设置导入 action 与预览注册。
   - 位置：`InterLineCore/ImportedFont.swift:37-39,52-55`、`Controls/ReaderSettingsComponents.swift:296`、`ReaderSettingsView.swift:58-67`、`ReaderCustomizeSheet.swift:654,722`、`ReaderQuickSettings.swift:163-164`、`ReaderSettings.swift:370,813`。

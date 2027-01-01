@@ -5,6 +5,7 @@ import InterLineCore
 public struct ImportedFontsView: View {
     @EnvironmentObject private var store: ReaderSettingsStore
     @Environment(\.readingPanelRow) private var panelRow
+    @Environment(\.modelContext) private var modelContext
     @State private var fonts: [ImportedFont] = []
 
     public var body: some View {
@@ -34,7 +35,7 @@ public struct ImportedFontsView: View {
                                         .lineLimit(1)
                                 }
                                 Spacer()
-                                if store.settings.importedFont == font {
+                                if store.settings.importedFont?.url != nil && store.settings.importedFont == font {
                                     Image(systemName: "checkmark")
                                         .foregroundStyle(Color.accentColor)
                                 }
@@ -61,6 +62,7 @@ public struct ImportedFontsView: View {
             if store.settings.importedFont == font {
                 store.settings.importedFont = nil
             }
+            ImportedFont.removeReferences(to: font, in: modelContext)
             font.delete()
         }
         fonts = ImportedFont.installed()

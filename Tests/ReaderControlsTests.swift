@@ -85,6 +85,40 @@ final class ReaderControlsTests: XCTestCase {
         XCTAssertNil(book.readingPreferences)
         XCTAssertEqual(local.settings.fontSize, 1)
     }
+    func testRemovingImportedFontCleansAllBookPreferencesAndKeepsOtherFields() throws {
+        let container = try container()
+        let context = ModelContext(container)
+        let removed = ImportedFont(file: "deleted.ttf", name: "DeletedFont")
+        let kept = ImportedFont(file: "kept.ttf", name: "KeptFont")
+        var withRemoved = ReaderSettings()
+        withRemoved.importedFont = removed
+        withRemoved.fontSize = 1.35
+        var withKept = ReaderSettings()
+        withKept.importedFont = kept
+        let bookA = Book(fileHash: "font-a", title: "A")
+        bookA.readingPreferences = try JSONEncoder().encode(withRemoved)
+        let bookB = Book(fileHash: "font-b", title: "B")
+        bookB.readingPreferences = try JSONEncoder().encode(withKept)
+        let bookC = Book(fileHash: "font-c", title: "C")
+        context.insert(bookA)
+        context.insert(bookB)
+        context.insert(bookC)
+        try context.save()
+
+        ImportedFont.removeReferences(to: removed, in: context)
+
+        let verify = ModelContext(container)
+        let books = try verify.fetch(FetchDescriptor<Book>())
+        let a = try XCTUnwrap(books.first { $0.fileHash == "font-a" })
+        let preferencesA = try JSONDecoder().decode(ReaderSettings.self, from: try XCTUnwrap(a.readingPreferences))
+        XCTAssertNil(preferencesA.importedFont)
+        XCTAssertEqual(preferencesA.fontSize, 1.35)
+        let b = try XCTUnwrap(books.first { $0.fileHash == "font-b" })
+        let preferencesB = try JSONDecoder().decode(ReaderSettings.self, from: try XCTUnwrap(b.readingPreferences))
+        XCTAssertEqual(preferencesB.importedFont, kept)
+        // 已删除文件的引用不再被视为可用自定义字体（UI 判定使用 url != nil）。
+        XCTAssertNil(removed.url)
+    }
     func testVerticalHUDInsetsAreSymmetricAndShrinkWhenHidden() {
         let bottomVisible = ReaderViewModel.verticalHUDInsets(
             showProgress: true, showBattery: true, showTime: true

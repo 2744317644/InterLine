@@ -186,6 +186,7 @@ public struct VerticalMarginGlyph: View {
 public struct ReaderFontPickerView: View {
     @EnvironmentObject private var store: ReaderSettingsStore
     @Environment(\.readingPanelRow) private var panelRow
+    @Environment(\.modelContext) private var modelContext
     @State private var installedFonts: [ImportedFont] = []
     @State private var pickingFont = false
     @State private var fontFailed = false
@@ -299,6 +300,7 @@ public struct ReaderFontPickerView: View {
             if store.settings.importedFont == font {
                 store.settings.importedFont = nil
             }
+            ImportedFont.removeReferences(to: font, in: modelContext)
             font.delete()
         }
         installedFonts = ImportedFont.installed()
