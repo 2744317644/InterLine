@@ -4,7 +4,6 @@ import UniformTypeIdentifiers
 import InterLineCore
 import ComicFeature
 import EpubFeature
-import RemoteSources
 
 struct StorageSettings: View {
     @Environment(\.modelContext) private var context

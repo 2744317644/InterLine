@@ -2,7 +2,6 @@ import SwiftData
 import SwiftUI
 import UIKit
 import InterLineCore
-import EpubFeature
 
 @main
 struct InterLineApp: App {

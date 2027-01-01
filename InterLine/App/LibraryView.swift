@@ -2,8 +2,6 @@ import SwiftData
 import SwiftUI
 import UIKit
 import InterLineCore
-import CurlEngine
-import EpubFeature
 import RemoteSources
 
 struct FolderRoute: Hashable {

@@ -22,8 +22,6 @@ targets:
       - package: InterLinePackages
         product: InterLineCore
       - package: InterLinePackages
-        product: CurlEngine
-      - package: InterLinePackages
         product: ComicFeature
       - package: InterLinePackages
         product: EpubFeature

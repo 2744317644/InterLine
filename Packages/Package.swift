@@ -1,6 +1,9 @@
 // swift-tools-version: 6.0
 import PackageDescription
 
+// SwiftPM 没有暴露「严格并发级别」的标准 API，`-strict-concurrency=targeted` 只能通过 unsafeFlags 声明。
+// 本包仅作为本地路径依赖使用（Xcode 工程与 xtool 均已验证），若将来改为版本化远程依赖，
+// SwiftPM 会拒绝带 unsafeFlags 的包，届时需改为在消费方工程设置里统一开启。
 let strictConcurrency = [SwiftSetting.unsafeFlags(["-strict-concurrency=targeted"])]
 
 let package = Package(

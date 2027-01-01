@@ -2,8 +2,6 @@ import Charts
 import SwiftUI
 import UIKit
 import InterLineCore
-import EpubFeature
-import RemoteSources
 
 struct ReadingChartPoint: Identifiable {
     let day: Date

@@ -1,7 +1,5 @@
 import SwiftUI
 import InterLineCore
-import EpubFeature
-import RemoteSources
 
 /// 把选中的书籍移入已有系列或新建系列。
 struct MoveToFolderSheet: View {

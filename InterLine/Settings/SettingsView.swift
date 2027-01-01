@@ -1,7 +1,6 @@
 import SwiftUI
 import InterLineCore
 import ComicFeature
-import EpubFeature
 import RemoteSources
 
 struct SettingsView: View {

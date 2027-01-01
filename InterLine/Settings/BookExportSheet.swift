@@ -3,7 +3,6 @@ import SwiftUI
 import UIKit
 import InterLineCore
 import EpubFeature
-import RemoteSources
 
 /// 设置 → 数据与存储 → 导出书本（含元数据）：将已刮削/编辑好的元数据写入 EPUB 副本并导出到「文件」。
 struct BookExportSheet: View {
