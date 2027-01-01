@@ -151,6 +151,13 @@ struct StorageBreakdown: Equatable, Sendable {
     }
 }
 
+/// 设置内搜索命中后需要直达的三级子页（CR-412）。
+enum SettingsSubpage: String, Hashable {
+    case ebookAdvancedTypography
+    case ebookImportedFonts
+    case comicTapZones
+}
+
 /// 设置内搜索索引条目。
 struct SettingsSearchItem: Identifiable, Hashable {
     let id: String
@@ -159,6 +166,25 @@ struct SettingsSearchItem: Identifiable, Hashable {
     let icon: String
     let keywords: [String]
     let destination: SettingsDestination
+    let subpage: SettingsSubpage?
+
+    init(
+        id: String,
+        title: String,
+        path: String,
+        icon: String,
+        keywords: [String],
+        destination: SettingsDestination,
+        subpage: SettingsSubpage? = nil
+    ) {
+        self.id = id
+        self.title = title
+        self.path = path
+        self.icon = icon
+        self.keywords = keywords
+        self.destination = destination
+        self.subpage = subpage
+    }
 }
 
 /// 设置内全局静态搜索索引：支持中文名称、英文缩写及常见别名。
@@ -178,51 +204,61 @@ enum SettingsSearchIndex {
         .init(id: "shelf.layout", title: "书架布局", path: "书架", icon: "books.vertical.fill",
               keywords: ["紧凑", "标准", "大图", "列表", "网格", "书架样式"], destination: .shelf),
         .init(id: "shelf.lastRead", title: "上次阅读卡片", path: "书架 · 显示内容", icon: "books.vertical.fill",
-              keywords: ["继续阅读", "最近阅读", "顶部卡片"], destination: .shelf),
+              keywords: ["显示上次阅读卡片", "继续阅读", "最近阅读", "顶部卡片"], destination: .shelf),
         .init(id: "shelf.rotate", title: "文件夹封面自动轮换", path: "书架 · 显示内容", icon: "books.vertical.fill",
-              keywords: ["文件夹", "系列", "轮换", "封面"], destination: .shelf),
+              keywords: ["文件夹封面自动轮换", "文件夹", "系列", "轮换", "封面"], destination: .shelf),
         .init(id: "shelf.badges", title: "封面角标", path: "书架 · 显示内容", icon: "books.vertical.fill",
-              keywords: ["格式角标", "百分比角标", "进度角标", "epub", "pdf"], destination: .shelf),
+              keywords: ["封面格式角标", "封面百分比角标", "格式角标", "百分比角标", "进度角标", "epub", "pdf"], destination: .shelf),
         .init(id: "shelf.detailOnOpen", title: "打开书籍时先显示详情页", path: "书架 · 显示内容", icon: "books.vertical.fill",
               keywords: ["详情页", "书籍详情", "直接阅读", "字数"], destination: .shelf),
 
         // 电子书
         .init(id: "ebook.theme", title: "电子书主题与配色", path: "电子书 · 外观", icon: "book.closed.fill",
-              keywords: ["米黄", "护眼", "自定义配色", "背景颜色", "文字颜色", "电子书"], destination: .ebook),
+              keywords: ["阅读主题", "主题跟随系统", "自定义配色", "背景颜色", "文字颜色", "电子书", "主题", "米黄", "护眼"], destination: .ebook),
         .init(id: "ebook.autoNight", title: "自动夜间模式", path: "电子书 · 外观", icon: "moon.fill",
-              keywords: ["夜间", "定时深色", "晚上", "护眼"], destination: .ebook),
+              keywords: ["自动夜间", "自动夜间模式", "开始时间", "结束时间", "夜间", "定时深色", "晚上", "护眼"], destination: .ebook),
         .init(id: "ebook.typography", title: "字号、字体与排版", path: "电子书 · 排版", icon: "textformat",
-              keywords: ["字体", "字号", "行距", "字间距", "缩进", "段距", "对齐", "字重", "原始排版", "东亚排版", "cjk", "衬线", "苹方", "宋体"], destination: .ebook),
+              keywords: ["字体", "字号", "原始排版", "衬线", "苹方", "宋体"], destination: .ebook),
+        .init(id: "ebook.advancedTypography", title: "行距与段落", path: "电子书 · 排版 · 行距与段落", icon: "text.alignleft",
+              keywords: ["行距", "字间距", "缩进", "段距", "段落间距", "对齐", "对齐方式", "字重", "东亚排版", "行距、字间距与段落", "自定义行距", "自定义字间距", "自定义段落间距", "首行缩进", "东亚排版优化", "cjk"], destination: .ebook, subpage: .ebookAdvancedTypography),
         .init(id: "ebook.fonts", title: "导入字体（TTF / OTF）", path: "电子书 · 排版", icon: "textformat",
-              keywords: ["导入字体", "自定义字体", "ttf", "otf", "管理字体"], destination: .ebook),
+              keywords: ["导入字体", "导入字体（TTF / OTF）", "从文件导入字体（TTF / OTF）", "自定义字体", "ttf", "otf", "管理字体"], destination: .ebook),
+        .init(id: "ebook.fontsManager", title: "管理导入字体", path: "电子书 · 排版 · 导入字体", icon: "textformat",
+              keywords: ["管理导入字体", "导入字体", "自定义字体", "切回内置字体", "当前使用", "ttf", "otf"], destination: .ebook, subpage: .ebookImportedFonts),
         .init(id: "ebook.page", title: "翻页方式与页边距", path: "电子书 · 页面与翻页", icon: "book.pages",
-              keywords: ["分页", "连续滚动", "边距", "上下边距", "横屏双栏", "翻页动画", "自动翻页", "进度单位", "位置", "本章页码"], destination: .ebook),
+              keywords: ["翻页方式", "页边空白", "上下边距", "页边距", "分页", "连续滚动", "边距", "横屏双栏", "翻页动画", "自动翻页", "翻页间隔", "进度单位", "位置", "本章页码", "卷页", "滑动", "快速淡入淡出", "颜色模式", "无动画"], destination: .ebook),
+        .init(id: "ebook.reset", title: "恢复默认设置", path: "电子书", icon: "arrow.counterclockwise",
+              keywords: ["恢复排版默认", "恢复外观默认", "恢复全部电子书设置", "恢复默认设置"], destination: .ebook),
 
         // 漫画
         .init(id: "comic.mode", title: "漫画阅读模式与方向", path: "漫画 · 阅读模式", icon: "photo.stack.fill",
-              keywords: ["单页", "双页", "对开", "连续纵向", "条漫", "日漫", "从右到左", "rtl", "封面单独一页", "横屏自动双页", "页间距"], destination: .comic),
-        .init(id: "comic.image", title: "漫画画质与裁白边", path: "漫画 · 画面与缩放", icon: "sparkles",
-              keywords: ["清晰度", "高清", "流畅", "白边", "裁白边", "自动裁白边", "漫画背景", "单页适配", "适宽", "适高"], destination: .comic),
-        .init(id: "comic.zoom", title: "漫画翻页效果与双击放大", path: "漫画 · 翻页与缩放", icon: "plus.magnifyingglass",
-              keywords: ["双击", "放大", "缩放", "倍数", "漫画翻页动画", "漫画卷页", "卷页", "翻页效果", "自动翻页"], destination: .comic),
+              keywords: ["阅读模式", "单页", "双页", "对开", "连续纵向", "条漫", "日漫", "从右到左", "从右到左（日漫）", "rtl", "封面单独一页", "横屏自动双页", "页间距"], destination: .comic),
+        .init(id: "comic.image", title: "漫画画质与裁白边", path: "漫画 · 画面", icon: "sparkles",
+              keywords: ["画面", "背景颜色", "图片清晰度", "清晰度", "高清", "流畅", "白边", "裁白边", "自动裁白边", "漫画背景", "单页适配", "适宽", "适高"], destination: .comic),
+        .init(id: "comic.zoom", title: "漫画翻页效果与双击放大", path: "漫画 · 适配与缩放 / 翻页", icon: "plus.magnifyingglass",
+              keywords: ["适配与缩放", "翻页", "翻页效果", "单页适配", "完整显示", "适宽", "适高", "双击", "双击放大", "放大", "缩放", "倍数", "放大倍数", "漫画翻页动画", "漫画卷页", "卷页", "滑动", "无动画", "自动翻页", "翻页间隔"], destination: .comic),
+        .init(id: "comic.reset", title: "恢复漫画默认设置", path: "漫画", icon: "arrow.counterclockwise",
+              keywords: ["恢复漫画默认设置", "恢复默认设置"], destination: .comic),
 
         // 手势与操作
         .init(id: "gestures.tapZones", title: "点击区域与九宫格", path: "手势与操作", icon: "hand.point.up.left.fill",
-              keywords: ["热区", "点击区域", "九宫格", "翻页区域", "边缘宽度", "自定义比例", "漫画点击区域"], destination: .gestures),
+              keywords: ["热区", "点击区域", "九宫格", "翻页区域", "边缘宽度", "自定义比例"], destination: .gestures),
+        .init(id: "gestures.comicTapZones", title: "漫画点击区域", path: "手势与操作 · 点击区域 · 漫画点击区域", icon: "hand.point.up.left.fill",
+              keywords: ["漫画点击区域", "九宫格", "点击区域", "热区", "翻页区域", "边缘宽度", "自定义比例", "独立配置"], destination: .gestures, subpage: .comicTapZones),
         .init(id: "gestures.volume", title: "音量键翻页", path: "手势与操作 · 实体按键", icon: "speaker.wave.2.fill",
               keywords: ["音量", "实体按键", "按键翻页"], destination: .gestures),
         .init(id: "gestures.screen", title: "屏幕常亮与锁定竖屏", path: "手势与操作 · 屏幕", icon: "lock.rotation",
-              keywords: ["常亮", "亮屏", "息屏", "竖屏", "方向锁定", "横屏"], destination: .gestures),
+              keywords: ["阅读时保持屏幕常亮", "锁定竖屏", "常亮", "亮屏", "息屏", "竖屏", "方向锁定", "横屏"], destination: .gestures),
         .init(id: "gestures.haptics", title: "触觉反馈", path: "手势与操作 · 反馈", icon: "hand.point.up.left.fill",
               keywords: ["震动", "振动", "haptic", "反馈"], destination: .gestures),
 
         // HUD 与状态栏
         .init(id: "hud.settings", title: "沉浸式 HUD 与系统状态栏", path: "HUD 与状态栏", icon: "rectangle.bottomthird.inset.filled",
-              keywords: ["hud", "电量", "时间", "进度", "状态栏", "沉浸", "剩余页数"], destination: .hud),
+              keywords: ["hud", "沉浸式 HUD", "系统状态栏", "显示进度", "显示电量", "显示时间", "进度显示", "电量显示", "状态栏", "状态行", "电量", "时间", "进度", "沉浸", "剩余页数"], destination: .hud),
 
         // 阅读目标
         .init(id: "goal.daily", title: "每日阅读目标", path: "阅读目标", icon: "flame.fill",
-              keywords: ["目标", "打卡", "分钟", "统计", "计划"], destination: .goal),
+              keywords: ["每日阅读目标", "开启每日阅读目标", "每日目标", "目标", "打卡", "分钟", "统计", "计划"], destination: .goal),
 
         // 网盘与 WebDAV
         .init(id: "cloud.accounts", title: "百度网盘与阿里云盘", path: "网盘导入", icon: "icloud.fill",
@@ -266,7 +302,9 @@ enum SettingsSearchIndex {
                     score += 3
                 } else if path.contains(term) {
                     score += 2
-                } else if keywords.contains(where: { $0.contains(term) }) {
+                } else if keywords.contains(where: { keyword in
+                    keyword.contains(term) || (keyword.count >= 2 && term.contains(keyword))
+                }) {
                     score += 1
                 } else {
                     return nil

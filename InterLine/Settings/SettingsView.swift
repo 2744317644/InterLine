@@ -1,6 +1,7 @@
 import SwiftUI
 import InterLineCore
 import ComicFeature
+import EpubFeature
 import RemoteSources
 
 struct SettingsView: View {
@@ -22,17 +23,17 @@ struct SettingsView: View {
             List {
                 if isSearching {
                     ForEach(searchResults) { item in
-                        NavigationLink(value: item.destination) {
-                            HStack(spacing: 12) {
-                                SettingsIconBadge(icon: item.icon, style: item.destination.badgeStyle)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(item.title)
-                                        .foregroundStyle(.primary)
-                                    Text(item.path)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                                .alignmentGuide(.listRowSeparatorLeading) { d in d[.leading] }
+                        if item.subpage != nil {
+                            Button {
+                                // 先入栈所属一级/二级页面，再推入三级子页（CR-412），返回时可回到父级设置页。
+                                path.append(item.destination)
+                                path.append(item)
+                            } label: {
+                                searchResultRow(item)
+                            }
+                        } else {
+                            NavigationLink(value: item) {
+                                searchResultRow(item)
                             }
                         }
                     }
@@ -97,6 +98,9 @@ struct SettingsView: View {
             .navigationDestination(for: SettingsDestination.self) { destination in
                 destinationView(for: destination)
             }
+            .navigationDestination(for: SettingsSearchItem.self) { item in
+                searchDestinationView(for: item)
+            }
         }
     }
 
@@ -127,6 +131,34 @@ struct SettingsView: View {
             StorageSettings()
         case .about:
             AboutView()
+        }
+    }
+
+    private func searchResultRow(_ item: SettingsSearchItem) -> some View {
+        HStack(spacing: 12) {
+            SettingsIconBadge(icon: item.icon, style: item.destination.badgeStyle)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.title)
+                    .foregroundStyle(.primary)
+                Text(item.path)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .alignmentGuide(.listRowSeparatorLeading) { d in d[.leading] }
+        }
+    }
+
+    @ViewBuilder
+    private func searchDestinationView(for item: SettingsSearchItem) -> some View {
+        switch item.subpage {
+        case .ebookAdvancedTypography:
+            EbookAdvancedTypographyView()
+        case .ebookImportedFonts:
+            ImportedFontsView()
+        case .comicTapZones:
+            ComicTapZoneDetailView()
+        case nil:
+            destinationView(for: item.destination)
         }
     }
 }

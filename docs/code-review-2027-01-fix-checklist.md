@@ -20,9 +20,9 @@
 | 第一批：数据安全与核心可用性（P0） | CR-101 ~ CR-109 | 9 | 9（CI 单测通过，待真机冒烟） |
 | 第二批：设置、账户与同步一致性（P1） | CR-201 ~ CR-224 | 24 | 24（CI 单测通过 run 53169623712，待真机冒烟） |
 | 第三批：解析预算与交互状态机（P1/P2） | CR-301 ~ CR-352 | 52 | 52（已推送 6720713，CI run 53180489181 复核中） |
-| 第四批：壳层体验、规范与性能（P2） | CR-401 ~ CR-420 | 20 | 13（401/402/403/405/406/407/408/410/411/413/414/419/420；409/416/417/418 部分完成待收尾） |
+| 第四批：壳层体验、规范与性能（P2） | CR-401 ~ CR-420 | 20 | 14（401/402/403/405/406/407/408/410/411/412/413/414/419/420；409/416/417/418 部分完成待收尾） |
 | 第五批：清理与测试补强（P3） | CR-501 ~ CR-507 | 7 | 3（501/502/503；504~507 待补测） |
-| **合计** | — | **112 项 + 5 决策** | **101 / 112 项 + 5 决策** |
+| **合计** | — | **112 项 + 5 决策** | **102 / 112 项 + 5 决策** |
 
 ---
 
@@ -626,6 +626,7 @@
 > - 部分完成（未勾选）：CR-409（注册表/反注册/URL 判定/快捷设置已做，全库引用清洗待做）；CR-416（版本绑 Schema/硬链接/陈旧 tmp 清理已做，快照抓取移后台待做）；CR-417（wordCount 备份/解除关联/去重已做，Schema 冻结副本待定）；CR-418（日志移 Caches/排除备份/旧导出清理已做，ScrubPopover/方向锁/滑块待做）。
 > - 2027-01-02 第三批收尾（CR-420/501/502/503）：删除 `CloudRemoteBookSource`/`makeRemoteSource` 死适配层及 `BaiduDeviceCode.qrcodeURL` 冗余字段、移除与注释矛盾的 `.all` 断言；删除 curl 卷页/队列/书签死代码；偏好键字面量统一收进 `AppConfigKeys`（reader.settings.v2/comic.settings.v1/reading.curl.log.enabled + 既有键），`ReaderSettingsStore`/`ComicSettingsStore` 注入 `defaults`（默认 .standard）并更新 `UIToolkitTests` 白名单为 31 键；`docs/curl-engine-review.md` 加历史归档说明；`docs/code-review-2027-01.md`、`docs/curl-engine-review.md` 保持本地未跟踪（已从索引移除并加入 `.gitignore`）。`xtool dev build` 通过（13.66 secs）。
 > - 2027-01-02 CR-411：`ReaderSettingsStore`/`ComicSettingsStore` 的全局构造支持 `init(defaults:)` 注入偏好域；`ReaderViewModel` 新增 `defaults`（默认 `.standard`），`ReaderViewModel(+Navigation/+Curl)` 的边缘点击阈值改读注入域；新增 `testReaderSettingsStoreUsesInjectedDefaults` 与 `testComicSettingsStoreUsesInjectedDefaults`；`xtool dev build` 通过（19.18 secs）。
+> - 2027-01-02 CR-412：`SettingsSearchIndex` 关键词补齐控件完整原标题（阅读主题/主题跟随系统、自动夜间、屏幕常亮/锁定竖屏、显示电量/显示进度、恢复默认设置等），匹配改为双向（keyword 包含查询词或查询词包含 keyword）；`SettingsSearchItem` 新增可选 `subpage`（`ebookAdvancedTypography`/`ebookImportedFonts`/`comicTapZones`），搜索命中先推入所属父页面再推三级页；校正 `comic.image`/`comic.zoom` 路径文案并新增 `ebook.reset`/`comic.reset`；`SettingsView` 新增 `SettingsSearchItem` 导航目的地并导入 `EpubFeature`；新增 `testSettingsSearchIndexMatchesControlTitlesAndSubpageRoutes`（含双向匹配与三级直达断言）；`xtool dev build` 通过（9.53 secs），改动文件 parse 0 错。
 > - 验证：`swiftc -parse -swift-version 5` 全量 0 错；WSL `xtool dev build` 通过（16.58 secs；CR-419 后增量编译 0 error）。
 > - 2027-01-02 第二批（CR-401/402）：`BookStorage.beginStaging` 在回调线程同步开启安全作用域并在后台任务中持有到拷贝结束、支持取消清理；`LibraryChanges` 增加 `waitUntilIdle/beginWaiting` 挂起排队（取消安全），`FolderChanges`/`BookMetadataChanges` 增加 `waitAnd*` 异步接口，`PendingDeletion.settle` 遇 `.busy` 挂起等待不再耗尽重试，UI 移动/新建/重命名/编辑/刮削落库统一改走 `waitAnd*`；新增 2 个回归单测（挂起移动遇锁等待、延迟删除遇锁不复活）。`xtool dev build` 通过（17.88 secs），改动文件 parse 0 错。
 
@@ -701,7 +702,7 @@
 
 ### 4C 设置 / 存储 / 统计
 
-- [ ] **CR-412 [中·M] 设置全文搜索单向子串匹配漏原名关键词、三级页不能直达**（来源：§3.6 App 28）
+- [x] **CR-412 [中·M] 设置全文搜索单向子串匹配漏原名关键词、三级页不能直达**（来源：§3.6 App 28）
   - 问题：`SettingsComponents.swift:201-204,217,261-270`、`GlobalReadingSettings.swift:95,122,471,481`、`ReadingHUDSettings.swift:84,91` 匹配要求整个查询词是某条 keyword 子串但 keyword 比控件原名短：搜「背景颜色」只返回电子书或不全（漫画只有「漫画背景」）；搜「电量显示」「进度显示」（HUD 原名）关键词只有「电量」「进度」返回不到 `.hud`；电子书 `ebook.page` 关键词缺「卷页」「滑动」「快速淡入淡出」「颜色模式」，搜「卷页」反命中 `comic.zoom` 跳漫画设置；`comic.image` `path` 写「画面与缩放」实际 Section 标题「画面」；`comic.zoom` `path` 写「翻页与缩放」实际「适配与缩放」「翻页」；「漫画点击区域」「行距与段落」「管理导入字体」命中后只跳二级页（`.gestures`/`.ebook`），三级页需二次点击；路由枚举 `SettingsDestination` 无缺失分支（`SettingsView.swift:105-130`）。
   - 修：keyword 补齐所有控件完整原标题或改双向规范化匹配；`SettingsSearchItem` 增加可选子目标/锚点支持直达三级页并校正 `path` 文案；现有测试只测 6 精选词，补全部控件原标题召回断言。
   - 位置：`SettingsComponents.swift:201-204,217,261-270`、`GlobalReadingSettings.swift:95,122,471,481`、`ReadingHUDSettings.swift:84,91`。

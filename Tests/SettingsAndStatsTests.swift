@@ -380,6 +380,33 @@ final class SettingsAndStatsTests: XCTestCase {
         XCTAssertTrue(SettingsSearchIndex.search("诊断日志").contains { $0.destination == .about })
     }
 
+    func testSettingsSearchIndexMatchesControlTitlesAndSubpageRoutes() throws {
+        // CR-412：排障中因「layout/quickAction/category/token」泛词误命中的配置项被移除
+        XCTAssertFalse(SettingsSearchIndex.search("layout").contains { $0.destination == .ebook })
+        XCTAssertFalse(SettingsSearchIndex.search("quickAction").contains { $0.destination == .comic })
+        XCTAssertFalse(SettingsSearchIndex.search("category").contains { $0.destination == .ebook })
+
+        // 控件原标题/关键词能命中对应条目，并能直达三级子页
+        XCTAssertEqual(SettingsSearchIndex.search("行距、字间距与段落").first?.subpage, .ebookAdvancedTypography)
+        XCTAssertEqual(SettingsSearchIndex.search("行距、字间距与段落").first?.destination, .ebook)
+        XCTAssertEqual(SettingsSearchIndex.search("管理导入字体").first?.subpage, .ebookImportedFonts)
+        XCTAssertEqual(SettingsSearchIndex.search("漫画点击区域").first?.subpage, .comicTapZones)
+        XCTAssertEqual(SettingsSearchIndex.search("显示上次阅读卡片").first?.id, "shelf.lastRead")
+        XCTAssertTrue(SettingsSearchIndex.search("自动夜间模式").contains { $0.id == "ebook.autoNight" })
+        XCTAssertTrue(SettingsSearchIndex.search("翻页方式").contains { $0.id == "ebook.page" })
+        XCTAssertTrue(SettingsSearchIndex.search("适配与缩放").contains { $0.id == "comic.zoom" })
+        XCTAssertEqual(SettingsSearchIndex.search("适配与缩放").first?.path, "漫画 · 适配与缩放 / 翻页")
+        XCTAssertTrue(SettingsSearchIndex.search("恢复默认设置").contains { $0.id == "ebook.reset" })
+        XCTAssertTrue(SettingsSearchIndex.search("电量显示").contains { $0.destination == .hud })
+        XCTAssertTrue(SettingsSearchIndex.search("进度显示").contains { $0.destination == .hud })
+        XCTAssertTrue(SettingsSearchIndex.search("卷页").contains { $0.id == "ebook.page" })
+        XCTAssertTrue(SettingsSearchIndex.search("滑动").contains { $0.id == "ebook.page" })
+
+        // 搜索二级标题时仍能带到所属设置页
+        XCTAssertEqual(SettingsSearchIndex.search("画面").first?.destination, .comic)
+        XCTAssertTrue(SettingsSearchIndex.search("点击区域").contains { $0.id == "gestures.tapZones" })
+    }
+
     func testDiagnosticsLogRingBufferExportAndAnalyzer() throws {
         let prevEnabled = DiagnosticsLog.isFileLoggingEnabled
         DiagnosticsLog.isFileLoggingEnabled = false

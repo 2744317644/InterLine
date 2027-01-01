@@ -329,7 +329,7 @@ struct GlobalEbookSettingsView: View {
 }
 
 /// 电子书高级排版二级子页：行距、字间距、首行缩进、段距、对齐、字重与东亚排版优化。
-private struct EbookAdvancedTypographyView: View {
+struct EbookAdvancedTypographyView: View {
     @EnvironmentObject private var store: ReaderSettingsStore
 
     var body: some View {
