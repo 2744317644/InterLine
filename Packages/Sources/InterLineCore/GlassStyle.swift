@@ -259,7 +259,7 @@ private struct ConditionalHapticModifier<T: Equatable>: ViewModifier {
     let feedback: SensoryFeedback
     let trigger: T
     let condition: (T, T) -> Bool
-    @AppStorage("app.haptics") private var enabled = true
+    @AppStorage(AppConfigKeys.appHaptics.rawKey) private var enabled = AppConfigKeys.appHaptics.defaultValue
 
     func body(content: Content) -> some View {
         content.sensoryFeedback(feedback, trigger: trigger) { old, new in

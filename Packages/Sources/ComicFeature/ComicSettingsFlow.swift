@@ -18,8 +18,8 @@ public struct ComicQuickMenu: View {
     @ObservedObject public var settingsStore: ComicSettingsStore
     public var compact = false
     public var icon = "ellipsis"
-    @AppStorage("reading.lockPortrait") private var lockPortrait = false
-    @AppStorage("reading.awake") private var awake = false
+    @AppStorage(AppConfigKeys.readingLockPortrait.rawKey) private var lockPortrait = AppConfigKeys.readingLockPortrait.defaultValue
+    @AppStorage(AppConfigKeys.readingAwake.rawKey) private var awake = AppConfigKeys.readingAwake.defaultValue
     public let onOpenSettings: () -> Void
 
     private var settings: ComicReaderSettings { settingsStore.settings }
@@ -109,7 +109,7 @@ public struct ComicSettingsFlow: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
-    @AppStorage("reading.brightness") private var storedBrightness: Double = -1
+    @AppStorage(AppConfigKeys.readingBrightness.rawKey) private var storedBrightness: Double = AppConfigKeys.readingBrightness.defaultValue
     @State private var brightnessValue: Double = 0.5
     @State private var isDraggingBrightness = false
     @State private var backgroundTapTick = 0
@@ -512,10 +512,10 @@ private struct ComicCustomizeSettingsView: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.readingPanelRow) private var panelRow
-    @AppStorage("comic.autoDouble") private var autoDouble = false
-    @AppStorage("comic.doubleTapZoom") private var doubleTapZoom = false
-    @AppStorage("comic.zoom") private var zoom = 2.0
-    @AppStorage("comic.fit") private var fit = "完整显示"
+    @AppStorage(AppConfigKeys.comicAutoDouble.rawKey) private var autoDouble = AppConfigKeys.comicAutoDouble.defaultValue
+    @AppStorage(AppConfigKeys.comicDoubleTapZoom.rawKey) private var doubleTapZoom = AppConfigKeys.comicDoubleTapZoom.defaultValue
+    @AppStorage(AppConfigKeys.comicZoom.rawKey) private var zoom = AppConfigKeys.comicZoom.defaultValue
+    @AppStorage(AppConfigKeys.comicFit.rawKey) private var fit = AppConfigKeys.comicFit.defaultValue
 
     @State private var initialSettings: ComicReaderSettings?
     @State private var initialIndependent: Bool?

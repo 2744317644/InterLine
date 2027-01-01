@@ -16,9 +16,9 @@ struct RootTabView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var webdav: WebDAVStore
     @EnvironmentObject private var cloud: CloudDriveStore
-    @AppStorage("app.theme") private var theme = "auto"
-    @AppStorage("app.tint") private var tint = "默认"
-    @AppStorage("app.haptics") private var hapticsEnabled = true
+    @AppStorage(AppConfigKeys.appTheme.rawKey) private var theme = AppConfigKeys.appTheme.defaultValue
+    @AppStorage(AppConfigKeys.appTint.rawKey) private var tint = AppConfigKeys.appTint.defaultValue
+    @AppStorage(AppConfigKeys.appHaptics.rawKey) private var hapticsEnabled = AppConfigKeys.appHaptics.defaultValue
     @State private var selectedTab: RootTab = .library
     @StateObject private var shelf = ShelfModel()
     @StateObject private var pendingDeletion = PendingDeletion()

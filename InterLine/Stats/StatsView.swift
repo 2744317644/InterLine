@@ -22,7 +22,7 @@ struct StatsView: View {
     @State private var selectedBook: Book?
     /// 日明细里点书后暂存的目标：等日明细 sheet 关闭完成再交给开书呈现器。
     @State private var pendingOpenBook: Book?
-    @AppStorage("stats.dailyGoalMinutes") private var dailyGoalMinutes = 0
+    @AppStorage(AppConfigKeys.dailyGoalMinutes.rawKey) private var dailyGoalMinutes = AppConfigKeys.dailyGoalMinutes.defaultValue
     @State private var isGoalSheetPresented = false
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion

@@ -49,6 +49,24 @@ extension String: AppConfigStorable {
     }
 }
 
+/// `String` 原始值枚举（`HUDBatteryStyle` / `ReaderStatusBarMode` / `ShelfSort` 等）的统一读写实现，
+/// 与 `@AppStorage` 对 `RawRepresentable` 的落盘格式完全一致（存 `rawValue`）。
+public extension AppConfigStorable where Self: RawRepresentable, Self.RawValue == String {
+    static func read(from defaults: UserDefaults, forKey key: String) -> Self? {
+        defaults.string(forKey: key).flatMap(Self.init(rawValue:))
+    }
+
+    func write(to defaults: UserDefaults, forKey key: String) {
+        defaults.set(rawValue, forKey: key)
+    }
+}
+
+extension HUDBatteryStyle: AppConfigStorable {}
+extension HUDProgressStyle: AppConfigStorable {}
+extension ReaderStatusBarMode: AppConfigStorable {}
+extension ShelfSort: AppConfigStorable {}
+extension ShelfReadingFilter: AppConfigStorable {}
+
 /// 类型安全的应用配置键定义：收敛全工程散落的 `UserDefaults` / `@AppStorage` 字符串键与默认值，防止拼写漂移。
 public struct AppConfigKey<Value: AppConfigStorable>: Sendable {
     public let rawKey: String
@@ -93,6 +111,15 @@ public enum AppConfigKeys {
     public static let comicDoubleTapZoom = AppConfigKey<Bool>("comic.doubleTapZoom", default: false)
     public static let comicZoom = AppConfigKey<Double>("comic.zoom", default: 2.0)
     public static let comicFit = AppConfigKey<String>("comic.fit", default: "完整显示")
+
+    // 沉浸 HUD 细节与状态栏
+    public static let hudBatteryStyle = AppConfigKey<HUDBatteryStyle>("hud.batteryStyle", default: .percent)
+    public static let hudProgressStyle = AppConfigKey<HUDProgressStyle>("hud.progressStyle", default: .combined)
+    public static let readerStatusBarMode = AppConfigKey<ReaderStatusBarMode>("reader.statusBarMode", default: .immersive)
+
+    // 书架排序与筛选（视图状态，不进入整库备份）
+    public static let shelfSort = AppConfigKey<ShelfSort>("shelf.sort", default: .title)
+    public static let shelfFilter = AppConfigKey<ShelfReadingFilter>("shelf.filter", default: .all)
 
     // 阅读统计
     public static let dailyGoalMinutes = AppConfigKey<Int>("stats.dailyGoalMinutes", default: 0)

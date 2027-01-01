@@ -135,8 +135,8 @@ private struct ComicReaderContent: View {
     @State private var jumpInputPresented = false
     @State private var jumpText = ""
     @State private var pendingDismissAfterSaveFailure = false
-    @AppStorage("reader.statusBarMode") private var statusBarMode: ReaderStatusBarMode = .immersive
-    @AppStorage("reading.volumeKeys") private var volumeKeys = false
+    @AppStorage(AppConfigKeys.readerStatusBarMode.rawKey) private var statusBarMode: ReaderStatusBarMode = AppConfigKeys.readerStatusBarMode.defaultValue
+    @AppStorage(AppConfigKeys.readingVolumeKeys.rawKey) private var volumeKeys = AppConfigKeys.readingVolumeKeys.defaultValue
 
     private var settings: ComicReaderSettings { settingsStore.settings }
     private var isSidebarVisible: Bool { settings.layout == .vertical && isVerticalSidebarOpen }
@@ -1008,11 +1008,11 @@ private struct ComicPagedView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var interaction: ReaderInteractionStore
     @EnvironmentObject private var highRefresh: HighRefreshManager
-    @AppStorage("comic.autoDouble") private var autoDouble = false
-    @AppStorage("comic.doubleTapZoom") private var doubleTapZoom = false
-    @AppStorage("comic.zoom") private var doubleZoom = 2.0
-    @AppStorage("comic.fit") private var fit = "完整显示"
-    @AppStorage("reading.edge") private var edge = 0.3
+    @AppStorage(AppConfigKeys.comicAutoDouble.rawKey) private var autoDouble = AppConfigKeys.comicAutoDouble.defaultValue
+    @AppStorage(AppConfigKeys.comicDoubleTapZoom.rawKey) private var doubleTapZoom = AppConfigKeys.comicDoubleTapZoom.defaultValue
+    @AppStorage(AppConfigKeys.comicZoom.rawKey) private var doubleZoom = AppConfigKeys.comicZoom.defaultValue
+    @AppStorage(AppConfigKeys.comicFit.rawKey) private var fit = AppConfigKeys.comicFit.defaultValue
+    @AppStorage(AppConfigKeys.readingEdge.rawKey) private var edge = AppConfigKeys.readingEdge.defaultValue
 
     private var isDouble: Bool {
         settings.layout == .doublePage || (autoDouble && size.width > size.height)
@@ -1079,8 +1079,8 @@ private struct ComicVerticalView: View {
     let onHideChrome: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @AppStorage("comic.doubleTapZoom") private var doubleTapZoom = false
-    @AppStorage("comic.zoom") private var doubleZoom = 2.0
+    @AppStorage(AppConfigKeys.comicDoubleTapZoom.rawKey) private var doubleTapZoom = AppConfigKeys.comicDoubleTapZoom.defaultValue
+    @AppStorage(AppConfigKeys.comicZoom.rawKey) private var doubleZoom = AppConfigKeys.comicZoom.defaultValue
 
     private var verticalConfig: ComicVerticalConfig {
         ComicVerticalConfig(

@@ -5,8 +5,8 @@ import InterLineCore
 struct ShelfCoverBadges: View {
     let book: Book
     var progressAlignment: Alignment = .bottomTrailing
-    @AppStorage("shelf.showFormatBadge") private var showFormatBadge = true
-    @AppStorage("shelf.showProgressBadge") private var showProgressBadge = false
+    @AppStorage(AppConfigKeys.shelfShowFormatBadge.rawKey) private var showFormatBadge = AppConfigKeys.shelfShowFormatBadge.defaultValue
+    @AppStorage(AppConfigKeys.shelfShowProgressBadge.rawKey) private var showProgressBadge = AppConfigKeys.shelfShowProgressBadge.defaultValue
 
     var body: some View {
         ZStack {

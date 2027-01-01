@@ -273,4 +273,105 @@ final class UIToolkitTests: XCTestCase {
         XCTAssertFalse(reloaded.contains(AppConfigKeys.appHaptics))
         XCTAssertTrue(reloaded[AppConfigKeys.appHaptics])
     }
+
+    // MARK: - 配置键与整库备份快照的键名一致性
+
+    /// `AppConfigKeys` 的 rawKey 必须互不重复，避免复制粘贴造成键名漂移。
+    func testAppConfigKeysRawKeysAreUnique() {
+        let keys: [String] = [
+            AppConfigKeys.appTheme.rawKey,
+            AppConfigKeys.appTint.rawKey,
+            AppConfigKeys.appHaptics.rawKey,
+            AppConfigKeys.highRefreshLock.rawKey,
+            AppConfigKeys.shelfStyle.rawKey,
+            AppConfigKeys.shelfLastReadCard.rawKey,
+            AppConfigKeys.shelfRotateFolderCover.rawKey,
+            AppConfigKeys.shelfShowFormatBadge.rawKey,
+            AppConfigKeys.shelfShowProgressBadge.rawKey,
+            AppConfigKeys.shelfSort.rawKey,
+            AppConfigKeys.shelfFilter.rawKey,
+            AppConfigKeys.libraryDetailOnOpen.rawKey,
+            AppConfigKeys.readingEdge.rawKey,
+            AppConfigKeys.readingVolumeKeys.rawKey,
+            AppConfigKeys.readingAwake.rawKey,
+            AppConfigKeys.readingLockPortrait.rawKey,
+            AppConfigKeys.readingBrightness.rawKey,
+            AppConfigKeys.hudShowProgress.rawKey,
+            AppConfigKeys.hudShowBattery.rawKey,
+            AppConfigKeys.hudShowTime.rawKey,
+            AppConfigKeys.hudBatteryStyle.rawKey,
+            AppConfigKeys.hudProgressStyle.rawKey,
+            AppConfigKeys.readerStatusBarMode.rawKey,
+            AppConfigKeys.comicAutoDouble.rawKey,
+            AppConfigKeys.comicDoubleTapZoom.rawKey,
+            AppConfigKeys.comicZoom.rawKey,
+            AppConfigKeys.comicFit.rawKey,
+            AppConfigKeys.dailyGoalMinutes.rawKey,
+        ]
+        XCTAssertEqual(keys.count, 28)
+        XCTAssertEqual(Set(keys).count, keys.count, "AppConfigKeys 出现重复 rawKey")
+    }
+
+    /// 每个进入整库备份的标量偏好键，都必须能经 `AppConfigStore` 写入后被 `PreferencesSnapshot` 读到，
+    /// 防止「视图用一套键名、备份用另一套键名」导致恢复后设置丢失。
+    @MainActor
+    func testBackupSnapshotCapturesEveryRegisteredScalarKey() {
+        let suiteName = "com.interline.tests.configkeys.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = AppConfigStore(defaults: defaults)
+        store[AppConfigKeys.appTheme] = "dark"
+        store[AppConfigKeys.appTint] = "蓝"
+        store[AppConfigKeys.appHaptics] = false
+        store[AppConfigKeys.highRefreshLock] = true
+        store[AppConfigKeys.shelfStyle] = "列表"
+        store[AppConfigKeys.shelfLastReadCard] = false
+        store[AppConfigKeys.shelfRotateFolderCover] = false
+        store[AppConfigKeys.shelfShowFormatBadge] = false
+        store[AppConfigKeys.shelfShowProgressBadge] = true
+        store[AppConfigKeys.readingEdge] = 0.25
+        store[AppConfigKeys.readingVolumeKeys] = true
+        store[AppConfigKeys.readingAwake] = true
+        store[AppConfigKeys.readingLockPortrait] = true
+        store[AppConfigKeys.readingBrightness] = 0.5
+        store[AppConfigKeys.hudShowProgress] = false
+        store[AppConfigKeys.hudShowBattery] = false
+        store[AppConfigKeys.hudShowTime] = false
+        store[AppConfigKeys.hudBatteryStyle] = .icon
+        store[AppConfigKeys.hudProgressStyle] = .page
+        store[AppConfigKeys.readerStatusBarMode] = .hidden
+        store[AppConfigKeys.comicAutoDouble] = true
+        store[AppConfigKeys.comicDoubleTapZoom] = true
+        store[AppConfigKeys.comicZoom] = 3.0
+        store[AppConfigKeys.comicFit] = "适宽"
+        store[AppConfigKeys.dailyGoalMinutes] = 45
+
+        let snapshot = LibraryBackup.PreferencesSnapshot.capture(from: defaults)
+        XCTAssertEqual(snapshot.appTheme, "dark")
+        XCTAssertEqual(snapshot.appTint, "蓝")
+        XCTAssertEqual(snapshot.appHaptics, false)
+        XCTAssertEqual(snapshot.displayHighRefreshLock, true)
+        XCTAssertEqual(snapshot.shelfStyle, "列表")
+        XCTAssertEqual(snapshot.shelfLastReadCard, false)
+        XCTAssertEqual(snapshot.shelfRotateFolderCover, false)
+        XCTAssertEqual(snapshot.shelfShowFormatBadge, false)
+        XCTAssertEqual(snapshot.shelfShowProgressBadge, true)
+        XCTAssertEqual(snapshot.readingEdge, 0.25)
+        XCTAssertEqual(snapshot.readingVolumeKeys, true)
+        XCTAssertEqual(snapshot.readingAwake, true)
+        XCTAssertEqual(snapshot.readingLockPortrait, true)
+        XCTAssertEqual(snapshot.readingBrightness, 0.5)
+        XCTAssertEqual(snapshot.hudShowProgress, false)
+        XCTAssertEqual(snapshot.hudShowBattery, false)
+        XCTAssertEqual(snapshot.hudShowTime, false)
+        XCTAssertEqual(snapshot.hudBatteryStyle, "icon")
+        XCTAssertEqual(snapshot.hudProgressStyle, "page")
+        XCTAssertEqual(snapshot.statusBarMode, "hidden")
+        XCTAssertEqual(snapshot.comicAutoDouble, true)
+        XCTAssertEqual(snapshot.comicDoubleTapZoom, true)
+        XCTAssertEqual(snapshot.comicZoom, 3.0)
+        XCTAssertEqual(snapshot.comicFit, "适宽")
+        XCTAssertEqual(snapshot.dailyGoalMinutes, 45)
+    }
 }

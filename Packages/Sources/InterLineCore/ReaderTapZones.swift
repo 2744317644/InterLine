@@ -514,7 +514,7 @@ private struct TapZoneRatioSlider: View {
 
 public struct ComicTapZoneSettings: View {
     @EnvironmentObject private var interaction: ReaderInteractionStore
-    @AppStorage("reading.edge") private var edge = 0.3
+    @AppStorage(AppConfigKeys.readingEdge.rawKey) private var edge = AppConfigKeys.readingEdge.defaultValue
     @State private var confirmMerge = false
 
     public var body: some View {

@@ -415,10 +415,10 @@ private struct EbookAdvancedTypographyView: View {
 /// 全局「设置 → 漫画」：纯 iOS 系统设置风格分组 Form，与阅读器内半屏弹窗分离。
 struct GlobalComicSettingsView: View {
     @ObservedObject var settingsStore: ComicSettingsStore
-    @AppStorage("comic.autoDouble") private var autoDouble = false
-    @AppStorage("comic.doubleTapZoom") private var doubleTapZoom = false
-    @AppStorage("comic.zoom") private var zoom = 2.0
-    @AppStorage("comic.fit") private var fit = "完整显示"
+    @AppStorage(AppConfigKeys.comicAutoDouble.rawKey) private var autoDouble = AppConfigKeys.comicAutoDouble.defaultValue
+    @AppStorage(AppConfigKeys.comicDoubleTapZoom.rawKey) private var doubleTapZoom = AppConfigKeys.comicDoubleTapZoom.defaultValue
+    @AppStorage(AppConfigKeys.comicZoom.rawKey) private var zoom = AppConfigKeys.comicZoom.defaultValue
+    @AppStorage(AppConfigKeys.comicFit.rawKey) private var fit = AppConfigKeys.comicFit.defaultValue
     @State private var confirmReset = false
 
     private var settings: ComicReaderSettings { settingsStore.settings }

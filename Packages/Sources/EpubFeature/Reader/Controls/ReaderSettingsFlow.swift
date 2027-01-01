@@ -43,8 +43,8 @@ public enum ReaderSettingsResetKind {
 /// 阅读界面一级原生 Menu 按钮：依托系统原生 Menu（iOS 26 无箭头 Liquid Glass 原地变形展开），点击「阅读设置」立即弹出二级面板。
 public struct ReaderQuickMenu: View {
     @ObservedObject public var store: ReaderSettingsStore
-    @AppStorage("reading.lockPortrait") private var lockPortrait = false
-    @AppStorage("reading.awake") private var awake = false
+    @AppStorage(AppConfigKeys.readingLockPortrait.rawKey) private var lockPortrait = AppConfigKeys.readingLockPortrait.defaultValue
+    @AppStorage(AppConfigKeys.readingAwake.rawKey) private var awake = AppConfigKeys.readingAwake.defaultValue
     public let onOpenSettings: () -> Void
 
     public var body: some View {
@@ -106,7 +106,7 @@ public struct ReaderSettingsFlow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
-    @AppStorage("reading.brightness") private var storedBrightness: Double = -1
+    @AppStorage(AppConfigKeys.readingBrightness.rawKey) private var storedBrightness: Double = AppConfigKeys.readingBrightness.defaultValue
     @State private var brightnessValue: Double = 0.5
     @State private var isDraggingBrightness = false
     @State private var fontSizeTick = 0

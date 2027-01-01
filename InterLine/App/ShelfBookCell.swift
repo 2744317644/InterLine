@@ -47,7 +47,7 @@ struct ShelfCoverTitleOverlay: View {
 struct ShelfBookCell: View {
     let book: Book
     var seriesName: String? = nil
-    @AppStorage("shelf.style") private var style = "标准"
+    @AppStorage(AppConfigKeys.shelfStyle.rawKey) private var style = AppConfigKeys.shelfStyle.defaultValue
 
     private var width: CGFloat { AppAppearance.width(style) }
     private var isComic: Bool { book.contentKind == "comic" }

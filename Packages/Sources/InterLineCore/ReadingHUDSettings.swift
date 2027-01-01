@@ -1,6 +1,6 @@
 import SwiftUI
 
-public enum HUDProgressStyle: String, CaseIterable, Identifiable {
+public enum HUDProgressStyle: String, CaseIterable, Identifiable, Sendable {
     case combined, page, percent, chapter
     public var id: String { rawValue }
 
@@ -14,7 +14,7 @@ public enum HUDProgressStyle: String, CaseIterable, Identifiable {
     }
 }
 
-public enum HUDBatteryStyle: String, CaseIterable, Identifiable {
+public enum HUDBatteryStyle: String, CaseIterable, Identifiable, Sendable {
     case percent, icon
     public var id: String { rawValue }
 
@@ -26,7 +26,7 @@ public enum HUDBatteryStyle: String, CaseIterable, Identifiable {
     }
 }
 
-public enum ReaderStatusBarMode: String, CaseIterable, Identifiable {
+public enum ReaderStatusBarMode: String, CaseIterable, Identifiable, Sendable {
     case immersive, always, hidden
     public var id: String { rawValue }
 
@@ -50,12 +50,12 @@ public enum ReaderStatusBarMode: String, CaseIterable, Identifiable {
 /// 阅读界面 HUD 与状态栏设置（全局生效，不随按书排版覆盖）。
 public struct ReadingHUDSettings: View {
     @Environment(\.readingPanelRow) private var panelRow
-    @AppStorage("hud.showProgress") private var showProgress = true
-    @AppStorage("hud.showBattery") private var showBattery = true
-    @AppStorage("hud.showTime") private var showTime = true
-    @AppStorage("hud.batteryStyle") private var batteryStyle: HUDBatteryStyle = .percent
-    @AppStorage("hud.progressStyle") private var progressStyle: HUDProgressStyle = .combined
-    @AppStorage("reader.statusBarMode") private var statusBarMode: ReaderStatusBarMode = .immersive
+    @AppStorage(AppConfigKeys.hudShowProgress.rawKey) private var showProgress = AppConfigKeys.hudShowProgress.defaultValue
+    @AppStorage(AppConfigKeys.hudShowBattery.rawKey) private var showBattery = AppConfigKeys.hudShowBattery.defaultValue
+    @AppStorage(AppConfigKeys.hudShowTime.rawKey) private var showTime = AppConfigKeys.hudShowTime.defaultValue
+    @AppStorage(AppConfigKeys.hudBatteryStyle.rawKey) private var batteryStyle: HUDBatteryStyle = AppConfigKeys.hudBatteryStyle.defaultValue
+    @AppStorage(AppConfigKeys.hudProgressStyle.rawKey) private var progressStyle: HUDProgressStyle = AppConfigKeys.hudProgressStyle.defaultValue
+    @AppStorage(AppConfigKeys.readerStatusBarMode.rawKey) private var statusBarMode: ReaderStatusBarMode = AppConfigKeys.readerStatusBarMode.defaultValue
 
     public var body: some View {
         Form {

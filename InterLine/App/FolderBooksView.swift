@@ -44,7 +44,7 @@ struct FolderBooksView: View {
     @State private var coverRevision = 0
     @State private var deleteFeedback = 0
 
-    @AppStorage("shelf.sort") private var sort: ShelfSort = .title
+    @AppStorage(AppConfigKeys.shelfSort.rawKey) private var sort: ShelfSort = AppConfigKeys.shelfSort.defaultValue
     private var books: [Book] {
         allBooks.filter {
             $0.folderID == folderID

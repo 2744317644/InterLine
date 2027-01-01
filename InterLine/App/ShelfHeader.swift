@@ -1,61 +1,9 @@
 import SwiftUI
 import InterLineCore
 
-enum ShelfSort: String, CaseIterable, Identifiable {
-    case title = "书名"
-    case author = "作者"
-    case added = "导入时间"
-    case recent = "最近阅读"
-
-    var id: Self { self }
-
-    func ordered(_ books: [Book]) -> [Book] {
-        books.sorted { lhs, rhs in
-            switch self {
-            case .author:
-                let a = lhs.author.trimmingCharacters(in: .whitespacesAndNewlines)
-                let b = rhs.author.trimmingCharacters(in: .whitespacesAndNewlines)
-                if a.isEmpty != b.isEmpty { return !a.isEmpty }
-                let result = a.localizedStandardCompare(b)
-                if result != .orderedSame { return result == .orderedAscending }
-            case .added:
-                if lhs.addedAt != rhs.addedAt { return lhs.addedAt > rhs.addedAt }
-            case .recent:
-                let a = lhs.lastOpenedAt ?? .distantPast
-                let b = rhs.lastOpenedAt ?? .distantPast
-                if a != b { return a > b }
-            case .title:
-                break
-            }
-            let titleOrder = lhs.title.localizedStandardCompare(rhs.title)
-            if titleOrder != .orderedSame { return titleOrder == .orderedAscending }
-            return lhs.id.uuidString < rhs.id.uuidString
-        }
-    }
-}
-
-/// 书架的阅读状态筛选，口径与角标、继续阅读卡片和统计一致。
-enum ShelfReadingFilter: String, CaseIterable, Identifiable {
-    case all = "全部"
-    case reading = "在读"
-    case unread = "未读"
-    case finished = "已读"
-
-    var id: Self { self }
-
-    func matches(_ book: Book) -> Bool {
-        switch self {
-        case .all: return true
-        case .unread: return book.readingStatus == .unread
-        case .reading: return book.readingStatus == .reading
-        case .finished: return book.readingStatus == .finished
-        }
-    }
-}
-
 /// 系列详情页的排序菜单。
 struct ShelfSortMenu: View {
-    @AppStorage("shelf.sort") private var sort: ShelfSort = .title
+    @AppStorage(AppConfigKeys.shelfSort.rawKey) private var sort: ShelfSort = AppConfigKeys.shelfSort.defaultValue
 
     var body: some View {
         Menu {
@@ -73,9 +21,9 @@ struct ShelfSortMenu: View {
 
 /// 书架导航栏「更多」菜单：收纳排序、阅读状态筛选与布局。
 struct ShelfMoreMenu: View {
-    @AppStorage("shelf.sort") private var sort: ShelfSort = .title
-    @AppStorage("shelf.filter") private var filter: ShelfReadingFilter = .all
-    @AppStorage("shelf.style") private var style = "标准"
+    @AppStorage(AppConfigKeys.shelfSort.rawKey) private var sort: ShelfSort = AppConfigKeys.shelfSort.defaultValue
+    @AppStorage(AppConfigKeys.shelfFilter.rawKey) private var filter: ShelfReadingFilter = AppConfigKeys.shelfFilter.defaultValue
+    @AppStorage(AppConfigKeys.shelfStyle.rawKey) private var style = AppConfigKeys.shelfStyle.defaultValue
 
     var body: some View {
         Menu {
@@ -103,8 +51,8 @@ struct ShelfMoreMenu: View {
 struct ShelfStatusBar: View {
     let resultCount: Int
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @AppStorage("shelf.sort") private var sort: ShelfSort = .title
-    @AppStorage("shelf.filter") private var filter: ShelfReadingFilter = .all
+    @AppStorage(AppConfigKeys.shelfSort.rawKey) private var sort: ShelfSort = AppConfigKeys.shelfSort.defaultValue
+    @AppStorage(AppConfigKeys.shelfFilter.rawKey) private var filter: ShelfReadingFilter = AppConfigKeys.shelfFilter.defaultValue
 
     var body: some View {
         HStack(spacing: 8) {
