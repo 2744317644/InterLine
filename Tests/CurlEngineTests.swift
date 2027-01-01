@@ -512,8 +512,9 @@ final class CurlEngineTests: XCTestCase {
         )
         pager.setCurrent(view: snapshotView)
         XCTAssertFalse(pager.needsCurrent, "prebuiltTexture 应零拷贝直通 MetalCurlPager")
+        XCTAssertNil(snapshotView.image, "预上传纹理接管后应释放视图内的 CPU 图像副本")
 
-        // 纯白空白帧：后台即标记 isBlankRejected，pager.setCurrent 应拒绝并保持 needsCurrent == true。
+        // 纯白页面是合法内容（加载中白屏已由宿主 isLoading 拦截），必须照常上传纹理并被 pager 接受。
         let blankBuilt = try XCTUnwrap(CurlMetalRenderer.buildCompositeSnapshot(
             device: device,
             bounds: bounds,
@@ -523,7 +524,7 @@ final class CurlEngineTests: XCTestCase {
             fillBandsForMultiple: false
         ))
         XCTAssertTrue(blankBuilt.isBlank)
-        XCTAssertNil(blankBuilt.texture)
+        XCTAssertNotNil(blankBuilt.texture)
         let blankView = CurlSnapshotView(
             image: UIImage(cgImage: blankBuilt.cgImage),
             frame: bounds,
@@ -531,7 +532,7 @@ final class CurlEngineTests: XCTestCase {
             isBlankRejected: blankBuilt.isBlank
         )
         pager.setCurrent(view: blankView)
-        XCTAssertTrue(pager.needsCurrent, "纯白预合成快照必须被拒绝")
+        XCTAssertFalse(pager.needsCurrent, "纯白页应正常接管纹理，不再因像素被拒绝")
 
         // 验证诊断分析器可识别 curlStats 掉帧异常，同时放行流畅帧率。
         let smoothSummary = DiagnosticLogAnalyzer.analyze("[12:00:00.000] [CURL] curlStats: kind=timed frames=42 dropped=0 maxMs=11 dur=0.355\n")
@@ -1408,10 +1409,13 @@ final class CurlEngineTests: XCTestCase {
             commandQueue: pager.metalCommandQueue,
             executionGuard: pager.executionGuard
         ))
-        XCTAssertEqual(try XCTUnwrap(bgBuilt.texture).mipmapLevelCount, 1, "退后台期间不得提交 Blit，必须安全回退单层纹理杜绝未初始化 Mip 花屏")
+        let bgTexture = try XCTUnwrap(bgBuilt.texture)
+        XCTAssertGreaterThan(bgTexture.mipmapLevelCount, 1, "退后台期间也分配完整 Mip 链，仅暂缓提交 Blit")
+        XCTAssertEqual(pager.debugPendingMipmapCount, 1, "后台降级纹理应被登记待回前台补 Mipmap")
 
         pager.debugSimulateBackground(false)
         XCTAssertFalse(pager.debugIsBackgrounded)
+        XCTAssertEqual(pager.debugPendingMipmapCount, 0, "回前台后应已补生成全部待处理 Mipmap")
 
         // 5. 深色主题单页卷曲（方向光哑光漫反射 + 夜间低透字 + 弧顶微光）离屏无报错光栅化。
         pager.canvasColor = .black
@@ -1645,6 +1649,31 @@ final class CurlEngineTests: XCTestCase {
         }
         let total = Double(n * n)
         return (Double(red) / total, Double(blue) / total, Double(paper) / total)
+    }
+
+    func testTransitionModeSwitchInterruptsActiveAnimationAndGestureLimits() throws {
+        let pager = try XCTUnwrap(MetalCurlPager.make())
+        pager.setCurrent(view: solidView(.red))
+        pager.setNext(view: solidView(.blue))
+        var interrupted = 0
+        pager.onTurnInterrupted = { interrupted += 1 }
+        XCTAssertTrue(pager.canAnimateTurn(forward: true), "有当前页与下一页纹理时应允许动画")
+        XCTAssertTrue(pager.animateTurn(forward: true, duration: 1.0))
+        pager.transitionMode = .slide
+        XCTAssertEqual(interrupted, 1, "动画中途热切换过渡模式必须触发一次配对中断回调")
+        XCTAssertFalse(pager.isAnimatingOrDragging, "切换后不应残留动画/拖拽状态")
+        XCTAssertEqual(pager.debugPanGesture.maximumNumberOfTouches, 1, "多指捏合不得参与横滑翻页")
+    }
+
+    func testDegradedPagerWithoutCurrentTextureRefusesCommit() throws {
+        let pager = try XCTUnwrap(MetalCurlPager.make())
+        pager.setNext(view: solidView(.blue))
+        var willCommit = 0
+        pager.onWillCommitTurn = { _ in willCommit += 1 }
+        XCTAssertFalse(pager.canAnimateTurn(forward: true), "缺当前页纹理时不得允许程序化卷页")
+        XCTAssertFalse(pager.animateTurn(forward: true, duration: 0.5), "缺当前页纹理时不得盲提交")
+        XCTAssertEqual(willCommit, 0)
+        XCTAssertFalse(pager.gestureRecognizerShouldBegin(pager.debugPanGesture), "缺当前页纹理时不得开始卷页手势")
     }
 }
 

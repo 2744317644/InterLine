@@ -132,7 +132,8 @@ public enum BookMetadataChanges {
         var coverChange: (url: URL, previous: Data?)?
         if let coverData = draft.coverData, !coverData.isEmpty {
             try BookStorage.ensureDirectories()
-            let url = BookStorage.coverURL(forHash: book.fileHash)
+            // CR-351：封面按书籍 ID 存储，同一 hash 的书籍与漫画互不覆盖。
+            let url = BookStorage.coverURL(for: book.id)
             let fm = FileManager.default
             let previous = fm.fileExists(atPath: url.path) ? try Data(contentsOf: url) : nil
             try coverData.write(to: url, options: .atomic)

@@ -169,7 +169,10 @@ extension ReaderViewModel {
                 guard let self, self.curlSync.captureToken == token else { return }
                 if let restore,
                    !Self.isSameCurlPosition(self.navigator.currentLocation ?? restore, restore) {
-                    _ = await self.navigator.go(to: restore)
+                    guard await self.curlNavigatorGo(timeout: 2.5, { nav in await nav.go(to: restore) }) != nil else {
+                        self.healAfterNavigationTimeout(log: "restore: navigator go timeout", token: token, clearSnapshotLocator: true)
+                        return
+                    }
                     await self.waitCurlRender()
                 }
                 guard self.curlSync.captureToken == token else { return }
@@ -262,6 +265,31 @@ extension ReaderViewModel {
     /// 程序化卷页开始播放时调用：动画期间下层 navigator 被快照页盖住，
     /// 立即并行执行真实翻页并预捕获同方向下一侧快照，动画结束时结果基本就绪；
     /// 只要处于快翻节奏（`isRapidPace`）或连点排队中，彻底跳过 150–340ms 邻页往返捕获（避免跨章往返阻塞 200ms 与
+    /// 以超时包装一次 Readium 导航：底层 promise 永不 resolve 时不让调用方永久挂起。
+    /// 超时返回 nil 并取消底层任务，由调用方作废在途状态并按需重建导航器自愈。
+    @MainActor
+    private func curlNavigatorGo(
+        timeout: Double,
+        _ body: @escaping @MainActor (EPUBNavigatorViewController) async -> Bool
+    ) async -> Bool? {
+        let target = navigator
+        let task = Task { @MainActor in await body(target) }
+        let result = await CurlSyncCoordinator.waitForValue(of: task, timeout: timeout)
+        if result == nil {
+            task.cancel()
+        }
+        return result
+    }
+
+    /// 导航超时后的自愈：作废在途捕获/预取状态并重建 navigator（回到 currentLocator 重新加载）。
+    @MainActor
+    private func healAfterNavigationTimeout(log: String, token: Int? = nil, clearSnapshotLocator: Bool) {
+        CurlLog.log("nav timeout: \(log)")
+        if let token, token != curlSync.captureToken { return }
+        curlSync.invalidateInFlightState(clearSnapshotLocator: clearSnapshotLocator, resetCommitResync: true)
+        rebuildNavigator()
+    }
+
     /// 主线程 takeSnapshot 掉帧），快翻占位模式仅做一次 ~30ms 单向当前页热切，停手后再静默补齐邻页缓存。
     public func beginCurlProgrammaticPrefetch(
         forward: Bool,
@@ -291,9 +319,14 @@ extension ReaderViewModel {
             let beforeHref = beforeTurnAnchor?.href ?? self.currentVisibleWebViewHref()
             let beforeTurnLocator = self.navigator.currentLocation ?? self.currentLocator
             let options = NavigatorGoOptions(animated: false)
-            let moved = forward
-                ? await self.navigator.goForward(options: options)
-                : await self.navigator.goBackward(options: options)
+            guard let moved = await self.curlNavigatorGo(timeout: 2.5, { nav in
+                forward
+                    ? await nav.goForward(options: options)
+                    : await nav.goBackward(options: options)
+            }) else {
+                self.healAfterNavigationTimeout(log: "prefetch go timeout forward=\(forward)", token: token, clearSnapshotLocator: false)
+                return
+            }
             result.moved = moved
             guard moved, token == self.curlSync.captureToken else { return }
 
@@ -382,7 +415,10 @@ extension ReaderViewModel {
             result.displaced = neighbor.displaced
             // 返程失败且未被跳转接管时，仅在持有已确认推进后的新位置时才执行 go(to:)，绝不用旧页位置覆盖。
             if neighbor.displaced, token == self.curlSync.captureToken, let committed {
-                _ = await self.navigator.go(to: committed)
+                guard await self.curlNavigatorGo(timeout: 2.5, { nav in await nav.go(to: committed) }) != nil else {
+                    self.healAfterNavigationTimeout(log: "prefetch restore committed timeout forward=\(forward)", token: token, clearSnapshotLocator: false)
+                    return
+                }
                 await self.waitCurlRender(sameChapterFast: false)
             }
         }
@@ -504,7 +540,11 @@ extension ReaderViewModel {
         let retained = pager.suspendNeighbors(next: needNext, previous: needPrevious)
         let task = Task { @MainActor [weak self] in
             // 被跳转取消的上一轮可能还卡在 await 导航上，等它退出再开始往返，避免两轮导航交错。
-            await previousCapture?.value
+            let previousExited = await CurlSyncCoordinator.waitForCompletion(of: previousCapture, timeout: 3.0)
+            if !previousExited {
+                CurlLog.log("refresh: previous capture wait timeout")
+                previousCapture?.cancel()
+            }
             guard let self else { return }
             defer {
                 // 被跳转取消时状态已由 cancelPendingTurns 接管，避免清掉新任务。
@@ -569,7 +609,10 @@ extension ReaderViewModel {
                 // 被跳转取消时导航归跳转所有；其余取消或期间被新一轮手势翻页接管仍先回到原页，
                 // 确保排队等待 previousCapture 的下一笔导航从准确位置起步。
                 if displaced, token == self.curlSync.captureToken, let origin {
-                    _ = await self.navigator.go(to: origin)
+                    guard await self.curlNavigatorGo(timeout: 2.5, { nav in await nav.go(to: origin) }) != nil else {
+                        self.healAfterNavigationTimeout(log: "refresh return origin timeout", token: token, clearSnapshotLocator: true)
+                        return
+                    }
                     await self.waitCurlRender()
                 }
             }
@@ -670,9 +713,14 @@ extension ReaderViewModel {
         let baseAnchor = currentCurlScrollAnchor()
         let beforeHref = baseAnchor?.href ?? currentVisibleWebViewHref()
         let options = NavigatorGoOptions(animated: false)
-        let moved = forward
-            ? await navigator.goForward(options: options)
-            : await navigator.goBackward(options: options)
+        guard let moved = await curlNavigatorGo(timeout: 2.5, { nav in
+            forward
+                ? await nav.goForward(options: options)
+                : await nav.goBackward(options: options)
+        }) else {
+            healAfterNavigationTimeout(log: "neighbor go timeout forward=\(forward)", token: token, clearSnapshotLocator: true)
+            return (nil, false)
+        }
         guard moved else {
             CurlLog.log("neighbor: forward=\(forward) move failed")
             return (nil, false)
@@ -723,9 +771,15 @@ extension ReaderViewModel {
             }
         }
 
-        let returned = forward
-            ? await navigator.goBackward(options: options)
-            : await navigator.goForward(options: options)
+        guard let returned = await curlNavigatorGo(timeout: 2.5, { nav in
+            forward
+                ? await nav.goBackward(options: options)
+                : await nav.goForward(options: options)
+        }) else {
+            buildTask?.cancel()
+            healAfterNavigationTimeout(log: "neighbor return timeout forward=\(forward)", token: token, clearSnapshotLocator: true)
+            return (nil, true)
+        }
         var anchorRestored = true
         if returned {
             if let baseAnchor {

@@ -3,6 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 import InterLineCore
 import RemoteSources
+import ComicFeature
 
 enum RootTab: Hashable {
     case library, stats, settings, search
@@ -89,7 +90,16 @@ struct RootTabView: View {
             guard hapticsEnabled, id != nil, let summary = shelf.importSummary else { return nil }
             return summary.failed > 0 ? .warning : .success
         }
-        .onAppear { LibraryChanges.collect(in: context.container) }
+        .onAppear {
+            LibraryChanges.collect(in: context.container)
+            // CR-345：启动时后台回收孤儿/暂存缓存目录并执行容量 LRU（跳过仍在阅读的缓存）。
+            let books = (try? context.fetch(FetchDescriptor<Book>())) ?? []
+            let comicHashes = Set(books.filter { $0.contentKind == "comic" }.map(\.fileHash))
+            let protected = comicHashes.union(ImageDirectoryComicPageSource.activeComicCacheDirectories)
+            Task.detached(priority: .utility) {
+                ComicCache.cleanupOrphans(validHashes: protected)
+            }
+        }
         .onOpenURL { url in
             selectedTab = .library
             let section: ShelfSection = ["pdf", "mobi"].contains(url.pathExtension.lowercased()) ? .comics : .books

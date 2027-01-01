@@ -18,11 +18,11 @@
 | --- | --- | --- | --- |
 | 前置决策项 | D1–D5 | 5 | 5（全部已定） |
 | 第一批：数据安全与核心可用性（P0） | CR-101 ~ CR-109 | 9 | 9（CI 单测通过，待真机冒烟） |
-| 第二批：设置、账户与同步一致性（P1） | CR-201 ~ CR-224 | 24 | 24（本地构建通过，待 CI 单测复核） |
-| 第三批：解析预算与交互状态机（P1/P2） | CR-301 ~ CR-352 | 52 | 0 |
+| 第二批：设置、账户与同步一致性（P1） | CR-201 ~ CR-224 | 24 | 24（CI 单测通过 run 53169623712，待真机冒烟） |
+| 第三批：解析预算与交互状态机（P1/P2） | CR-301 ~ CR-352 | 52 | 52（本地构建/语法检查通过，待 CI 单测复核） |
 | 第四批：壳层体验、规范与性能（P2） | CR-401 ~ CR-420 | 20 | 0 |
 | 第五批：清理与测试补强（P3） | CR-501 ~ CR-507 | 7 | 0 |
-| **合计** | — | **112 项 + 5 决策** | **33 / 112 项 + 5 决策** |
+| **合计** | — | **112 项 + 5 决策** | **85 / 112 项 + 5 决策** |
 
 ---
 
@@ -276,69 +276,80 @@
 
 ## 第三批：解析安全预算与交互状态机（P1/P2，对应原报告 §6 第三批）
 
+### P2 实施记录（2027-01-02）
+
+- **3A 解析/提取/导出（CR-301~311）**：MOBI PDB 偏移单调/记录去重/KF8 头长度/页数上限/失败清理；EPUB 图片提取预算（单条目 32MB、3000 页、累计 1GB、像素上限、加密条目与本地头校验、页缓存、取消）；`EPUBPageOrder` 引号感知扫描回退+顺序合并与页数上限；PDF 页尺寸有限性夹紧与 `autoTurnSeconds` 2...30；EPUB 导出元数据改 XMLParser 重写、封面扩展名/media-type 一致、ZIP 条目数/大小/路径/压缩方法/写入上限、失败与取消清理暂存、目录重名合并；字数统计路径归一化、实体/编码解析、跳过 script/style、CJK 扩展 B 与解压预算。
+- **3B 阅读状态机与 CurlEngine（CR-312~327）**：`ReadingCompletion` 末页口径、`ReadingPositionIndex` 预计算位置表、`ScrollChapterTransition` 取消/续接/看门狗、导航/翻页超时与 WebContent 进程自愈、后台取消在途提交与 token、发布者样式下图片居中与尾页守卫拆分、WebView 恢复仅检查可视与未加载页、导入流程后台哈希与原子提交/取消；CurlEngine 接受纯白页、降级不提交、边界橡皮筋方向锁定、热切换过渡模式中断当前动画、放大态横向手势让位、多指/单指处理、mipmap 后台生成与前台补齐、快照纹理预构建、测试同步更新。
+- **3C 漫画（CR-328~345）**：分页协调器忙状态与待跳转合并、转场完成以实际可见页为准、双页对开半宽解码一致；Curl 快照槽位映射/缺页不占位/取消传播/后台兜底合成；条漫初始页内偏移持久化与触底按末页+偏移 1.0 保存、跳转夹紧后校准、后台预解码尺寸/缩放 O(N) 修正/裁白边更新比例、预取取消与可见页优先、缩略图分桶与在途共享/优先级提升、书签中心页与条漫目录 RTL 关闭、目录网格预取 token 身份校验与筛选清理、预取范围前后各 1 对开、高亮与浮标统一取对开末页口径；磁盘缓存访问时间/LRU 2GB 回收/孤儿目录清理/手动清理保护活动阅读缓存。
+- **3D Bangumi（CR-346~348）**：Book/BookFolder/备份新增 `bangumiMatchConfirmed`/`bangumiMatchSource`（旧备份 nil 视为已确认）；自动匹配基于标题相似度/平台/卷号/ISBN 置信度门槛，低置信度转待人工确认；合并时记录确认与来源，手动关联写 manual/true；批量控制器取消改为收尾后置 cancelled、代际校验、失败分类（网络/存储/未匹配）、陈旧草稿改为重新取最新书后仅补空字段、缓存仅成功写入、封面编码移出主线程；`BangumiClient` 注入 session、全局节流器与 `Retry-After` 重试、系列搜索结果并发受控。
+- **3E Core（CR-349~352）**：`DiagnosticsLog` 写队列与线程安全；`LibraryChanges.collect` 不再在 MainActor 同步递归删漫画目录（异步回收）；封面缓存键改 `(hash, bookID, pixels)` 并按 ID 命名，同一 hash 书库/漫画互不串改；`FolderCoverCycle` 按 `(hash, bookID)` 跟踪。
+- **本地验证**：WSL `xtool dev build` 通过（`Build complete! (24.90 secs)`，写出 `InterLine.app`）；`swiftc -parse -swift-version 5` 全量 146 个文件 0 错；CI 结果由 V-3/V-5 记录。
+
+---
+
 ### 3A 解析、提取与导出安全预算
 
-- [ ] **CR-301 [高·M] MOBI PDB 记录偏移单调校验与磁盘放大防护**（来源：§3.4 Comic 1）
+- [x] **CR-301 [高·M] MOBI PDB 记录偏移单调校验与磁盘放大防护**（来源：§3.4 Comic 1）
   - 问题：`MOBIImageExtractor.swift:71-78` 只校验 `start` 在文件内，`min(max(end, start), data.count)` 把倒序区间压成空区间而非拒绝；偏移交替 `A,B,A,B` 时同一段图片记录重复收集最多约 `recordCount/2`（UInt16 最高约 3.2 万次）并逐份写文件，小文件放大数百 GB 并长期占 `LibraryChanges` 写锁；容器识别 `BOOK || creator == "MOBI"` 过宽；`BOUNDARY` 后 KF8 头长度 <16 静默跳过 DRM 检查。
   - 修：强制偏移单调不减、首偏移不早于记录表末尾、区间不重叠；记录区间去重并设累计提取字节数与最大页数硬上限；失败清理已写出文件；收紧容器识别并校验 record 0 `MOBI` 签名；KF8 头长度不足抛 `.invalidFile`。
   - 位置：`Packages/Sources/ComicFeature/MOBIImageExtractor.swift:59,71-78,185-191,199-209,251-256`。
   - 验收：单测：非单调偏移、重复区间、超累计预算被拒且无残留文件；非法容器/短 KF8 头正确报 `.invalidFile`。
 
-- [ ] **CR-302 [高·M] EPUB 图片提取预算、去重与取消前移**（来源：§3.4 Comic 2）
+- [x] **CR-302 [高·M] EPUB 图片提取预算、去重与取消前移**（来源：§3.4 Comic 2）
   - 问题：`EPUBPageOrder` 对 `spine` 的 `itemref` 不去重、保留重复 `<img>`；主提取循环只查单条目 `uncompressedSize <= 128MB`，无总页数/累计落盘字节上限，几百 KB EPUB 重复 `itemref`/`<img>` 可把 16MB PNG 反复落盘至 TB 级；构建 `order.pages` 时对所有非图片章节 `extract(entry:)`（单次 8MB）跑 XMLParser/正则，循环内无取消检查，首个 `Task.checkCancellation()` 在 `:202` spine 遍历完才执行；`extractEntry` 只凭本地头签名和 nameLen/extraLen 定位，不校验本地头 method/flags 与中央目录条目名一致。
   - 修：限制 spine `itemref` 总数、单章引用数与总页数并合并异常重复引用；缓存已解压章节避免重复 inflate；维护累计实际写出字节预算超限抛错并清理暂存目录；`EPUBPageOrder` 循环内加取消检查；本地头 method/加密标志交叉校验。
   - 位置：`EPUBImageExtractor.swift:180-218,384-403`、`Packages/Sources/InterLineCore/EPUBPageOrder.swift:25-49`。
   - 验收：单测：重复 `itemref`/`<img>` 触发页数或字节上限错误；取消可中断构建；本地头与中央目录不一致条目被拒。
 
-- [ ] **CR-303 [中·S] `EPUBPageOrder` 回退正则与顺序合并修复**（来源：§3.1 Core 10）
+- [x] **CR-303 [中·S] `EPUBPageOrder` 回退正则与顺序合并修复**（来源：§3.1 Core 10）
   - 问题：回退正则 `<...([^>]*)/?>` 遇属性值含 `>` 提前截断丢 `src`；`fallback.count > refs.count` 在相等时丢弃更完整的回退结果，残留 XMLParser 中途报错前部分引用；回退取先出现属性而主路径取 `src ?? xlink:href ?? href` 优先级不一致。
   - 修：带引号状态机的轻量扫描器，统一属性优先级，按文档顺序合并去重而非比数量。
   - 位置：`Packages/Sources/InterLineCore/EPUBPageOrder.swift:36-48,69-97`（消费方 `ComicFeature/EPUBImageExtractor.swift:185`）。
   - 验收：单测属性值含 `>`、`xlink:href`/`href` 优先级、部分解析失败后合并结果。
 
-- [ ] **CR-304 [高·S] PDF 页尺寸有限性/上限夹紧与 `autoTurnSeconds` 范围**（来源：§3.4 Comic 3）
+- [x] **CR-304 [高·S] PDF 页尺寸有限性/上限夹紧与 `autoTurnSeconds` 范围**（来源：§3.4 Comic 3）
   - 问题：`PDFComicPageSource.swift:186` `cacheKey` 直接 `Int(targetSize.width.rounded())`；恶意 PDF MediaBox/CropBox 宽高比达 `1e308` 量级时目标尺寸乘算溢出 `inf`（有限值超 `Int.max` 同样 fatal），`cachedImage` 在主线程同步调 `cacheKey` trap；`ComicReaderSettings.swift:160` `autoTurnSeconds` 只 `max(2, ...)` 不夹上限，JSON 中 `1e30` 在设置面板 `Int(settings.autoTurnSeconds.rounded())`（`ComicSettingsFlow.swift:660,809`）崩溃。
   - 修：`init` 过滤非有限页尺寸并限制单边与宽高比上限；`cacheKey`/`render`/`targetPixelSize` 入口校验 `isFinite` 并夹紧像素预算；`autoTurnSeconds` 限制 `2...30` 且读入时夹紧。
   - 位置：`Packages/Sources/ComicFeature/PDFComicPageSource.swift:55,86,180-188`、`ComicReaderSettings.swift:160`、`ComicSettingsFlow.swift:660,809`。
   - 验收：单测注入极端页尺寸不崩且像素在预算内；`1e30` 设置恢复为上限。
 
-- [ ] **CR-305 [中·M] 图片可解码性/像素面积校验与提取内存优化**（来源：§3.4 Comic 4、5）
+- [x] **CR-305 [中·M] 图片可解码性/像素面积校验与提取内存优化**（来源：§3.4 Comic 4、5）
   - 问题：提取只验前 12 字节魔数，PNG 头后接垃圾数据也落盘计入页数；`ComicCache.invalidReason` 只比对文件大小与 `pages.json` 永远判有效，破图每次打开都显示也不重建。`EPUBImageExtractor.swift:384-386` `[UInt8]` 128MB 缓冲再 `Data(out.prefix)` 复制一份瞬时超 256MB（不含 mmap/ImageIO）；封面 `cover: Data` 在循环外解压一直保留到缩略图完成。
   - 修：提取时用 `CGImageSourceCopyPropertiesAtIndex` 校验宽高帧数并限制最大像素面积（防像素炸弹），抽验缩略解码；解码失败页剔除或触发重建并让 `ComicCache.invalidReason` 检查解码有效性；单图片条目上限降到 32MB、流式解压写文件消除二次复制，封面纳入 `autoreleasepool` 并限字节。
   - 位置：`EPUBImageExtractor.swift:205-230,241-254,384-386,411-425`、`MOBIImageExtractor.swift:204-208,288-308`、`ComicCache.swift:106`。
   - 验收：单测坏 PNG（合法头+垃圾体）不落盘/能触发重建；大条目不再双份驻留（可用峰值内存断言/日志验证）。
 
-- [ ] **CR-306 [高·S] EPUB 导出器 `container.xml`/OPF 解压无上限**（来源：§3.3 Epub 9）
+- [x] **CR-306 [高·S] EPUB 导出器 `container.xml`/OPF 解压无上限**（来源：§3.3 Epub 9）
   - 问题：`EPUBMetadataExporter.swift:571-581` `readDecompressed` 直接按中央目录 `uncompressedSize` `Data(count:)` 分配，无上限无压缩比校验；`method == 0` 分支不核对实际字节数；OPF 声称 2–4GB 导出即 jetsam。
   - 修：加 16/32MB 上限与压缩比阈值、流式读取，并校验 stored 长度一致。
   - 位置：`EPUBMetadataExporter.swift:354,364,571-581`。
   - 验收：单测伪造 2GB `uncompressedSize` 抛错不分配；stored 长度不符抛错。
 
-- [ ] **CR-307 [中·S] 导出封面内容与扩展名/`media-type` 不一致**（来源：§3.3 Epub 11）
+- [x] **CR-307 [中·S] 导出封面内容与扩展名/`media-type` 不一致**（来源：§3.3 Epub 11）
   - 问题：`EPUBMetadataExporter.swift:376-387` 仅原封面 `ext == "png"` 写 PNG，其余（`.svg`/`.webp`/`.gif` 及 JPEG 编码失败）一律把 JPEG 字节写进原条目路径，manifest `href`/`media-type` 不变，导出后封面无法解码/校验失败。
   - 修：按目标 media-type 编码；非 JPG/PNG 封面新增 `.jpg` 条目并同步更新 OPF manifest `href`/`media-type` 与替换表，或保留原封面不替换。
   - 位置：`EPUBMetadataExporter.swift:376-387`。
   - 验收：单测各原始封面格式导出后 manifest 与字节一致且可解码。
 
-- [ ] **CR-308 [中·L] 导出 OPF 正则改写改 XMLParser，防非法 XML/重复作者/命名空间/控制字符**（来源：§3.3 Epub 12）
+- [x] **CR-308 [中·L] 导出 OPF 正则改写改 XMLParser，防非法 XML/重复作者/命名空间/控制字符**（来源：§3.3 Epub 12）
   - 问题：`EPUBMetadataExporter.swift:98-108,249-265` `<metadata>` 正则只匹配无前缀非自闭合标签，遇 `<opf:metadata>`/`<metadata/>` 原样返回仍提示成功；`stripElements` 不匹配自闭合 `<dc:creator/>`，残留空标签加新标签重复作者；`xmlns:dc=` 子串判断，合法 `xmlns:dc = "..."` 会重复插入属性致 XML 解析失败；`escapeXML` 只转义 `& < >`，未剔除 `\u{B}` 等 XML 1.0 非法控制字符。
   - 修：用 XML 解析器按命名空间改写 `<metadata>` 节点，剔除非法控制标量，输出后用 `XMLParser` 自检失败即抛错。
   - 位置：`EPUBMetadataExporter.swift:98-108,249-265`。
   - 验收：单测前缀/自闭合/等号空格/非法控制字符/重复作者输入均输出合法 XML 且字段正确。
 
-- [ ] **CR-309 [中·L] ZIP 写回 ZIP64、32 位溢出、EOCD 与目录属性/流式内存**（来源：§3.3 Epub 13）
+- [x] **CR-309 [中·L] ZIP 写回 ZIP64、32 位溢出、EOCD 与目录属性/流式内存**（来源：§3.3 Epub 13）
   - 问题：条目级 `compressedSize`/`uncompressedSize`/`localHeaderOffset` 为 ZIP64 哨兵 `0xFFFFFFFF` 时未解析 ZIP64 extra 导致合法 ZIP64 EPUB 导出失败；`UInt32(archive.count)` 超 4GB trap，`writtenCount &+= 1` 超 65535 回绕使 EOCD 损坏；全量内存拼 `archive` 并对每项 `subdata` 复制内存翻倍；`appendRecord` 写死 `versionMadeBy = 20` 清零 `externalFileAttributes`，原 ZIP 目录项变 0 字节普通文件；与 `EPUBWordCounter` 对 EOCD 尾部附加数据严格/回退判定不一致。
   - 修：加 32 位/条目数边界抛错、ZIP64 extra 支持或显式报错、透传目录属性、改流式写临时文件；统一 EOCD 尾部判定。
   - 位置：`EPUBMetadataExporter.swift:495,508-510,581,606,621-656,691`。
   - 验收：单测 ZIP64 条目、超 65535 条目/超 4GB 抛错、目录项属性保留、EOCD 尾部数据一致。
 
-- [ ] **CR-310 [中·S] 导出失败/取消临时目录残留与系列目录重名合并**（来源：§3.3 Epub 14）
+- [x] **CR-310 [中·S] 导出失败/取消临时目录残留与系列目录重名合并**（来源：§3.3 Epub 14）
   - 问题：`EPUBMetadataExporter.swift:405-439`（单本 `:408-415` 也未先查取消）导出循环中任一本损坏/取消命中时外层拿不到 `stagingRoot`，已写出数十至上百本 EPUB（数 GB）留 tmp；只有成功后的取消分支和 `BookExportSheet.swift:375-381` `onDisappear` 清理；按系列分目录 `prefix(120)` 清洗后重名把不同系列静默合并进同一子目录（`:427-449`）。
   - 修：`exportBatch` 内 `catch` 删除 `stagingRoot` 后重抛；单本分支前 `try Task.checkCancellation()`；进入导出页清理陈旧 `InterLineExport-*`；系列子目录维护 `used` 映射去重。
   - 位置：`EPUBMetadataExporter.swift:405-449`、`InterLine/Settings/BookExportSheet.swift:375-381`。
   - 验收：单测注入损坏 EPUB/取消后 tmp 无残留；两个清洗后同名系列输出不同目录。
 
-- [ ] **CR-311 [中·M] 字数统计路径归一化、编码/实体解析与解压预算**（来源：§3.3 Epub 15）
+- [x] **CR-311 [中·M] 字数统计路径归一化、编码/实体解析与解压预算**（来源：§3.3 Epub 15）
   - 问题：`EPUBWordCounter.swift:19-50,65-79,105,114-128,149-178,200-211` ZIP 键经 `normalizePath` 但 `read("META-INF/container.xml")` 与 `read(package)` 直接查表，OPF `full-path` 含 `./`、反斜杠或 `%20` 读不到字数即 0；非 UTF-8 中文（GBK/Big5）回退 Latin1 乱码算英文词；只替换 6 种命名实体，`&#20013;` 等数字引用算英文词；未剔 `head`/`title` 与 HTML 注释；`<[^>]+>` 遇属性内 `>` 截断；CJK 缺扩展 B 后区间；spine `idref` 不去重、无累计字节预算、循环内无取消；ZIP64 静默返回 0 且解压不校验 CRC32。
   - 修：查询路径统一 `normalizePath` + `removingPercentEncoding`；改 `XMLParser` 提取文本节点（解实体、忽略注释、跳过 script/style/head）并按声明编码处理；限制章节数与累计解压预算并检查取消；补 CJK 扩展区与 CRC32 校验。
   - 位置：`EPUBWordCounter.swift:19-50,65-79,105,114-128,149-178,200-211`。
@@ -346,97 +357,97 @@
 
 ### 3B 阅读器状态机（Epub / Curl）
 
-- [ ] **CR-312 [高·M] 纵向越界切章 `ScrollChapterTransition` 纳入取消与协调器管理**（来源：§3.3 Epub 1）
+- [x] **CR-312 [高·M] 纵向越界切章 `ScrollChapterTransition` 纳入取消与协调器管理**（来源：§3.3 Epub 1）
   - 问题：`ScrollChapterTransition.swift:200-202,256-278,302-329` 非结构化 `Task` 启动后丢句柄，`animator` 仅局部常量，`withCheckedContinuation` 未存协调器；加载循环因 `Task.isCancelled` 退出后不中止流程反而继续 sleep 并播放 0.32s 动画；取消/重建/销毁都无法停动画或唤醒 continuation，completion 在视图销毁后未回调则永久挂起、`isScrollChapterTransitioning` 卡 true 后续垂直切章全被拒；重建后 `:276` 无动画分支还可能对新 `navigator` 多翻一章。
   - 修：任务句柄/animator/continuation 统一纳入协调器；取消/重建/销毁停 animator 并安全 resume（置 nil 后 resume）+ 超时兜底；每段 `await` 后同时检查 `Task.isCancelled` 与状态标记。
   - 位置：`Packages/Sources/EpubFeature/Reader/Engine/ScrollChapterTransition.swift:200-202,256-278,302-329`。
   - 验收：单测/模拟：取消或销毁时 continuation 以 false 恢复、标志复位、动画停止；重建不额外翻章。
 
-- [ ] **CR-313 [中·M] 翻页串行链 `await` 超时兜底与 WebContent 进程自愈前台化**（来源：§3.3 Epub 2）
+- [x] **CR-313 [中·M] 翻页串行链 `await` 超时兜底与 WebContent 进程自愈前台化**（来源：§3.3 Epub 2）
   - 问题：`ReaderViewModel+Navigation.swift:168-169` `await curlSync.commitTask?.value`、`ReaderViewModel+Curl.swift:82-83,366,462` `captureTask?.value`、`go` 均无超时；WKWebView 内容进程前台挂起导致 Readium `go` 不回调时链式等待把后续 `performTurn` 永久堵在入口；`recoverTerminatedWebViewsIfNeeded`（`ReaderViewModel.swift:493-509`）只在回前台触发。
   - 修：套 2–3s 超时竞态等待，超时递增票据作废并触发 `rebuildNavigator()`；自愈在切前台之外也可按需触发。
   - 位置：`ReaderViewModel+Navigation.swift:168-169`、`ReaderViewModel+Curl.swift:82-83,366,462`、`ReaderViewModel.swift:493-509`。
   - 验收：注入不回调的 mock `go` 超时后入口释放、票据作废；后续翻页可恢复。
 
-- [ ] **CR-314 [中·M] 切后台取消 `commitTask`/`resyncTask` 并递增 `captureToken`，落盘与在途导航互斥**（来源：§3.3 Epub 3）
+- [x] **CR-314 [中·M] 切后台取消 `commitTask`/`resyncTask` 并递增 `captureToken`，落盘与在途导航互斥**（来源：§3.3 Epub 3）
   - 问题：`ReaderViewModel.swift:467-483` 非激活先 `captureTask?.cancel()` 再 `flushProgress()`，但不取消 `commitTask`/`resyncTask`、不递增 `captureToken`；`commitTask` 在后台继续 `goForward` 并更新 `currentLocator` 触发 800ms 防抖二次落盘（发生在 `flushProgress` 之后），下次打开比切后台多翻一页；预捕获任务因 token 未变且多处只查 token 不查 `Task.isCancelled` 还可能继续返程 `goBackward`。
   - 修：进非激活取消 `commitTask`/`resyncTask` 并递增 `captureToken`；关键 `await` 后检查 `Task.isCancelled`；落盘顺序保证在途导航不再更新进度。
   - 位置：`ReaderViewModel.swift:467-483`、`ReaderViewModel+Curl.swift:81-115,471-474,623-718`、`CurlSyncCoordinator.swift:103-105`。
   - 验收：单测在途 `commitTask` 时切后台：不再二次落盘、进度与切后台时刻一致。
 
-- [ ] **CR-315 [中·S] `usePublisherStyles` 开启时仍注入 `ImageCentering`/`TrailingBlankPageGuard`**（来源：§3.3 Epub 4）
+- [x] **CR-315 [中·S] `usePublisherStyles` 开启时仍注入 `ImageCentering`/`TrailingBlankPageGuard`**（来源：§3.3 Epub 4）
   - 问题：两处注入条件只有 `isReflowable`，未判 `!usePublisherStyles`（同函数 `EastAsianCSS` 有判）；原始排版开启后章尾被 `display:none !important`、尾部祖先 margin/padding 清零，单图页仍被改 `100vh` flex，改变书商分页边界与 `Locator.progression`。
   - 修：统一加 `!usePublisherStyles`；若产品坚持章尾防护不受控须在设置 UI 与文档明示。
   - 位置：`ReaderViewModel.swift:753-770`、`TrailingBlankPageGuard.swift:89,111-118`、`ImageCentering.swift`。
   - 验收：单测/手动：原始排版开启时无这些注入样式。
 
-- [ ] **CR-316 [中·S] 99% 读完判定改用末页/页内 progression**（来源：§3.3 Epub 5）
+- [x] **CR-316 [中·S] 99% 读完判定改用末页/页内 progression**（来源：§3.3 Epub 5）
   - 问题：`ReaderViewModel.swift:566-571`/`ReadingSession.swift:74-78` 取页首 `totalProgression`；字号大位置数 <100 时末页页首进度可能只有 0.983，读完整本不标 `finishedAt`；字号小位置多时刚翻到末页页首就标读完；0.95–0.99 回看书末注释反复清除 `finishedAt` 抖动。
   - 修：用末页判定 + 页内 progression 显式标记完成，避免单一 0.99 阈值承担两种语义。
   - 位置：`ReaderViewModel.swift:566-571`、`Packages/Sources/InterLineCore/ReadingSession.swift:74-78`。
   - 验收：单测位置数 N=60/300 与末页/回看注释场景。
 
-- [ ] **CR-317 [中·M] 位置表/目录索引主线程 O(TOC×positions) 与 fragment 匹配失败**（来源：§3.3 Epub 6）
+- [x] **CR-317 [中·M] 位置表/目录索引主线程 O(TOC×positions) 与 fragment 匹配失败**（来源：§3.3 Epub 6）
   - 问题：`ReaderViewModel+Navigation.swift:508-527,622-629,747-807`、`TableOfContentsView.swift:150` 大书 2 万位置×数百带子锚点目录项在 MainActor 双重循环并每次 `components(separatedBy:)`；`startingPosition` 全表线性扫描、`updateChapterRemaining` 每次翻页 `filter` 全部位置；fragment 匹配要求 `position.locations.fragments.contains(anchor)`（`:753`）而 Readium fragments 常为空导致子目录整批丢弃；`anchor` 做了 `removingPercentEncoding` 而 `fragments` 未解码直接比（`:804`）编码必失配；失配回退文件第一个位置（`:782`）致同一 XHTML 子章节页码全一样；`chapterTitle` 首目录项前回退 `chapterIndex.first`（`:724`）致封面气泡显示第一章名。
   - 修：离线预处理 href→解码 fragment 索引字典，按连续区间二分查章节，两侧 fragment 统一 percent-decode，无 fragment 用 CFI/progression 就近匹配，失配前保留 `locator.title` 回退分支。
   - 位置：`ReaderViewModel+Navigation.swift:508-527,622-629,747-807`、`Controls/TableOfContentsView.swift:150`。
   - 验收：单测 fragment 编码/空 fragments/子目录多锚点页码正确；大书预处理在主线程外。
 
-- [ ] **CR-318 [中·M] `ImageCentering` 破坏图片链接热点与深色阈值误染**（来源：§3.3 Epub 7）
+- [x] **CR-318 [中·M] `ImageCentering` 破坏图片链接热点与深色阈值误染**（来源：§3.3 Epub 7）
   - 问题：`ImageCentering.swift:49-76,136-196` 对页内单图给 `<img>/<svg>` 到 body 全部祖先加 `display: contents !important` 并 absolute 化，`<a href="下一页.xhtml">` 包装在 WebKit 下不生成点击盒，图片翻页链接失效/热区偏移；`body overflow: clip` + `100vh` 未扣安全区致放大后裁切；`checkInk` 只要求透明过半且暗像素 ≥4 个（约 0.1% 面积）即把暗部替换浅灰，透明底彩插少量深色描边被误染，细线稿 64×64 下采样反漏检。
   - 修：祖先含 `a[href]`/`<map>`/`<area>` 时跳过单图改造；高度用可用内容高度、避免对 body `overflow: clip`；暗像素占比阈值提到 >2% 并排除高饱和像素。
   - 位置：`ImageCentering.swift:49-76,136-196`。
   - 验收：测试页：`<a>` 包裹图片热区正常；彩插不误染/细线稿不漏检。
 
-- [ ] **CR-319 [中·S] `recoverTerminatedWebViewsIfNeeded` 误判预加载未加载 WebView**（来源：§3.3 Epub 8）
+- [x] **CR-319 [中·S] `recoverTerminatedWebViewsIfNeeded` 误判预加载未加载 WebView**（来源：§3.3 Epub 8）
   - 问题：`ReaderViewModel.swift:500-509` 收集视图树内所有 WKWebView，任一 `!isLoading && url == nil` 就全量 `rebuildNavigator()`；Readium 预加载队列里刚创建未开始加载的 WebView 也满足，回前台偶发重建闪烁与位置偏移（文档 `docs/epub-reader.md:33` 写的是「活动 WKWebView」）。
   - 修：接入 `webViewWebContentProcessDidTerminate` 精确恢复，或只判定主可见章节 WebView。
   - 位置：`ReaderViewModel.swift:500-509`。
   - 验收：单测/手动：有预加载 WebView 时回前台不误重建；真实终止可恢复。
 
-- [ ] **CR-320 [中·M] `BookImporter` 全局写锁跨全流程、缺取消、默认移走源文件、忽略 context**（来源：§3.3 Epub 10）
+- [x] **CR-320 [中·M] `BookImporter` 全局写锁跨全流程、缺取消、默认移走源文件、忽略 context**（来源：§3.3 Epub 10）
   - 问题：`BookImporter.swift:18,25,35-87` SHA-256/Readium 打开/封面解码/字数统计全程持 `LibraryChanges.writing`，期间删除/编辑/备份全报 `.busy`；`importBook` 无 `Task.checkCancellation()`，`:87` `Task.detached` 不继承取消，取消后仍跑完哈希字数；`sha256`（`BookStorage.swift:77-85`）同步 `FileHandle` 循环阻塞协作线程池；`installBook` 默认 `copy: false` 用 `moveItem` 把调用方原文件移走（测试 fixture 也被移走过）；init 忽略传入 context 自建 `ModelContext(context.container)`。
   - 修：缩小临界区到文件安装+提交，解析/哈希放锁外并传递取消，`sha256` 放 detached；公开 API 默认 `copy: true` 并复用传入 context。
   - 位置：`BookImporter.swift:18,25,35-87`、`BookStorage.swift:77-85`。
   - 验收：单测：取消导入不落库且源文件保留；导入期间删除/编辑不被锁住或能排队；传入 context 被复用。
 
-- [ ] **CR-321 [高·S] CurlEngine `isBlank` 误拒纯白/极简页**（来源：§3.2 Curl 1）
+- [x] **CR-321 [高·S] CurlEngine `isBlank` 误拒纯白/极简页**（来源：§3.2 Curl 1）
   - 问题：`CurlMetalRenderer.swift:407,620,644-667` 64×64 网格配 `.low` 点采样，`maxL-minL < 3 && minL > 200` 即拒；`captureCurlPageRaw` 已用 `!webView.isLoading` 拦住加载中白屏，主路径纯白页多是真实扉页/短页码页却被标 `isBlankRejected` 不上传纹理；当前页最多 8 次约 10.8s 退避重捕，邻居 `canAnimateTurn` 变 false 静默退化直接翻页（`MetalCurlPager.swift:375-378`、`ReaderViewModel+Curl.swift:478-487,510-515`）。
   - 修：对已通过加载状态检查的预合成/`takeSnapshot` 路径取消纯白像素拒绝，仅 `takeSnapshot` 抛错/无图判失败；同步修改 `Tests/CurlEngineTests.swift:525-534` 固化纯白拒绝的断言。
   - 位置：`Packages/Sources/CurlEngine/CurlMetalRenderer.swift:407,620,644-667`、`MetalCurlPager.swift:375-378`、`ReaderViewModel+Curl.swift:478-487,510-515`。
   - 验收：单测纯白页成功捕获并上传纹理；加载中白屏仍在 `!isLoading` 层被拦；更新原断言。
 
-- [ ] **CR-322 [中·S] CurlEngine 降级态（`currentTexture == nil`）拖拽/`animateTurn` 盲提交**（来源：§3.2 Curl 2）
+- [x] **CR-322 [中·S] CurlEngine 降级态（`currentTexture == nil`）拖拽/`animateTurn` 盲提交**（来源：§3.2 Curl 2）
   - 问题：`MetalCurlPager.swift:569-575,875-876,995-1000,1683-1684` 只检查目标纹理存在；当前纹理缺失时 Metal 层隐藏看不到反馈，松手仍进入提交弹簧触发 `onWillCommitTurn`/`onCommitTurn`；锁定方向与 `hasTarget` 分支都缺 `currentTexture != nil` 条件。
   - 修：缺当前纹理时走 `onFallbackSwipe` 或不响应，所有分支补检查。
   - 位置：`MetalCurlPager.swift:569-575,875-876,995-1000,1683-1684`。
   - 验收：单测/模拟缺当前纹理拖拽不触发提交回调。
 
-- [ ] **CR-323 [中·S] CurlEngine 边界橡皮筋拖拽时 `renderForward` 被位移变号反复改写**（来源：§3.2 Curl 3）
+- [x] **CR-323 [中·S] CurlEngine 边界橡皮筋拖拽时 `renderForward` 被位移变号反复改写**（来源：§3.2 Curl 3）
   - 问题：`MetalCurlPager.swift:890-905,922-925` `curlForward == nil` 时手指横向越过起点使 `translation.x` 变号即改写 `renderForward`，`dragOriginatesRight` 翻转、折痕左右瞬移、`progress` 归零。
   - 修：`isBoundaryTug` 期间锁定初始 `tugForward`。
   - 位置：`MetalCurlPager.swift:890-905,922-925`。
   - 验收：单测模拟越起点拖拽折痕方向/进度稳定。
 
-- [ ] **CR-324 [中·S] CurlEngine 动画中热切换 `transitionMode` 跳变**（来源：§3.2 Curl 4）
+- [x] **CR-324 [中·S] CurlEngine 动画中热切换 `transitionMode` 跳变**（来源：§3.2 Curl 4）
   - 问题：`MetalCurlPager.swift:19-26,1143-1145`、`ReaderViewModel+Curl.swift:23-28` 切换保留 `elapsed/progress` 只换曲线与映射，`slideEase` 前段远快于 `programmaticEase`，进度猛跳且圆锥卷曲直接变平面位移。
   - 修：切换时中断当前动画走配对取消回调，或按剩余时间重映射。
   - 位置：`MetalCurlPager.swift:19-26,1143-1145`、`ReaderViewModel+Curl.swift:23-28`。
   - 验收：单测动画中切换模式触发一次配对回调且无跳变。
 
-- [ ] **CR-325 [中·M] CurlEngine 放大态手势让位与多指捏合参与横滑**（来源：§3.2 Curl 5）
+- [x] **CR-325 [中·M] CurlEngine 放大态手势让位与多指捏合参与横滑**（来源：§3.2 Curl 5）
   - 问题：`MetalCurlPager.swift:1036-1075` `zoomScale > 1.01` 时 `shouldBeRequiredToFailBy` 返回 false 且 `shouldRecognizeSimultaneouslyWith` 也 false，自由竞争；`gestureRecognizerShouldBegin` 不看 `zoomScale`（EPUB 侧也未设 `canBeginDrag`），放大平移图片可能被卷页抢走；`panGesture` 未限 `maximumNumberOfTouches = 1`（或 `shouldReceive` 拦截多指）。
   - 修：放大态明确让位并设 `canBeginDrag`；`panGesture.maximumNumberOfTouches = 1` 或拦截多指。
   - 位置：`MetalCurlPager.swift:1036-1075`。
   - 验收：单测/手动：放大平移不触发卷页；双指捏合不误触发横滑。
 
-- [ ] **CR-326 [中·M] CurlEngine `willResignActive` 阻塞主线程排空 GPU + 后台单层纹理缺 Mipmap**（来源：§3.2 Curl 6）
+- [x] **CR-326 [中·M] CurlEngine `willResignActive` 阻塞主线程排空 GPU + 后台单层纹理缺 Mipmap**（来源：§3.2 Curl 6）
   - 问题：`CurlMetalRenderer.swift:87-92,433-455` `willResignActive` 与 `didEnterBackground` 共用 `enterBackground`，下拉通知中心/控制中心也在主线程 `inFlightGroup.wait`（最长 250ms）；非激活期在途合成因 `beginGPUWork() == false` 产出 `mipmapped: false` 合法纹理，回前台后作为邻居/当前页纹理长期驻留，8x 各向异性 + `mipFilter = .linear` 致斜角文字闪烁/摩尔纹；`MetalCurlPager.swift:201-206` 挂两个通知。
   - 修：`enterBackground` 只挂 `didEnterBackground`；记录单层降级纹理，回前台补 Mipmap 或重捕。
   - 位置：`CurlMetalRenderer.swift:87-92,433-455`、`MetalCurlPager.swift:201-206`。
   - 验收：通知中心下拉不阻塞/不产降级纹理；后台返回后纹理 `mipmapped == true`。
 
-- [ ] **CR-327 [中·M] CurlEngine 每页快照 CPU 与 GPU 双份驻留**（来源：§3.2 Curl 7）
+- [x] **CR-327 [中·M] CurlEngine 每页快照 CPU 与 GPU 双份驻留**（来源：§3.2 Curl 7）
   - 问题：`CurlMetalRenderer.swift:10-20,577,619`、`MetalCurlPager.swift:82-133`、`ReaderViewModel+Curl.swift:958-969` 三槽位视图各持 CPU 位图与 GPU 纹理，快翻 `retiringSheets`、`stashedNext/Previous` 额外保留，3x 全屏位图叠加可逼近/超 120MB 常驻，增加 jetsam 风险。
   - 修：纹理上传接管后释放视图内 `image`；压测快翻常驻内存。
   - 位置：`CurlMetalRenderer.swift:10-20,577,619`、`MetalCurlPager.swift:82-133`、`ReaderViewModel+Curl.swift:958-969`。
@@ -444,109 +455,109 @@
 
 ### 3C Comic 交互状态机
 
-- [ ] **CR-328 [高·L] 漫画 Metal 拖拽/编程翻页中外部改页直接替换底层 VC**（来源：§3.4 Comic 8）
+- [x] **CR-328 [高·L] 漫画 Metal 拖拽/编程翻页中外部改页直接替换底层 VC**（来源：§3.4 Comic 8）
   - 问题：`ComicPagedViewController.swift:340,369,437,605,665`、`MetalCurlPager.swift:317` `isProgrammaticTransition` 不覆盖 Metal `animateTurn` 与手动 `panGesture` 拖拽（拖拽时 `activeCurlTarget` 也是 nil）；拖拽 `progress > 0` 时外部 `update` 调 `animateTurn` 被拒后落到非动画 `transition`，提前改 `currentAnchor` 并 `setViewControllers`，Metal `setCurrent` 因拖拽延期仍显示旧页；松手 `onCommitTurn` 按已改 `currentAnchor` 再加方向偏移，跳两页/错位。
   - 修：统一宿主「翻页忙」状态（含 Metal 拖拽/动画），忙时外部 `update` 只更新单槽 `pendingJump` 待提交/中断后消费；非相邻跳转立即生效前 `pager.reset()` 中止手势。
   - 位置：`ComicPagedViewController.swift:340,369,437,605,665`、`MetalCurlPager.swift:317`。
   - 验收：单测/手动：拖拽中收到外部跳页不提前替换 VC，松手后落在正确目标页。
 
-- [ ] **CR-329 [高·M] 编程式 `setViewControllers` 提前写死 `currentAnchor` 且忽略 `finished`**（来源：§3.4 Comic 10）
+- [x] **CR-329 [高·M] 编程式 `setViewControllers` 提前写死 `currentAnchor` 且忽略 `finished`**（来源：§3.4 Comic 10）
   - 问题：`ComicPagedViewController.swift:437-441,486-495,750-752` `setViewControllers(animated: true)` 前就改 `currentAnchor` 并回调 `onPageChanged`，completion 参数写 `_` 丢弃 `finished`，`didFinishAnimating` 在 `completed == false` 时直接 return；动画被手势接管/布局突变打断后停在不同于 `currentAnchor` 的页，后续 `prevAnchor/nextAnchor` 与翻页方向全错。
   - 修：completion 检查 `finished` 并以真实 `viewControllers?.first` anchor 对账回写，或动画完成才提交逻辑锚点。
   - 位置：`ComicPagedViewController.swift:437-441,486-495,750-752`。
   - 验收：单测/手动模拟动画被打断后锚点与实际页一致。
 
-- [ ] **CR-330 [中·S] 双页布局单页对开按半宽解码且与 Metal 快照尺寸不一致**（来源：§3.4 Comic 11）
+- [x] **CR-330 [中·S] 双页布局单页对开按半宽解码且与 Metal 快照尺寸不一致**（来源：§3.4 Comic 11）
   - 问题：`ComicPagedViewController.swift:39-41,860,1180-1188,1291-1295`、`ComicCurlSupport.swift:37,46` `targetPixelSize` 双页分支写死 `isDouble: true` 用半宽，`isDouble` 未看 `pages.count`；封面/末页单页时 `doubleStackView` 一个子视图占满全宽，PDF 横向位图分辨率减半发虚；Metal 合成器对同页用 `pages.count > 1` 传全宽，卷页揭开变半清且缓存键不一致。
   - 修：按该对开实际 `pages(at:).count`（或真实槽位尺寸）计算目标尺寸，预取/实载/快照共用同一入口。
   - 位置：`ComicPagedViewController.swift:39-41,860,1180-1188,1291-1295`、`ComicCurlSupport.swift:37,46`。
   - 验收：单测封面/奇数末页 targetPixelSize 与 Metal 快照缓存键一致。
 
-- [ ] **CR-331 [中·M] 视觉配置变更只刷当前 VC，重设 dataSource 清不掉预缓存邻页**（来源：§3.4 Comic 12）
+- [x] **CR-331 [中·M] 视觉配置变更只刷当前 VC，重设 dataSource 清不掉预缓存邻页**（来源：§3.4 Comic 12）
   - 问题：`ComicPagedViewController.swift:328-338` 改适配/画质/裁白边/背景色只调 `currentSpreadController.apply(config:)`，随后 `dataSource = nil; dataSource = self`；`.scroll` 模式内部预缓存相邻 VC 不因重设 dataSource 销毁，滑过去仍显示旧配置；Metal 模式下层盖新配置快照、静止揭开是旧画面。
   - 修：对所有 `pageViewController.viewControllers` 统一 `apply(config:)` 并 `setViewControllers([makeSpreadController(anchor: currentAnchor)], animated: false)` 重建当前页触发邻页重载。
   - 位置：`ComicPagedViewController.swift:328-338`。
   - 验收：手动：改配置后立即滑动到下一页已是新配置；Metal 揭开画面一致。
 
-- [ ] **CR-332 [中·M] 缩略图缓存不分尺寸桶、预览卡复用胶片条小图、进度高亮与浮标口径不一**（来源：§3.4 Comic 13）
+- [x] **CR-332 [中·M] 缩略图缓存不分尺寸桶、预览卡复用胶片条小图、进度高亮与浮标口径不一**（来源：§3.4 Comic 13）
   - 问题：`ComicThumbnailScrubber.swift:40-49,241,260-285`、`ImageDirectoryComicPageSource.swift:63-74`、`PDFComicPageSource.swift:89-98` 胶片条约 110–132px 小图写进 `thumbCache[index]`（键仅页码，像素上限 48–240），预览卡高 120/180pt（@3x 需 360–540px，请求 864px）看到缓存非空就跳过，高清预览永远模糊；预览排在胶片条后共用 2 并发低优先级队列且双页串行 `await`；高亮页码用 `currentPageIndex`、浮标 `displayFraction` 用 `visibleProgress`（取 `spread.pages.last`），双页 `[1,2]` 高亮第 2 页而浮标停第 3 页位置。
   - 修：缓存按 `(index, pixelBucket)` 分桶或大图覆盖小图；预览独立高优先级通道并发解码；高亮与浮标统一用同一页口径。
   - 位置：`ComicThumbnailScrubber.swift:40-49,241,260-285`、`ImageDirectoryComicPageSource.swift:63-74`、`PDFComicPageSource.swift:89-98`。
   - 验收：单测分桶键与口径一致；手动预览卡清晰。
 
-- [ ] **CR-333 [中·S] 缩略图替换原图时无条件重置 `contentOffset`**（来源：§3.4 Comic 14）
+- [x] **CR-333 [中·S] 缩略图替换原图时无条件重置 `contentOffset`**（来源：§3.4 Comic 14）
   - 问题：`ComicPagedViewController.swift:1218-1225,1374-1379` 解码源用 `UIImage(cgImage:)`，`size` 即像素尺寸，108px 缩略图与 1200px 原图 `imageSize` 必不等，全图返回必触发 `layoutContent` 把 `contentOffset` 重置到顶部/RTL 右缘；大图解码 1s+ 期间用户浏览缩略图被强行拉回顶部。
   - 修：仅当宽高比变化超容差（如 0.005）才重定位，同比例保持/等比换算偏移。
   - 位置：`ComicPagedViewController.swift:1218-1225,1374-1379`。
   - 验收：单测同比例换图偏移保持。
 
-- [ ] **CR-334 [中·S] 滑页动画器 completion 强引用循环与 `stopAnimation(true)` 泄漏**（来源：§3.4 Comic 15）
+- [x] **CR-334 [中·S] 滑页动画器 completion 强引用循环与 `stopAnimation(true)` 泄漏**（来源：§3.4 Comic 15）
   - 问题：`ComicPagedViewController.swift:224,243,474-478,532,548-563` completion 闭包强捕获 `animator` 自身与 `overlay` 快照形成循环；`:532` 加速翻页和 `:558` `stopActiveSlideTransition` 调 `animator.stopAnimation(true)`，UIKit 不完成也不触发 completion，宿主置 nil 后循环自留对象与屏幕截图永不释放；空 `deinit {}` 未对 `internalScroll.panGestureRecognizer` 调 `removeTarget`（`:243` 挂载）。
   - 修：闭包用 `[weak self, weak overlay]`，清理移到显式 `finishSlideOverlay` 并在 `stopAnimation(true)` 后立即调用；`deinit` 解绑手势 target。
   - 位置：`ComicPagedViewController.swift:224,243,474-478,532,548-563`。
   - 验收：内存/泄漏检查：强加速翻页与中途停止后无残留 overlay。
 
-- [ ] **CR-335 [中·M] 进度条跳页与在飞转场/手势缺乏互斥，Metal 遮罩期双层 tap**（来源：§3.4 Comic 16）
+- [x] **CR-335 [中·M] 进度条跳页与在飞转场/手势缺乏互斥，Metal 遮罩期双层 tap**（来源：§3.4 Comic 16）
   - 问题：`ComicThumbnailScrubber.swift`、`ComicReaderScreen.swift:955-963`、`ComicPagedViewController.swift:250-261,360-367,497-500,678-680,834` 拖动结束 `onSelectPage` 走 `setPage` 非动画跳转：遇 `isProgrammaticTransition` 被塞进面向连点的 `queuedTurn`（等旧页翻完、进度条回跳）；遇交互式滑动（`isProgrammaticTransition == false`）直接中途 `setViewControllers(animated: false)` 有闪回风险；Metal 可见/遮罩期 `metalView` 自带 `tap` 走 `onTap`，宿主 `view` 上 `singleTap` 又恒 `shouldReceive == true`，两层识别器无互斥，可能一次点击调两次 `handleTapLocation` 翻两页。
   - 修：提供专用 `jumpToPage` 入口先停在飞转场与交互手势；只保留一层点击入口。
   - 位置：`ComicThumbnailScrubber.swift`、`ComicReaderScreen.swift:955-963`、`ComicPagedViewController.swift:250-261,360-367,497-500,678-680,834`。
   - 验收：手动：拖动进度条到任意页一次到位；单击只翻一页。
 
-- [ ] **CR-336 [中·S] 卷页看门狗中断残留 `queuedTurn` 使后续点击只排队不翻页**（来源：§3.4 Comic 17）
+- [x] **CR-336 [中·S] 卷页看门狗中断残留 `queuedTurn` 使后续点击只排队不翻页**（来源：§3.4 Comic 17）
   - 问题：`ComicCurlCoordinator.swift:114-116` `onTurnInterrupted` 只清 `activeCurlTarget` 不清 `queuedTurn` 也不排空；`ComicPagedViewController.swift:608-627` 后续点击进入排队分支、`accelerateActiveTurn` 对空闲 pager 无效后 return，持续失效直到某次布局/快照刷新碰巧排空。
   - 修：`onTurnInterrupted` 清理并排空/直接跳转 `queuedTurn`，同步复位遮罩与宿主状态。
   - 位置：`ComicCurlCoordinator.swift:114-116`、`ComicPagedViewController.swift:608-627`、`MetalCurlPager.swift:616-622,743-750`。
   - 验收：单测看门狗中断后立即点击仍能翻页。
 
-- [ ] **CR-337 [中·M] 双页快照单页解码失败槽位错位 + `Task.detached` 不响应取消 + 主线程兜底合成**（来源：§3.4 Comic 18）
+- [x] **CR-337 [中·M] 双页快照单页解码失败槽位错位 + `Task.detached` 不响应取消 + 主线程兜底合成**（来源：§3.4 Comic 18）
   - 问题：`ComicCurlSupport.swift:8,37-55,98-111,121-153`、`ComicCurlCoordinator.swift:157-164` `rendered` 紧凑收集成功图再按 `enumerated()` 放槽，LTR `[1,2]` 第 1 页坏时第 2 页被画进左侧 `slot 0` 固化（RTL 同理）；`Task.detached` 不继承父取消，取消快照后仍分配整屏缓冲与上传 GPU；非 `.up` 图片 fallback 用 `@MainActor` `UIGraphicsImageRenderer` 在主线程全屏合成，违背 `docs/comic-reader.md:31` 离主线程约定。
   - 修：保留原 `(slot, index)` 映射或双页非边界单页缺失返回 nil 走降级；改可取消子任务并在合成关键步骤查 `Task.isCancelled`；兜底移出主线程。
   - 位置：`ComicCurlSupport.swift:8,37-55,98-111,121-153`、`ComicCurlCoordinator.swift:157-164`。
   - 验收：单测坏第 1 页时第 2 页不占左槽；取消后不继续上传纹理。
 
-- [ ] **CR-338 [高·M] 条漫触底保存「100% + 顶部页页码」，长图页内偏移丢失**（来源：§3.4 Comic 19）
+- [x] **CR-338 [高·M] 条漫触底保存「100% + 顶部页页码」，长图页内偏移丢失**（来源：§3.4 Comic 19）
   - 问题：`ComicVerticalViewController.swift:623-643`、`ComicReaderViewModel.swift:65-66,83,223-229`、`ReadingSession.swift:72-77` 滑到底 `atBottom = true` 时 `visibleProgress` 取末页（1.0 且触发 `finishedAt` 标已读完），但 `persist()` 写 `session.save` 的 `page` 是 `currentPageIndex`（顶部页如 95/100），冷启动按 `book.currentPageIndex` 恢复到第 96 页顶部；当前页只看顶部 `contentOffset.y + 8`，单张跨多屏长图滚动数屏页码进度不变，退出重进跳回该长图顶部。
   - 修：触底持久化末页（或存 `atBottom` 标记 + 页内比例 `offsetInPage`），恢复时还原对应偏移。
   - 位置：`ComicVerticalViewController.swift:623-643`、`ComicReaderViewModel.swift:65-66,83,223-229`、`ReadingSession.swift:72-77`。
   - 验收：单测/手动：滚到底退出重进停在书末；长图滚到中段退出重进还原页内位置。
 
-- [ ] **CR-339 [高·S] 条漫跳转尾页/近底页被 `maxY` 夹紧后页码不回校**（来源：§3.4 Comic 20）
+- [x] **CR-339 [高·S] 条漫跳转尾页/近底页被 `maxY` 夹紧后页码不回校**（来源：§3.4 Comic 20）
   - 问题：`ComicVerticalViewController.swift:309-312,394-398,506-523,623-632` 目标页靠后 `targetY = min(frame.minY, maxY)` 夹在底部，`update` 却预先 `currentPage = 目标页`（如 99），实际顶部可见 96；非动画滚动结束 `isApplyingProgrammaticScroll` 立即复位不校准，用户轻推/橡皮筋回弹 1pt 算出 `topPage = 96 != currentPage` 回调 `onPageChanged(96)` 拉回页码。
   - 修：非动画结束与 `scrollViewDidEndScrollingAnimation` 按最终 `contentOffset.y` 统一校准上报页码。
   - 位置：`ComicVerticalViewController.swift:309-312,394-398,506-523,623-632`。
   - 验收：单测/手动：跳到末页后轻推无需回跳；页码与顶部可见页一致。
 
-- [ ] **CR-340 [高·L] 条漫首帧主线程逐页读盘、缩放每帧 O(N) 重建、裁白边后比例未更新**（来源：§3.4 Comic 21）
+- [x] **CR-340 [高·L] 条漫首帧主线程逐页读盘、缩放每帧 O(N) 重建、裁白边后比例未更新**（来源：§3.4 Comic 21）
   - 问题：`ComicVerticalViewController.swift:44-69,264-266,525-598,680-690`、`ImageDirectoryComicPageSource.swift:49-56,218-221,238-249` `prepare()` 对 `0..<pageCount` 调 `aspectRatio` → `source.pageSize` 未命中主线程 `CGImageSourceCreateWithURL` + `CopyPropertiesAtIndex` 同步读文件，几千页首帧卡主线程；`sizeCache.countLimit = 2048` 之外每次捏合缩放 `invalidateLayout` 重扫磁盘；`pageAspect` 返回原始文件比例，裁白边后图片实际变窄，cell 按旧比例占位并 `scaleAspectFit` 居中，无缝 0 间距下也产生背景色条/伪缝隙。
   - 修：后台一次性解析裁剪后尺寸到不可变内存数组，`prepare` 只纯数值计算；裁剪完成/开关切换时更新比例并精确失效对应 index 区间。
   - 位置：`ComicVerticalViewController.swift:44-69,264-266,525-598,680-690`、`ImageDirectoryComicPageSource.swift:49-56,218-221,238-249`。
   - 验收：千页漫画首帧不阻塞主线程；捏合无磁盘重扫；裁剪后无伪缝隙。
 
-- [ ] **CR-341 [中·M] 条漫未实现 `cancelPrefetchingForItemsAt`、预取挤占可见页、缩放不重解码**（来源：§3.4 Comic 22）
+- [x] **CR-341 [中·M] 条漫未实现 `cancelPrefetchingForItemsAt`、预取挤占可见页、缩放不重解码**（来源：§3.4 Comic 22）
   - 问题：`ComicVerticalViewController.swift:207-210,525-598,660-703,764-790`、`ImageDirectoryComicPageSource.swift:14-20,107-149` 只实现 `prefetchItemsAt` 漏掉 `cancelPrefetchingForItemsAt`（与 `docs/comic-reader.md:36`「取消离屏请求」不符）；手动 `prefetchAround` 与系统预取叠加；预取只执行前查一次 `op.isCancelled`，解码开始不可取消且照样写 160MB 缓存挤掉可见图；预取与当前屏 `image(at:)` 共用同一 3 并发队列，快速滑动可见页等预取让槽；`targetPixelSize` 宽度固定 `bounds.width` 不含 `zoomScale`，1×–3× 只拉伸原图，流畅模式 3× 明显模糊且放大结束不补高清图。
   - 修：实现预取取消并加 `cancelPrefetch` 接口、预取独立限流队列、移除手动重复预取；`targetPixelSize` 乘 `zoomScale`（或分档）并在捏合/双击结束时刷新可见 cell 目标尺寸。
   - 位置：`ComicVerticalViewController.swift:207-210,525-598,660-703,764-790`、`ImageDirectoryComicPageSource.swift:14-20,107-149`。
   - 验收：快速滑动离屏预取可取消、可见页不等预取；3× 放大后解码更高分辨率图。
 
-- [ ] **CR-342 [中·S] 条漫书签作用于顶部擦边页、目录残留 RTL 倒序**（来源：§3.4 Comic 23）
+- [x] **CR-342 [中·S] 条漫书签作用于顶部擦边页、目录残留 RTL 倒序**（来源：§3.4 Comic 23）
   - 问题：`ComicVerticalViewController.swift:625` 顶部 8pt 落在第 10 页（屏幕 2/3 是第 11 页）点书签标记第 10 页，同屏已有书签图标不高亮；书签跳回只到页顶；`ComicReaderViewModel.swift:150-163`、`ComicReaderScreen.swift:501`、`ComicBookmarksView.swift:209-220,327-331` 目录 `rightToLeft: settings.rightToLeft` 不看是否条漫模式，单页设过 RTL 后切条漫目录仍按 `[1,0],[3,2]` 两两倒序。
   - 修：书签按视口中心/最大可视面积页判定，条漫目录强制 `rightToLeft: false`（书签页判定与 CR-338 的中心页口径可统一）。
   - 位置：`ComicVerticalViewController.swift:625`、`ComicReaderViewModel.swift:150-163`、`ComicReaderScreen.swift:501`、`ComicBookmarksView.swift:209-220,327-331`。
   - 验收：单测/手动：同屏书签高亮与跳转位置符合口径；条漫目录正序。
 
-- [ ] **CR-343 [中·S] 目录网格 `prefetchTasks` 句柄覆盖竞态与筛选切换残留**（来源：§3.4 Comic 25）
+- [x] **CR-343 [中·S] 目录网格 `prefetchTasks` 句柄覆盖竞态与筛选切换残留**（来源：§3.4 Comic 25）
   - 问题：`ComicBookmarksView.swift:464,574-588,777-800` 旧任务 A 被取消后闭包稍后返回仍执行 `self?.prefetchTasks[page] = nil`，清掉同页新任务 B 的槽位使 B 无法取消/去重；`slots` 筛选变化 `reloadData()` 不取消已不在结果的预取任务（仅 `deinit` 兜底取消）。
   - 修：字典值包 box/token 仅当引用仍是自己时删除；`slots` 变更时取消不在新 `slots` 集合中的任务。
   - 位置：`ComicBookmarksView.swift:464,574-588,777-800`。
   - 验收：单测旧 completion 不误删新任务。
 
-- [ ] **CR-344 [中·M] 预取字典 `completionBlock` 无身份校验误删新任务；正文与预取不共享在途任务**（来源：§3.4 Comic 6）
+- [x] **CR-344 [中·M] 预取字典 `completionBlock` 无身份校验误删新任务；正文与预取不共享在途任务**（来源：§3.4 Comic 6）
   - 问题：`PDFComicPageSource.swift:139-168`、`ImageDirectoryComicPageSource.swift:107-192`（调用放大点 `ComicPagedViewController.swift:846-866`）超额淘汰取消排队旧任务 A 后，A 的 `completionBlock` 调度到才执行，期间同 key 新任务 B 入队写字典，A 的 completion 无条件 `removeValue(key)` 把 B 删掉，后续反复重投绕过并发上限；正文 `image(at:)` 不查预取字典导致同页重复解码；分页预取前后最多铺 8 页高清大图（单张 30–50MB）挤爆 160MB `NSCache` 逐出当前页。
   - 修：字典 value 绑定 token/operation 标识仅自身匹配时删除；建立按缓存键共享的在途任务表让正文复用预取结果并提升优先级，预取范围收敛到前后各 1 对开。
   - 位置：`PDFComicPageSource.swift:139-168`、`ImageDirectoryComicPageSource.swift:107-192`、`ComicPagedViewController.swift:846-866`。
   - 验收：单测旧 completion 不删新任务；正文与预取同页只解码一次。
 
-- [ ] **CR-345 [中·M] 磁盘漫画页缓存无 LRU/容量管理，手动清理抽掉活动阅读器图片文件**（来源：§3.4 Comic 7）
+- [x] **CR-345 [中·M] 磁盘漫画页缓存无 LRU/容量管理，手动清理抽掉活动阅读器图片文件**（来源：§3.4 Comic 7）
   - 问题：`ComicCache.swift:115-186`、`LibraryChanges.swift:9-15`、`InterLine/Settings/StorageSettings.swift:157-167` 解包原图长期堆积 `Caches/ComicPages/<hash>` 无容量/LRU；`.old-<UUID>` 与中断残留暂存目录无启动清理；设置页手动清缓存只锁新 `open/rebuild`，不通知已打开阅读器 `ImageDirectoryComicPageSource`，其 `fileURLs` 指向已删文件，本次会话未进内存的页解码失败也不重建。
   - 修：加 LRU 和启动孤儿目录回收；手动清理排除当前阅读 hash，或清理后触发活动页源失效并在下次解码时自动单书重建。
   - 位置：`ComicCache.swift:115-186`、`LibraryChanges.swift:9-15`、`StorageSettings.swift:157-167`。
@@ -554,19 +565,19 @@
 
 ### 3D Bangumi 刮削
 
-- [ ] **CR-346 [高·M] 自动匹配无置信度门槛，误匹配写 `bangumiSubjectID` 后被永久视为已刮削**（来源：§3.5 Bangumi 18；D3-A 已定）
+- [x] **CR-346 [高·M] 自动匹配无置信度门槛，误匹配写 `bangumiSubjectID` 后被永久视为已刮削**（来源：§3.5 Bangumi 18；D3-A 已定）
   - 问题：`BangumiBatchScraper.swift:106-135,180,563-575`、`Book.swift:115-119` `pickBestSeries` 取第一个平台匹配项或 `pool.first`，不比本地书名与 Bangumi 标题相似度，系列定错后按卷号对上的书批量写入另一作品元数据；回退 `pickBestStandaloneMatch` 无卷号直接返回 `ordered.first`，有卷号只比 `volumeNumber == targetVolume` 不验同系列；`mergeBookDraft` 写简介/作者/ISBN/标签并无条件设置 `next.bangumiSubjectID = detail.id`，`hasScrapedMetadata` 只看 `bangumiSubjectID != nil`，后续默认「跳过已刮削」永久跳过错配书。
   - 修：自动落库设最低置信度（规范化标题相似度阈值 + 平台匹配 + 卷号归属已确认系列；本地已有 ISBN 要求候选一致）；无卷号盲选 `first` 不自动落库改放「待人工确认」。按 D3-A 在 `Book`/`BookFolder` 增加可选确认字段（`bangumiMatchConfirmed: Bool?` 或 `bangumiMatchSource: String?`），备份 `Entry`/`Folder` 增加同名可选字段；自动匹配写 auto/false，用户手动选择/确认写 manual/true；批量「跳过已刮削」只跳过已确认（旧备份缺字段视为已确认）；`BookMetadataChanges.save` 支持显式置 nil 解除关联（与 CR-417 协同）。
   - 位置：`BangumiBatchScraper.swift:106-135,180,563-575`、`Packages/Sources/InterLineCore/Book.swift:115-119`、`Packages/Sources/InterLineCore/BookFolder.swift:18`、`BookMetadata.swift:113-177`、`LibraryBackup.swift:17,65`。
   - 验收：单测：低相似度/ISBN 冲突/无卷号候选不自动落库；自动写入 confirmed=false，手动确认后 true；跳过逻辑：已确认跳过、未确认可重跑；旧备份（缺字段）恢复后视为已确认；解除关联可保存。
 
-- [ ] **CR-347 [高·M] Bangumi 限流链失效、3 路并发绕过节流、429 失败写缓存污染整轮与封面主线程编码**（来源：§3.5 Bangumi 19、§3.1 Core 6）
+- [x] **CR-347 [高·M] Bangumi 限流链失效、3 路并发绕过节流、429 失败写缓存污染整轮与封面主线程编码**（来源：§3.5 Bangumi 19、§3.1 Core 6）
   - 问题：`BangumiClient.swift:729-744,869-879` `searchBooksPage` 用 `withTaskGroup` 并发 3 个 `fetchRelatedSubjects`，均不经 `politePause`/`retryOnRateLimit`，错误 `try?` 吞掉形成突发；批量节流固定 `Task.sleep(320ms)`，429 后固定睡 2s 只重试 1 次不读 `Retry-After`；`BangumiBatchScraper.swift:644-695` `cachedVolumes`（`:648-656`）与 `cachedStandaloneSearch`（`:659-666`）用 `try?` 把 429/超时/5xx 转 `[]` 写缓存，本轮后续全拿到空卷表转逐本盲搜放大请求与误匹配；`downloadCover` 不受节流且缩放 JPEG 编码在 `MainActor.run`（`BangumiClient.swift:875-878`）批量卡 UI；`BangumiClient` 硬编码 `.shared`（`+:626,650,672,679`）不可注入测试。
   - 修：节流与 429 退避下沉 `BangumiClient` actor 统一执行（令牌桶间隔 ≥600ms，429 按 `Retry-After` 指数退避 3–4 次）；系列展开也走该通道并限并发 ≤2；缓存仅请求成功（HTTP 200 且 decode 成功）时写入；封面缩放编码移后台（含 Core `BookMetadata.swift:99,180-196` 的 `encodeCover` 非隔离化与 ImageIO 下采样）；`BangumiBatchScraper` 注入协议化 `BangumiClient` 以便 mock。
   - 位置：`Packages/Sources/RemoteSources/Metadata/BangumiClient.swift:729-744,869-879`、`BangumiBatchScraper.swift:626,644-695`、`Packages/Sources/InterLineCore/BookMetadata.swift:99,180-196`。
   - 验收：注入 mock client 单测 429 退避、失败不写缓存、封面编码不在主线程；并发受限。
 
-- [ ] **CR-348 [高·M] 批量控制器取消/重启生命周期竞态、陈旧草稿全字段覆盖、失败谎报未匹配**（来源：§3.5 Bangumi 20）
+- [x] **CR-348 [高·M] 批量控制器取消/重启生命周期竞态、陈旧草稿全字段覆盖、失败谎报未匹配**（来源：§3.5 Bangumi 20）
   - 问题：`BangumiBatchScraper.swift:261-314,330-332,338,350,360-371,447,468-469,613-641`、`InterLine/App/BangumiFolderAndBatchSheets.swift:569-572,585-589,705`、`BookMetadata.swift:123-125,144-153`：`startXxxBatch` 可重入，`resetCounters()` 取消旧 task 并立刻覆盖 `self.task`，旧任务仍写共享 `phase` 把新任务 `.running` 覆盖成 `.cancelled`，UI 提前停止放出并发任务；`cancel()` 立刻置 `.cancelled`；`scrapeAndSaveBook` 在封面下载返回后未再查取消于 `:637` `save`；草稿在封面下载前由旧快照构造，下载后 `BookMetadataChanges.save` 全字段回写覆盖用户期间手改的 `title/author/series/isbn/summary`；`LibraryChanges.begin()` 遇锁抛 `LibraryError.busy`、`fetchDetail` 遇 429/网络全被吞成 `return false` 计入「未找到精确匹配」；系列写入 `try? FolderChanges.updateMetadata`（`:363-365`）丢错仍无条件 `updatedFoldersCount += 1`（`:370`）；`totalCount`（`:472`）未按 `skipScraped` 扣除，开始时与按钮「待处理 N 项」跳变；全表 `context.fetch` 与排序在 `@MainActor`。
   - 修：每次运行分配 `generation: UUID`，写 `phase`/计数前校验；所有 `await`（含封面）后写库前再次 `try Task.checkCancellation()`，`phase = .cancelled` 等收尾退出后再置（或显示「正在停止…」）；落库前基于最新 fetch 按字段「仍为空才补」而非全字段覆盖；把「网络/限流失败」「存储忙/写库失败」「未匹配」分开计数展示；系列写入 `do/catch` 成功才计数；全量拉取排序移后台 actor。
   - 位置：`BangumiBatchScraper.swift:261-314,330-332,338,350,360-371,447,468-469,613-641`、`BangumiFolderAndBatchSheets.swift:569-572,585-589,705`、`BookMetadata.swift:123-125,144-153`。
@@ -574,25 +585,25 @@
 
 ### 3E Core 基础设施
 
-- [ ] **CR-349 [高·M] `DiagnosticsLog` 锁外读盘、锁内主线程逐条开关文件写盘**（来源：§3.1 Core 2）
+- [x] **CR-349 [高·M] `DiagnosticsLog` 锁外读盘、锁内主线程逐条开关文件写盘**（来源：§3.1 Core 2）
   - 问题：`DiagnosticsLog.swift:250-258,293-310` `collectRecentEvents` 不持 `lock` 直接读盘并严格 UTF-8 `String(contentsOf:encoding:)` 解码，`try?` 失败整份丢弃；与 `appendToDisk` 写半行中文并发时 2MB 日志在导出报告整份消失；`fileExists(rotated)` 后若发生轮转漏批；`appendToDisk` 每条日志重新 open/seek/write/close 并查一次 `attributesOfItem`，在锁内由调用线程同步执行，落盘开启时 `CurlMetalRenderer` 纹理生成与翻页主线程路径争抢 I/O；`:254` 无大小上限读取已无写入方的旧 `curl-diag.log`。
   - 修：磁盘读写/轮转/清理收敛到同一串行队列，常驻 `FileHandle` 异步批量写；读盘改 `Data` + `String(decoding:as:)` 容错解码并限制最大读取字节数。
   - 位置：`Packages/Sources/InterLineCore/DiagnosticsLog.swift:250-258,293-310`。
   - 验收：新增单测（原报告 §5.2 #5 指出从未开启 `isFileLoggingEnabled` 测试）：开启落盘、2MB 轮转、并发生成与读取不丢日志、旧 curl-diag.log 有上限。
 
-- [ ] **CR-350 [中·M] `LibraryChanges.collect` 在 `@MainActor` 同步递归删除漫画解包目录**（来源：§3.1 Core 3）
+- [x] **CR-350 [中·M] `LibraryChanges.collect` 在 `@MainActor` 同步递归删除漫画解包目录**（来源：§3.1 Core 3）
   - 问题：`LibraryChanges.swift:62,117,121-150`（调用点 `RootTabView.swift:85`、`PendingDeletion.swift:100`）主线程 fetch 全表书籍并对整个 `Caches/ComicPages/<hash>/` 同步 `removeItem`，删除数千文件的大漫画或启动清理卡 UI，违背 `DEVELOPMENT.md:72` 后台文件 I/O 红线。
   - 修：主线程只完成 SwiftData 删除与引用快照，磁盘删除移入 `Task.detached` 异步执行后回写 pending 列表。
   - 位置：`LibraryChanges.swift:62,117,121-150`、`RootTabView.swift:85`、`PendingDeletion.swift:100`。
   - 验收：删除大漫画不阻塞主线程（可用耗时/Instrument 验证）。
 
-- [ ] **CR-351 [中·S] 自定义封面只按 `fileHash` 命名，同一 EPUB 分属书库与漫画时互相串改**（来源：§3.1 Core 4）
+- [x] **CR-351 [中·S] 自定义封面只按 `fileHash` 命名，同一 EPUB 分属书库与漫画时互相串改**（来源：§3.1 Core 4）
   - 问题：`BookStorage.swift:42-44`、`BookMetadata.swift:133-141`（同 hash 共存场景见 `Tests/LibraryAndShelfTests.swift:900-915`）两条不同 `Book` 记录共享 `Covers/<fileHash>.jpg`，改其中一本封面覆盖共享文件并使同 hash 缓存全失效；备份每个 hash 只导出一份封面。
   - 修：自定义封面路径包含 `book.id`（或 `contentKind + hash`），同步调整 `collect` 清理与备份逻辑。
   - 位置：`BookStorage.swift:42-44`、`BookMetadata.swift:133-141`。
   - 验收：单测同 hash 两本书各自封面独立、备份各自导出。
 
-- [ ] **CR-352 [中·S] `CoverImages.load` 与 `invalidate` 竞态使旧封面回填，缓存 cost 低估**（来源：§3.1 Core 5）
+- [x] **CR-352 [中·S] `CoverImages.load` 与 `invalidate` 竞态使旧封面回填，缓存 cost 低估**（来源：§3.1 Core 5）
   - 问题：`CoverImages.swift:21-31,154-167` 后台解码完成无条件 `cache.setObject` 不校验任务是否已失效，`invalidate` 清缓存后早先解码任务完成又把旧图写回同键；`cost` 按当前高宽比估算低估约 31%。
   - 修：每 hash 维护加锁保护的单调 `generation`，回填前校验未变，并合并同键在途请求；`cost` 按实际高宽比估算。
   - 位置：`Packages/Sources/InterLineCore/CoverImages.swift:21-31,154-167`。
@@ -784,14 +795,14 @@
 ## 回归与验证（每批次合并前执行）
 
 - [x] **V-1 交叉编译**（2027-01-01 通过）：WSL `Ubuntu-24.04` 中 `/home/fzy/interline-xtool` 执行 `xtool dev build` 成功；**无需手工设置 `DEVELOPER_DIR`**（xtool 自带工具链，显式指向 bundle 反而报 `platform 'com.apple.platform.macosx' already registered`）；构建脚本与缓存不要放 `/tmp`（WSL tmpfs 空闲退出会清空）。
-- [x] **V-2 语法检查**（2027-01-01 通过）：`swiftc -parse -swift-version 5` 覆盖 144 个 Swift 文件，0 错 0 警告（含新增回归测试）。
+- [x] **V-2 语法检查**（2027-01-02 复跑通过）：`swiftc -parse -swift-version 5` 覆盖 146 个 Swift 文件，0 错（含 P2 新增 `ReadingPositionIndex.swift` 与测试更新）。
 - [x] **V-3 单元测试**（2027-01-01 通过）：GitHub Actions `Build` 全量执行 232 个单测 0 失败（run `53150459794`，提交 `39f8b71`）；WSL 无 iOS UIKit/Metal 运行时，本地未执行 XCTest。
 - [ ] **V-4 手工冒烟（按批次）**：
   - 批次一：篡改 WebDAV 清单恢复被拒；已有书恢复记录保留；主题/字号修改中翻页不卡死；导入收尾窗口追加文件不丢。
   - 批次二：备份恢复/WebDAV 同步后阅读页设置热更新；网盘并发刷新不登出；跨设备进度/书签正确合并；通知中心下拉不误翻页。
   - 批次三：导入恶意/极端 MOBI/EPUB/PDF 不失控；纯白页正常卷页；后台返回无重建闪烁；漫画拖拽中外部跳页不错位；条漫触底重进位置正确。
   - 批次四：外部文件导入正常；刮削取消不落库；脚注/设置搜索/统计正常。
-- [x] **V-5 CI 核实**（2027-01-01）：`v1.7.1` 标签 Release 流水线基线成功（run `53125171774`）；`main` 推送 `Build`（含单测）绿（run `53150459794`）。
+- [x] **V-5 CI 核实**（2027-01-02 更新）：`v1.7.1` 标签 Release 流水线基线成功（run `53125171774`）；`main` 推送 `Build`（含单测）绿：P0 提交 `39f8b71` run `53150459794`；P1 提交 `799dd05` run `53169623712` attempt 5 成功（2027-01-02 02:13）。P2 批次 CI 结果待记录。
 
 ---
 

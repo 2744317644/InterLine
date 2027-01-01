@@ -30,8 +30,8 @@ public struct EPUBExportMetadata: Equatable, Sendable {
         self.isbn = BookMetadataDraft.clean(book.isbn ?? "")
         self.subjects = book.subjectList
         self.summary = BookMetadataDraft.clean(book.summary ?? "")
-        if includeCover, book.hasCover {
-            let coverURL = BookStorage.coverURL(forHash: book.fileHash)
+        if includeCover, book.hasCover,
+           let coverURL = BookStorage.existingCoverURL(forHash: book.fileHash, bookID: book.id) {
             self.coverJPEGData = try? Data(contentsOf: coverURL)
         } else {
             self.coverJPEGData = nil
@@ -94,20 +94,46 @@ public enum EPUBOPFMetadataRewriter {
         opfXML: String,
         metadata: EPUBExportMetadata,
         modifiedDate: Date = .now
-    ) -> String {
-        guard let metaRange = firstMatchRange(in: opfXML, pattern: #"<metadata\b[^>]*>[\s\S]*?</metadata>"#, options: [.caseInsensitive]),
-              let openTagRange = firstMatchRange(in: opfXML, pattern: #"<metadata\b[^>]*>"#, options: [.caseInsensitive], in: metaRange),
-              let closeTagRange = opfXML.range(of: "</metadata>", options: [.caseInsensitive, .backwards], range: metaRange) else {
+    ) throws -> String {
+        guard let openTagRange = firstMatchRange(
+            in: opfXML,
+            pattern: #"<(?:[A-Za-z_][\w.-]*:)?metadata\b[^>]*>"#,
+            options: [.caseInsensitive]
+        ) else {
             return opfXML
+        }
+        let rawOpenTag = String(opfXML[openTagRange])
+        let isSelfClosing = rawOpenTag.hasSuffix("/>")
+        let elementName = rawOpenTag.dropFirst().prefix { !$0.isWhitespace && $0 != ">" && $0 != "/" }
+        let metaRange: Range<String.Index>
+        let closeTagRange: Range<String.Index>?
+        if isSelfClosing {
+            metaRange = openTagRange
+            closeTagRange = nil
+        } else {
+            guard let closeRange = lastMatchRange(
+                in: opfXML,
+                pattern: #"</(?:[A-Za-z_][\w.-]*:)?metadata\s*>"#,
+                options: [.caseInsensitive],
+                in: openTagRange.upperBound..<opfXML.endIndex
+            ) else {
+                return opfXML
+            }
+            metaRange = openTagRange.lowerBound..<closeRange.upperBound
+            closeTagRange = closeRange
         }
 
         let isEPUB3 = opfXML.range(of: #"<package\b[^>]*\bversion\s*=\s*["']3\."#, options: [.regularExpression, .caseInsensitive]) != nil
-        var openTag = String(opfXML[openTagRange])
-        if !opfXML.lowercased().contains("xmlns:dc="), !openTag.lowercased().contains("xmlns:dc=") {
+        var openTag = rawOpenTag
+        if isSelfClosing {
+            openTag.removeLast(2)
+            openTag.append(">")
+        }
+        if !hasXMLNamespaceDC(in: opfXML) {
             openTag.insert(contentsOf: #" xmlns:dc="http://purl.org/dc/elements/1.1/""#, at: openTag.index(before: openTag.endIndex))
         }
 
-        var inner = String(opfXML[openTagRange.upperBound..<closeTagRange.lowerBound])
+        var inner = isSelfClosing ? "" : String(opfXML[openTagRange.upperBound..<closeTagRange!.lowerBound])
 
         // 清理将要重写的已有标签（保留原有 primary identifier、cover meta、rendition 属性等）
         if !metadata.title.isEmpty {
@@ -201,7 +227,10 @@ public enum EPUBOPFMetadataRewriter {
         }
 
         var result = opfXML
-        result.replaceSubrange(metaRange, with: "\(openTag)\(rebuiltBody)</metadata>")
+        result.replaceSubrange(metaRange, with: "\(openTag)\(rebuiltBody)</\(elementName)>")
+        guard isValidXML(result) else {
+            throw EPUBExportError.invalidArchive("元数据改写失败：生成的 OPF 不是合法 XML")
+        }
         return result
     }
 
@@ -247,7 +276,14 @@ public enum EPUBOPFMetadataRewriter {
     }
 
     public static func escapeXML(_ text: String) -> String {
-        text
+        let sanitized = String(String.UnicodeScalarView(text.unicodeScalars.filter { scalar in
+            let value = scalar.value
+            return value == 0x9 || value == 0xA || value == 0xD
+                || (0x20...0xD7FF).contains(value)
+                || (0xE000...0xFFFD).contains(value)
+                || (0x10000...0x10FFFF).contains(value)
+        }))
+        return sanitized
             .replacingOccurrences(of: "&", with: "&amp;")
             .replacingOccurrences(of: "<", with: "&lt;")
             .replacingOccurrences(of: ">", with: "&gt;")
@@ -280,6 +316,27 @@ public enum EPUBOPFMetadataRewriter {
         let nsRange = subrange.map { NSRange($0, in: text) } ?? NSRange(location: 0, length: (text as NSString).length)
         guard let match = regex.firstMatch(in: text, options: [], range: nsRange) else { return nil }
         return Range(match.range, in: text)
+    }
+
+    private static func lastMatchRange(
+        in text: String,
+        pattern: String,
+        options: NSRegularExpression.Options = [],
+        in subrange: Range<String.Index>
+    ) -> Range<String.Index>? {
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: options) else { return nil }
+        let nsRange = NSRange(subrange, in: text)
+        guard let match = regex.matches(in: text, options: [], range: nsRange).last else { return nil }
+        return Range(match.range, in: text)
+    }
+
+    private static func hasXMLNamespaceDC(in xml: String) -> Bool {
+        firstMatchRange(in: xml, pattern: #"xmlns:dc\s*="#, options: [.caseInsensitive]) != nil
+    }
+
+    private static func isValidXML(_ xml: String) -> Bool {
+        let parser = XMLParser(data: Data(xml.utf8))
+        return parser.parse()
     }
 
     private static func allMatches(
@@ -365,24 +422,27 @@ public enum EPUBMetadataExporter {
         guard let opfXML = String(data: opfData, encoding: .utf8) else {
             throw EPUBExportError.opfNotFound
         }
-        let updatedOPFXML = EPUBOPFMetadataRewriter.rewrite(opfXML: opfXML, metadata: metadata)
+        let updatedOPFXML = try EPUBOPFMetadataRewriter.rewrite(opfXML: opfXML, metadata: metadata)
         let updatedOPFData = Data(updatedOPFXML.utf8)
 
         var replacements: [String: Data] = [
             opfEntry.name: updatedOPFData
         ]
 
-        // 如开启写入封面且原 EPUB 存在可识别的封面图片条目，按原扩展名无损替换该封面文件
+        // 如开启写入封面且原 EPUB 存在可识别的封面图片条目，按原扩展名匹配编码后替换；
+        // 非 JPG/PNG 的封面（gif/webp/svg 等）保留原文件不替换，避免清单 media-type 与字节不一致。
         if let coverJPEG = metadata.coverJPEGData,
            let coverHref = EPUBOPFMetadataRewriter.findCoverImageHref(in: opfXML) {
             let decodedHref = coverHref.removingPercentEncoding ?? coverHref
             let coverPath = resolveRelativePath(decodedHref, relativeTo: opfEntry.name)
             if let coverEntry = entries.first(where: { normalizeZipPath($0.name) == coverPath }) {
                 let ext = (coverEntry.name as NSString).pathExtension.lowercased()
-                if ext == "png", let image = UIImage(data: coverJPEG), let png = image.pngData() {
-                    replacements[coverEntry.name] = png
-                } else {
+                if ext == "jpg" || ext == "jpeg" {
                     replacements[coverEntry.name] = coverJPEG
+                } else if ext == "png" {
+                    if let image = UIImage(data: coverJPEG), let png = image.pngData() {
+                        replacements[coverEntry.name] = png
+                    }
                 }
             }
         }
@@ -402,41 +462,77 @@ public enum EPUBMetadataExporter {
         onProgress: @Sendable (Int, Int, String) -> Void
     ) throws -> URL {
         let fm = FileManager.default
+        try Task.checkCancellation()
+        cleanupStaleExportDirectories()
         let stagingRoot = fm.temporaryDirectory.appendingPathComponent("InterLineExport-\(UUID().uuidString.prefix(8))", isDirectory: true)
         try fm.createDirectory(at: stagingRoot, withIntermediateDirectories: true)
 
-        if items.count == 1, let single = items.first {
-            onProgress(0, 1, single.metadata.title)
-            let fileName = sanitizedFilename(for: single.metadata.title) + ".epub"
-            let dest = stagingRoot.appendingPathComponent(fileName)
-            try exportEPUB(from: single.sourceURL, to: dest, metadata: single.metadata)
-            onProgress(1, 1, single.metadata.title)
-            return dest
-        }
-
-        let dateStamp = Self.exportDateStamp()
-        let bundleFolder = stagingRoot.appendingPathComponent("行间书本导出-\(dateStamp)", isDirectory: true)
-        try fm.createDirectory(at: bundleFolder, withIntermediateDirectories: true)
-
-        var usedPaths: Set<String> = []
-        for (index, item) in items.enumerated() {
-            try Task.checkCancellation()
-            onProgress(index, items.count, item.metadata.title)
-
-            let targetDir: URL
-            if groupByFolder, let folder = item.folderName, !folder.isEmpty {
-                targetDir = bundleFolder.appendingPathComponent(sanitizedFilename(for: folder), isDirectory: true)
-                try fm.createDirectory(at: targetDir, withIntermediateDirectories: true)
-            } else {
-                targetDir = bundleFolder
+        do {
+            if items.count == 1, let single = items.first {
+                try Task.checkCancellation()
+                onProgress(0, 1, single.metadata.title)
+                let fileName = sanitizedFilename(for: single.metadata.title) + ".epub"
+                let dest = stagingRoot.appendingPathComponent(fileName)
+                try exportEPUB(from: single.sourceURL, to: dest, metadata: single.metadata)
+                try Task.checkCancellation()
+                onProgress(1, 1, single.metadata.title)
+                return dest
             }
 
-            let baseName = sanitizedFilename(for: item.metadata.title)
-            let destination = uniqueURL(in: targetDir, baseName: baseName, ext: "epub", used: &usedPaths)
-            try exportEPUB(from: item.sourceURL, to: destination, metadata: item.metadata)
-            onProgress(index + 1, items.count, item.metadata.title)
+            let dateStamp = Self.exportDateStamp()
+            let bundleFolder = stagingRoot.appendingPathComponent("行间书本导出-\(dateStamp)", isDirectory: true)
+            try fm.createDirectory(at: bundleFolder, withIntermediateDirectories: true)
+
+            var usedPaths: Set<String> = []
+            var usedFolderNames: Set<String> = []
+            var folderDirectories: [String: URL] = [:]
+            for (index, item) in items.enumerated() {
+                try Task.checkCancellation()
+                onProgress(index, items.count, item.metadata.title)
+
+                let targetDir: URL
+                if groupByFolder, let folder = item.folderName, !folder.isEmpty {
+                    if let existing = folderDirectories[folder] {
+                        targetDir = existing
+                    } else {
+                        let dir = uniqueDirectoryURL(in: bundleFolder, baseName: sanitizedFilename(for: folder), used: &usedFolderNames)
+                        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+                        folderDirectories[folder] = dir
+                        targetDir = dir
+                    }
+                } else {
+                    targetDir = bundleFolder
+                }
+
+                let baseName = sanitizedFilename(for: item.metadata.title)
+                let destination = uniqueURL(in: targetDir, baseName: baseName, ext: "epub", used: &usedPaths)
+                try exportEPUB(from: item.sourceURL, to: destination, metadata: item.metadata)
+                try Task.checkCancellation()
+                onProgress(index + 1, items.count, item.metadata.title)
+            }
+            return bundleFolder
+        } catch {
+            try? fm.removeItem(at: stagingRoot)
+            throw error
         }
-        return bundleFolder
+    }
+
+    /// 清理临时目录中陈旧的导出中间目录，避免取消/崩溃后长期堆积。
+    public static func cleanupStaleExportDirectories(olderThan age: TimeInterval = 24 * 3600) {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory
+        guard let contents = try? fm.contentsOfDirectory(
+            at: tmp,
+            includingPropertiesForKeys: [.contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        ) else { return }
+        let cutoff = Date().addingTimeInterval(-age)
+        for url in contents where url.lastPathComponent.hasPrefix("InterLineExport-") {
+            let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            if modified < cutoff {
+                try? fm.removeItem(at: url)
+            }
+        }
     }
 
     public static func sanitizedFilename(for raw: String) -> String {
@@ -460,6 +556,17 @@ public enum EPUBMetadataExporter {
         return candidate
     }
 
+    private static func uniqueDirectoryURL(in dir: URL, baseName: String, used: inout Set<String>) -> URL {
+        var candidate = dir.appendingPathComponent(baseName, isDirectory: true)
+        var suffix = 2
+        while used.contains(candidate.path.lowercased()) || FileManager.default.fileExists(atPath: candidate.path) {
+            candidate = dir.appendingPathComponent("\(baseName) (\(suffix))", isDirectory: true)
+            suffix += 1
+        }
+        used.insert(candidate.path.lowercased())
+        return candidate
+    }
+
     private static func exportDateStamp() -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -472,6 +579,7 @@ public enum EPUBMetadataExporter {
     private struct ZipEntry {
         let name: String
         let nameData: Data
+        let versionMadeBy: UInt16
         let flags: UInt16
         let method: UInt16
         let modTime: UInt16
@@ -479,6 +587,8 @@ public enum EPUBMetadataExporter {
         let crc32: UInt32
         let compressedSize: Int
         let uncompressedSize: Int
+        let internalAttributes: UInt16
+        let externalAttributes: UInt32
         let localHeaderOffset: Int
     }
 
@@ -518,17 +628,20 @@ public enum EPUBMetadataExporter {
             guard p + 46 <= data.count, readUInt32LE(data, at: p) == 0x0201_4B50 else {
                 throw EPUBExportError.invalidArchive("中央目录条目损坏")
             }
+            let versionMadeBy = readUInt16LE(data, at: p + 4)
             let flags = readUInt16LE(data, at: p + 8)
             let method = readUInt16LE(data, at: p + 10)
             let modTime = readUInt16LE(data, at: p + 12)
             let modDate = readUInt16LE(data, at: p + 14)
             let crc = readUInt32LE(data, at: p + 16)
-            let compressed = Int(readUInt32LE(data, at: p + 20))
-            let uncompressed = Int(readUInt32LE(data, at: p + 24))
+            let compressedRaw = readUInt32LE(data, at: p + 20)
+            let uncompressedRaw = readUInt32LE(data, at: p + 24)
             let nameLen = Int(readUInt16LE(data, at: p + 28))
             let extraLen = Int(readUInt16LE(data, at: p + 30))
             let commentLen = Int(readUInt16LE(data, at: p + 32))
-            let localOffset = Int(readUInt32LE(data, at: p + 42))
+            let internalAttributes = readUInt16LE(data, at: p + 36)
+            let externalAttributes = readUInt32LE(data, at: p + 38)
+            let localOffsetRaw = readUInt32LE(data, at: p + 42)
             guard p + 46 + nameLen <= data.count else {
                 throw EPUBExportError.invalidArchive("文件名超出边界")
             }
@@ -536,17 +649,23 @@ public enum EPUBMetadataExporter {
             let name = String(data: nameData, encoding: .utf8)
                 ?? String(data: nameData, encoding: .isoLatin1)
                 ?? ""
+            if compressedRaw == 0xFFFF_FFFF || uncompressedRaw == 0xFFFF_FFFF || localOffsetRaw == 0xFFFF_FFFF {
+                throw EPUBExportError.invalidArchive("暂不支持 ZIP64 格式（\(name)）")
+            }
             entries.append(ZipEntry(
                 name: name,
                 nameData: nameData,
+                versionMadeBy: versionMadeBy,
                 flags: flags,
                 method: method,
                 modTime: modTime,
                 modDate: modDate,
                 crc32: crc,
-                compressedSize: compressed,
-                uncompressedSize: uncompressed,
-                localHeaderOffset: localOffset
+                compressedSize: Int(compressedRaw),
+                uncompressedSize: Int(uncompressedRaw),
+                internalAttributes: internalAttributes,
+                externalAttributes: externalAttributes,
+                localHeaderOffset: Int(localOffsetRaw)
             ))
             p += 46 + nameLen + extraLen + commentLen
         }
@@ -569,15 +688,29 @@ public enum EPUBMetadataExporter {
     }
 
     private static func readDecompressed(entry: ZipEntry, from data: Data) throws -> Data {
+        let maxMetadataEntryBytes = 32 * 1024 * 1024
+        let maxCompressionRatio = 200
+        guard entry.uncompressedSize >= 0, entry.uncompressedSize <= maxMetadataEntryBytes else {
+            throw EPUBExportError.invalidArchive("条目解压后大小异常（\(entry.name)）")
+        }
         let range = try payloadRange(for: entry, in: data)
         let rawSlice = data.subdata(in: range)
         if entry.method == 0 {
+            guard rawSlice.count == entry.uncompressedSize else {
+                throw EPUBExportError.invalidArchive("未压缩条目长度不一致（\(entry.name)）")
+            }
             return rawSlice
         }
         guard entry.method == 8 else {
             throw EPUBExportError.invalidArchive("不支持的压缩方式 \(entry.method)")
         }
         guard entry.uncompressedSize > 0 else { return Data() }
+        if entry.uncompressedSize > 4096 {
+            let compressedSize = max(entry.compressedSize, 1)
+            guard entry.uncompressedSize / compressedSize <= maxCompressionRatio else {
+                throw EPUBExportError.invalidArchive("条目压缩比异常（\(entry.name)）")
+            }
+        }
         var output = Data(count: entry.uncompressedSize)
         let decodedCount = rawSlice.withUnsafeBytes { src in
             output.withUnsafeMutableBytes { dst in
@@ -608,16 +741,37 @@ public enum EPUBMetadataExporter {
         var centralDir = Data()
         var writtenCount: UInt16 = 0
 
+        let max32 = Int(UInt32.max)
+        let maxEntryCount = Int(UInt16.max)
+
         func appendRecord(
             nameData: Data,
+            versionMadeBy: UInt16,
             flags: UInt16,
             method: UInt16,
             modTime: UInt16,
             modDate: UInt16,
             crc: UInt32,
             compressed: Data,
-            uncompressedSize: Int
-        ) {
+            uncompressedSize: Int,
+            internalAttributes: UInt16,
+            externalAttributes: UInt32
+        ) throws {
+            guard writtenCount < maxEntryCount else {
+                throw EPUBExportError.invalidArchive("条目数量超出 ZIP 经典格式上限（65535）")
+            }
+            guard nameData.count <= Int(UInt16.max) else {
+                throw EPUBExportError.invalidArchive("条目文件名过长")
+            }
+            guard compressed.count <= max32, uncompressedSize >= 0, uncompressedSize <= max32 else {
+                throw EPUBExportError.invalidArchive("条目大小超出 ZIP 经典格式的 4GB 上限")
+            }
+            guard archive.count <= max32, centralDir.count <= max32 - 46 - nameData.count else {
+                throw EPUBExportError.invalidArchive("导出文件超出 ZIP 经典格式的 4GB 上限")
+            }
+            guard centralDir.count + 46 + nameData.count <= max32 else {
+                throw EPUBExportError.invalidArchive("中央目录超出 ZIP 经典格式的 4GB 上限")
+            }
             let offset = UInt32(archive.count)
             // Local file header
             appendUInt32LE(0x0403_4B50, to: &archive)
@@ -636,7 +790,7 @@ public enum EPUBMetadataExporter {
 
             // Central directory header
             appendUInt32LE(0x0201_4B50, to: &centralDir)
-            appendUInt16LE(20, to: &centralDir)
+            appendUInt16LE(versionMadeBy, to: &centralDir)
             appendUInt16LE(20, to: &centralDir)
             appendUInt16LE(flags, to: &centralDir)
             appendUInt16LE(method, to: &centralDir)
@@ -649,24 +803,27 @@ public enum EPUBMetadataExporter {
             appendUInt16LE(0, to: &centralDir)
             appendUInt16LE(0, to: &centralDir)
             appendUInt16LE(0, to: &centralDir)
-            appendUInt16LE(0, to: &centralDir)
-            appendUInt32LE(0, to: &centralDir)
+            appendUInt16LE(internalAttributes, to: &centralDir)
+            appendUInt32LE(externalAttributes, to: &centralDir)
             appendUInt32LE(offset, to: &centralDir)
             centralDir.append(nameData)
-            writtenCount &+= 1
+            writtenCount += 1
         }
 
         // 1) EPUB 规范要求 mimetype 必须位于第一个条目且不压缩（method = 0, extra = 0）
         let mimetypeBytes = Data("application/epub+zip".utf8)
-        appendRecord(
+        try appendRecord(
             nameData: Data("mimetype".utf8),
+            versionMadeBy: 20,
             flags: 0,
             method: 0,
             modTime: 0,
             modDate: 0,
             crc: crc32(mimetypeBytes),
             compressed: mimetypeBytes,
-            uncompressedSize: mimetypeBytes.count
+            uncompressedSize: mimetypeBytes.count,
+            internalAttributes: 0,
+            externalAttributes: 0
         )
 
         // 2) 其余条目：改动项重新压缩，未改动项直接零重压缩透传
@@ -676,35 +833,44 @@ public enum EPUBMetadataExporter {
             if let newBytes = replacements[entry.name] {
                 let (method, payload) = deflateIfSmaller(newBytes)
                 let flags: UInt16 = (entry.flags & ~0x0008) | 0x0800
-                appendRecord(
-                    nameData: Data(entry.name.utf8),
+                try appendRecord(
+                    nameData: entry.nameData,
+                    versionMadeBy: entry.versionMadeBy,
                     flags: flags,
                     method: method,
                     modTime: entry.modTime,
                     modDate: entry.modDate,
                     crc: crc32(newBytes),
                     compressed: payload,
-                    uncompressedSize: newBytes.count
+                    uncompressedSize: newBytes.count,
+                    internalAttributes: entry.internalAttributes,
+                    externalAttributes: entry.externalAttributes
                 )
             } else {
                 let range = try payloadRange(for: entry, in: sourceData)
                 let rawPayload = sourceData.subdata(in: range)
                 // 清除 data descriptor 标记位（bit 3），尺寸与 CRC 已直接写在本地文件头
                 let flags: UInt16 = entry.flags & ~0x0008
-                appendRecord(
+                try appendRecord(
                     nameData: entry.nameData,
+                    versionMadeBy: entry.versionMadeBy,
                     flags: flags,
                     method: entry.method,
                     modTime: entry.modTime,
                     modDate: entry.modDate,
                     crc: entry.crc32,
                     compressed: rawPayload,
-                    uncompressedSize: entry.uncompressedSize
+                    uncompressedSize: entry.uncompressedSize,
+                    internalAttributes: entry.internalAttributes,
+                    externalAttributes: entry.externalAttributes
                 )
             }
         }
 
         // 3) Central directory + EOCD
+        guard archive.count <= max32, centralDir.count <= max32, writtenCount <= UInt16.max else {
+            throw EPUBExportError.invalidArchive("导出文件超出 ZIP 经典格式上限")
+        }
         let centralOffset = UInt32(archive.count)
         archive.append(centralDir)
         appendUInt32LE(0x0605_4B50, to: &archive)

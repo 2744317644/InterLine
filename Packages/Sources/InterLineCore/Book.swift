@@ -45,11 +45,17 @@ public final class Book {
     /// book（书架文字书）/ comic（漫画）
     public var contentKind: String = "book"
     public var currentPageIndex: Int = 0
+    /// 条漫当前页内的阅读偏移比例（0…1），用于长图页内位置恢复（CR-338）。
+    public var currentPageOffsetFraction: Double?
     public var pageCount: Int = 0
     /// 导入时统计的正文字数；漫画与图片包为 0。
     public var wordCount: Int = 0
     /// 已关联的 Bangumi 条目 ID（用于批量刮削时跳过已刮削书籍）。
     public var bangumiSubjectID: Int?
+    /// Bangumi 匹配是否已经用户确认（nil 表示旧数据/手动关联，视为已确认；CR-346）。
+    public var bangumiMatchConfirmed: Bool?
+    /// 匹配来源："auto"（自动匹配，未确认）或 "manual"（用户手动选择/确认）。
+    public var bangumiMatchSource: String?
 
     public init(
         id: UUID = UUID(),
@@ -71,6 +77,7 @@ public final class Book {
         fileFormat: String = "epub",
         contentKind: String = "book",
         currentPageIndex: Int = 0,
+        currentPageOffsetFraction: Double? = nil,
         pageCount: Int = 0,
         series: String? = nil,
         seriesIndex: String? = nil,
@@ -80,7 +87,9 @@ public final class Book {
         subjects: String? = nil,
         summary: String? = nil,
         wordCount: Int = 0,
-        bangumiSubjectID: Int? = nil
+        bangumiSubjectID: Int? = nil,
+        bangumiMatchConfirmed: Bool? = nil,
+        bangumiMatchSource: String? = nil
     ) {
         self.id = id
         self.fileHash = fileHash
@@ -96,6 +105,8 @@ public final class Book {
         self.summary = summary
         self.wordCount = wordCount
         self.bangumiSubjectID = bangumiSubjectID
+        self.bangumiMatchConfirmed = bangumiMatchConfirmed
+        self.bangumiMatchSource = bangumiMatchSource
         self.writingDirection = writingDirection
         self.layoutType = layoutType
         self.addedAt = addedAt
@@ -110,6 +121,7 @@ public final class Book {
         self.fileFormat = fileFormat
         self.contentKind = contentKind
         self.currentPageIndex = currentPageIndex
+        self.currentPageOffsetFraction = currentPageOffsetFraction
         self.pageCount = pageCount
     }
 }
@@ -124,6 +136,11 @@ extension Book {
     public var hasScrapedMetadata: Bool {
         if bangumiSubjectID != nil { return true }
         return !(summary?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+    }
+
+    /// 旧备份/旧数据缺少确认字段时视为已确认，只有自动匹配明确写入 false 才需要人工确认。
+    public var isBangumiConfirmed: Bool {
+        bangumiMatchConfirmed ?? true
     }
 }
 

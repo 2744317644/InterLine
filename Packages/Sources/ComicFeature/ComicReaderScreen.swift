@@ -484,7 +484,7 @@ private struct ComicReaderContent: View {
                 if isSidebarVisible {
                     ComicVerticalFilmstripSidebar(
                         source: viewModel.source,
-                        currentPage: viewModel.currentPageIndex,
+                        currentPage: viewModel.lastVisible,
                         progress: viewModel.visibleProgress,
                         onSelectPage: { page in
                             if page != viewModel.currentPageIndex {
@@ -510,7 +510,7 @@ private struct ComicReaderContent: View {
             if isBookmarksPresented {
                 ComicBookmarksView(
                     viewModel: viewModel,
-                    rightToLeft: settings.rightToLeft,
+                    rightToLeft: settings.layout != .vertical && settings.rightToLeft,
                     background: settings.resolvedBackground,
                     initialScrollPage: bookmarksInitialPage,
                     initialMatchedPages: bookmarksInitialMatchedPages,
@@ -970,7 +970,7 @@ private struct ComicReadingBar: View {
     var body: some View {
         ComicThumbnailScrubber(
             source: viewModel.source,
-            currentPage: viewModel.currentPageIndex,
+            currentPage: viewModel.lastVisible,
             progress: viewModel.visibleProgress,
             mirrored: mirrored,
             pageLabel: { page in pageLabel(for: page) },
@@ -1158,6 +1158,7 @@ private struct ComicVerticalView: View {
                 ComicVerticalRepresentable(
                     source: viewModel.source,
                     pageIndex: viewModel.currentPageIndex,
+                    initialOffsetFraction: viewModel.currentPageOffsetFraction,
                     lastChangeAnimated: viewModel.lastChangeAnimated && !reduceMotion,
                     config: verticalConfig,
                     snapshotter: snapshotter,
@@ -1165,6 +1166,9 @@ private struct ComicVerticalView: View {
                         if page != viewModel.currentPageIndex {
                             viewModel.setPage(page, animated: false)
                         }
+                    },
+                    onOffsetChanged: { fraction in
+                        viewModel.setOffsetFraction(fraction)
                     },
                     onBottomChanged: { reached in
                         viewModel.setBottom(reached)

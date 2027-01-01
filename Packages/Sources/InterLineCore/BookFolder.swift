@@ -16,6 +16,8 @@ public final class BookFolder {
     public var platform: String?
     public var bangumiScore: Double?
     public var bangumiSubjectID: Int?
+    public var bangumiMatchConfirmed: Bool?
+    public var bangumiMatchSource: String?
 
     public init(
         id: UUID = UUID(),
@@ -27,7 +29,9 @@ public final class BookFolder {
         publisher: String? = nil,
         platform: String? = nil,
         bangumiScore: Double? = nil,
-        bangumiSubjectID: Int? = nil
+        bangumiSubjectID: Int? = nil,
+        bangumiMatchConfirmed: Bool? = nil,
+        bangumiMatchSource: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -39,6 +43,8 @@ public final class BookFolder {
         self.platform = platform
         self.bangumiScore = bangumiScore
         self.bangumiSubjectID = bangumiSubjectID
+        self.bangumiMatchConfirmed = bangumiMatchConfirmed
+        self.bangumiMatchSource = bangumiMatchSource
     }
 }
 
@@ -79,5 +85,9 @@ extension BookFolder {
             || trimmedPublisher != nil
             || trimmedPlatform != nil
             || (bangumiScore ?? 0) > 0
+    }
+
+    public var isBangumiConfirmed: Bool {
+        bangumiMatchConfirmed ?? true
     }
 }

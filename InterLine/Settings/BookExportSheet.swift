@@ -122,6 +122,9 @@ struct BookExportSheet: View {
             }
         }
         .presentationDragIndicator(.visible)
+        .onAppear {
+            EPUBMetadataExporter.cleanupStaleExportDirectories()
+        }
         .onDisappear {
             cancelExport()
         }

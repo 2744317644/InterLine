@@ -37,6 +37,7 @@ public enum ComicCurlSnapshotComposer {
         let isDouble = pages.count > 1
 
         var rendered: [(index: Int, image: UIImage)] = []
+        var renderedByIndex: [Int: UIImage] = [:]
         rendered.reserveCapacity(pages.count)
         for index in pages {
             guard !Task.isCancelled else { return nil }
@@ -50,9 +51,12 @@ public enum ComicCurlSnapshotComposer {
             )
             if let image = await source.image(at: index, targetSize: target, options: config.renderOptions) {
                 rendered.append((index, image))
+                renderedByIndex[index] = image
             }
         }
         guard !rendered.isEmpty, !Task.isCancelled else { return nil }
+        // 双页对开必须两页齐全：缺一页时保留原 slot 映射会留白，交给调用方降级而不是把后一页挤到前排。
+        if isDouble, rendered.count != pages.count { return nil }
 
         let bgColor = config.background.uiColor.resolvedColor(with: traitCollection)
         let bgRGBA = MetalCurlPager.rgbaComponents(of: bgColor)
@@ -61,15 +65,16 @@ public enum ComicCurlSnapshotComposer {
         // 优先走离主线程单缓冲 CGContext 合成 + Metal 纹理直传（要求所有图方向为 .up 且有 cgImage）。
         var compositeItems: [CurlCompositeItem]? = []
         if isDouble {
-            let ordered = config.rtl ? Array(rendered.reversed()) : rendered
+            let orderedPages = config.rtl ? Array(pages.reversed()) : pages
             let halfW = viewport.width * 0.5
-            for (slot, item) in ordered.enumerated() {
-                guard item.image.imageOrientation == .up, let cgImage = item.image.cgImage else {
+            for (slot, page) in orderedPages.enumerated() {
+                guard let item = renderedByIndex[page],
+                      item.imageOrientation == .up, let cgImage = item.cgImage else {
                     compositeItems = nil
                     break
                 }
                 let slotRect = CGRect(x: CGFloat(slot) * halfW, y: 0, width: halfW, height: viewport.height)
-                let drawRect = aspectFitRect(imageSize: item.image.size, in: slotRect, alignRight: slot == 0, alignLeft: slot == 1)
+                let drawRect = aspectFitRect(imageSize: item.size, in: slotRect, alignRight: slot == 0, alignLeft: slot == 1)
                 compositeItems?.append(CurlCompositeItem(frame: drawRect, cgImage: cgImage, bgColor: bgRGBA))
             }
         } else if let first = rendered.first {
@@ -95,7 +100,8 @@ public enum ComicCurlSnapshotComposer {
 
         if let items = compositeItems, !items.isEmpty {
             let deviceBox = SendableDeviceBox(device: metalDevice, queue: commandQueue, executionGuard: executionGuard)
-            let built = await Task.detached(priority: .userInitiated) { () -> BuiltComicSnapshot? in
+            let work = Task.detached(priority: .userInitiated) { () -> BuiltComicSnapshot? in
+                guard !Task.isCancelled else { return nil }
                 guard let result = CurlMetalRenderer.buildCompositeSnapshot(
                     device: deviceBox.device,
                     bounds: bounds,
@@ -107,7 +113,12 @@ public enum ComicCurlSnapshotComposer {
                     executionGuard: deviceBox.executionGuard
                 ) else { return nil }
                 return BuiltComicSnapshot(cgImage: result.cgImage, texture: result.texture, isBlank: result.isBlank)
-            }.value
+            }
+            let built = await withTaskCancellationHandler {
+                await work.value
+            } onCancel: {
+                work.cancel()
+            }
             guard !Task.isCancelled, let built else { return nil }
             let image = UIImage(cgImage: built.cgImage, scale: scale, orientation: .up)
             return CurlSnapshotView(
@@ -118,54 +129,81 @@ public enum ComicCurlSnapshotComposer {
             )
         }
 
-        // 兜底：存在非 .up 方向图片时使用 UIGraphicsImageRenderer 处理 EXIF 朝向，再走离主线程纹理上传。
-        let format = UIGraphicsImageRendererFormat.default()
-        format.scale = scale
-        format.opaque = true
-        let composed = UIGraphicsImageRenderer(bounds: bounds, format: format).image { _ in
-            bgColor.setFill()
-            UIRectFill(bounds)
-
-            if isDouble {
-                let ordered = config.rtl ? rendered.reversed() : rendered
-                let halfW = viewport.width * 0.5
-                for (slot, item) in ordered.enumerated() {
-                    let slotRect = CGRect(x: CGFloat(slot) * halfW, y: 0, width: halfW, height: viewport.height)
-                    let drawRect = aspectFitRect(imageSize: item.image.size, in: slotRect, alignRight: slot == 0, alignLeft: slot == 1)
-                    item.image.draw(in: drawRect)
-                }
-            } else if let first = rendered.first {
-                let contentSize = ComicPagedSizing.baseContentSize(
-                    for: first.index,
-                    viewport: viewport,
-                    fit: config.fit,
-                    source: source,
-                    imageSize: first.image.size
-                )
-                let drawRect = CGRect(
-                    x: (viewport.width - contentSize.width) * 0.5,
-                    y: (viewport.height - contentSize.height) * 0.5,
-                    width: contentSize.width,
-                    height: contentSize.height
-                )
-                first.image.draw(in: drawRect)
-            }
-        }
-        if let cgImage = composed.cgImage, let metalDevice {
-            let deviceBox = SendableDeviceBox(device: metalDevice, queue: commandQueue, executionGuard: executionGuard)
-            let built = await Task.detached(priority: .userInitiated) { () -> BuiltComicSnapshot in
-                let blank = CurlMetalRenderer.isBlank(cgImage)
-                let tex = (!blank && deviceBox.device != nil)
-                    ? CurlMetalRenderer.uploadTexture(
-                        device: deviceBox.device!,
-                        cgImage: cgImage,
-                        commandQueue: deviceBox.queue,
-                        executionGuard: deviceBox.executionGuard
-                    )
-                    : nil
-                return BuiltComicSnapshot(cgImage: cgImage, texture: tex, isBlank: blank)
-            }.value
+        // 兜底：存在非 .up 方向图片时在后台线程用 UIGraphicsImageRenderer 处理 EXIF 朝向并上传纹理，主线程不再合成。
+        let fallbackInput = FallbackComposeInput(
+            bounds: bounds,
+            scale: scale,
+            bgColor: bgColor,
+            viewport: viewport,
+            fit: config.fit,
+            isDouble: isDouble,
+            orderedPages: isDouble ? (config.rtl ? Array(pages.reversed()) : pages) : pages,
+            renderedByIndex: renderedByIndex,
+            source: source,
+            firstPage: pages.first,
+            device: metalDevice,
+            queue: commandQueue,
+            executionGuard: executionGuard
+        )
+        let fallbackWork = Task.detached(priority: .userInitiated) { () -> BuiltComicSnapshot? in
             guard !Task.isCancelled else { return nil }
+            let format = UIGraphicsImageRendererFormat.default()
+            format.scale = fallbackInput.scale
+            format.opaque = true
+            let bounds = fallbackInput.bounds
+            let composed = UIGraphicsImageRenderer(bounds: bounds, format: format).image { _ in
+                fallbackInput.bgColor.setFill()
+                UIRectFill(bounds)
+                if fallbackInput.isDouble {
+                    let halfW = fallbackInput.viewport.width * 0.5
+                    for (slot, page) in fallbackInput.orderedPages.enumerated() {
+                        guard let image = fallbackInput.renderedByIndex[page] else { continue }
+                        let slotRect = CGRect(x: CGFloat(slot) * halfW, y: 0, width: halfW, height: fallbackInput.viewport.height)
+                        let drawRect = Self.aspectFitRect(
+                            imageSize: image.size,
+                            in: slotRect,
+                            alignRight: slot == 0,
+                            alignLeft: slot == 1
+                        )
+                        image.draw(in: drawRect)
+                    }
+                } else if let firstPage = fallbackInput.firstPage, let image = fallbackInput.renderedByIndex[firstPage] {
+                    let contentSize = ComicPagedSizing.baseContentSize(
+                        for: firstPage,
+                        viewport: fallbackInput.viewport,
+                        fit: fallbackInput.fit,
+                        source: fallbackInput.source,
+                        imageSize: image.size
+                    )
+                    let drawRect = CGRect(
+                        x: (fallbackInput.viewport.width - contentSize.width) * 0.5,
+                        y: (fallbackInput.viewport.height - contentSize.height) * 0.5,
+                        width: contentSize.width,
+                        height: contentSize.height
+                    )
+                    image.draw(in: drawRect)
+                }
+            }
+            guard !Task.isCancelled, let cgImage = composed.cgImage else { return nil }
+            let blank = CurlMetalRenderer.isBlank(cgImage)
+            let tex: MTLTexture? = (fallbackInput.device != nil)
+                ? CurlMetalRenderer.uploadTexture(
+                    device: fallbackInput.device!,
+                    cgImage: cgImage,
+                    commandQueue: fallbackInput.queue,
+                    executionGuard: fallbackInput.executionGuard
+                )
+                : nil
+            return BuiltComicSnapshot(cgImage: cgImage, texture: tex, isBlank: blank)
+        }
+        let built = await withTaskCancellationHandler {
+            await fallbackWork.value
+        } onCancel: {
+            fallbackWork.cancel()
+        }
+        guard !Task.isCancelled, let built else { return nil }
+        let composed = UIImage(cgImage: built.cgImage, scale: scale, orientation: .up)
+        if metalDevice != nil {
             return CurlSnapshotView(
                 image: composed,
                 frame: bounds,
@@ -179,7 +217,24 @@ public enum ComicCurlSnapshotComposer {
         return imageView
     }
 
-    private static func aspectFitRect(
+    /// 兜底合成参数盒：跨 detached 任务传递（Swift 5 并发检查下显式标注）。
+    private struct FallbackComposeInput: @unchecked Sendable {
+        let bounds: CGRect
+        let scale: CGFloat
+        let bgColor: UIColor
+        let viewport: CGSize
+        let fit: String
+        let isDouble: Bool
+        let orderedPages: [Int]
+        let renderedByIndex: [Int: UIImage]
+        let source: ComicPageSource
+        let firstPage: Int?
+        let device: MTLDevice?
+        let queue: MTLCommandQueue?
+        let executionGuard: MetalExecutionGuard?
+    }
+
+    private nonisolated static func aspectFitRect(
         imageSize: CGSize,
         in container: CGRect,
         alignRight: Bool,

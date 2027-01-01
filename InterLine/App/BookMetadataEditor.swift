@@ -105,7 +105,7 @@ struct BookMetadataEditor: View {
             }
             .task {
                 guard newCover == nil, book.hasCover, existingCover == nil else { return }
-                existingCover = await CoverImages.load(book.fileHash, pixels: 900)
+                existingCover = await CoverImages.load(book.fileHash, bookID: book.id, pixels: 900)
             }
             .task(id: pickerItem) {
                 guard let pickerItem else { return }

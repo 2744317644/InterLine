@@ -187,7 +187,13 @@ public struct ComicReaderSettings: Codable, Equatable {
     }
 
     public var autoTurnSeconds: Double {
-        max(2, autoTurnInterval ?? 8)
+        Self.clampedAutoTurnSeconds(autoTurnInterval)
+    }
+
+    /// 自动翻页间隔统一夹取到 2–30 秒，避免解码得到的非有限/超大值引发定时器异常或整数转换溢出。
+    public static func clampedAutoTurnSeconds(_ raw: Double?) -> Double {
+        guard let raw, raw.isFinite else { return 8 }
+        return min(30, max(2, raw))
     }
 
     public var isPageTurnAnimated: Bool {

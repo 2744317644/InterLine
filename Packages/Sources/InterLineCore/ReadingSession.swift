@@ -1,6 +1,31 @@
 import Foundation
 import SwiftData
 
+/// 读完判定：全书进度 `totalProgression` 是「页首位置」在位置表上的线性插值，
+/// 末页页首往往只有 0.95–0.99（取决于位置表粒度/字号），用它当完成阈值会让大字版提前、
+/// 小字版推迟标记已读完。位置表可用时以「到达最后一个位置」为准；页内进度接近尾端作为
+/// 滚动/固定版面收尾的补充；没有位置表时才退回总进度阈值。
+public enum ReadingCompletion {
+    public static func isCompleted(
+        totalProgression: Double?,
+        pageProgression: Double?,
+        position: Int?,
+        positionCount: Int
+    ) -> Bool {
+        if positionCount > 0, let position, position > 0 {
+            if position >= positionCount { return true }
+            if let pageProgression, pageProgression >= 0.99, (totalProgression ?? 0) >= 0.995 {
+                return true
+            }
+            return false
+        }
+        if let pageProgression, pageProgression >= 0.99, (totalProgression ?? 0) >= 0.995 {
+            return true
+        }
+        return (totalProgression ?? 0) >= 0.999
+    }
+}
+
 /// 同一段前台阅读只结算一次，跨日按本地日历切分。保存失败保留待提交的时间段。
 @MainActor
 public final class ReadingSession {
@@ -48,9 +73,11 @@ public final class ReadingSession {
     }
 
     public func save(book: Book, context: ModelContext, locator: Data? = nil, progress: Double? = nil,
-              page: Int? = nil, count: Int? = nil, commit: (ModelContext) throws -> Void = { try $0.save() }) throws {
+              page: Int? = nil, count: Int? = nil, pageOffsetFraction: Double? = nil,
+              completed: Bool? = nil,
+              commit: (ModelContext) throws -> Void = { try $0.save() }) throws {
         let previous = (book.locatorJSON, book.totalProgression, book.currentPageIndex, book.pageCount,
-                        book.lastOpenedAt, book.finishedAt, book.progressUpdatedAt)
+                        book.currentPageOffsetFraction, book.lastOpenedAt, book.finishedAt, book.progressUpdatedAt)
         var existing: [(ReadingRecord, Double, Date)] = []
         var inserted: [ReadingRecord] = []
         do {
@@ -70,22 +97,30 @@ public final class ReadingSession {
             }
             let locatorChanged = locator != nil && locator != previous.0
             let pageChanged = page != nil && page != previous.2
+            let offsetChanged = pageOffsetFraction != nil && pageOffsetFraction != previous.4
             if let locator { book.locatorJSON = locator }
             if let page { book.currentPageIndex = page }
             if let count { book.pageCount = count }
+            if let pageOffsetFraction { book.currentPageOffsetFraction = pageOffsetFraction }
             if let progress {
                 book.totalProgression = progress
+            }
+            if let completed {
+                if completed, book.finishedAt == nil { book.finishedAt = .now }
+                if !completed, (progress ?? book.totalProgression) < 0.95 { book.finishedAt = nil }
+            } else if let progress {
+                // 未提供完成判定的调用方（旧测试/旧入口）保留 0.99 阈值语义。
                 if progress >= 0.99 && book.finishedAt == nil { book.finishedAt = .now }
                 if progress < 0.95 { book.finishedAt = nil }
             }
             // 仅当阅读位置/页码真实变化时才推进进度时间；单纯打开书或切后台不刷新。
-            if locatorChanged || pageChanged { book.progressUpdatedAt = .now }
+            if locatorChanged || pageChanged || offsetChanged { book.progressUpdatedAt = .now }
             book.lastOpenedAt = .now
             try commit(context)
             pending.removeAll()
         } catch {
             (book.locatorJSON, book.totalProgression, book.currentPageIndex, book.pageCount,
-             book.lastOpenedAt, book.finishedAt, book.progressUpdatedAt) = previous
+             book.currentPageOffsetFraction, book.lastOpenedAt, book.finishedAt, book.progressUpdatedAt) = previous
             for (record, seconds, date) in existing {
                 record.duration = seconds
                 record.updatedAt = date

@@ -32,7 +32,8 @@ public final class ComicVerticalLayout: UICollectionViewLayout {
     public var pageCount: Int = 0
     public var spacing: CGFloat = 0
     public var zoomScale: CGFloat = 1.0
-    public var aspectRatio: (Int) -> CGFloat = { _ in 1.4 }
+    /// 内存中的页高宽比数组（由后台预解析后一次性安装，布局阶段只做纯数值计算，CR-340）。
+    public var aspectRatios: [CGFloat] = []
 
     private var itemAttributes: [UICollectionViewLayoutAttributes] = []
     private var cachedContentSize: CGSize = .zero
@@ -57,7 +58,7 @@ public final class ComicVerticalLayout: UICollectionViewLayout {
 
         var y: CGFloat = 0
         for index in 0..<pageCount {
-            let ratio = max(0.1, aspectRatio(index))
+            let ratio = max(0.1, index < aspectRatios.count ? aspectRatios[index] : 1.4)
             let height = max(1, (itemWidth * ratio).rounded(.toNearestOrAwayFromZero))
             let attr = UICollectionViewLayoutAttributes(forCellWith: IndexPath(item: index, section: 0))
             attr.frame = CGRect(x: 0, y: y, width: itemWidth, height: height)
@@ -125,10 +126,12 @@ public final class ComicVerticalLayout: UICollectionViewLayout {
 public struct ComicVerticalRepresentable: UIViewControllerRepresentable {
     public let source: ComicPageSource
     public let pageIndex: Int
+    public let initialOffsetFraction: Double
     public let lastChangeAnimated: Bool
     public let config: ComicVerticalConfig
     public let snapshotter: ComicCanvasSnapshotter
     public let onPageChanged: (Int) -> Void
+    public let onOffsetChanged: (Double) -> Void
     public let onBottomChanged: (Bool) -> Void
     public let onScrollActivity: (Bool) -> Void
     public let onToggleChrome: () -> Void
@@ -138,8 +141,10 @@ public struct ComicVerticalRepresentable: UIViewControllerRepresentable {
         let controller = ComicVerticalHostController(
             source: source,
             initialPage: pageIndex,
+            initialOffsetFraction: initialOffsetFraction,
             config: config,
             onPageChanged: onPageChanged,
+            onOffsetChanged: onOffsetChanged,
             onBottomChanged: onBottomChanged,
             onScrollActivity: onScrollActivity,
             onToggleChrome: onToggleChrome,
@@ -172,6 +177,7 @@ public struct ComicVerticalRepresentable: UIViewControllerRepresentable {
             lastChangeAnimated: lastChangeAnimated,
             config: config,
             onPageChanged: onPageChanged,
+            onOffsetChanged: onOffsetChanged,
             onBottomChanged: onBottomChanged,
             onScrollActivity: onScrollActivity,
             onToggleChrome: onToggleChrome,
@@ -182,10 +188,12 @@ public struct ComicVerticalRepresentable: UIViewControllerRepresentable {
     public init(
         source: ComicPageSource,
         pageIndex: Int,
+        initialOffsetFraction: Double,
         lastChangeAnimated: Bool,
         config: ComicVerticalConfig,
         snapshotter: ComicCanvasSnapshotter,
         onPageChanged: @escaping (Int) -> Void,
+        onOffsetChanged: @escaping (Double) -> Void,
         onBottomChanged: @escaping (Bool) -> Void,
         onScrollActivity: @escaping (Bool) -> Void,
         onToggleChrome: @escaping () -> Void,
@@ -193,10 +201,12 @@ public struct ComicVerticalRepresentable: UIViewControllerRepresentable {
     ) {
         self.source = source
         self.pageIndex = pageIndex
+        self.initialOffsetFraction = initialOffsetFraction
         self.lastChangeAnimated = lastChangeAnimated
         self.config = config
         self.snapshotter = snapshotter
         self.onPageChanged = onPageChanged
+        self.onOffsetChanged = onOffsetChanged
         self.onBottomChanged = onBottomChanged
         self.onScrollActivity = onScrollActivity
         self.onToggleChrome = onToggleChrome
@@ -213,8 +223,10 @@ public final class ComicVerticalHostController: UIViewController,
     private let source: ComicPageSource
     private var config: ComicVerticalConfig
     private var currentPage: Int
+    private let initialOffsetFraction: Double
     private var lastReportedBottom = false
     private var onPageChanged: (Int) -> Void
+    private var onOffsetChanged: (Double) -> Void
     private var onBottomChanged: (Bool) -> Void
     private var onScrollActivity: (Bool) -> Void
     private var onToggleChrome: () -> Void
@@ -230,12 +242,16 @@ public final class ComicVerticalHostController: UIViewController,
     private var pinchStartScale: CGFloat = 1.0
     private var pinchAnchorContent: CGPoint = .zero
     private let maxZoomScale: CGFloat = 3.0
+    private var aspectRatios: [CGFloat] = []
+    private var sizePreparationTask: Task<Void, Never>?
 
     public init(
         source: ComicPageSource,
         initialPage: Int,
+        initialOffsetFraction: Double,
         config: ComicVerticalConfig,
         onPageChanged: @escaping (Int) -> Void,
+        onOffsetChanged: @escaping (Double) -> Void,
         onBottomChanged: @escaping (Bool) -> Void,
         onScrollActivity: @escaping (Bool) -> Void,
         onToggleChrome: @escaping () -> Void,
@@ -244,7 +260,9 @@ public final class ComicVerticalHostController: UIViewController,
         self.source = source
         self.config = config
         self.currentPage = min(max(initialPage, 0), max(config.pageCount - 1, 0))
+        self.initialOffsetFraction = max(0, min(initialOffsetFraction, 1))
         self.onPageChanged = onPageChanged
+        self.onOffsetChanged = onOffsetChanged
         self.onBottomChanged = onBottomChanged
         self.onScrollActivity = onScrollActivity
         self.onToggleChrome = onToggleChrome
@@ -263,9 +281,8 @@ public final class ComicVerticalHostController: UIViewController,
 
         layout.pageCount = config.pageCount
         layout.spacing = config.spacing
-        layout.aspectRatio = { [weak self] index in
-            self?.pageAspect(index) ?? 1.4
-        }
+        layout.aspectRatios = aspectRatios
+        startSizePreparation()
 
         collectionView.frame = view.bounds
         collectionView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -310,9 +327,12 @@ public final class ComicVerticalHostController: UIViewController,
             lastViewportWidth = width
             layout.invalidateLayout()
             collectionView.layoutIfNeeded()
-            scrollToPage(currentPage, animated: false)
+            if initialOffsetFraction > 0.01 {
+                restoreInitialOffsetFraction()
+            } else {
+                scrollToPage(currentPage, animated: false)
+            }
             hasPositionedInitialPage = true
-            prefetchAround(currentPage)
             updateBottomState()
         } else if abs(width - lastViewportWidth) > 0.5 {
             lastViewportWidth = width
@@ -327,8 +347,55 @@ public final class ComicVerticalHostController: UIViewController,
                       let indexPath = collectionView.indexPath(for: cell) else { continue }
                 configure(cell: pageCell, at: indexPath.item)
             }
-            prefetchAround(anchorPage)
         }
+    }
+
+    deinit {
+        sizePreparationTask?.cancel()
+    }
+
+    /// 后台一次性解析全部页尺寸并安装到内存数组，主线程布局阶段只读数组（CR-340）。
+    private func startSizePreparation() {
+        sizePreparationTask?.cancel()
+        let count = config.pageCount
+        guard count > 0 else { return }
+        sizePreparationTask = Task { [weak self] in
+            let sizes = await self?.source.preparePageSizes() ?? []
+            guard !Task.isCancelled, let self else { return }
+            var ratios = [CGFloat](repeating: 1.4, count: count)
+            for index in 0..<min(count, sizes.count) {
+                let size = sizes[index]
+                if size.width > 0, size.height > 0, size.width.isFinite, size.height.isFinite {
+                    ratios[index] = max(0.1, min(size.height / size.width, 100))
+                }
+            }
+            self.aspectRatios = ratios
+            self.layout.aspectRatios = ratios
+            self.layout.invalidateLayout()
+            self.collectionView.layoutIfNeeded()
+            if self.hasPositionedInitialPage {
+                if self.initialOffsetFraction > 0.01, !self.hasRestoredInitialOffset {
+                    self.restoreInitialOffsetFraction()
+                } else {
+                    self.scrollToPage(self.currentPage, animated: false)
+                }
+            }
+        }
+    }
+
+    private var hasRestoredInitialOffset = false
+
+    private func restoreInitialOffsetFraction() {
+        guard let frame = layout.frameForPage(currentPage), frame.height > 1 else { return }
+        let maxY = max(0, layout.collectionViewContentSize.height - collectionView.bounds.height)
+        let desired = frame.minY + CGFloat(initialOffsetFraction) * frame.height - collectionView.bounds.height * 0.5
+        isApplyingProgrammaticScroll = true
+        collectionView.setContentOffset(CGPoint(x: collectionView.contentOffset.x, y: min(max(desired, 0), maxY)), animated: false)
+        collectionView.layoutIfNeeded()
+        isApplyingProgrammaticScroll = false
+        hasRestoredInitialOffset = true
+        syncCurrentPageFromScroll()
+        updateBottomState()
     }
 
     // MARK: - SwiftUI 状态同步
@@ -338,12 +405,14 @@ public final class ComicVerticalHostController: UIViewController,
         lastChangeAnimated: Bool,
         config newConfig: ComicVerticalConfig,
         onPageChanged: @escaping (Int) -> Void,
+        onOffsetChanged: @escaping (Double) -> Void,
         onBottomChanged: @escaping (Bool) -> Void,
         onScrollActivity: @escaping (Bool) -> Void,
         onToggleChrome: @escaping () -> Void,
         onHideChrome: @escaping () -> Void
     ) {
         self.onPageChanged = onPageChanged
+        self.onOffsetChanged = onOffsetChanged
         self.onBottomChanged = onBottomChanged
         self.onScrollActivity = onScrollActivity
         self.onToggleChrome = onToggleChrome
@@ -366,6 +435,7 @@ public final class ComicVerticalHostController: UIViewController,
             layout.pageCount = newConfig.pageCount
             layout.spacing = newConfig.spacing
             collectionView.reloadData()
+            startSizePreparation()
         } else if spacingChanged {
             // 间距变化会让前面所有页的高度累加位移（越靠后偏移越大）：
             // 记录当前页在内容坐标里的位置，布局后按差值平移 contentOffset，保持阅读位置与页码同步。
@@ -392,13 +462,11 @@ public final class ComicVerticalHostController: UIViewController,
                       let indexPath = collectionView.indexPath(for: cell) else { continue }
                 configure(cell: pageCell, at: indexPath.item)
             }
-            prefetchAround(currentPage)
         }
 
         if hasPositionedInitialPage, clampedPage != currentPage {
             currentPage = clampedPage
             scrollToPage(clampedPage, animated: lastChangeAnimated)
-            prefetchAround(clampedPage)
         }
     }
 
@@ -416,7 +484,6 @@ public final class ComicVerticalHostController: UIViewController,
                   let indexPath = collectionView.indexPath(for: cell) else { continue }
             configure(cell: pageCell, at: indexPath.item)
         }
-        prefetchAround(clamped)
     }
 
     /// 精确采集指定页在屏幕全局坐标系中的区域与图像（不含上下相邻页），用于目录双向浮窗转场。
@@ -514,6 +581,7 @@ public final class ComicVerticalHostController: UIViewController,
         let targetOffset = CGPoint(x: collectionView.contentOffset.x, y: targetY)
         if abs(targetOffset.y - collectionView.contentOffset.y) < 0.5 {
             isApplyingProgrammaticScroll = false
+            syncCurrentPageFromScroll()
             updateBottomState()
             return
         }
@@ -522,6 +590,7 @@ public final class ComicVerticalHostController: UIViewController,
         if !animated {
             collectionView.layoutIfNeeded()
             isApplyingProgrammaticScroll = false
+            syncCurrentPageFromScroll()
             updateBottomState()
         }
     }
@@ -550,9 +619,24 @@ public final class ComicVerticalHostController: UIViewController,
         }
 
         if animated, !UIAccessibility.isReduceMotionEnabled {
-            UIView.animate(withDuration: 0.22, delay: 0, options: [.curveEaseInOut, .allowUserInteraction], animations: updateBlock)
+            UIView.animate(
+                withDuration: 0.22, delay: 0, options: [.curveEaseInOut, .allowUserInteraction],
+                animations: updateBlock,
+                completion: { [weak self] _ in self?.refreshVisibleImageTargets() }
+            )
         } else {
             updateBlock()
+            refreshVisibleImageTargets()
+        }
+    }
+
+    /// 缩放结束后按新目标尺寸重新配置可见 cell，避免只拉伸低清位图（CR-341）。
+    private func refreshVisibleImageTargets() {
+        collectionView.layoutIfNeeded()
+        for cell in collectionView.visibleCells {
+            guard let pageCell = cell as? ComicVerticalPageCell,
+                  let indexPath = collectionView.indexPath(for: cell) else { continue }
+            configure(cell: pageCell, at: indexPath.item)
         }
     }
 
@@ -608,6 +692,8 @@ public final class ComicVerticalHostController: UIViewController,
         case .ended, .cancelled:
             if layout.zoomScale < 1.04 {
                 applyZoomScale(1.0, anchorInView: anchorInView, animated: true)
+            } else {
+                refreshVisibleImageTargets()
             }
         default:
             break
@@ -625,27 +711,55 @@ public final class ComicVerticalHostController: UIViewController,
     public func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
         if !decelerate {
             onScrollActivity(false)
+            syncCurrentPageFromScroll()
+            updateBottomState()
         }
     }
 
     public func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
         onScrollActivity(false)
+        syncCurrentPageFromScroll()
+        updateBottomState()
     }
 
     public func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
         isApplyingProgrammaticScroll = false
+        syncCurrentPageFromScroll()
         updateBottomState()
     }
 
     public func scrollViewDidScroll(_ scrollView: UIScrollView) {
         guard hasPositionedInitialPage, !isApplyingProgrammaticScroll, config.pageCount > 0 else { return }
-        let topPage = layout.indexOfPage(atOffsetY: scrollView.contentOffset.y + 8)
-        if topPage != currentPage {
-            currentPage = topPage
-            onPageChanged(topPage)
-            prefetchAround(topPage)
-        }
+        syncCurrentPageFromScroll()
         updateBottomState()
+    }
+
+    /// 统一的页码口径（CR-338/339/342）：触底上报末页；其余以视口中心所在页为准，
+    /// 并把页内偏移比例同步给 ViewModel。任何滚动/跳转结束后都以最终 contentOffset 校准。
+    private func syncCurrentPageFromScroll() {
+        guard hasPositionedInitialPage, config.pageCount > 0 else { return }
+        let contentHeight = layout.collectionViewContentSize.height
+        let viewportHeight = collectionView.bounds.height
+        guard viewportHeight > 1, contentHeight > 0 else { return }
+        let reachedBottom = (collectionView.contentOffset.y + viewportHeight) >= (contentHeight - 2)
+        let page: Int
+        if reachedBottom {
+            page = max(config.pageCount - 1, 0)
+        } else {
+            page = layout.indexOfPage(atOffsetY: collectionView.contentOffset.y + viewportHeight * 0.5)
+        }
+        if page != currentPage {
+            currentPage = page
+            onPageChanged(page)
+        }
+        onOffsetChanged(offsetFraction(for: page, atBottom: reachedBottom))
+    }
+
+    private func offsetFraction(for page: Int, atBottom: Bool) -> Double {
+        if atBottom { return 1.0 }
+        guard let frame = layout.frameForPage(page), frame.height > 1 else { return 0 }
+        let focusY = collectionView.contentOffset.y + collectionView.bounds.height * 0.5
+        return Double(min(max((focusY - frame.minY) / frame.height, 0), 1))
     }
 
     private func updateBottomState() {
@@ -682,6 +796,10 @@ public final class ComicVerticalHostController: UIViewController,
         }
     }
 
+    public func collectionView(_ collectionView: UICollectionView, cancelPrefetchingForItemsAt indexPaths: [IndexPath]) {
+        source.cancelPrefetch(indices: indexPaths.map(\.item))
+    }
+
     // MARK: - 辅助
 
     private func configure(cell: ComicVerticalPageCell, at index: Int) {
@@ -690,33 +808,36 @@ public final class ComicVerticalHostController: UIViewController,
             index: index,
             targetSize: targetPixelSize(for: index),
             options: config.renderOptions,
-            background: config.background
+            background: config.background,
+            onImageLoaded: { [weak self] index, size in
+                self?.updateTrimmedAspect(index: index, size: size)
+            }
         )
     }
 
+    /// 裁白边后实际图像比例变窄：更新对应页的内存比例并只失效布局（CR-340）。
+    private func updateTrimmedAspect(index: Int, size: CGSize) {
+        guard index >= 0, index < aspectRatios.count,
+              config.renderOptions.trimWhiteBorders,
+              size.width > 1, size.height > 1 else { return }
+        let ratio = max(0.1, min(size.height / size.width, 100))
+        guard abs(ratio - aspectRatios[index]) > 0.005 else { return }
+        aspectRatios[index] = ratio
+        layout.aspectRatios = aspectRatios
+        layout.invalidateLayout()
+    }
+
     private func pageAspect(_ index: Int) -> CGFloat {
-        let pageSize = source.pageSize(at: index)
-        guard pageSize.width > 0, pageSize.height > 0 else { return 1.4 }
-        return pageSize.height / pageSize.width
+        guard index >= 0, index < aspectRatios.count else { return 1.4 }
+        return aspectRatios[index]
     }
 
     private func targetPixelSize(for index: Int) -> CGSize {
-        let width = max(collectionView.bounds.width, 1)
+        let zoom = max(layout.zoomScale, 1.0)
+        let width = max(collectionView.bounds.width, 1) * zoom
         let scale = traitCollection.displayScale > 0 ? traitCollection.displayScale : 3
         let aspect = pageAspect(index)
         return CGSize(width: width * scale, height: width * aspect * scale)
-    }
-
-    private func prefetchAround(_ index: Int) {
-        let count = config.pageCount
-        guard count > 0, collectionView.bounds.width > 0 else { return }
-        let highQuality = config.renderOptions.quality == .high
-        let lower = max(index - (highQuality ? 1 : 3), 0)
-        let upper = min(index + (highQuality ? 2 : 5), count - 1)
-        guard lower <= upper else { return }
-        for i in lower...upper {
-            source.prefetch(indices: [i], targetSize: targetPixelSize(for: i), options: config.renderOptions)
-        }
     }
 }
 
@@ -730,6 +851,7 @@ private final class ComicVerticalPageCell: UICollectionViewCell {
     private var loadTask: Task<Void, Never>?
     private var currentKey: String?
     private var isFullResLoaded = false
+    private var onImageLoaded: ((Int, CGSize) -> Void)?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -783,8 +905,10 @@ private final class ComicVerticalPageCell: UICollectionViewCell {
         index: Int,
         targetSize: CGSize,
         options: ComicPageRenderOptions,
-        background: ComicBackground
+        background: ComicBackground,
+        onImageLoaded: ((Int, CGSize) -> Void)? = nil
     ) {
+        self.onImageLoaded = onImageLoaded
         contentView.backgroundColor = background.uiColor
         spinner.color = .secondaryLabel
         errorImageView.tintColor = .secondaryLabel
@@ -801,6 +925,7 @@ private final class ComicVerticalPageCell: UICollectionViewCell {
         if let cached = source.cachedImage(at: index, targetSize: targetSize, options: options) {
             isFullResLoaded = true
             imageView.image = cached
+            onImageLoaded?(index, cached.size)
             spinner.stopAnimating()
             errorImageView.isHidden = true
             return
@@ -823,6 +948,7 @@ private final class ComicVerticalPageCell: UICollectionViewCell {
                 self.isFullResLoaded = true
                 self.imageView.image = loaded
                 self.errorImageView.isHidden = true
+                self.onImageLoaded?(index, loaded.size)
             } else {
                 self.errorImageView.isHidden = self.imageView.image != nil
             }

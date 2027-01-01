@@ -298,8 +298,8 @@ struct GlobalEbookSettingsView: View {
 
     private var autoTurnValueBinding: Binding<Double> {
         Binding(
-            get: { max(2, store.settings.autoTurnInterval ?? 8) },
-            set: { store.settings.autoTurnInterval = $0 }
+            get: { store.settings.autoTurnSeconds },
+            set: { store.settings.autoTurnInterval = ComicReaderSettings.clampedAutoTurnSeconds($0) }
         )
     }
 
@@ -585,6 +585,9 @@ struct GlobalComicSettingsView: View {
     }
 
     private var autoTurnValueBinding: Binding<Double> {
-        Binding(get: { max(2, settingsStore.settings.autoTurnInterval ?? 8) }, set: { settingsStore.settings.autoTurnInterval = $0 })
+        Binding(
+            get: { settingsStore.settings.autoTurnSeconds },
+            set: { settingsStore.settings.autoTurnInterval = ComicReaderSettings.clampedAutoTurnSeconds($0) }
+        )
     }
 }

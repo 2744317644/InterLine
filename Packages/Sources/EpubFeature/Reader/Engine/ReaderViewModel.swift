@@ -158,6 +158,12 @@ public final class ReaderViewModel {
     @ObservationIgnored public var tocEntries: [TOCEntry] = []
     /// 目录条目按起始进度排序的索引：拖动预览用它定位「所在章节」，任何位置都能给出章节名。
     @ObservationIgnored public var chapterIndex: [(title: String, start: Double)] = []
+    /// 目录条目起始位置编号缓存（Key 为 `TOCEntry.id`）。
+    @ObservationIgnored public var tocStartingPositions: [UUID: Int] = [:]
+    /// 位置表总进度数组（-1 表示缺失），与 `publicationPositions` 同序，用于二分查找。
+    @ObservationIgnored public var positionTotalProgressions: [Double] = []
+    /// 资源路径 → 位置下标列表（规范化路径），用于本章剩余位置等按资源查询。
+    @ObservationIgnored public var positionsByResourcePath: [String: [Int]] = [:]
     public var bookmarks: [Locator] = []
     public var bookmarkError: String?
     @ObservationIgnored public var canSaveBookmarks = true
@@ -185,6 +191,12 @@ public final class ReaderViewModel {
     @ObservationIgnored public var navigationTask: Task<Void, Never>?
     /// 连续滚动模式下自动翻页 / 音量键发起的 `go(to:)`：同样要被后续导航取消。
     @ObservationIgnored public var scrollNavigationTask: Task<Bool, Never>?
+    /// 纵向滚动切章过渡的在途任务、动画与等待者：重建/退后台/新章节切换时必须统一作废，
+    /// 否则动画完成回调迟到会覆盖新章节画面，或 continuation 永不恢复导致过渡状态卡死。
+    @ObservationIgnored public var scrollChapterTransitionTask: Task<Void, Never>?
+    @ObservationIgnored public var scrollChapterTransitionAnimator: UIViewPropertyAnimator?
+    @ObservationIgnored public var scrollChapterTransitionFallbackTask: Task<Void, Never>?
+    @ObservationIgnored public var scrollChapterTransitionContinuation: CheckedContinuation<Bool, Never>?
     @ObservationIgnored private var isLandscape = false
     @ObservationIgnored private var lastAutoNight = false
     public var saveFailed = false
@@ -248,6 +260,10 @@ public final class ReaderViewModel {
         saveTask?.cancel()
         navigationTask?.cancel()
         scrollNavigationTask?.cancel()
+        scrollChapterTransitionTask?.cancel()
+        scrollChapterTransitionFallbackTask?.cancel()
+        scrollChapterTransitionAnimator?.stopAnimation(true)
+        scrollChapterTransitionContinuation?.resume(returning: false)
         jumpBackTask?.cancel()
         slideTransitionContinuation?.resume()
     }
@@ -469,6 +485,19 @@ public final class ReaderViewModel {
         isSceneActive = isActive
         guard isActive else {
             curlSync.captureTask?.cancel()
+            curlSync.captureTask = nil
+            curlSync.captureToken += 1
+            curlSync.resyncTask?.cancel()
+            curlSync.resyncTask = nil
+            curlSync.commitTask?.cancel()
+            curlSync.commitTask = nil
+            curlSync.commitID += 1
+            curlSync.turnWatchdogTask?.cancel()
+            curlSync.turnWatchdogTask = nil
+            curlSync.resumeTurnContinuation(false)
+            if scrollChapterTransitionTask != nil || scrollChapterTransitionContinuation != nil {
+                cancelScrollChapterTransition()
+            }
             flushProgress()
             return
         }
@@ -498,8 +527,24 @@ public final class ReaderViewModel {
     }
 
     private func recoverTerminatedWebViewsIfNeeded() {
-        guard isSceneActive, let root = navigator.view else { return }
-        let webViews = Self.collectWebViews(in: root)
+        guard isSceneActive, let root = navigator.view, root.window != nil else { return }
+        // 翻页/卷页提交/快照捕获在途时 WebView 的 URL 可能短暂为空（新章节布局中或预加载中），
+        // 此时重建会和当前动画互相踩踏，等到下一次自然回到前台时再检查。
+        guard turnTask == nil,
+              pendingTurns.isEmpty,
+              curlSync.commitTask == nil,
+              curlSync.captureTask == nil,
+              !curlSync.isCapturing else { return }
+        // 只检查真正挂在窗口上、可见且具备非零尺寸的 WebView：转屏时离屏/隐藏的预加载章节
+        // （以及 SVG/图片页重建后的短暂空 URL 状态）不应被误判为内容进程已终止。
+        let window = root.window
+        let webViews = Self.collectWebViews(in: root).filter { webView in
+            webView.window === window
+                && !webView.isHidden
+                && webView.alpha > 0.01
+                && webView.bounds.width > 1
+                && webView.bounds.height > 1
+        }
         guard !webViews.isEmpty else { return }
         let hasUnloadedActiveWebView = webViews.contains { webView in
             !webView.isLoading && webView.url == nil
@@ -535,6 +580,7 @@ public final class ReaderViewModel {
         saveTask?.cancel()
         navigationTask?.cancel()
         scrollNavigationTask?.cancel()
+        cancelScrollChapterTransition()
         cancelPendingTurns()
         scrollChapterPull = nil
         scrollPullBoundaryOriginY = nil
@@ -566,9 +612,19 @@ public final class ReaderViewModel {
     public func persist() {
         do {
             if isSceneActive { session.checkpoint() }
-            let data = try currentLocator?.jsonData()
+            let locator = currentLocator
+            let data = try locator?.jsonData()
+            let completed = locator.map {
+                ReadingCompletion.isCompleted(
+                    totalProgression: $0.locations.totalProgression,
+                    pageProgression: $0.locations.progression,
+                    position: $0.locations.position,
+                    positionCount: positionCount
+                )
+            }
             try session.save(book: book, context: context, locator: data,
-                             progress: currentLocator?.locations.totalProgression)
+                             progress: locator?.locations.totalProgression,
+                             completed: completed)
             saveFailed = false
         } catch { saveFailed = true }
     }
@@ -593,6 +649,9 @@ extension ReaderViewModel: EPUBNavigatorDelegate {
 
     public func navigator(_ navigator: Navigator, locationDidChange locator: Locator) {
         guard (navigator as? EPUBNavigatorViewController) === self.navigator else { return }
+        // 退后台/失活期间丢弃 Readium 的异步位置回调，防止后台页面重排或延迟回报覆盖
+        // 本机进度与卷页快照基准；回前台后由 refreshCurlSnapshots 按当前页重新对齐。
+        guard isSceneActive else { return }
         // 卷页预捕获往返、程序化预取在飞或收尾落定期间，屏蔽 Readium 异步回报的中间页/延迟位置，
         // 防止误改当前页底色、覆盖位置或触发整轮三页重捕。
         guard !curlSync.isSuppressingLocationCallbacks else { return }
@@ -621,6 +680,7 @@ extension ReaderViewModel: EPUBNavigatorDelegate {
     }
 
     public func applyLocationChange(_ locator: Locator, allowCurlResync: Bool) {
+        guard isSceneActive else { return }
         currentLocator = locator
         if allowCurlResync { scheduleCurlResyncIfNeeded(for: locator) }
         syncCurrentPageBackground()
@@ -743,7 +803,7 @@ extension ReaderViewModel: EPUBNavigatorDelegate {
     }
 
     /// 为每个 EPUB 资源 WebView 注入用户脚本（每次新 WebView 创建时调用，读取实时开关状态）。
-    /// - 图片页居中：流式排版书籍始终注入；
+    /// - 图片页居中与尾页留白保护：仅在流式排版且关闭「原始排版」时注入（尊重出版方原始版式）；
     /// - 东亚排版 CSS：仅在开启 CJK 优化且关闭「原始排版」时注入。
     /// - 独立装帧页：仅在关闭「原始排版」时注入，用于恢复原书色块与文字层级并同步整页底色。
     public func navigator(
@@ -751,7 +811,7 @@ extension ReaderViewModel: EPUBNavigatorDelegate {
         setupUserScripts userContentController: WKUserContentController
     ) {
         let isReflowable = publication.metadata.layout != .fixed
-        if isReflowable {
+        if isReflowable && !settingsStore.settings.usePublisherStyles {
             userContentController.addUserScript(ImageCentering.userScript())
             userContentController.removeScriptMessageHandler(forName: TrailingBlankPageGuard.messageName)
             userContentController.add(

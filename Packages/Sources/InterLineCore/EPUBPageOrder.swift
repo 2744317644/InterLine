@@ -2,6 +2,11 @@ import Foundation
 
 /// 读取 container、OPF spine 和每章的 XHTML/SVG 引用，保留重复出现的页面。
 public struct EPUBPageOrder {
+    /// 页面与引用数量上限：防止恶意 EPUB 用海量 spine/itemref/img 把内存与后续缓存撑爆。
+    private static let maxSpineItems = 2000
+    private static let maxRefsPerChapter = 1000
+    private static let maxResolvedPages = 20_000
+
     public var pages: [String] = []
     public var cover: String?
 
@@ -25,28 +30,34 @@ public struct EPUBPageOrder {
             if tag == "itemref", a["linear"] != "no", let id = a["idref"] { spine.append(id) }
         }
         cover = (coverImageID ?? metaCoverID).flatMap { items[$0] }
-        for id in spine {
+        for id in spine.prefix(Self.maxSpineItems) {
+            if Task.isCancelled || pages.count >= Self.maxResolvedPages { break }
             guard let chapter = items[id] else { continue }
             if ["jpg", "jpeg", "gif", "png", "webp"].contains((chapter as NSString).pathExtension.lowercased()) {
                 pages.append(chapter)
+                if pages.count >= Self.maxResolvedPages { break }
                 continue
             }
             guard let data = read(chapter) else { continue }
             var refs: [String] = []
             let parsed = Elements.scan(data) { tag, a in
+                guard refs.count < Self.maxRefsPerChapter else { return }
                 guard tag == "img" || tag == "image",
                       let ref = a["src"] ?? a["xlink:href"] ?? a["href"],
                       !ref.contains(":") else { return }
                 refs.append(Self.resolve(ref, from: chapter))
             }
-            // HTML5 未闭合标签或 &nbsp; 等未声明实体会导致严格 XMLParser 中途报错，回退正则扫描以防静默丢页。
-            if !parsed {
-                let fallback = Self.scanImageRefsFallback(in: data, chapterPath: chapter)
-                if fallback.count > refs.count {
-                    refs = fallback
-                }
+            // HTML5 未闭合标签或 &nbsp; 等未声明实体会导致严格 XMLParser 中途报错；
+            // 始终用带引号状态的扫描器补齐，按文档顺序合并去重，避免中途失败只剩前半部分引用。
+            let scanned = Self.scanImageRefs(in: data, chapterPath: chapter, limit: Self.maxRefsPerChapter)
+            var merged = refs
+            var seen = Set(refs)
+            for ref in scanned where merged.count < Self.maxRefsPerChapter && seen.insert(ref).inserted {
+                merged.append(ref)
             }
-            pages += refs
+            _ = parsed
+            let remaining = Self.maxResolvedPages - pages.count
+            pages += merged.prefix(max(0, remaining))
         }
     }
 
@@ -66,34 +77,84 @@ public struct EPUBPageOrder {
         return normalizePath(resolved)
     }
 
-    private static let tagRegex = try? NSRegularExpression(
-        pattern: #"<(?:[a-zA-Z0-9_-]+:)?(?:img|image)\b([^>]*)/?>"#,
-        options: [.caseInsensitive, .dotMatchesLineSeparators]
-    )
-    private static let attrRegex = try? NSRegularExpression(
-        pattern: #"\b(?:src|xlink:href|href)\s*=\s*(?:"([^"]+)"|'([^']+)')"#,
-        options: [.caseInsensitive]
-    )
-
-    private static func scanImageRefsFallback(in data: Data, chapterPath: String) -> [String] {
-        guard let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1),
-              let tagRegex, let attrRegex else { return [] }
-        let nsText = text as NSString
-        let fullRange = NSRange(location: 0, length: nsText.length)
+    /// 带引号状态机的轻量标签扫描器：属性值里的 `>` 不会截断标签，
+    /// 属性优先级与 XMLParser 主路径一致（src ?? xlink:href ?? href）。
+    private static func scanImageRefs(in data: Data, chapterPath: String, limit: Int) -> [String] {
+        guard let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else { return [] }
+        let chars = Array(text)
+        let count = chars.count
+        func isSpace(_ c: Character) -> Bool { c == " " || c == "\t" || c == "\n" || c == "\r" || c == "\u{0C}" }
+        func isNameChar(_ c: Character) -> Bool {
+            c.isLetter || c.isNumber || c == ":" || c == "_" || c == "-" || c == "."
+        }
         var refs: [String] = []
-        for tagMatch in tagRegex.matches(in: text, range: fullRange) {
-            guard tagMatch.numberOfRanges >= 2 else { continue }
-            let attrsRange = tagMatch.range(at: 1)
-            guard attrsRange.location != NSNotFound else { continue }
-            if let attrMatch = attrRegex.firstMatch(in: text, range: attrsRange) {
-                let valueRange = attrMatch.range(at: 1).location != NSNotFound
-                    ? attrMatch.range(at: 1)
-                    : attrMatch.range(at: 2)
-                guard valueRange.location != NSNotFound else { continue }
-                let ref = nsText.substring(with: valueRange).trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !ref.isEmpty, !ref.contains(":") else { continue }
-                refs.append(resolve(ref, from: chapterPath))
+        refs.reserveCapacity(min(limit, 64))
+        var i = 0
+        while i < count, refs.count < limit {
+            guard chars[i] == "<" else { i += 1; continue }
+            if i + 3 < count, chars[i + 1] == "!", chars[i + 2] == "-", chars[i + 3] == "-" {
+                i += 4
+                while i + 2 < count, !(chars[i] == "-" && chars[i + 1] == "-" && chars[i + 2] == ">") { i += 1 }
+                i = min(i + 3, count)
+                continue
             }
+            if i + 8 < count, String(chars[i ..< min(count, i + 9)]) == "<![CDATA[" {
+                i += 9
+                while i + 2 < count, !(chars[i] == "]" && chars[i + 1] == "]" && chars[i + 2] == ">") { i += 1 }
+                i = min(i + 3, count)
+                continue
+            }
+            var j = i + 1
+            guard j < count else { break }
+            if chars[j] == "/" || chars[j] == "!" || chars[j] == "?" {
+                while j < count, chars[j] != ">" { j += 1 }
+                i = j + 1
+                continue
+            }
+            var name = ""
+            while j < count, isNameChar(chars[j]) { name.append(chars[j]); j += 1 }
+            let localName = name.split(separator: ":").last.map(String.init)?.lowercased() ?? ""
+            var attrs: [String: String] = [:]
+            while j < count {
+                while j < count, isSpace(chars[j]) { j += 1 }
+                if j >= count { break }
+                if chars[j] == ">" { j += 1; break }
+                if chars[j] == "/" { j += 1; continue }
+                var attrName = ""
+                while j < count {
+                    let c = chars[j]
+                    if c == "=" || c == ">" || c == "/" || isSpace(c) { break }
+                    attrName.append(c); j += 1
+                }
+                while j < count, isSpace(chars[j]) { j += 1 }
+                var value = ""
+                if j < count, chars[j] == "=" {
+                    j += 1
+                    while j < count, isSpace(chars[j]) { j += 1 }
+                    if j < count {
+                        let quote = chars[j]
+                        if quote == "\"" || quote == "'" {
+                            j += 1
+                            let start = j
+                            while j < count, chars[j] != quote { j += 1 }
+                            value = String(chars[start ..< j])
+                            if j < count { j += 1 }
+                        } else {
+                            let start = j
+                            while j < count, !isSpace(chars[j]), chars[j] != ">" { j += 1 }
+                            value = String(chars[start ..< j])
+                        }
+                    }
+                }
+                if !attrName.isEmpty { attrs[attrName.lowercased()] = value }
+                if j < count, chars[j] == ">" { j += 1; break }
+            }
+            i = j
+            guard localName == "img" || localName == "image" else { continue }
+            let rawRef = (attrs["src"] ?? attrs["xlink:href"] ?? attrs["href"])?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !rawRef.isEmpty, !rawRef.contains(":") else { continue }
+            refs.append(resolve(rawRef, from: chapterPath))
         }
         return refs
     }

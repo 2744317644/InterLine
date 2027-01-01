@@ -22,8 +22,8 @@ public struct BookImporter {
     private let commit: (ModelContext) throws -> Void
 
     public init(context: ModelContext, commit: @escaping (ModelContext) throws -> Void = { try $0.save() }) {
-        self.context = ModelContext(context.container)
-        self.context.autosaveEnabled = false
+        // 复用调用方传入的 context（含其中尚未保存的变更），不再私自新建 context。
+        self.context = context
         self.commit = commit
     }
 
@@ -31,26 +31,35 @@ public struct BookImporter {
         guard sourceURL.pathExtension.lowercased() == "epub" else {
             throw BookImportError.notEPUBExtension
         }
+        try Task.checkCancellation()
 
-        try LibraryChanges.begin()
-        defer { LibraryChanges.end() }
+        // 哈希/解析/封面/字数都在全局写锁之外执行；仅在安装文件与提交数据库时短暂持锁。
+        // 先复制到应用临时目录，不移动调用方原文件，解析期间也不受书库删除影响。
+        let hash = try await BookStorage.sha256(of: sourceURL)
+        try Task.checkCancellation()
+        let stagedURL = try await BookStorage.stageImport(sourceURL)
+        defer { try? FileManager.default.removeItem(at: stagedURL.deletingLastPathComponent()) }
+        try Task.checkCancellation()
         let files = LibraryFiles()
         defer { files.rollback() }
-        let hash = try await BookStorage.sha256(of: sourceURL)
 
         // 秒传：书架内已存在相同哈希的书直接复用（漫画区独立，不互通）。
         let descriptor = FetchDescriptor<Book>(
             predicate: #Predicate { $0.fileHash == hash && $0.contentKind == "book" }
         )
-        let existing = try context.fetch(descriptor).first
-        let format = existing?.fileFormat ?? "epub"
-        let changed = try await files.installBook(sourceURL, hash: hash, format: format)
-        if let existing {
+        if let existing = try context.fetch(descriptor).first {
+            let format = existing.fileFormat ?? "epub"
+            try LibraryChanges.begin()
+            defer { LibraryChanges.end() }
+            let changed = try await files.installBook(stagedURL, hash: hash, format: format)
+            try Task.checkCancellation()
             files.commit()
             return changed ? .repaired(existing) : .alreadyInLibrary(existing)
         }
-        let destination = BookStorage.fileURL(forHash: hash, fileFormat: format)
-        let publication = try await ReadiumService.shared.open(fileURL: destination)
+
+        try Task.checkCancellation()
+        let publication = try await ReadiumService.shared.open(fileURL: stagedURL)
+        try Task.checkCancellation()
         let metadata = publication.metadata
 
         let title = metadata.title ?? sourceURL.deletingPathExtension().lastPathComponent
@@ -76,16 +85,28 @@ public struct BookImporter {
         let summary = Self.nonEmpty(metadata.description)
 
         // 封面提取：缩到 600x900 内存放为 JPEG。
+        let bookID = UUID()
         var hasCover = false
         if let cover = try? await publication.coverFitting(maxSize: CGSize(width: 600, height: 900)).get(),
            let data = cover.jpegData(compressionQuality: 0.85)
         {
-            hasCover = files.addCover(data, hash: hash)
+            try Task.checkCancellation()
+            hasCover = files.addCover(data, hash: hash, bookID: bookID)
         }
 
         // 导入时统计正文字数，供详情页展示；解析失败不影响导入。
-        let wordCount = await Task.detached { EPUBWordCounter.count(fileURL: destination) }.value
+        try Task.checkCancellation()
+        let wordCountTask = Task.detached(priority: .utility) {
+            EPUBWordCounter.count(fileURL: stagedURL)
+        }
+        let wordCount = await withTaskCancellationHandler {
+            await wordCountTask.value
+        } onCancel: {
+            wordCountTask.cancel()
+        }
+        try Task.checkCancellation()
         let book = Book(
+            id: bookID,
             fileHash: hash,
             title: title,
             author: author,
@@ -104,6 +125,14 @@ public struct BookImporter {
             summary: summary,
             wordCount: wordCount
         )
+        // 提交临界区：安装书库文件 + 入库。
+        try LibraryChanges.begin()
+        defer { LibraryChanges.end() }
+        if let existing = try context.fetch(descriptor).first {
+            files.commit()
+            return .alreadyInLibrary(existing)
+        }
+        _ = try await files.installBook(stagedURL, hash: hash, format: "epub")
         context.insert(book)
         do { try commit(context) } catch { context.rollback(); throw error }
         files.commit()

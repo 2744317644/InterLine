@@ -14,7 +14,8 @@ public final class CurlSnapshotView: UIImageView {
     public init(image: UIImage?, frame: CGRect, prebuiltTexture: MTLTexture?, isBlankRejected: Bool = false) {
         self.prebuiltTexture = prebuiltTexture
         self.isBlankRejected = isBlankRejected
-        super.init(image: image)
+        // CR-327：预上传纹理已接管画面，视图内不再保留 CPU 图像副本，避免每页 CPU+GPU 双份驻留。
+        super.init(image: prebuiltTexture == nil ? image : nil)
         self.frame = frame
         self.contentMode = .scaleToFill
     }
@@ -63,6 +64,11 @@ public final class MetalExecutionGuard: @unchecked Sendable {
     private let lock = NSLock()
     private var _isBackgrounded = false
     private let inFlightGroup = DispatchGroup()
+    private struct PendingMipmap {
+        let texture: MTLTexture
+        let commandQueue: MTLCommandQueue
+    }
+    private var pendingMipmaps: [PendingMipmap] = []
 
     public var isBackgrounded: Bool {
         lock.lock()
@@ -95,6 +101,48 @@ public final class MetalExecutionGuard: @unchecked Sendable {
         lock.lock()
         _isBackgrounded = false
         lock.unlock()
+    }
+
+    /// CR-326：退后台期间创建了带完整 Mip 链的纹理却无法提交 Blit 时登记，回前台后统一补生成。
+    public func enqueueMipmapGeneration(for texture: MTLTexture, commandQueue: MTLCommandQueue) {
+        guard texture.mipmapLevelCount > 1 else { return }
+        lock.lock()
+        pendingMipmaps.append(PendingMipmap(texture: texture, commandQueue: commandQueue))
+        lock.unlock()
+    }
+
+    /// 回前台后为后台降级纹理补生成 Mipmap；返回实际处理的纹理数量。
+    @discardableResult
+    public func generatePendingMipmaps() -> Int {
+        lock.lock()
+        guard !_isBackgrounded, !pendingMipmaps.isEmpty else {
+            lock.unlock()
+            return 0
+        }
+        let pending = pendingMipmaps
+        pendingMipmaps.removeAll()
+        lock.unlock()
+        var generated = 0
+        for item in pending {
+            guard beginGPUWork() else { break }
+            guard let buffer = item.commandQueue.makeCommandBuffer(),
+                  let blit = buffer.makeBlitCommandEncoder() else {
+                endGPUWork()
+                continue
+            }
+            blit.generateMipmaps(for: item.texture)
+            blit.endEncoding()
+            buffer.addCompletedHandler { [weak self] _ in self?.endGPUWork() }
+            buffer.commit()
+            generated += 1
+        }
+        return generated
+    }
+
+    public var pendingMipmapCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return pendingMipmaps.count
     }
 }
 
@@ -372,10 +420,7 @@ public final class CurlMetalRenderer {
     public func makeTexture(from view: UIView?) -> MTLTexture? {
         guard let view, view.bounds.width > 1, view.bounds.height > 1 else { return nil }
         if let snapshot = view as? CurlSnapshotView {
-            if snapshot.isBlankRejected {
-                CurlLog.log("raster: blank image rejected")
-                return nil
-            }
+            // CR-321：纯白/极简页面是合法内容（加载中白屏已由宿主 isLoading 拦截），不再按像素拒绝。
             if let prebuilt = snapshot.prebuiltTexture {
                 CurlLog.log("raster: prebuilt \(prebuilt.width)x\(prebuilt.height)")
                 return prebuilt
@@ -404,10 +449,7 @@ public final class CurlMetalRenderer {
             return nil
         }
         CurlLog.log("raster: source=\(fromContents ? "contents" : "draw") \(cgImage.width)x\(cgImage.height)")
-        if Self.isBlank(cgImage) {
-            CurlLog.log("raster: blank image rejected")
-            return nil
-        }
+        if Self.isBlank(cgImage) { CurlLog.log("raster: blank image accepted (diagnostic only)") }
         guard let texture = Self.uploadTexture(
             device: device,
             cgImage: cgImage,
@@ -428,9 +470,11 @@ public final class CurlMetalRenderer {
         executionGuard: MetalExecutionGuard?,
         uploadLevel0: (MTLTexture) -> Void
     ) -> MTLTexture? {
+        // CR-326：只要提供 commandQueue 就分配完整 Mip 链；退后台期间不提交 Blit，改由守卫记录、回前台补生成。
+        let wantsMipmaps = commandQueue != nil && max(width, height) > 1
         var blitBuffer: MTLCommandBuffer?
         var acquiredGuard = false
-        if let commandQueue, max(width, height) > 1 {
+        if wantsMipmaps, let commandQueue {
             if let executionGuard {
                 if executionGuard.beginGPUWork() {
                     acquiredGuard = true
@@ -451,7 +495,7 @@ public final class CurlMetalRenderer {
             pixelFormat: .bgra8Unorm,
             width: width,
             height: height,
-            mipmapped: blitBuffer != nil
+            mipmapped: wantsMipmaps
         )
         descriptor.usage = [.shaderRead]
         guard let texture = device.makeTexture(descriptor: descriptor) else {
@@ -485,6 +529,10 @@ public final class CurlMetalRenderer {
             return fallback
         }
         if acquiredGuard { executionGuard?.endGPUWork() }
+        if wantsMipmaps, blitBuffer == nil, texture.mipmapLevelCount > 1,
+           let commandQueue, let executionGuard {
+            executionGuard.enqueueMipmapGeneration(for: texture, commandQueue: commandQueue)
+        }
         return texture
     }
 
@@ -619,7 +667,8 @@ public final class CurlMetalRenderer {
         guard let cgImage = context.makeImage() else { return nil }
         let blank = isBlank(cgImage)
         var texture: MTLTexture?
-        if !blank, let device {
+        // CR-321：纯白/极简页同样是合法画面，仍照常上传纹理供卷页使用。
+        if let device {
             texture = createAndUploadTexture(
                 device: device,
                 width: pixelW,

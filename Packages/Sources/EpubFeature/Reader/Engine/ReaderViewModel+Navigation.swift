@@ -233,10 +233,7 @@ extension ReaderViewModel {
             if curlPager === pager {
                 // 没有邻居快照（边界 / 捕获失败）：翻页层盖在阅读视图上，
                 // 不能在它下面做覆盖层过渡（用户看不到），直接翻页后重新同步快照。
-                let options = NavigatorGoOptions(animated: false)
-                let moved = forward
-                    ? await navigator.goForward(options: options)
-                    : await navigator.goBackward(options: options)
+                let moved = await navigatorGoWithTimeout(forward: forward, animated: false)
                 CurlLog.log("turn: \(style) no-snapshot direct forward=\(forward) moved=\(moved)")
                 if moved { refreshCurlSnapshots(resyncCurrent: true) }
                 return moved
@@ -258,9 +255,26 @@ extension ReaderViewModel {
             highRefresh?.pulse(reason: .pageTurnTransition, duration: 0.35)
         }
         CurlLog.log("turn: navigator direct forward=\(forward) animated=\(shouldAnimate) style=\(style) expectedNoAnim=\(!shouldAnimate)")
-        return forward
-            ? await navigator.goForward(options: options)
-            : await navigator.goBackward(options: options)
+        return await navigatorGoWithTimeout(forward: forward, animated: shouldAnimate)
+    }
+
+    /// 直接翻页带超时保护：Readium 的 goForward/goBackward 在重建或内容进程异常时可能永不 resolve，
+    /// 超时返回 false 并取消底层任务，避免 turnTask 永久挂起阻断后续翻页。
+    private func navigatorGoWithTimeout(forward: Bool, animated: Bool, timeout: Double = 2.5) async -> Bool {
+        guard !Task.isCancelled else { return false }
+        let target = navigator
+        let options = NavigatorGoOptions(animated: animated)
+        let task = Task { @MainActor in
+            forward
+                ? await target.goForward(options: options)
+                : await target.goBackward(options: options)
+        }
+        guard let moved = await CurlSyncCoordinator.waitForValue(of: task, timeout: timeout) else {
+            task.cancel()
+            CurlLog.log("direct go timeout forward=\(forward) animated=\(animated)")
+            return false
+        }
+        return moved
     }
 
     /// 滑动模式无级调速点击翻页：
@@ -273,11 +287,8 @@ extension ReaderViewModel {
               view.bounds.width > 1, view.bounds.height > 1,
               let overlay = view.snapshotView(afterScreenUpdates: false) else {
             // 未上窗（单测等）或截不到旧画面时回退 Readium 原生滑动动画。
-            let nativeOptions = NavigatorGoOptions(animated: true)
             CurlLog.log("turn: slide native fallback forward=\(forward)")
-            return forward
-                ? await navigator.goForward(options: nativeOptions)
-                : await navigator.goBackward(options: nativeOptions)
+            return await navigatorGoWithTimeout(forward: forward, animated: true)
         }
 
         stopActiveSlideTransition()
@@ -535,15 +546,22 @@ extension ReaderViewModel {
         })
         navigationTask?.cancel()
         scrollNavigationTask?.cancel()
-        let task = Task { [navigator] in await navigator.go(to: destination) }
+        let activeNavigator = navigator
+        let task = Task { @MainActor in await activeNavigator.go(to: destination) }
         scrollNavigationTask = task
-        return await task.value
+        guard let moved = await CurlSyncCoordinator.waitForValue(of: task, timeout: 2.5) else {
+            task.cancel()
+            CurlLog.log("scroll: go(to:) timeout forward=\(forward)")
+            return false
+        }
+        return moved
     }
 
     // MARK: - 阅读位置与书签
 
     public func loadPositionCount() async {
         guard positionCount == 0, let positions = try? await publication.positions().get() else { return }
+        guard positionCount == 0 else { return }
         publicationPositions = positions
         positionCount = positions.count
         var starts: [Double] = []
@@ -556,10 +574,36 @@ extension ReaderViewModel {
             }
         }
         chapterStarts = starts
+        positionTotalProgressions = positions.map { $0.locations.totalProgression ?? -1 }
         if tocEntries.isEmpty {
             tocEntries = await tableOfContents()
         }
-        chapterIndex = buildChapterIndex()
+        guard !Task.isCancelled else { return }
+        let points = positions.map { position in
+            ReadingPositionPoint(
+                resourcePath: Self.resourcePath(position.href.string),
+                fragments: position.locations.fragments.map { ReadingPositionIndex.normalizedFragment($0) },
+                position: position.locations.position,
+                totalProgression: position.locations.totalProgression
+            )
+        }
+        let tocRefs = tocEntries.map {
+            ReadingTOCReference(key: $0.id.uuidString, title: $0.title, href: $0.link.url().string)
+        }
+        // 目录→位置匹配是 O(目录条目×位置数)，大书一次性预处理放主线程外。
+        let built = await Task.detached(priority: .utility) {
+            () -> (chapters: [ReadingChapterStart], starts: [String: Int], byResource: [String: [Int]]) in
+            let byResource = ReadingPositionIndex.positionsByResource(points)
+            let starts = ReadingPositionIndex.startingPositions(points: points, toc: tocRefs)
+            let chapters = ReadingPositionIndex.chapterIndex(points: points, toc: tocRefs)
+            return (chapters, starts, byResource)
+        }.value
+        guard !Task.isCancelled else { return }
+        positionsByResourcePath = built.byResource
+        tocStartingPositions = Dictionary(uniqueKeysWithValues: built.starts.compactMap { key, value in
+            UUID(uuidString: key).map { ($0, value) }
+        })
+        chapterIndex = built.chapters.map { ($0.title, $0.start) }
         updateChapterRemaining()
     }
 
@@ -658,11 +702,37 @@ extension ReaderViewModel {
 
     public func updateChapterRemaining() {
         guard let current = currentLocator else { chapterRemainingPages = 0; return }
-        chapterRemainingPages = publicationPositions.lazy.filter {
-            guard $0.href.isEquivalentTo(current.href) else { return false }
-            if let position = current.locations.position { return ($0.locations.position ?? 0) > position }
-            return ($0.locations.progression ?? 0) > (current.locations.progression ?? 0)
-        }.count
+        let resource = Self.resourcePath(current.href.string)
+        guard let indices = positionsByResourcePath[resource] else { chapterRemainingPages = 0; return }
+        // 同一资源的位置在位置表内连续且按位置递增，二分找第一个 > 当前。
+        if let position = current.locations.position {
+            var low = 0, high = indices.count - 1, answer = indices.count
+            while low <= high {
+                let mid = (low + high) / 2
+                let candidate = publicationPositions[indices[mid]].locations.position ?? Int.min
+                if candidate > position {
+                    answer = mid
+                    high = mid - 1
+                } else {
+                    low = mid + 1
+                }
+            }
+            chapterRemainingPages = indices.count - answer
+            return
+        }
+        let progression = current.locations.progression ?? 0
+        var low = 0, high = indices.count - 1, answer = indices.count
+        while low <= high {
+            let mid = (low + high) / 2
+            let candidate = publicationPositions[indices[mid]].locations.progression ?? 0
+            if candidate > progression {
+                answer = mid
+                high = mid - 1
+            } else {
+                low = mid + 1
+            }
+        }
+        chapterRemainingPages = indices.count - answer
     }
 
     public var chapterRemainingLabel: String {
@@ -722,7 +792,17 @@ extension ReaderViewModel {
         clearJumpBack()
         navigationTask?.cancel()
         navigationTask = Task { [weak self, navigator] in
-            guard !Task.isCancelled, await navigator.go(to: target), !Task.isCancelled,
+            let goTask = Task { @MainActor in await navigator.go(to: target) }
+            let moved = await CurlSyncCoordinator.waitForValue(of: goTask, timeout: 3.0)
+            if moved == nil {
+                goTask.cancel()
+                CurlLog.log("seek: go(to:) timeout")
+                if let self, self.navigator === navigator {
+                    self.rebuildNavigator()
+                }
+                return
+            }
+            guard !Task.isCancelled, moved == true, !Task.isCancelled,
                   let self, let origin else { return }
             if forceReturn || origin.href != target.href ||
                 abs((origin.locations.totalProgression ?? 0) - (target.locations.totalProgression ?? self.totalProgression)) > 0.02 {
@@ -746,28 +826,26 @@ extension ReaderViewModel {
     /// 目标进度对应的位置编号：按阅读位置表就近取整，位置表缺失时按比例估算。
     private func scrubPreviewPosition(_ progression: Double) -> Int {
         let estimate = max(1, min(positionCount, Int(progression * Double(positionCount)) + 1))
-        var match: Locator?
-        for position in publicationPositions {
-            guard let total = position.locations.totalProgression else { continue }
-            if total <= progression { match = position } else { break }
+        guard let index = ReadingPositionIndex.lastIndex(atOrBefore: progression, in: positionTotalProgressions) else {
+            return estimate
         }
-        return match?.locations.position ?? estimate
+        return publicationPositions[index].locations.position ?? estimate
     }
 
     /// 拖动预览的章节名：优先按目录条目的起始进度定位所在章节，任何位置都能命中；
     /// 目录不可用时回退到位置自身、所在资源首个位置或目录匹配。
     private func chapterTitle(atProgression progression: Double) -> String? {
         let value = min(1, max(0, progression))
-        if let hit = chapterIndex.last(where: { $0.start <= value }) ?? chapterIndex.first {
-            return hit.title
+        if !chapterIndex.isEmpty {
+            let starts = chapterIndex.map(\.start)
+            if let index = ReadingPositionIndex.lastIndex(atOrBefore: value, in: starts) {
+                return chapterIndex[index].title
+            }
+            return chapterIndex[0].title
         }
         guard !publicationPositions.isEmpty else { return nil }
-        var match: Locator?
-        for position in publicationPositions {
-            guard let total = position.locations.totalProgression else { continue }
-            if total <= value { match = position } else { break }
-        }
-        guard let locator = match ?? publicationPositions.first else { return nil }
+        let matchedIndex = ReadingPositionIndex.lastIndex(atOrBefore: value, in: positionTotalProgressions) ?? 0
+        let locator = publicationPositions[matchedIndex]
         let title = locator.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if !title.isEmpty { return title }
         // 同一资源（章节文件）的首个位置常带资源标题。
@@ -783,44 +861,36 @@ extension ReaderViewModel {
     /// 目录条目 → 起始进度：取条目所在资源（带锚点时要求命中锚点）的首个位置。
     private func buildChapterIndex() -> [(title: String, start: Double)] {
         guard !publicationPositions.isEmpty, !tocEntries.isEmpty else { return [] }
-        var result: [(title: String, start: Double)] = []
-        for entry in tocEntries {
-            let title = entry.title.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !title.isEmpty else { continue }
-            let href = entry.link.url().string
-            let resource = Self.resourcePath(href)
-            let anchor = Self.fragment(of: href)
-            var start: Double?
-            for position in publicationPositions {
-                guard Self.resourcePath(position.href.string) == resource else { continue }
-                if let anchor, !position.locations.fragments.contains(anchor) { continue }
-                start = position.locations.totalProgression
-                break
-            }
-            guard let start else { continue }
-            result.append((title, start))
+        let points = publicationPositions.map { position in
+            ReadingPositionPoint(
+                resourcePath: Self.resourcePath(position.href.string),
+                fragments: position.locations.fragments.map { ReadingPositionIndex.normalizedFragment($0) },
+                position: position.locations.position,
+                totalProgression: position.locations.totalProgression
+            )
         }
-        return result.sorted { $0.start < $1.start }
+        let tocRefs = tocEntries.map {
+            ReadingTOCReference(key: $0.id.uuidString, title: $0.title, href: $0.link.url().string)
+        }
+        return ReadingPositionIndex.chapterIndex(points: points, toc: tocRefs).map { ($0.title, $0.start) }
     }
 
     /// 返回目录条目对应的起始页码/位置编号（用于章节列表右侧页码显示）。
     public func startingPosition(for entry: TOCEntry) -> Int? {
+        if let cached = tocStartingPositions[entry.id] { return cached }
         guard !publicationPositions.isEmpty else { return nil }
-        let href = entry.link.url().string
-        let resource = Self.resourcePath(href)
-        let anchor = Self.fragment(of: href)
-        if let anchor,
-           let exact = publicationPositions.first(where: {
-               Self.resourcePath($0.href.string) == resource && $0.locations.fragments.contains(anchor)
-           }),
-           let pos = exact.locations.position {
-            return pos
+        let points = publicationPositions.map { position in
+            ReadingPositionPoint(
+                resourcePath: Self.resourcePath(position.href.string),
+                fragments: position.locations.fragments.map { ReadingPositionIndex.normalizedFragment($0) },
+                position: position.locations.position,
+                totalProgression: position.locations.totalProgression
+            )
         }
-        if let first = publicationPositions.first(where: { Self.resourcePath($0.href.string) == resource }),
-           let pos = first.locations.position {
-            return pos
+        let tocRefs = tocEntries.map {
+            ReadingTOCReference(key: $0.id.uuidString, title: $0.title, href: $0.link.url().string)
         }
-        return nil
+        return ReadingPositionIndex.startingPositions(points: points, toc: tocRefs)[entry.id.uuidString]
     }
 
     /// 目录顶部副标题（如「第 268/347 页」；位置表未就绪时回退百分比）。
@@ -834,14 +904,11 @@ extension ReaderViewModel {
     }
 
     private static func resourcePath(_ href: String) -> String {
-        let value = href.components(separatedBy: "#").first ?? ""
-        return value.removingPercentEncoding ?? value
+        ReadingPositionIndex.resourcePath(href)
     }
 
     private static func fragment(of href: String) -> String? {
-        guard let index = href.firstIndex(of: "#") else { return nil }
-        let value = String(href[href.index(after: index)...])
-        return value.removingPercentEncoding ?? value
+        ReadingPositionIndex.fragment(of: href)
     }
 
     public var visibleBookmark: Locator? {

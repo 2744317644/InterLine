@@ -28,6 +28,7 @@ public final class ComicCurlCoordinator {
 
     public private(set) var pager: MetalCurlPager?
     private var snapshotTask: Task<Void, Never>?
+    private var drainQueuedTurnHandler: (() -> Void)?
     private var syncToken = 0
     /// 动画翻页进行中收到的「最新 1 次」待翻目标：等当前动画加速收尾后即刻执行，确保松手即停。
     public var queuedTurn: QueuedTurn?
@@ -75,6 +76,7 @@ public final class ComicCurlCoordinator {
         onCommitTurn: @escaping (Bool) -> Void,
         onTap: @escaping (CGPoint) -> Void,
         onFallbackSwipe: @escaping (Bool) -> Void,
+        onTurnInterrupted: @escaping () -> Void,
         onInstalled: () -> Void
     ) {
         let shouldEnable = config.usesMetalPager && !UIAccessibility.isReduceMotionEnabled
@@ -112,7 +114,15 @@ public final class ComicCurlCoordinator {
         created.canBeginDrag = canBeginDrag
         created.onCommitTurn = onCommitTurn
         created.onTurnInterrupted = { [weak self] in
-            self?.activeCurlTarget = nil
+            guard let self else { return }
+            self.activeCurlTarget = nil
+            onTurnInterrupted()
+            if self.queuedTurn != nil {
+                let handler = self.drainQueuedTurnHandler
+                DispatchQueue.main.async {
+                    handler?()
+                }
+            }
         }
         created.onTap = onTap
         created.onFallbackSwipe = onFallbackSwipe
@@ -141,6 +151,7 @@ public final class ComicCurlCoordinator {
         onDrainQueuedTurn: @escaping () -> Void
     ) {
         guard let activePager = pager, config.layout.count > 0 else { return }
+        drainQueuedTurnHandler = onDrainQueuedTurn
         guard viewport.width > 1, viewport.height > 1 else {
             if releaseMaskWhenReady { activePager.setMaskingLiveView(false) }
             return

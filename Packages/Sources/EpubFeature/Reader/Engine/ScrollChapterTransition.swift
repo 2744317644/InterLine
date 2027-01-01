@@ -197,8 +197,10 @@ extension ReaderViewModel {
             scrollChapterPull = nil
             scrollPullBoundaryOriginY = nil
             if let state = armedState, state.armed {
-                Task { @MainActor [weak self] in
-                    await self?.performVerticalScrollChapterTransition(forward: state.forward)
+                scrollChapterTransitionTask?.cancel()
+                scrollChapterTransitionTask = Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    await self.performVerticalScrollChapterTransition(forward: state.forward)
                 }
             }
 
@@ -251,6 +253,29 @@ extension ReaderViewModel {
         return primary
     }
 
+    /// 取消在途的纵向滚动切章过渡：停止动画、移除遮罩并唤醒等待中的 continuation。
+    /// 用于重建阅读器、退后台、新章节切换等场景，保证旧过渡的完成回调不会覆盖新状态。
+    public func cancelScrollChapterTransition() {
+        scrollChapterTransitionTask?.cancel()
+        scrollChapterTransitionTask = nil
+        scrollChapterTransitionFallbackTask?.cancel()
+        scrollChapterTransitionFallbackTask = nil
+        let animator = scrollChapterTransitionAnimator
+        scrollChapterTransitionAnimator = nil
+        animator?.stopAnimation(true)
+        if pageTurnOverlay != nil {
+            pageTurnOverlay?.removeFromSuperview()
+            pageTurnOverlay = nil
+        }
+        resumeScrollChapterTransition(false)
+        isScrollChapterTransitioning = false
+    }
+
+    private func resumeScrollChapterTransition(_ finished: Bool) {
+        scrollChapterTransitionContinuation?.resume(returning: finished)
+        scrollChapterTransitionContinuation = nil
+    }
+
     /// 执行纵向平滑切章过渡：先截旧章画面盖住加载期，静默切章并等待新章就绪，
     /// 再将旧章向上（下一章）或向下（上一章）平滑划走露出整页新章，完美适配黑底/彩底等特殊装帧页。
     private func performVerticalScrollChapterTransition(forward: Bool) async {
@@ -259,6 +284,7 @@ extension ReaderViewModel {
               publication.metadata.layout != .fixed else { return }
         isScrollChapterTransitioning = true
         defer {
+            scrollChapterTransitionTask = nil
             isScrollChapterTransitioning = false
             syncVerticalScrollBounceIfNeeded()
         }
@@ -266,7 +292,9 @@ extension ReaderViewModel {
         hideChrome()
         let shouldAnimate = settingsStore.settings.isPageTurnAnimated && !UIAccessibility.isReduceMotionEnabled
         let options = NavigatorGoOptions(animated: false)
+        let navigatorAtStart = navigator
 
+        guard !Task.isCancelled else { return }
         guard shouldAnimate,
               let view = navigator.view,
               view.window != nil,
@@ -292,6 +320,11 @@ extension ReaderViewModel {
         let moved = forward
             ? await navigator.goForward(options: options)
             : await navigator.goBackward(options: options)
+        guard !Task.isCancelled, navigator === navigatorAtStart else {
+            overlay.removeFromSuperview()
+            if pageTurnOverlay === overlay { pageTurnOverlay = nil }
+            return
+        }
         guard moved else {
             overlay.removeFromSuperview()
             if pageTurnOverlay === overlay { pageTurnOverlay = nil }
@@ -306,7 +339,14 @@ extension ReaderViewModel {
             }
         }
         try? await Task.sleep(for: .milliseconds(24))
-        guard pageTurnOverlay === overlay, overlay.superview === view else { return }
+        guard !Task.isCancelled,
+              navigator === navigatorAtStart,
+              pageTurnOverlay === overlay,
+              overlay.superview === view else {
+            overlay.removeFromSuperview()
+            if pageTurnOverlay === overlay { pageTurnOverlay = nil }
+            return
+        }
 
         let shiftY = forward ? -view.bounds.height : view.bounds.height
         let timing = UICubicTimingParameters(
@@ -317,15 +357,38 @@ extension ReaderViewModel {
         animator.addAnimations {
             overlay.transform = CGAffineTransform(translationX: 0, y: shiftY)
         }
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            animator.addCompletion { [weak self] _ in
+        scrollChapterTransitionAnimator = animator
+        await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            scrollChapterTransitionContinuation = continuation
+            animator.addCompletion { [weak self, weak overlay] _ in
                 MainActor.assumeIsolated {
-                    overlay.removeFromSuperview()
-                    if self?.pageTurnOverlay === overlay { self?.pageTurnOverlay = nil }
-                    continuation.resume()
+                    guard let self else { return }
+                    self.scrollChapterTransitionFallbackTask?.cancel()
+                    self.scrollChapterTransitionFallbackTask = nil
+                    if self.scrollChapterTransitionAnimator === animator {
+                        self.scrollChapterTransitionAnimator = nil
+                    }
+                    overlay?.removeFromSuperview()
+                    if self.pageTurnOverlay === overlay { self.pageTurnOverlay = nil }
+                    self.resumeScrollChapterTransition(true)
                 }
             }
             animator.startAnimation()
+            scrollChapterTransitionFallbackTask = Task { @MainActor [weak self, weak animator] in
+                try? await Task.sleep(for: .milliseconds(1200))
+                guard !Task.isCancelled,
+                      let self,
+                      let animator,
+                      self.scrollChapterTransitionAnimator === animator else { return }
+                self.scrollChapterTransitionAnimator = nil
+                self.scrollChapterTransitionFallbackTask = nil
+                animator.stopAnimation(true)
+                if self.pageTurnOverlay != nil {
+                    self.pageTurnOverlay?.removeFromSuperview()
+                    self.pageTurnOverlay = nil
+                }
+                self.resumeScrollChapterTransition(false)
+            }
         }
     }
 }

@@ -21,9 +21,7 @@ public final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
     public var transitionMode: TransitionMode = .curl {
         didSet {
             guard transitionMode != oldValue else { return }
-            retiringSheets.removeAll()
-            stopDisplayLinkIfIdle()
-            render()
+            retireForModeTransition()
         }
     }
     /// 手势松手进入提交弹簧瞬间触发（与动画并行启动真实翻页与邻页预捕获，消除松手后盲窗）。
@@ -55,6 +53,10 @@ public final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
     public var isAnimatingOrDragging: Bool {
         dragLocked || animation != nil || !retiringSheets.isEmpty
     }
+    /// 宿主判断「翻页忙」用：除拖拽/回弹/退场叠页外，还包含编程卷页在飞与尚未归零的进度。
+    public var isTurnBusy: Bool {
+        isAnimatingOrDragging || activeProgrammaticID != nil || progress > 0.001
+    }
     /// 动画与退场叠页全部收敛回到静止态时回调（宿主可趁空闲帧安全同步页底色与 HUD 明暗）。
     public var onAnimationSettled: (() -> Void)?
     public var needsNext: Bool { nextTexture == nil }
@@ -71,6 +73,8 @@ public final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
     private lazy var panGesture: UIPanGestureRecognizer = {
         let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
         pan.delegate = self
+        // CR-325：多指捏合不得参与横滑翻页。
+        pan.maximumNumberOfTouches = 1
         return pan
     }()
     private weak var gestureHostView: UIView?
@@ -104,6 +108,8 @@ public final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
     /// 当前程序化卷页是否处于快翻纯白占位模式（nextTexture 尚未捕完时先行起飞，待单向快照就绪后热切底层页）。
     private var isRapidPlaceholderTurn = false
     private var curlForward: Bool?
+    /// CR-323：边界橡皮筋期间锁定的初始方向，越界拉扯位移变号不再改写折痕朝向/进度符号。
+    private var tugForward: Bool?
     /// 渲染用的翻页方向：几何与底层页纹理共用，避免 curlForward 为空时两侧各取一个方向。
     private var renderForward = true
     /// 是否处于无邻页时的边界橡皮筋微掀态（松手走软弹簧回弹而非硬归零）。
@@ -196,12 +202,7 @@ public final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
 
     private func registerLifecycleAndThermalObservers() {
         let nc = NotificationCenter.default
-        nc.addObserver(
-            self,
-            selector: #selector(handleWillResignActive),
-            name: UIApplication.willResignActiveNotification,
-            object: nil
-        )
+        // CR-326：只在真正进入后台时停帧并排空 GPU，不再因通知中心/控制中心下拉（willResignActive）阻塞主线程。
         nc.addObserver(
             self,
             selector: #selector(handleWillResignActive),
@@ -241,6 +242,8 @@ public final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
 
     @objc private func handleDidBecomeActive() {
         renderer.executionGuard.enterForeground()
+        // CR-326：为退后台期间创建的降级纹理补生成 Mipmap，再恢复渲染。
+        _ = renderer.executionGuard.generatePendingMipmaps()
         updateQualityProfile()
         if dragLocked || animation != nil || !retiringSheets.isEmpty {
             startDisplayLink()
@@ -580,7 +583,7 @@ public final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
     // MARK: - 程序化卷页
 
     public func canAnimateTurn(forward: Bool) -> Bool {
-        targetTexture(forward: forward) != nil
+        currentTexture != nil && targetTexture(forward: forward) != nil
     }
 
     @discardableResult
@@ -590,7 +593,12 @@ public final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
         originYRatio: Float? = nil,
         allowRapidPlaceholder: Bool = false
     ) -> Bool {
-        let canPlaceholder = allowRapidPlaceholder && transitionMode == .curl && currentTexture != nil
+        // CR-322：没有当前页纹理时绝不盲提交，避免露出空白/错误页。
+        guard currentTexture != nil else {
+            CurlLog.log("animateTurn: refused without current texture")
+            return false
+        }
+        let canPlaceholder = allowRapidPlaceholder && transitionMode == .curl
         let hasTarget = targetTexture(forward: forward) != nil
         guard (hasTarget || canPlaceholder),
               animation == nil, activeProgrammaticID == nil, progress < 0.001 else {
@@ -821,6 +829,7 @@ public final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
         animation = nil
         curlForward = nil
         isBoundaryTug = false
+        tugForward = nil
         dragLocked = false
         needsDragRender = false
         progress = 0
@@ -837,6 +846,34 @@ public final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
         if hadActiveProgrammaticTurn {
             onTurnInterrupted?()
         }
+    }
+
+    /// CR-324：动画或拖拽进行中热切换过渡模式时，先走配对的中断回调并复位，再切换渲染，
+    /// 避免旧进度曲线/槽位残留导致画面跳变或 continuation 悬挂。
+    private func retireForModeTransition() {
+        if let id = activeProgrammaticID {
+            finishProgrammaticTurn(finished: false, id: id)
+        } else if animation != nil || dragLocked || isBoundaryTug {
+            animation = nil
+            dragLocked = false
+            isBoundaryTug = false
+            tugForward = nil
+            curlForward = nil
+            progress = 0
+            curlTilt = 0
+            dragConeFactor = 0
+            activeFrontBlank = 0
+            targetFrontBlank = 0
+            isRapidPlaceholderTurn = false
+            pendingCurrentView = nil
+            hasPendingCurrent = false
+            stopDisplayLinkIfIdle()
+            syncVisibility(renderIfRevealed: true)
+            onTurnInterrupted?()
+        }
+        retiringSheets.removeAll()
+        stopDisplayLinkIfIdle()
+        render()
     }
 
     private static var isHapticsEnabled: Bool {
@@ -867,11 +904,22 @@ public final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
         switch recognizer.state {
         case .began:
             if case .timed = animation { return }
+            // CR-322：当前页纹理缺失时不做盲拖拽/盲提交。
+            guard currentTexture != nil else {
+                curlForward = nil
+                isBoundaryTug = false
+                tugForward = nil
+                dragLocked = false
+                progress = 0
+                curlTilt = 0
+                return
+            }
             settleInFlightSpringForNewGesture()
             // 方向等位移过阈值再锁定：.began 时的 velocity 常接近 0，
             // 慢拖会把「向后翻」判成「向前翻」，折痕出现在错误一侧并按错方向提交。
             curlForward = nil
             isBoundaryTug = false
+            tugForward = nil
             dragLocked = false
             dragStartPoint = location
             curlAnchorY = min(max(location.y, size.y * 0.10), size.y * 0.90)
@@ -890,6 +938,17 @@ public final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
                 dragLocked = false
                 return
             }
+            guard currentTexture != nil else {
+                curlForward = nil
+                isBoundaryTug = false
+                tugForward = nil
+                dragLocked = false
+                progress = 0
+                curlTilt = 0
+                stopDisplayLinkIfIdle()
+                syncVisibility(renderIfRevealed: true)
+                return
+            }
             let wasMetalHidden = metalView.isHidden
             if !dragLocked {
                 let translation = recognizer.translation(in: metalView)
@@ -905,6 +964,7 @@ public final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
                 if targetTexture(forward: forward) != nil {
                     curlForward = forward
                     isBoundaryTug = false
+                    tugForward = nil
                     if let first = retiringSheets.first, first.forward != forward {
                         retiringSheets.removeAll()
                     }
@@ -913,6 +973,7 @@ public final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
                     // 后台提交/预捕获遮罩进行中时邻页纹理只是暂时在途，并非真正到达书首/书尾边界：
                     // 不做 6% 橡皮筋微掀，避免松手走兜底翻页前把页面从 6% 硬拉回 0 产生「被拉回一下」的卡顿感。
                     isBoundaryTug = !isMaskingLiveView
+                    tugForward = forward
                     if isBoundaryTug && Self.isHapticsEnabled { boundaryHaptic.prepare() }
                 }
                 syncVisibility(renderIfRevealed: false)
@@ -922,15 +983,19 @@ public final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
                 let translation = recognizer.translation(in: metalView)
                 let towardLeft = translation.x < 0
                 let dragForward = towardLeft ? !isRTL : isRTL
-                renderForward = dragForward
                 if targetTexture(forward: dragForward) != nil {
                     curlForward = dragForward
                     isBoundaryTug = false
+                    tugForward = nil
+                    renderForward = dragForward
                     if let first = retiringSheets.first, first.forward != dragForward {
                         retiringSheets.removeAll()
                     }
                     dragStartPoint = location
                     curlAnchorY = min(max(location.y, size.y * 0.10), size.y * 0.90)
+                } else if let locked = tugForward {
+                    // CR-323：边界橡皮筋期间锁定初始方向，越界拉扯位移变号不再反复改写折痕朝向。
+                    renderForward = locked
                 }
             }
             if let forward = curlForward {
@@ -971,6 +1036,21 @@ public final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
                 dragLocked = false
                 return
             }
+            // CR-322：无当前页纹理时不触发任何提交/兜底翻页回调。
+            guard currentTexture != nil else {
+                dragLocked = false
+                curlForward = nil
+                isBoundaryTug = false
+                tugForward = nil
+                progress = 0
+                curlTilt = 0
+                stopDisplayLinkIfIdle()
+                syncVisibility(renderIfRevealed: true)
+                applyPendingCurrentIfNeeded()
+                if !isAnimatingOrDragging { onAnimationSettled?() }
+                return
+            }
+            tugForward = nil
             let translation = recognizer.translation(in: metalView)
             let velocity = recognizer.velocity(in: metalView)
             guard let forward = curlForward else {
@@ -1066,9 +1146,17 @@ public final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
     public func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return true }
         if case .timed = animation { return false }
+        guard currentTexture != nil else { return false }
         if let canBeginDrag, !canBeginDrag() { return false }
+        // CR-325：放大态让位给内部滚动视图/漫画缩放平移。
+        if let host = pan.view, Self.containsZoomedScrollView(host) { return false }
         let velocity = pan.velocity(in: pan.view ?? metalView)
         return abs(velocity.x) > abs(velocity.y)
+    }
+
+    private static func containsZoomedScrollView(_ view: UIView) -> Bool {
+        if let scroll = view as? UIScrollView, scroll.zoomScale > 1.01 { return true }
+        return view.subviews.contains { containsZoomedScrollView($0) }
     }
 
     public func gestureRecognizer(
@@ -1100,6 +1188,9 @@ public final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
         // 避免与系统边缘侧滑返回及 WKWebView 内部选字/长按手势冲突；
         // 仅允许与同一宿主容器上的 NavigatorHostController 工具栏收起手势并发。
         if otherGestureRecognizer is UIScreenEdgePanGestureRecognizer {
+            return false
+        }
+        if otherGestureRecognizer is UIPinchGestureRecognizer {
             return false
         }
         return otherGestureRecognizer.view === gestureRecognizer.view
@@ -1876,6 +1967,7 @@ public final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
     }
     public var debugQualityProfile: CurlQualityProfile { renderer.qualityProfile }
     public var debugIsBackgrounded: Bool { renderer.executionGuard.isBackgrounded }
+    public var debugPendingMipmapCount: Int { renderer.executionGuard.pendingMipmapCount }
     public func debugSimulateBackground(_ backgrounded: Bool) {
         if backgrounded {
             handleWillResignActive()

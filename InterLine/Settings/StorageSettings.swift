@@ -159,13 +159,16 @@ struct StorageSettings: View {
                 perform("正在清理…") {
                     try LibraryChanges.begin()
                     defer { LibraryChanges.end() }
+                    let active = ImageDirectoryComicPageSource.activeComicCacheDirectories
                     try await Task.detached {
                         let root = BookStorage.comicPagesRoot
-                        if FileManager.default.fileExists(atPath: root.path) {
-                            try FileManager.default.removeItem(at: root)
+                        let fm = FileManager.default
+                        guard let names = try? fm.contentsOfDirectory(atPath: root.path) else { return }
+                        for name in names where !active.contains(name) {
+                            try? fm.removeItem(at: root.appendingPathComponent(name))
                         }
                     }.value
-                    message = "漫画页缓存已清理。"
+                    message = "漫画页缓存已清理（正在阅读的缓存已保留）。"
                 }
             }
         }

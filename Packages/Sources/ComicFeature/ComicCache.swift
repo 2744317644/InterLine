@@ -104,12 +104,30 @@ public enum ComicCache {
             return "缓存目录内容与清单不一致"
         }
         for (name, size) in zip(manifest.pages, manifest.sizes) {
-            let values = try? dir.appendingPathComponent(name).resourceValues(forKeys: [.fileSizeKey])
+            let url = dir.appendingPathComponent(name)
+            let values = try? url.resourceValues(forKeys: [.fileSizeKey])
             guard size > 0, values?.fileSize == size else {
                 return "页面 \(name) 的大小与清单不一致"
             }
+            guard isDecodablePage(at: url) else {
+                return "页面 \(name) 无法解码或超出像素上限"
+            }
         }
         return nil
+    }
+
+    /// 校验缓存页面是否可被 ImageIO 完整识别：文件完整、有尺寸、像素面积受限。
+    /// 只做头部/状态扫描，不做整页解码，避免每次打开漫画都付出全量解码成本。
+    private static func isDecodablePage(at url: URL) -> Bool {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              CGImageSourceGetCount(source) > 0,
+              CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete,
+              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue,
+              let height = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue,
+              width.isFinite, height.isFinite, width > 0, height > 0,
+              width * height <= 64_000_000 else { return false }
+        return true
     }
 
     public static func rebuild(file: URL, hash: String, files: LibraryFiles) async throws -> Details {
@@ -165,6 +183,46 @@ public enum ComicCache {
                        cover: thumbnail?.jpegData(compressionQuality: 0.85))
     }
 
+    /// 以缓存目录的修改时间作为 LRU 最近访问时间（CR-345）。
+    public static func markAccessed(hash: String) {
+        let dir = BookStorage.comicPagesDirectory(forHash: hash)
+        guard FileManager.default.fileExists(atPath: dir.path) else { return }
+        try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: dir.path)
+    }
+
+    /// 启动/清理时的缓存回收：删除非 hash 命名的暂存/`.old-` 目录、库中不再引用的孤儿缓存目录，
+    /// 并按最近访问时间把总量压到 `maxBytes` 以内。正在被阅读的目录由调用方并入 `validHashes` 保护。
+    public static func cleanupOrphans(
+        validHashes: Set<String>,
+        maxBytes: Int64 = 2 * 1024 * 1024 * 1024
+    ) {
+        let root = BookStorage.comicPagesRoot
+        let fm = FileManager.default
+        guard let names = try? fm.contentsOfDirectory(atPath: root.path) else { return }
+        var candidates: [(url: URL, bytes: Int64, accessed: Date)] = []
+        for name in names {
+            let url = root.appendingPathComponent(name)
+            var isDirectory: ObjCBool = false
+            guard fm.fileExists(atPath: url.path, isDirectory: &isDirectory), isDirectory.boolValue else { continue }
+            let isHashName = name.count == 64 && name.allSatisfy(\.isHexDigit)
+            if !isHashName || !validHashes.contains(name) {
+                try? fm.removeItem(at: url)
+                continue
+            }
+            let values = try? url.resourceValues(forKeys: [.totalFileAllocatedSizeKey, .contentModificationDateKey])
+            let bytes = Int64(values?.totalFileAllocatedSize ?? 0)
+            let accessed = values?.contentModificationDate ?? .distantPast
+            candidates.append((url, bytes, accessed))
+        }
+        var total = candidates.reduce(Int64(0)) { $0 + $1.bytes }
+        guard total > maxBytes else { return }
+        candidates.sort { $0.accessed < $1.accessed }
+        for candidate in candidates where total > maxBytes {
+            try? fm.removeItem(at: candidate.url)
+            total -= candidate.bytes
+        }
+    }
+
     public static func open(file: URL, hash: String, count: Int) async throws -> ImageDirectoryComicPageSource {
         try await MainActor.run { try LibraryChanges.begin() }
         do {
@@ -177,6 +235,7 @@ public enum ComicCache {
             }
             let source = ImageDirectoryComicPageSource(directory: target)
             guard source.pageCount > 0 else { throw ComicCacheError.emptyPageDirectory(hash: hash) }
+            markAccessed(hash: hash)
             await MainActor.run { LibraryChanges.end() }
             return source
         } catch {

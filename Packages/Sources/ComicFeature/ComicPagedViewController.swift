@@ -189,6 +189,8 @@ public final class ComicPagerHostController: UIViewController,
     private var slideAnimator: UIViewPropertyAnimator?
     private weak var slideOverlay: UIView?
     private var activeSlideTargetX: CGFloat = 0
+    /// 翻页 / 手势忙时外部 update 只记最新 1 个目标，待提交或中断后再消费，避免替换底层页控制器。
+    private var pendingJump: Int?
     private var lastViewportSize: CGSize = .zero
     private weak var highRefresh: HighRefreshManager?
 
@@ -221,7 +223,9 @@ public final class ComicPagerHostController: UIViewController,
         fatalError("init(coder:) has not been implemented")
     }
 
-    deinit {}
+    deinit {
+        internalScrollView?.panGestureRecognizer.removeTarget(self, action: #selector(handleInternalPan(_:)))
+    }
 
     public override func viewDidLoad() {
         super.viewDidLoad()
@@ -306,6 +310,7 @@ public final class ComicPagerHostController: UIViewController,
         let curlModeChanged = oldConfig.pageTurnStyle != newConfig.pageTurnStyle
 
         guard newConfig.layout.count > 0 else { return }
+        prefetchNeighbors(around: desiredAnchor)
 
         if curlModeChanged {
             syncCurlPager()
@@ -317,6 +322,7 @@ public final class ComicPagerHostController: UIViewController,
         if structuralChanged {
             currentAnchor = desiredAnchor
             isProgrammaticTransition = false
+            pendingJump = nil
             curlCoordinator.clearPendingAndResetPager(clearNeighbors: true)
             let vc = makeSpreadController(anchor: desiredAnchor)
             pageViewController.setViewControllers([vc], direction: .forward, animated: false)
@@ -326,10 +332,12 @@ public final class ComicPagerHostController: UIViewController,
         }
 
         if visualChanged {
-            currentSpreadController?.apply(config: newConfig)
-            // 清空 UIPageViewController 预缓存的左右相邻 VC，让邻页重新应用新清晰度/适配方式/背景。
-            pageViewController.dataSource = nil
-            pageViewController.dataSource = self
+            // 背景、清晰度、适配方式变化后，UIPageViewController 预缓存的邻页也需清空并按新配置重建当前对开页。
+            for vc in pageViewController.viewControllers ?? [] {
+                (vc as? ComicSpreadPageViewController)?.apply(config: newConfig)
+            }
+            let vc = makeSpreadController(anchor: currentAnchor)
+            pageViewController.setViewControllers([vc], direction: .forward, animated: false)
             prefetchNeighbors(around: currentAnchor)
             if let pager = curlCoordinator.pager {
                 pager.clearNeighbors()
@@ -345,6 +353,19 @@ public final class ComicPagerHostController: UIViewController,
             let isAdjacent = desiredAnchor == right || desiredAnchor == left
             let direction: UIPageViewController.NavigationDirection = desiredAnchor == left ? .reverse : .forward
             let shouldAnimate = lastChangeAnimated && newConfig.animatePageTurn && isAdjacent
+            if curlCoordinator.pager?.isTurnBusy == true {
+                if isAdjacent {
+                    pendingJump = desiredAnchor
+                } else {
+                    // 非相邻跳页：先中止在飞的 Metal 拖拽/翻页动画，再一次性切到目标页。
+                    pendingJump = nil
+                    stopActiveSlideTransition()
+                    curlCoordinator.clearPendingAndResetPager(clearNeighbors: false)
+                    transition(to: desiredAnchor, direction: direction, animated: false, notifySwiftUI: false)
+                    if curlCoordinator.isActive { refreshCurlSnapshots(resyncCurrent: true) }
+                }
+                return
+            }
             if shouldAnimate, let pager = curlCoordinator.pager {
                 let forward = desiredAnchor == next
                 let duration = curlCoordinator.metalTurnDuration(
@@ -375,6 +396,7 @@ public final class ComicPagerHostController: UIViewController,
     /// 退出目录页前同步切到目标页并刷新视图树，确保缩放返回快照直接包含目标页画面。
     public func prepareForSnapshot(at page: Int) {
         guard config.layout.count > 0 else { return }
+        pendingJump = nil
         stopActiveSlideTransition()
         curlCoordinator.clearPendingAndResetPager()
         let desiredAnchor = config.layout.pages(at: page).first ?? 0
@@ -383,6 +405,44 @@ public final class ComicPagerHostController: UIViewController,
             if curlCoordinator.isActive { refreshCurlSnapshots(resyncCurrent: true) }
         }
         view.layoutIfNeeded()
+    }
+
+    /// 进度条等外部跳页的专用入口：先停在飞转场与交互手势，再一次到位，避免后续 update 覆盖目标。
+    public func jumpToPage(_ page: Int) {
+        guard config.layout.count > 0 else { return }
+        let desiredAnchor = config.layout.pages(at: page).first ?? 0
+        guard desiredAnchor != currentAnchor else { return }
+        pendingJump = nil
+        stopActiveSlideTransition()
+        curlCoordinator.clearPendingAndResetPager()
+        let direction: UIPageViewController.NavigationDirection = desiredAnchor > currentAnchor ? .forward : .reverse
+        transition(to: desiredAnchor, direction: direction, animated: false, notifySwiftUI: false)
+        if curlCoordinator.isActive { refreshCurlSnapshots(resyncCurrent: true) }
+    }
+
+    private var isTransitionBusy: Bool {
+        isProgrammaticTransition
+            || curlCoordinator.activeCurlTarget != nil
+            || curlCoordinator.pager?.isTurnBusy == true
+    }
+
+    private func consumePendingJump() {
+        guard let jump = pendingJump else { return }
+        pendingJump = nil
+        guard config.layout.count > 0, jump != currentAnchor, !isTransitionBusy else { return }
+        let prev = prevAnchor(from: currentAnchor)
+        let next = nextAnchor(from: currentAnchor)
+        let left = config.rtl ? next : prev
+        let right = config.rtl ? prev : next
+        guard jump == left || jump == right else {
+            let direction: UIPageViewController.NavigationDirection = jump > currentAnchor ? .forward : .reverse
+            transition(to: jump, direction: direction, animated: false, notifySwiftUI: false)
+            if curlCoordinator.isActive { refreshCurlSnapshots(resyncCurrent: true) }
+            return
+        }
+        let direction: UIPageViewController.NavigationDirection = jump == left ? .reverse : .forward
+        transition(to: jump, direction: direction, animated: false, notifySwiftUI: false)
+        if curlCoordinator.isActive { refreshCurlSnapshots(resyncCurrent: true) }
     }
 
     /// 精确采集当前阅读页（单页或双页对开）在屏幕全局坐标系中的真实显示区域与画面，排除上下留白边。
@@ -471,9 +531,10 @@ public final class ComicPagerHostController: UIViewController,
                 animator.addAnimations {
                     overlay.transform = CGAffineTransform(translationX: shiftX, y: 0)
                 }
-                animator.addCompletion { [weak self] _ in
+                animator.addCompletion { [weak self, weak overlay, weak animator] _ in
                     MainActor.assumeIsolated {
-                        self?.finishSlideOverlay(overlay, animator: animator)
+                        guard let self, let overlay else { return }
+                        self.finishSlideOverlay(overlay, animator: animator)
                     }
                 }
                 isProgrammaticTransition = true
@@ -483,14 +544,22 @@ public final class ComicPagerHostController: UIViewController,
             }
 
             isProgrammaticTransition = true
-            pageViewController.setViewControllers([targetVC], direction: direction, animated: true) { [weak self] _ in
+            pageViewController.setViewControllers([targetVC], direction: direction, animated: true) { [weak self] finished in
                 guard let self else { return }
                 self.isProgrammaticTransition = false
+                if !finished, let visible = self.currentSpreadController, visible.anchor != self.currentAnchor {
+                    // 系统动画被外部打断时，以真实可见页回写锚点，避免 currentAnchor 与屏幕不一致。
+                    self.currentAnchor = visible.anchor
+                    self.onPageChanged(visible.anchor)
+                    self.prefetchNeighbors(around: visible.anchor)
+                }
                 if self.curlCoordinator.queuedTurn != nil {
                     // 延后到 completion 回调之外再执行，避免在回调里重入 setViewControllers。
                     DispatchQueue.main.async { [weak self] in
                         self?.drainQueuedTurn()
                     }
+                } else {
+                    self.consumePendingJump()
                 }
             }
         } else {
@@ -513,6 +582,8 @@ public final class ComicPagerHostController: UIViewController,
             DispatchQueue.main.async { [weak self] in
                 self?.drainQueuedTurn()
             }
+        } else {
+            consumePendingJump()
         }
     }
 
@@ -545,9 +616,10 @@ public final class ComicPagerHostController: UIViewController,
         fastAnimator.addAnimations {
             overlay.transform = CGAffineTransform(translationX: targetX, y: 0)
         }
-        fastAnimator.addCompletion { [weak self] _ in
+        fastAnimator.addCompletion { [weak self, weak overlay, weak fastAnimator] _ in
             MainActor.assumeIsolated {
-                self?.finishSlideOverlay(overlay, animator: fastAnimator)
+                guard let self, let overlay else { return }
+                self.finishSlideOverlay(overlay, animator: fastAnimator)
             }
         }
         slideAnimator = fastAnimator
@@ -555,10 +627,14 @@ public final class ComicPagerHostController: UIViewController,
     }
 
     private func stopActiveSlideTransition() {
+        let overlay = slideOverlay
         slideAnimator?.stopAnimation(true)
         slideAnimator = nil
         activeSlideTargetX = 0
-        slideOverlay?.removeFromSuperview()
+        if let overlay {
+            // UIKit 的 stopAnimation(true) 不会回调 completion，显式收尾并消费排队翻页。
+            finishSlideOverlay(overlay, animator: nil)
+        }
         slideOverlay = nil
     }
 
@@ -596,6 +672,7 @@ public final class ComicPagerHostController: UIViewController,
         }
         transition(to: queued.target, direction: direction, animated: animated, notifySwiftUI: queued.notifySwiftUI)
         if curlCoordinator.isActive { refreshCurlSnapshots(resyncCurrent: true) }
+        if !isTransitionBusy { consumePendingJump() }
     }
 
     private func turnPage(forward: Bool, originYRatio: Float? = nil) {
@@ -674,6 +751,7 @@ public final class ComicPagerHostController: UIViewController,
                 activePager.rotate(forward: forward)
                 self.transition(to: target, direction: .forward, animated: false, notifySwiftUI: true, clearQueuedTurn: false)
                 self.refreshCurlSnapshots(resyncCurrent: false, releaseMaskWhenReady: true)
+                self.consumePendingJump()
             },
             onTap: { [weak self] point in
                 self?.handleTapLocation(point)
@@ -681,10 +759,19 @@ public final class ComicPagerHostController: UIViewController,
             onFallbackSwipe: { [weak self] forward in
                 self?.turnPage(forward: forward)
             },
+            onTurnInterrupted: { [weak self] in
+                self?.handleCurlTurnInterrupted()
+            },
             onInstalled: { [weak self] in
                 self?.refreshCurlSnapshots(resyncCurrent: true)
             }
         )
+    }
+
+    private func handleCurlTurnInterrupted() {
+        if curlCoordinator.queuedTurn == nil {
+            consumePendingJump()
+        }
     }
 
     private func refreshCurlSnapshots(resyncCurrent: Bool, releaseMaskWhenReady: Bool = false) {
@@ -749,15 +836,18 @@ public final class ComicPagerHostController: UIViewController,
     ) {
         isProgrammaticTransition = false
         curlCoordinator.queuedTurn = nil
-        guard completed, let visible = currentSpreadController else { return }
-        for prev in previousViewControllers {
-            (prev as? ComicSpreadPageViewController)?.resetZoom()
+        guard let visible = currentSpreadController else { return }
+        if completed {
+            for prev in previousViewControllers {
+                (prev as? ComicSpreadPageViewController)?.resetZoom()
+            }
         }
         if visible.anchor != currentAnchor {
             currentAnchor = visible.anchor
             onPageChanged(visible.anchor)
         }
         prefetchNeighbors(around: visible.anchor)
+        consumePendingJump()
     }
 
     // MARK: - 手势处理
@@ -825,6 +915,14 @@ public final class ComicPagerHostController: UIViewController,
     // MARK: - UIGestureRecognizerDelegate
 
     public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        if gestureRecognizer === singleTapGesture {
+            // Metal 卷页覆盖层自带点击手势：其覆盖区域内的单击交给 pager.onTap 统一处理，避免双层触发。
+            if let pager = curlCoordinator.pager, let touched = touch.view,
+               touched === pager.hostController.view || touched.isDescendant(of: pager.hostController.view) {
+                return false
+            }
+            return true
+        }
         if gestureRecognizer === doubleTapGesture {
             guard config.canZoom, config.doubleTapZoomEnabled else { return false }
             if currentSpreadController?.isZoomed == true { return true }
@@ -860,15 +958,12 @@ public final class ComicPagerHostController: UIViewController,
         }
         if let next = nextAnchor(from: anchor) {
             indices.append(contentsOf: config.layout.pages(at: next))
-            if let nextNext = nextAnchor(from: next) {
-                indices.append(contentsOf: config.layout.pages(at: nextNext))
-            }
         }
         for index in Set(indices) where index >= 0 && index < count {
             let target = ComicPagedSizing.targetPixelSize(
                 for: index,
                 viewport: viewport,
-                isDouble: config.layout.double,
+                isDouble: config.layout.pages(at: index).count > 1,
                 fit: config.fit,
                 displayScale: displayScale,
                 source: source
@@ -1300,11 +1395,12 @@ public final class ComicSpreadPageViewController: UIViewController, UIScrollView
 
         if config.layout.double {
             var missing: [(slot: Int, index: Int, target: CGSize)] = []
+            let isDoubleSpread = pages.count > 1
             for (slot, index) in pages.enumerated() where slot < doubleImageViews.count {
                 let target = ComicPagedSizing.targetPixelSize(
                     for: index,
                     viewport: viewport,
-                    isDouble: true,
+                    isDouble: isDoubleSpread,
                     fit: config.fit,
                     displayScale: displayScale,
                     source: source
@@ -1385,9 +1481,14 @@ public final class ComicSpreadPageViewController: UIViewController, UIScrollView
         errorImageView.isHidden = true
         singleImageView.image = image
         let imageSize = image.size
+        let oldAspect = loadedSingleImageSize.flatMap { $0.height > 0 ? $0.width / $0.height : nil }
+        let newAspect: CGFloat? = imageSize.height > 0 ? imageSize.width / imageSize.height : nil
         if loadedSingleImageSize != imageSize {
             loadedSingleImageSize = imageSize
-            if scrollView.zoomScale <= 1.01 {
+            // 仅当占位图换成正式图后宽高比发生变化时才重排内容，同比例替换保持当前滚动/缩放偏移。
+            if let oldAspect, let newAspect, abs(newAspect - oldAspect) <= 0.005 {
+                // 保持原布局与滚动位置
+            } else if scrollView.zoomScale <= 1.01 {
                 layoutContent(resetZoomScale: false)
             }
         }

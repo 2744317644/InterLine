@@ -14,7 +14,9 @@ public final class LibraryFiles {
         try fm.moveItem(at: staged, to: target)
     }
 
-    public func installBook(_ source: URL, hash: String, format: String, copy: Bool = false) async throws -> Bool {
+    /// 默认复制源文件安装：公开调用方传入的原文件（含测试 fixture）不会被移走；
+    /// 调用方已持有临时副本时可显式传 `copy: false` 走移动路径。
+    public func installBook(_ source: URL, hash: String, format: String, copy: Bool = true) async throws -> Bool {
         try BookStorage.ensureDirectories()
         let target = BookStorage.fileURL(forHash: hash, fileFormat: format)
         if fm.fileExists(atPath: target.path), try await BookStorage.sha256(of: target) == hash { return false }
@@ -30,8 +32,8 @@ public final class LibraryFiles {
         return true
     }
 
-    public func addCover(_ data: Data?, hash: String) -> Bool {
-        let url = BookStorage.coverURL(forHash: hash)
+    public func addCover(_ data: Data?, hash: String, bookID: UUID? = nil) -> Bool {
+        let url = bookID.map { BookStorage.coverURL(for: $0) } ?? BookStorage.coverURL(forHash: hash)
         if fm.fileExists(atPath: url.path) { return true }
         guard let data, !data.isEmpty else { return false }
         do {
@@ -87,7 +89,7 @@ public enum LibraryChanges {
         public var errorDescription: String? { "书架正在处理文件，请稍后重试。" }
     }
 
-    public struct Asset: Hashable, Codable {
+    public struct Asset: Hashable, Codable, Sendable {
         public let hash: String
         public let format: String
 
@@ -139,13 +141,14 @@ public enum LibraryChanges {
            let saved = try? JSONDecoder().decode(Set<Asset>.self, from: bytes) { pending.formUnion(saved) }
         guard !pending.isEmpty else { return }
         CoverImages.invalidate()
-        defer {
+        guard let books = try? ModelContext(container).fetch(FetchDescriptor<Book>()) else {
             if BookStorage.testRoot == nil { defaults.set(try? JSONEncoder().encode(pending), forKey: key) }
+            return
         }
-        guard let books = try? ModelContext(container).fetch(FetchDescriptor<Book>()) else { return }
         let used = Set(books.map { Asset(hash: $0.fileHash, format: $0.fileFormat) })
         let covers = Set(books.map(\.fileHash))
         let comics = Set(books.filter { $0.contentKind == "comic" }.map(\.fileHash))
+        var plan: [(Asset, [URL])] = []
         for asset in pending {
             let hash = asset.hash
             guard hash.count == 64, hash.allSatisfy(\.isHexDigit), ["epub", "pdf", "mobi"].contains(asset.format) else { continue }
@@ -153,12 +156,72 @@ public enum LibraryChanges {
             if !used.contains(asset) { urls.append(BookStorage.fileURL(forHash: hash, fileFormat: asset.format)) }
             if !covers.contains(hash) { urls.append(BookStorage.coverURL(forHash: hash)) }
             if !comics.contains(hash) { urls.append(BookStorage.comicPagesDirectory(forHash: hash)) }
-            do {
-                for url in urls where FileManager.default.fileExists(atPath: url.path) {
-                    try FileManager.default.removeItem(at: url)
+            plan.append((asset, urls))
+        }
+        // CR-351：按书籍 ID 命名的封面由引用它的 Book 决定；已不存在的 bookID 封面直接清理，
+        // 旧版按 hash 命名的封面沿用上面基于资产引用的判定。
+        let liveBookIDs = Set(books.map(\.id.uuidString))
+        var orphanCoverURLs: [URL] = []
+        if let names = try? FileManager.default.contentsOfDirectory(atPath: BookStorage.coversDirectory.path) {
+            for name in names where (name as NSString).pathExtension.lowercased() == "jpg" {
+                let stem = (name as NSString).deletingPathExtension
+                if UUID(uuidString: stem) != nil {
+                    if !liveBookIDs.contains(stem) {
+                        orphanCoverURLs.append(BookStorage.coversDirectory.appendingPathComponent(name))
+                    }
+                } else if !covers.contains(stem) {
+                    orphanCoverURLs.append(BookStorage.coversDirectory.appendingPathComponent(name))
                 }
-                pending.remove(asset)
-            } catch { continue }
+            }
+        }
+        // CR-350：测试根下保持同步清理（断言确定性）；生产路径把磁盘删除移到后台线程，主线程只做引用快照与清理计划。
+        if BookStorage.testRoot != nil {
+            var remaining = pending
+            for (asset, urls) in plan {
+                do {
+                    for url in urls where FileManager.default.fileExists(atPath: url.path) {
+                        try FileManager.default.removeItem(at: url)
+                    }
+                    remaining.remove(asset)
+                } catch { continue }
+            }
+            for url in orphanCoverURLs where FileManager.default.fileExists(atPath: url.path) {
+                try? FileManager.default.removeItem(at: url)
+            }
+            return
+        }
+        if plan.isEmpty && orphanCoverURLs.isEmpty {
+            defaults.set(try? JSONEncoder().encode(pending), forKey: key)
+            return
+        }
+        if plan.isEmpty { defaults.set(try? JSONEncoder().encode(pending), forKey: key) }
+        Task.detached(priority: .utility) {
+            var removed = Set<Asset>()
+            for (asset, urls) in plan {
+                do {
+                    for url in urls where FileManager.default.fileExists(atPath: url.path) {
+                        try FileManager.default.removeItem(at: url)
+                    }
+                    removed.insert(asset)
+                } catch { continue }
+            }
+            for url in orphanCoverURLs where FileManager.default.fileExists(atPath: url.path) {
+                try? FileManager.default.removeItem(at: url)
+            }
+            guard !removed.isEmpty else { return }
+            await MainActor.run {
+                var current = assets
+                if let bytes = defaults.data(forKey: key),
+                   let saved = try? JSONDecoder().decode(Set<Asset>.self, from: bytes) {
+                    current.formUnion(saved)
+                }
+                current.subtract(removed)
+                if current.isEmpty {
+                    defaults.removeObject(forKey: key)
+                } else {
+                    defaults.set(try? JSONEncoder().encode(current), forKey: key)
+                }
+            }
         }
     }
 }

@@ -47,6 +47,8 @@ public final class ComicReaderViewModel {
     public let book: Book
     public let source: ComicPageSource
     public private(set) var currentPageIndex: Int
+    /// 条漫当前页内的偏移比例（0…1），由纵向宿主控制器上报；分页模式归零（CR-338）。
+    public private(set) var currentPageOffsetFraction: Double
     public private(set) var spread: ComicSpread
     public private(set) var atBottom = false
     /// 记录最近一次切页是否要求翻页动画（点击翻页、音量键、自动翻页为 true；缩略图/书签跳转为 false）。
@@ -81,6 +83,7 @@ public final class ComicReaderViewModel {
         self.context = context
         spread = ComicSpread(count: source.pageCount, double: false, coverAlone: false)
         currentPageIndex = max(0, min(book.currentPageIndex, source.pageCount - 1))
+        currentPageOffsetFraction = max(0, min(book.currentPageOffsetFraction ?? 0, 1))
         if let data = book.bookmarkData {
             do {
                 bookmarks = try JSONDecoder().decode([Int].self, from: data)
@@ -106,6 +109,15 @@ public final class ComicReaderViewModel {
         atBottom = false
         lastChangeAnimated = false
         currentPageIndex = layout.pages(at: target).first ?? 0
+        currentPageOffsetFraction = 0
+        scheduleSave()
+    }
+
+    /// 条漫滚动时记录页内偏移比例（用于长图重进后还原位置，CR-338）。
+    public func setOffsetFraction(_ fraction: Double) {
+        let clamped = max(0, min(fraction, 1))
+        guard abs(clamped - currentPageOffsetFraction) > 0.0005 else { return }
+        currentPageOffsetFraction = clamped
         scheduleSave()
     }
 
@@ -231,9 +243,15 @@ public final class ComicReaderViewModel {
 
     public func persist() {
         let progress = visibleProgress
+        let effectivePage = atBottom ? max(pageCount - 1, 0) : currentPageIndex
+        let effectiveFraction: Double? = atBottom ? 1.0 : (spread.double ? nil : currentPageOffsetFraction)
         do {
             if active { session.checkpoint() }
-            try session.save(book: book, context: context, progress: progress, page: currentPageIndex, count: pageCount)
+            try session.save(
+                book: book, context: context, progress: progress,
+                page: effectivePage, count: pageCount,
+                pageOffsetFraction: effectiveFraction
+            )
             saveFailed = false
         } catch { saveFailed = true }
     }

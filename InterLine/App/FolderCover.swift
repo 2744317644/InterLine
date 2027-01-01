@@ -4,26 +4,31 @@ import InterLineCore
 
 /// 只保存封面标识，不把 SwiftData 模型传给后台读图任务。
 struct FolderCoverCycle {
-    private(set) var hashes: [String]
-    private var index: Int
-
-    init(hashes: [String], after current: String? = nil) {
-        self.hashes = hashes
-        index = current.flatMap { hashes.firstIndex(of: $0) }.map { $0 + 1 } ?? 0
+    struct Item: Hashable {
+        let hash: String
+        let bookID: UUID
     }
 
-    var next: String? {
-        hashes.isEmpty ? nil : hashes[index % hashes.count]
+    private(set) var items: [Item]
+    private var index: Int
+
+    init(items: [Item], after current: UUID? = nil) {
+        self.items = items
+        index = current.flatMap { id in items.firstIndex { $0.bookID == id } }.map { $0 + 1 } ?? 0
+    }
+
+    var next: Item? {
+        items.isEmpty ? nil : items[index % items.count]
     }
 
     mutating func advance(loaded: Bool) {
-        guard !hashes.isEmpty else { return }
-        index %= hashes.count
+        guard !items.isEmpty else { return }
+        index %= items.count
         if loaded {
             index += 1
         } else {
             // 备份缺图或文件损坏时跳过，避免在同一轮换中反复读取。
-            hashes.remove(at: index)
+            items.remove(at: index)
         }
     }
 }
@@ -37,25 +42,28 @@ struct FolderCover: View {
 
     private struct Cover {
         let hash: String
+        let bookID: UUID
         let image: UIImage
     }
 
     private struct Playback: Equatable {
-        let hashes: [String]
+        let items: [FolderCoverCycle.Item]
         let active: Bool
     }
 
     var body: some View {
-        let hashes = books.filter(\.hasCover).map(\.fileHash).sorted()
+        let items = books.filter(\.hasCover)
+            .map { FolderCoverCycle.Item(hash: $0.fileHash, bookID: $0.id) }
+            .sorted { $0.bookID.uuidString < $1.bookID.uuidString }
         let playback = Playback(
-            hashes: hashes,
+            items: items,
             active: rotating && phase == .active && !reduceMotion
         )
         let displayed: Cover? = {
-            if let cover, hashes.contains(cover.hash) { return cover }
-            for hash in hashes {
-                if let cached = CoverImages.cached(hash, pixels: 600) {
-                    return Cover(hash: hash, image: cached)
+            if let cover, items.contains(where: { $0.bookID == cover.bookID && $0.hash == cover.hash }) { return cover }
+            for item in items {
+                if let cached = CoverImages.cached(item.hash, bookID: item.bookID, pixels: 600) {
+                    return Cover(hash: item.hash, bookID: item.bookID, image: cached)
                 }
             }
             return nil
@@ -68,7 +76,7 @@ struct FolderCover: View {
                         Image(uiImage: displayed.image)
                             .resizable()
                             .scaledToFill()
-                            .id(displayed.hash)
+                            .id(displayed.bookID)
                             .transition(.opacity)
                     } else {
                         Image(systemName: "rectangle.stack.fill")
@@ -82,26 +90,26 @@ struct FolderCover: View {
 
     @MainActor
     private func play(_ playback: Playback, initial: Cover?) async {
-        if let current = cover, !playback.hashes.contains(current.hash) { cover = nil }
+        if let current = cover, !playback.items.contains(where: { $0.bookID == current.bookID && $0.hash == current.hash }) { cover = nil }
         if cover == nil, let initial { cover = initial }
-        var cycle = FolderCoverCycle(hashes: playback.hashes, after: cover?.hash)
+        var cycle = FolderCoverCycle(items: playback.items, after: cover?.bookID)
         while !Task.isCancelled {
             if cover != nil {
-                guard playback.active, cycle.hashes.count > 1 else { return }
+                guard playback.active, cycle.items.count > 1 else { return }
                 do { try await Task.sleep(for: .seconds(6)) } catch { return }
             }
-            while let hash = cycle.next, hash != cover?.hash {
-                let image = await CoverImages.load(hash, pixels: 600)
+            while let item = cycle.next, item.bookID != cover?.bookID || item.hash != cover?.hash {
+                let image = await CoverImages.load(item.hash, bookID: item.bookID, pixels: 600)
                 guard !Task.isCancelled else { return }
                 cycle.advance(loaded: image != nil)
                 if let image {
                     withAnimation(cover == nil || !playback.active ? nil : .easeInOut(duration: 0.5)) {
-                        cover = Cover(hash: hash, image: image)
+                        cover = Cover(hash: item.hash, bookID: item.bookID, image: image)
                     }
                     break
                 }
             }
-            if cover == nil || cycle.hashes.count <= 1 { return }
+            if cover == nil || cycle.items.count <= 1 { return }
         }
     }
 }

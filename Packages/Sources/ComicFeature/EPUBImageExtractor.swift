@@ -1,5 +1,6 @@
 import Compression
 import Foundation
+import ImageIO
 import InterLineCore
 
 /// ZIP 容器无法解析的具体原因，用来把「无法解析」拆成可定位的说明。
@@ -62,6 +63,7 @@ public enum EPUBArchiveFailure {
 public enum EPUBImageFailure {
     case noImageEntries(totalEntries: Int, sampleNames: [String])
     case imagesUnreadable(candidateCount: Int, samples: [String])
+    case resourceLimitExceeded(reason: String)
 
     /// 面向用户的可读原因。
     public var reason: String {
@@ -70,6 +72,8 @@ public enum EPUBImageFailure {
             return "未在 EPUB 文件中找到漫画图片。"
         case .imagesUnreadable:
             return "EPUB 内的图片全部无法解码。"
+        case .resourceLimitExceeded(let reason):
+            return "EPUB 内的图片超出安全限制：\(reason)"
         }
     }
 
@@ -88,6 +92,8 @@ public enum EPUBImageFailure {
                 text += "；失败示例：\(samples.joined(separator: "；"))"
             }
             return text + "。"
+        case .resourceLimitExceeded(let reason):
+            return "提取预算保护：\(reason)。"
         }
     }
 }
@@ -115,6 +121,12 @@ public enum EPUBComicError: ImportDiagnosticError {
 
 /// 纯 Swift ZIP 解析（仅系统 Compression 框架），把 EPUB 内的图片按书内顺序解压到缓存目录。
 public enum EPUBImageExtractor {
+    /// 解析与提取的资源上限：防止重复引用/重复落盘把几百 KB 的 EPUB 放大成 TB 级缓存。
+    private static let maxSingleEntryBytes = 32 * 1024 * 1024
+    private static let maxExtractedPages = 3000
+    private static let maxTotalWrittenBytes = 1 * 1024 * 1024 * 1024
+    private static let maxDecodablePixelArea: Double = 64_000_000
+
     private struct ZipEntry {
         let name: String
         let method: UInt16
@@ -128,6 +140,8 @@ public enum EPUBImageExtractor {
         case tooLarge(declaredSize: Int)
         case localHeaderOutOfRange(offset: Int, byteCount: Int)
         case badLocalHeaderSignature(offset: Int)
+        case localHeaderMismatch(reason: String)
+        case encryptedEntry
         case payloadOutOfRange(start: Int, size: Int, byteCount: Int)
         case unsupportedMethod(UInt16)
         case storedSizeMismatch(payload: Int, declared: Int)
@@ -142,6 +156,10 @@ public enum EPUBImageExtractor {
                 return "本地文件头偏移 \(offset) 超出文件大小 \(byteCount) 字节"
             case .badLocalHeaderSignature(let offset):
                 return "偏移 \(offset) 处不是本地文件头（0x04034B50）"
+            case .localHeaderMismatch(let reason):
+                return "本地文件头与中央目录不一致：\(reason)"
+            case .encryptedEntry:
+                return "条目已加密，当前解析器不支持"
             case .payloadOutOfRange(let start, let size, let byteCount):
                 return "压缩数据（起点 \(start)，长度 \(size)）超出文件大小 \(byteCount) 字节"
             case .unsupportedMethod(let method):
@@ -177,10 +195,20 @@ public enum EPUBImageExtractor {
             entries.map { (EPUBPageOrder.normalizePath($0.name), $0) },
             uniquingKeysWith: { a, _ in a }
         )
+        // 缓存已解压的章节文档（总预算 32MB），避免重复 itemref 反复 inflate + XMLParser。
+        var chapterCache: [String: Data] = [:]
+        var chapterCacheBytes = 0
+        let maxChapterCacheBytes = 32 * 1024 * 1024
         let order = EPUBPageOrder { name in
             let normalized = EPUBPageOrder.normalizePath(name)
             guard let entry = lookup[normalized], entry.uncompressedSize <= 8 * 1024 * 1024 else { return nil }
-            return extract(entry: entry, from: data)
+            if let cached = chapterCache[normalized] { return cached }
+            guard let extracted = extract(entry: entry, from: data) else { return nil }
+            if chapterCacheBytes + extracted.count <= maxChapterCacheBytes {
+                chapterCache[normalized] = extracted
+                chapterCacheBytes += extracted.count
+            }
+            return extracted
         }
         var images = order.pages
             .map(EPUBPageOrder.normalizePath)
@@ -188,33 +216,52 @@ public enum EPUBImageExtractor {
         if images.isEmpty {
             images = lookup.keys.filter(isImageEntry).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
         }
+        // 同一图片被多个章节重复引用时只保留第一次出现，避免重复解压、重复解码与重复落盘。
+        var seenNames = Set<String>()
+        images = images.filter { seenNames.insert($0).inserted }
         guard !images.isEmpty else {
             throw EPUBComicError.noImages(.noImageEntries(
                 totalEntries: entries.count,
                 sampleNames: Array(lookup.keys.sorted().prefix(5))
-            ))
+                ))
+        }
+        guard images.count <= maxExtractedPages else {
+            throw EPUBComicError.noImages(.resourceLimitExceeded(reason: "图片页数超过上限 \(maxExtractedPages)"))
         }
         try FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
         var urls: [URL] = []
         var pageNumber = 0
         var failures: [String] = []
-        for name in images {
-            try Task.checkCancellation()
-            try autoreleasepool {
-                guard let entry = lookup[name] else { return }
-                switch extractEntry(entry, from: data) {
-                case .success(let bytes) where isImageBytes(bytes):
-                    pageNumber += 1
-                    let ext = (name as NSString).pathExtension.lowercased()
-                    let url = cacheDirectory.appendingPathComponent(String(format: "%06d.%@", pageNumber, ext))
-                    try bytes.write(to: url)
-                    urls.append(url)
-                case .success:
-                    failures.append("\(name)：\(EntryFailure.notImageData.reason)")
-                case .failure(let failure):
-                    failures.append("\(name)：\(failure.reason)")
+        var writtenBytes = 0
+        do {
+            for name in images {
+                try Task.checkCancellation()
+                try autoreleasepool {
+                    guard let entry = lookup[name] else { return }
+                    switch extractEntry(entry, from: data) {
+                    case .success(let bytes) where isDecodableImage(bytes):
+                        guard urls.count < maxExtractedPages,
+                              writtenBytes + bytes.count <= maxTotalWrittenBytes else {
+                            throw EPUBComicError.noImages(.resourceLimitExceeded(
+                                reason: "累计写出超过上限 \(maxTotalWrittenBytes / (1024 * 1024)) MB 或页数超过 \(maxExtractedPages)"
+                            ))
+                        }
+                        pageNumber += 1
+                        let ext = (name as NSString).pathExtension.lowercased()
+                        let url = cacheDirectory.appendingPathComponent(String(format: "%06d.%@", pageNumber, ext))
+                        try bytes.write(to: url)
+                        writtenBytes += bytes.count
+                        urls.append(url)
+                    case .success:
+                        failures.append("\(name)：\(EntryFailure.notImageData.reason)")
+                    case .failure(let failure):
+                        failures.append("\(name)：\(failure.reason)")
+                    }
                 }
             }
+        } catch {
+            try? FileManager.default.removeItem(at: cacheDirectory)
+            throw error
         }
         guard !urls.isEmpty else {
             throw EPUBComicError.noImages(.imagesUnreadable(
@@ -225,8 +272,14 @@ public enum EPUBImageExtractor {
         let cover = order.cover
             .map(EPUBPageOrder.normalizePath)
             .flatMap { lookup[$0] }
-            .flatMap { extract(entry: $0, from: data) }
-            .flatMap { isImageBytes($0) ? $0 : nil }
+            .flatMap { entry -> Data? in
+                autoreleasepool {
+                    guard entry.uncompressedSize <= maxSingleEntryBytes,
+                          let bytes = extract(entry: entry, from: data),
+                          isDecodableImage(bytes) else { return nil }
+                    return bytes
+                }
+            }
         return (urls, cover)
     }
 
@@ -251,6 +304,23 @@ public enum EPUBImageExtractor {
            bytes[0] == 0x52, bytes[1] == 0x49, bytes[2] == 0x46, bytes[3] == 0x46,
            bytes[8] == 0x57, bytes[9] == 0x45, bytes[10] == 0x42, bytes[11] == 0x50 { return true }
         return false
+    }
+
+    /// 除魔数外还验证可解码性、像素面积上限，并抽验缩略图解码（防像素炸弹与「头合法、体垃圾」的假图片）。
+    private static func isDecodableImage(_ data: Data) -> Bool {
+        guard isImageBytes(data),
+              let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let pixelWidth = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue,
+              let pixelHeight = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue,
+              pixelWidth.isFinite, pixelHeight.isFinite, pixelWidth > 0, pixelHeight > 0,
+              pixelWidth * pixelHeight <= maxDecodablePixelArea else { return false }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: 64,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) != nil
     }
 
     private static func readCentralDirectory(_ data: Data) throws -> [ZipEntry] {
@@ -381,7 +451,7 @@ public enum EPUBImageExtractor {
     }
 
     private static func extractEntry(_ entry: ZipEntry, from data: Data) -> Result<Data, EntryFailure> {
-        guard entry.uncompressedSize <= 128 * 1024 * 1024 else {
+        guard entry.uncompressedSize <= maxSingleEntryBytes else {
             return .failure(.tooLarge(declaredSize: entry.uncompressedSize))
         }
         let off = entry.localHeaderOffset
@@ -391,8 +461,23 @@ public enum EPUBImageExtractor {
         guard data.readUInt32LE(at: off) == 0x0403_4B50 else {
             return .failure(.badLocalHeaderSignature(offset: off))
         }
+        let flags = data.readUInt16LE(at: off + 6)
+        guard flags & 0x0001 == 0 else { return .failure(.encryptedEntry) }
+        let localMethod = data.readUInt16LE(at: off + 8)
+        guard localMethod == entry.method else {
+            return .failure(.localHeaderMismatch(reason: "压缩方式 本地 \(localMethod) / 中央目录 \(entry.method)"))
+        }
         let nameLen = Int(data.readUInt16LE(at: off + 26))
         let extraLen = Int(data.readUInt16LE(at: off + 28))
+        guard let localNameData = data.slice(at: off + 30, length: nameLen) else {
+            return .failure(.localHeaderOutOfRange(offset: off, byteCount: data.count))
+        }
+        let localName = String(data: localNameData, encoding: .utf8)
+            ?? String(data: localNameData, encoding: .isoLatin1)
+            ?? ""
+        guard localName == entry.name else {
+            return .failure(.localHeaderMismatch(reason: "文件名 本地 \(localName) / 中央目录 \(entry.name)"))
+        }
         let start = off + 30 + nameLen + extraLen
         let size = entry.compressedSize
         guard size >= 0, start >= 0, start + size <= data.count else {
@@ -410,7 +495,7 @@ public enum EPUBImageExtractor {
         if entry.method == 8 {
             // 多预留 1 字节哨兵，防止解压输出超出声明大小却返回恰好相等而被静默截断。
             let capacity = entry.uncompressedSize + 1
-            var out = [UInt8](repeating: 0, count: capacity)
+            var out = Data(count: capacity)
             let decoded: Int = payload.withUnsafeBytes { (src: UnsafeRawBufferPointer) -> Int in
                 out.withUnsafeMutableBytes { (dst: UnsafeMutableRawBufferPointer) -> Int in
                     guard let srcPtr = src.bindMemory(to: UInt8.self).baseAddress,
@@ -421,7 +506,8 @@ public enum EPUBImageExtractor {
             guard decoded == entry.uncompressedSize else {
                 return .failure(.inflateSizeMismatch(decoded: decoded, declared: entry.uncompressedSize))
             }
-            return .success(Data(out.prefix(decoded)))
+            if decoded < capacity { out.removeSubrange(decoded ..< capacity) }
+            return .success(out)
         }
         return .failure(.unsupportedMethod(entry.method))
     }

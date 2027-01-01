@@ -56,22 +56,28 @@ final class LibraryAndShelfTests: XCTestCase {
         XCTAssertEqual(ShelfSort.recent.ordered(books).map(\.fileHash), ["b", "c", "a"])
     }
     func testFolderCoversWrapAndSkipMissingImages() {
-        var cycle = FolderCoverCycle(hashes: ["a", "missing", "c"], after: "c")
-        XCTAssertEqual(cycle.next, "a")
+        let a = UUID(), missing = UUID(), c = UUID()
+        var cycle = FolderCoverCycle(items: [
+            .init(hash: "a", bookID: a),
+            .init(hash: "missing", bookID: missing),
+            .init(hash: "c", bookID: c)
+        ], after: c)
+        XCTAssertEqual(cycle.next?.bookID, a)
         cycle.advance(loaded: true)
-        XCTAssertEqual(cycle.next, "missing")
+        XCTAssertEqual(cycle.next?.bookID, missing)
         cycle.advance(loaded: false)
-        XCTAssertEqual(cycle.next, "c")
+        XCTAssertEqual(cycle.next?.bookID, c)
         cycle.advance(loaded: true)
-        XCTAssertEqual(cycle.next, "a")
-        XCTAssertEqual(cycle.hashes, ["a", "c"])
+        XCTAssertEqual(cycle.next?.bookID, a)
+        XCTAssertEqual(cycle.items.map(\.bookID), [a, c])
     }
     func testFolderWithOneOrNoUsableCover() {
-        var cycle = FolderCoverCycle(hashes: ["only"], after: "removed")
-        XCTAssertEqual(cycle.next, "only")
+        let only = UUID(), removed = UUID()
+        var cycle = FolderCoverCycle(items: [.init(hash: "only", bookID: only)], after: removed)
+        XCTAssertEqual(cycle.next?.bookID, only)
         cycle.advance(loaded: false)
         XCTAssertNil(cycle.next)
-        XCTAssertNil(FolderCoverCycle(hashes: []).next)
+        XCTAssertNil(FolderCoverCycle(items: []).next)
     }
     func testSearchByTitleOrAuthor() {
         let book = Book(fileHash: "1", title: "星空", author: "Alice", contentKind: "comic")
@@ -306,7 +312,7 @@ final class LibraryAndShelfTests: XCTestCase {
             XCTAssertEqual(updated.isbn, "9780000000000")
             XCTAssertEqual(updated.summary, "新的简介")
             XCTAssertTrue(updated.hasCover)
-            XCTAssertEqual(try Data(contentsOf: BookStorage.coverURL(forHash: hash)), cover)
+            XCTAssertEqual(try Data(contentsOf: BookStorage.coverURL(for: updated.id)), cover)
             let record = try XCTUnwrap(check.fetch(FetchDescriptor<ReadingRecord>()).first)
             XCTAssertEqual(record.bookTitle, "新书名")
             XCTAssertEqual(record.bookAuthor, "新作者")
@@ -357,7 +363,7 @@ final class LibraryAndShelfTests: XCTestCase {
             ))
 
             try BookStorage.ensureDirectories()
-            let coverURL = BookStorage.coverURL(forHash: hash)
+            let coverURL = BookStorage.coverURL(for: book.id)
             let oldCover = Data("old-cover".utf8)
             try oldCover.write(to: coverURL)
 
@@ -1019,5 +1025,82 @@ final class LibraryAndShelfTests: XCTestCase {
         // 同时验证内存测试工厂容器工作正常。
         let inMemory = try InterLineModelContainer.make(inMemory: true)
         XCTAssertEqual(try ModelContext(inMemory).fetch(FetchDescriptor<Book>()).count, 0)
+    }
+
+    // MARK: - CR-351 同一文件内容按书籍 ID 隔离封面
+    func testSameHashBooksKeepIndependentCoversThroughDeleteAndBackup() async throws {
+        try await isolated { _ in
+            let sharedHash = String(repeating: "ab", count: 32)
+            let epubPayload = Data("epub-payload".utf8)
+            let pdfPayload = Data("pdf-payload".utf8)
+            try BookStorage.ensureDirectories()
+            let epubURL = BookStorage.fileURL(forHash: sharedHash, fileFormat: "epub")
+            let pdfURL = BookStorage.fileURL(forHash: sharedHash, fileFormat: "pdf")
+            try epubPayload.write(to: epubURL)
+            try pdfPayload.write(to: pdfURL)
+            defer {
+                try? FileManager.default.removeItem(at: epubURL)
+                try? FileManager.default.removeItem(at: pdfURL)
+            }
+
+            let source = try container()
+            let context = ModelContext(source)
+            let book = Book(
+                fileHash: sharedHash,
+                title: "同一内容的 EPUB",
+                hasCover: true,
+                fileFormat: "epub",
+                contentKind: "book"
+            )
+            let comic = Book(
+                fileHash: sharedHash,
+                title: "同一内容的 PDF 漫画",
+                hasCover: true,
+                fileFormat: "pdf",
+                contentKind: "comic"
+            )
+            context.insert(book)
+            context.insert(comic)
+            let epubCover = solidImage(color: .systemRed).pngData()!
+            let comicCover = solidImage(color: .systemBlue).pngData()!
+            let files = LibraryFiles()
+            XCTAssertTrue(files.addCover(epubCover, hash: sharedHash, bookID: book.id))
+            XCTAssertTrue(files.addCover(comicCover, hash: sharedHash, bookID: comic.id))
+            files.commit()
+            try context.save()
+
+            XCTAssertNotEqual(BookStorage.coverURL(for: book.id), BookStorage.coverURL(for: comic.id))
+            XCTAssertEqual(try Data(contentsOf: BookStorage.coverURL(for: book.id)), epubCover)
+            XCTAssertEqual(try Data(contentsOf: BookStorage.coverURL(for: comic.id)), comicCover)
+
+            let backup = try LibraryBackup(context: context)
+            let directory = try await backup.export()
+            defer { try? FileManager.default.removeItem(at: directory) }
+            XCTAssertEqual(
+                try Data(contentsOf: directory.appendingPathComponent("\(book.id.uuidString).jpg")),
+                epubCover
+            )
+            XCTAssertEqual(
+                try Data(contentsOf: directory.appendingPathComponent("\(comic.id.uuidString).jpg")),
+                comicCover
+            )
+
+            let target = try container()
+            _ = try await LibraryBackup.restore(from: directory, container: target, reloadDefaults: {})
+            let restoredContext = ModelContext(target)
+            let restoredBooks = try restoredContext.fetch(FetchDescriptor<Book>())
+            let restoredBook = try XCTUnwrap(restoredBooks.first { $0.id == book.id })
+            let restoredComic = try XCTUnwrap(restoredBooks.first { $0.id == comic.id })
+            XCTAssertTrue(restoredBook.hasCover)
+            XCTAssertTrue(restoredComic.hasCover)
+            XCTAssertEqual(try Data(contentsOf: BookStorage.coverURL(for: restoredBook.id)), epubCover)
+            XCTAssertEqual(try Data(contentsOf: BookStorage.coverURL(for: restoredComic.id)), comicCover)
+
+            try LibraryChanges.delete(books: [book.id], in: source)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: BookStorage.coverURL(for: book.id).path))
+            XCTAssertTrue(FileManager.default.fileExists(atPath: BookStorage.coverURL(for: comic.id).path))
+            XCTAssertEqual(try Data(contentsOf: BookStorage.coverURL(for: comic.id)), comicCover)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: epubURL.path))
+        }
     }
 }

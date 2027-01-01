@@ -4,18 +4,48 @@ import UIKit
 /// 从缓存目录按文件名顺序读取解包后的漫画图片（MOBI / EPUB 图片包）。
 /// 按展示尺寸用 ImageIO 下采样解码，显著降低单页解码耗时与内存，滚动更顺滑。
 public final class ImageDirectoryComicPageSource: ComicPageSource, @unchecked Sendable {
+    private static let activeLock = NSLock()
+    private static var activeDirectoryNames: Set<String> = []
+
+    /// 当前仍被页面源引用的缓存目录名（即 hash），清理缓存时需要跳过（CR-345）。
+    public static var activeComicCacheDirectories: Set<String> {
+        activeLock.lock()
+        defer { activeLock.unlock() }
+        return activeDirectoryNames
+    }
+
     public let pageCount: Int
     private let fileURLs: [URL]
     private let cache = NSCache<NSString, UIImage>()
-    private let thumbCache = NSCache<NSNumber, UIImage>()
+    private let thumbCache = NSCache<NSString, UIImage>()
     private let sizeCache = NSCache<NSNumber, NSValue>()
     private let lock = NSLock()
-    private var prefetchOperations: [String: Operation] = [:]
+    private let cacheDirectoryName: String
+    private var inFlight: [String: PendingImageDecode] = [:]
+    static let thumbnailBuckets = [64, 128, 256, 512, 1024, 2048]
+
+    private final class PendingImageDecode: @unchecked Sendable {
+        let key: String
+        let operation = BlockOperation()
+        var waiters: [ComicContinuationBox<UIImage?>] = []
+        var isPrefetch = false
+
+        init(key: String) {
+            self.key = key
+        }
+    }
     private let operationQueue: OperationQueue = {
         let queue = OperationQueue()
         queue.name = "com.interline.comic.images"
         queue.maxConcurrentOperationCount = 3
         queue.qualityOfService = .userInitiated
+        return queue
+    }()
+    private let prefetchQueue: OperationQueue = {
+        let queue = OperationQueue()
+        queue.name = "com.interline.comic.prefetch"
+        queue.maxConcurrentOperationCount = 1
+        queue.qualityOfService = .utility
         return queue
     }()
     private let thumbQueue: OperationQueue = {
@@ -27,6 +57,10 @@ public final class ImageDirectoryComicPageSource: ComicPageSource, @unchecked Se
     }()
 
     public init(directory: URL) {
+        cacheDirectoryName = directory.lastPathComponent
+        Self.activeLock.lock()
+        Self.activeDirectoryNames.insert(cacheDirectoryName)
+        Self.activeLock.unlock()
         let fm = FileManager.default
         let urls = (try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
         let imageExtensions: Set<String> = ["jpg", "jpeg", "png", "gif", "webp"]
@@ -42,8 +76,29 @@ public final class ImageDirectoryComicPageSource: ComicPageSource, @unchecked Se
     }
 
     deinit {
+        Self.activeLock.lock()
+        Self.activeDirectoryNames.remove(cacheDirectoryName)
+        Self.activeLock.unlock()
         operationQueue.cancelAllOperations()
+        prefetchQueue.cancelAllOperations()
         thumbQueue.cancelAllOperations()
+    }
+
+    public func preparePageSizes() async -> [CGSize] {
+        let urls = fileURLs
+        return await Task.detached(priority: .utility) { [self] in
+            var sizes: [CGSize] = []
+            sizes.reserveCapacity(urls.count)
+            var index = 0
+            for url in urls {
+                if Task.isCancelled { break }
+                let size = Self.readPixelSize(url: url) ?? CGSize(width: 2, height: 3)
+                sizeCache.setObject(NSValue(cgSize: size), forKey: NSNumber(value: index))
+                sizes.append(size)
+                index += 1
+            }
+            return sizes
+        }.value
     }
 
     public func pageSize(at index: Int) -> CGSize {
@@ -62,17 +117,43 @@ public final class ImageDirectoryComicPageSource: ComicPageSource, @unchecked Se
 
     public func cachedThumbnail(at index: Int) -> UIImage? {
         guard index >= 0, index < fileURLs.count else { return nil }
-        return thumbCache.object(forKey: NSNumber(value: index))
+        for bucket in Self.thumbnailBuckets.reversed() {
+            if let image = thumbCache.object(forKey: thumbnailKey(index: index, bucket: bucket)) {
+                return image
+            }
+        }
+        return nil
+    }
+
+    public func cachedThumbnail(at index: Int, minPixelSize: Int) -> UIImage? {
+        guard index >= 0, index < fileURLs.count else { return nil }
+        let minBucket = Self.thumbnailBucket(for: minPixelSize)
+        for bucket in Self.thumbnailBuckets where bucket >= minBucket {
+            if let image = thumbCache.object(forKey: thumbnailKey(index: index, bucket: bucket)) {
+                return image
+            }
+        }
+        return nil
+    }
+
+    private func thumbnailKey(index: Int, bucket: Int) -> NSString {
+        "\(index)-\(bucket)" as NSString
+    }
+
+    static func thumbnailBucket(for maxPixelSize: Int) -> Int {
+        let clamped = min(max(maxPixelSize, 64), 2048)
+        return thumbnailBuckets.first { $0 >= clamped } ?? 2048
     }
 
     public func thumbnail(at index: Int, maxPixelSize: Int) async -> UIImage? {
         guard index >= 0, index < fileURLs.count else { return nil }
-        let key = NSNumber(value: index)
-        if let cached = thumbCache.object(forKey: key) { return cached }
+        let limit = Self.thumbnailBucket(for: maxPixelSize)
+        if let cached = cachedThumbnail(at: index, minPixelSize: limit) { return cached }
+        let key = thumbnailKey(index: index, bucket: limit)
         let url = fileURLs[index]
-        let limit = max(48, min(maxPixelSize, 240))
         let operation = BlockOperation()
-        operation.queuePriority = .low
+        // 大尺寸预览走独立高优先级，胶片条小图保持低优先级，互不阻塞。
+        operation.queuePriority = limit >= 512 ? .high : .low
         return await withTaskCancellationHandler {
             await withCheckedContinuation { (continuation: CheckedContinuation<UIImage?, Never>) in
                 let box = ComicContinuationBox(continuation)
@@ -81,7 +162,7 @@ public final class ImageDirectoryComicPageSource: ComicPageSource, @unchecked Se
                         box.resume(returning: nil)
                         return
                     }
-                    if let cached = self.thumbCache.object(forKey: key) {
+                    if let cached = self.cachedThumbnail(at: index, minPixelSize: limit) {
                         box.resume(returning: cached)
                         return
                     }
@@ -112,40 +193,52 @@ public final class ImageDirectoryComicPageSource: ComicPageSource, @unchecked Se
         let url = fileURLs[index]
         let maxPixel = maxPixelSize(at: index, targetSize: targetSize, quality: options.quality)
         let trim = options.trimWhiteBorders
-        let operation = BlockOperation()
-        operation.queuePriority = .high
+        let waiterRef = ComicWaiterRef<UIImage?>()
         return await withTaskCancellationHandler {
             await withCheckedContinuation { (continuation: CheckedContinuation<UIImage?, Never>) in
-                let box = ComicContinuationBox(continuation)
-                operation.addExecutionBlock { [weak self, weak operation] in
-                    guard let self, let operation, !operation.isCancelled else {
-                        box.resume(returning: nil)
-                        return
+                let waiter = ComicContinuationBox<UIImage?>(continuation)
+                waiterRef.set(waiter)
+                lock.lock()
+                let pending: PendingImageDecode
+                var shouldStart = false
+                if let existing = inFlight[keyString], !existing.operation.isFinished {
+                    if existing.isPrefetch, !existing.operation.isExecuting, existing.waiters.isEmpty {
+                        existing.operation.cancel()
+                        inFlight.removeValue(forKey: keyString)
+                        let fresh = makeDecode(key: keyString, url: url, maxPixel: maxPixel, trim: trim, isPrefetch: false)
+                        fresh.operation.queuePriority = .high
+                        pending = fresh
+                    } else {
+                        pending = existing
+                        existing.operation.queuePriority = .high
                     }
-                    let nsKey = keyString as NSString
-                    if let cached = self.cache.object(forKey: nsKey) {
-                        box.resume(returning: cached)
-                        return
-                    }
-                    let image = Self.decode(url: url, maxPixelSize: maxPixel, trimWhiteBorders: trim)
-                    if let image {
-                        let cost = Self.cacheCost(of: image)
-                        self.cache.setObject(image, forKey: nsKey, cost: cost)
-                    }
-                    box.resume(returning: image)
+                } else {
+                    let fresh = makeDecode(key: keyString, url: url, maxPixel: maxPixel, trim: trim, isPrefetch: false)
+                    fresh.operation.queuePriority = .high
+                    pending = fresh
+                    shouldStart = true
                 }
-                operation.completionBlock = {
-                    box.resume(returning: nil)
+                if shouldStart {
+                    pending.operation.queuePriority = .high
+                    inFlight[keyString] = pending
                 }
-                if Task.isCancelled {
-                    operation.cancel()
-                    box.resume(returning: nil)
+                pending.waiters.append(waiter)
+                let cancelled = Task.isCancelled
+                if cancelled, inFlight[keyString] === pending {
+                    inFlight.removeValue(forKey: keyString)
+                }
+                lock.unlock()
+                if cancelled {
+                    waiter.resume(returning: nil)
+                    pending.operation.cancel()
                     return
                 }
-                operationQueue.addOperation(operation)
+                if shouldStart {
+                    operationQueue.addOperation(pending.operation)
+                }
             }
         } onCancel: {
-            operation.cancel()
+            waiterRef.resumeIfPending(returning: nil)
         }
     }
 
@@ -158,38 +251,85 @@ public final class ImageDirectoryComicPageSource: ComicPageSource, @unchecked Se
             let maxPixel = maxPixelSize(at: index, targetSize: targetSize, quality: options.quality)
             let trim = options.trimWhiteBorders
             lock.lock()
-            if prefetchOperations[keyString] != nil {
+            if let existing = inFlight[keyString], !existing.operation.isFinished {
                 lock.unlock()
                 continue
             }
-            let op = BlockOperation()
-            op.queuePriority = .low
-            op.addExecutionBlock { [weak self, weak op] in
-                guard let self, let op, !op.isCancelled else { return }
-                if self.cache.object(forKey: key) != nil { return }
-                if let image = Self.decode(url: url, maxPixelSize: maxPixel, trimWhiteBorders: trim) {
-                    let cost = Self.cacheCost(of: image)
-                    self.cache.setObject(image, forKey: key, cost: cost)
-                }
-            }
-            op.completionBlock = { [weak self] in
-                self?.lock.lock()
-                self?.prefetchOperations.removeValue(forKey: keyString)
-                self?.lock.unlock()
-            }
-            prefetchOperations[keyString] = op
-            if prefetchOperations.count > 16 {
-                for (existingKey, existingOp) in prefetchOperations where existingKey != keyString {
-                    if !existingOp.isExecuting {
-                        existingOp.cancel()
-                        prefetchOperations.removeValue(forKey: existingKey)
-                        if prefetchOperations.count <= 16 { break }
+            let pending = makeDecode(key: keyString, url: url, maxPixel: maxPixel, trim: trim, isPrefetch: true)
+            pending.operation.queuePriority = .low
+            inFlight[keyString] = pending
+            if inFlight.count > 16 {
+                for (existingKey, existingPending) in inFlight where existingKey != keyString {
+                    if !existingPending.operation.isExecuting && existingPending.waiters.isEmpty {
+                        existingPending.operation.cancel()
+                        inFlight.removeValue(forKey: existingKey)
+                        if inFlight.count <= 16 { break }
                     }
                 }
             }
             lock.unlock()
-            operationQueue.addOperation(op)
+            prefetchQueue.addOperation(pending.operation)
         }
+    }
+
+    public func cancelPrefetch(indices: [Int]) {
+        guard !indices.isEmpty else { return }
+        let wanted = Set(indices)
+        lock.lock()
+        for (key, pending) in inFlight {
+            guard pending.isPrefetch, !pending.operation.isExecuting, pending.waiters.isEmpty,
+                  !pending.operation.isFinished,
+                  let indexPart = key.split(separator: "-").first, let index = Int(indexPart),
+                  wanted.contains(index) else { continue }
+            pending.operation.cancel()
+            inFlight.removeValue(forKey: key)
+        }
+        lock.unlock()
+    }
+
+    /// 构造一次共享解码任务：主路径（随点随解）与预取路径都通过它创建，保证命中同一 inFlight 表。
+    private func makeDecode(
+        key keyString: String,
+        url: URL,
+        maxPixel: Int,
+        trim: Bool,
+        isPrefetch: Bool
+    ) -> PendingImageDecode {
+        let fresh = PendingImageDecode(key: keyString)
+        fresh.isPrefetch = isPrefetch
+        fresh.operation.addExecutionBlock { [weak self, weak fresh] in
+            guard let self, let fresh, !fresh.operation.isCancelled else { return }
+            let image: UIImage?
+            let nsKey = keyString as NSString
+            if let cached = self.cache.object(forKey: nsKey) {
+                image = cached
+            } else {
+                image = Self.decode(url: url, maxPixelSize: maxPixel, trimWhiteBorders: trim)
+                if let image {
+                    self.cache.setObject(image, forKey: nsKey, cost: Self.cacheCost(of: image))
+                }
+            }
+            self.lock.lock()
+            let waiters = fresh.waiters
+            fresh.waiters.removeAll()
+            self.lock.unlock()
+            for box in waiters { box.resume(returning: image) }
+        }
+        fresh.operation.completionBlock = { [weak self, weak fresh] in
+            guard let self, let fresh else { return }
+            self.lock.lock()
+            let waiters: [ComicContinuationBox<UIImage?>]
+            if self.inFlight[keyString] === fresh {
+                waiters = fresh.waiters
+                fresh.waiters.removeAll()
+                self.inFlight.removeValue(forKey: keyString)
+            } else {
+                waiters = []
+            }
+            self.lock.unlock()
+            for box in waiters { box.resume(returning: nil) }
+        }
+        return fresh
     }
 
     // MARK: - 下采样解码

@@ -36,6 +36,8 @@ public struct ComicThumbnailScrubber: View {
     private var previewImageHeight: CGFloat { isCompact ? 120 : 180 }
     private var previewCardHeight: CGFloat { previewImageHeight + 38 }
     private var previewKey: [Int] { scrubPage.map { previewPages($0) } ?? [] }
+    private var previewMinPixel: Int { Int((previewImageHeight * displayScale * 1.6).rounded(.up)) }
+    private var activeMinPixel: Int { Int((thumbHeight * displayScale * 1.2).rounded(.up)) }
 
     private var displayedPage: Int {
         scrubPage ?? min(max(currentPage, 0), maxIndex)
@@ -168,7 +170,7 @@ public struct ComicThumbnailScrubber: View {
 
     private func activeThumbView(page: Int, sampled: [Int]) -> some View {
         let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
-        let image = source.cachedThumbnail(at: page)
+        let image = source.cachedThumbnail(at: page, minPixelSize: activeMinPixel)
             ?? (activeThumb?.page == page ? activeThumb?.image : nil)
             ?? nearestSampledImage(for: page, in: sampled)
         return ZStack {
@@ -238,7 +240,7 @@ public struct ComicThumbnailScrubber: View {
     }
 
     private func previewImage(for page: Int) -> some View {
-        let image = source.cachedThumbnail(at: page) ?? previewThumbs[page]
+        let image = source.cachedThumbnail(at: page, minPixelSize: previewMinPixel) ?? previewThumbs[page]
         return Group {
             if let image {
                 Image(uiImage: image)
@@ -256,10 +258,10 @@ public struct ComicThumbnailScrubber: View {
 
     @MainActor
     private func loadPreviewThumbnails(for pages: [Int]) async {
-        let maxPixel = Int((previewImageHeight * displayScale * 1.6).rounded(.up))
+        let maxPixel = previewMinPixel
         for page in pages {
             guard !Task.isCancelled else { return }
-            if source.cachedThumbnail(at: page) != nil || previewThumbs[page] != nil { continue }
+            if source.cachedThumbnail(at: page, minPixelSize: maxPixel) != nil || previewThumbs[page] != nil { continue }
             if let image = await source.thumbnail(at: page, maxPixelSize: maxPixel), !Task.isCancelled {
                 previewThumbs[page] = image
             }
@@ -288,11 +290,11 @@ public struct ComicThumbnailScrubber: View {
 
     @MainActor
     private func loadActiveThumbnail(for page: Int) async {
-        if let cached = source.cachedThumbnail(at: page) {
+        let maxPixel = activeMinPixel
+        if let cached = source.cachedThumbnail(at: page, minPixelSize: maxPixel) {
             activeThumb = (page, cached)
             return
         }
-        let maxPixel = Int((thumbHeight * displayScale * 1.2).rounded(.up))
         if let image = await source.thumbnail(at: page, maxPixelSize: maxPixel), !Task.isCancelled {
             activeThumb = (page, image)
         }
@@ -338,6 +340,7 @@ public struct ComicVerticalFilmstripSidebar: View {
 
     private let stripWidth: CGFloat = 42
     private let thumbHeight: CGFloat = 54
+    private var activeMinPixel: Int { Int((thumbHeight * displayScale * 1.6).rounded(.up)) }
 
     private var count: Int { max(source.pageCount, 1) }
     private var maxIndex: Int { max(count - 1, 0) }
@@ -436,7 +439,7 @@ public struct ComicVerticalFilmstripSidebar: View {
     }
 
     private func activeIndicator(page: Int) -> some View {
-        let image = source.cachedThumbnail(at: page)
+        let image = source.cachedThumbnail(at: page, minPixelSize: activeMinPixel)
             ?? (activeThumb?.page == page ? activeThumb?.image : nil)
             ?? stripThumbs[page]
         let shape = RoundedRectangle(cornerRadius: 5, style: .continuous)
@@ -480,11 +483,11 @@ public struct ComicVerticalFilmstripSidebar: View {
 
     @MainActor
     private func loadActiveThumbnail(for page: Int) async {
-        if let cached = source.cachedThumbnail(at: page) {
+        let maxPixel = activeMinPixel
+        if let cached = source.cachedThumbnail(at: page, minPixelSize: maxPixel) {
             activeThumb = (page, cached)
             return
         }
-        let maxPixel = Int((thumbHeight * displayScale * 1.6).rounded(.up))
         if let image = await source.thumbnail(at: page, maxPixelSize: maxPixel), !Task.isCancelled {
             activeThumb = (page, image)
         }
@@ -502,4 +505,3 @@ public struct ComicVerticalFilmstripSidebar: View {
         self.onSelectPage = onSelectPage
     }
 }
-

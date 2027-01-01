@@ -13,33 +13,77 @@ public enum CoverImages {
     private static let colorCache = NSCache<NSString, UIColor>()
     private static let keyLock = NSLock()
     private static var cachedKeysByHash: [String: Set<String>] = [:]
+    private struct InFlight {
+        let id: UUID
+        let task: Task<UIImage?, Never>
+    }
+    /// CR-352：每 hash 单调 generation（外加全局 generation）；invalidate 后早先的解码结果不得回填。
+    private static var generations: [String: Int] = [:]
+    private static var globalGeneration = 0
+    private static var inFlight: [String: InFlight] = [:]
 
-    public static func cached(_ hash: String, pixels: Int) -> UIImage? {
-        cache.object(forKey: "\(hash)-\(pixels)" as NSString)
+    private static func cacheKey(_ hash: String, bookID: UUID?, pixels: Int) -> String {
+        "\(hash)-\(bookID?.uuidString ?? "legacy")-\(pixels)"
     }
 
-    public static func load(_ hash: String, pixels: Int) async -> UIImage? {
-        if let existing = cached(hash, pixels: pixels) { return existing }
-        guard !Task.isCancelled, let image = thumbnail(url: BookStorage.coverURL(forHash: hash), pixels: pixels)
-        else { return nil }
-        let key = "\(hash)-\(pixels)"
-        cache.setObject(image, forKey: key as NSString, cost: pixels * pixels * 4)
+    private static func colorKey(_ hash: String, bookID: UUID?) -> String {
+        "color-\(hash)-\(bookID?.uuidString ?? "legacy")"
+    }
+
+    /// CR-351：同一 hash 的不同书各自有封面；缓存键包含书籍 ID。
+    public static func cached(_ hash: String, bookID: UUID? = nil, pixels: Int) -> UIImage? {
+        cache.object(forKey: cacheKey(hash, bookID: bookID, pixels: pixels) as NSString)
+    }
+
+    public static func load(_ hash: String, bookID: UUID? = nil, pixels: Int) async -> UIImage? {
+        if let existing = cached(hash, bookID: bookID, pixels: pixels) { return existing }
+        guard !Task.isCancelled else { return nil }
+        let key = cacheKey(hash, bookID: bookID, pixels: pixels)
+        let request: (generation: Int, global: Int, id: UUID, task: Task<UIImage?, Never>) = keyLock.withLock {
+            if let existing = inFlight[key] {
+                return (generations[hash] ?? 0, globalGeneration, existing.id, existing.task)
+            }
+            let id = UUID()
+            let url = bookID.flatMap { BookStorage.existingCoverURL(forHash: hash, bookID: $0) }
+                ?? BookStorage.coverURL(forHash: hash)
+            let task = Task.detached(priority: .userInitiated) { () -> UIImage? in
+                guard !Task.isCancelled else { return nil }
+                return thumbnail(url: url, pixels: pixels)
+            }
+            inFlight[key] = InFlight(id: id, task: task)
+            return (generations[hash] ?? 0, globalGeneration, id, task)
+        }
+        let image = await request.task.value
+        keyLock.lock()
+        if let entry = inFlight[key], entry.id == request.id {
+            inFlight.removeValue(forKey: key)
+        }
+        let stillValid = (generations[hash] ?? 0) == request.generation && globalGeneration == request.global
+        keyLock.unlock()
+        guard let image, !Task.isCancelled, stillValid else { return nil }
+        // CR-352：cost 按实际解码像素（含封面真实高宽比）计费，而不是按请求的方形像素估算。
+        let cost = image.cgImage.map { $0.width * $0.height * 4 } ?? (pixels * pixels * 4)
+        cache.setObject(image, forKey: key as NSString, cost: cost)
         keyLock.withLock {
             _ = cachedKeysByHash[hash, default: []].insert(key)
         }
         return image
     }
 
-    public static func cachedAccentColor(_ hash: String) -> UIColor? {
-        colorCache.object(forKey: hash as NSString)
+    public static func cachedAccentColor(_ hash: String, bookID: UUID? = nil) -> UIColor? {
+        colorCache.object(forKey: colorKey(hash, bookID: bookID) as NSString)
     }
 
-    public static func accentColor(forHash hash: String) async -> UIColor? {
-        if let existing = cachedAccentColor(hash) { return existing }
-        guard let image = await load(hash, pixels: 48), !Task.isCancelled,
+    public static func accentColor(forHash hash: String, bookID: UUID? = nil) async -> UIColor? {
+        if let existing = cachedAccentColor(hash, bookID: bookID) { return existing }
+        guard let image = await load(hash, bookID: bookID, pixels: 48), !Task.isCancelled,
               let color = dominantColor(in: image)
         else { return nil }
-        colorCache.setObject(color, forKey: hash as NSString)
+        let key = colorKey(hash, bookID: bookID)
+        colorCache.setObject(color, forKey: key as NSString)
+        keyLock.withLock {
+            _ = cachedKeysByHash[hash, default: []].insert(key)
+        }
         return color
     }
 
@@ -154,12 +198,19 @@ public enum CoverImages {
     public static func invalidate(hash: String? = nil) {
         if let hash {
             keyLock.lock()
+            generations[hash, default: 0] += 1
+            inFlight = inFlight.filter { !$0.key.hasPrefix("\(hash)-") }
             let keys = cachedKeysByHash.removeValue(forKey: hash) ?? []
             keyLock.unlock()
-            for key in keys { cache.removeObject(forKey: key as NSString) }
-            colorCache.removeObject(forKey: hash as NSString)
+            for key in keys {
+                cache.removeObject(forKey: key as NSString)
+                if key.hasPrefix("color-") { colorCache.removeObject(forKey: key as NSString) }
+            }
         } else {
             keyLock.lock()
+            globalGeneration += 1
+            generations.removeAll()
+            inFlight.removeAll()
             cachedKeysByHash.removeAll()
             keyLock.unlock()
             cache.removeAllObjects()
@@ -196,15 +247,16 @@ public struct ShelfCover: View {
     public let icon: String
     public var showsPlaceholderTitle = true
     @Environment(\.displayScale) private var scale
-    @State private var loaded: (hash: String, image: UIImage)?
+    @State private var loaded: (hash: String, bookID: UUID, image: UIImage)?
     @State private var revision = 0
 
     public var body: some View {
         let hash = book.fileHash
+        let bookID = book.id
         let pixels = Int((width * 1.45 * scale).rounded(.up))
-        let key = "\(hash)-\(pixels)-\(book.hasCover)-\(revision)"
-        let image = (book.hasCover ? CoverImages.cached(hash, pixels: pixels) : nil)
-            ?? (book.hasCover && loaded?.hash == hash ? loaded?.image : nil)
+        let key = "\(hash)-\(bookID.uuidString)-\(pixels)-\(book.hasCover)-\(revision)"
+        let image = (book.hasCover ? CoverImages.cached(hash, bookID: bookID, pixels: pixels) : nil)
+            ?? (book.hasCover && loaded?.hash == hash && loaded?.bookID == bookID ? loaded?.image : nil)
         ZStack {
             if let image {
                 Image(uiImage: image).resizable().scaledToFill()
@@ -219,8 +271,8 @@ public struct ShelfCover: View {
             }
         }
         .task(id: key) {
-            guard book.hasCover, let image = await CoverImages.load(hash, pixels: pixels), !Task.isCancelled else { return }
-            loaded = (hash, image)
+            guard book.hasCover, let image = await CoverImages.load(hash, bookID: bookID, pixels: pixels), !Task.isCancelled else { return }
+            loaded = (hash, bookID, image)
         }
         .onReceive(NotificationCenter.default.publisher(for: CoverImages.didInvalidate)) { note in
             if let changed = note.object as? String, changed != hash { return }

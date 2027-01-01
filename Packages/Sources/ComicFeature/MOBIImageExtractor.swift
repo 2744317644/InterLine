@@ -1,16 +1,19 @@
 import Foundation
+import ImageIO
 import InterLineCore
 
 public enum MOBIError: LocalizedError {
     case invalidFile
     case drmProtected
     case noImages
+    case tooLarge
 
     public var errorDescription: String? {
         switch self {
         case .invalidFile: return "无法解析该 MOBI 文件。"
         case .drmProtected: return "暂不支持 DRM 保护的 MOBI"
         case .noImages: return "未在 MOBI 文件中找到漫画图片。"
+        case .tooLarge: return "MOBI 文件中的图片数量或总体积超出安全限制。"
         }
     }
 }
@@ -58,23 +61,28 @@ public enum MOBIImageExtractor {
 
         let type = data.readASCII(at: 60, length: 4) ?? ""
         let creator = data.readASCII(at: 64, length: 4) ?? ""
-        guard type == "BOOK" || creator == "MOBI" else { throw MOBIError.invalidFile }
+        guard type == "BOOK", creator == "MOBI" else { throw MOBIError.invalidFile }
 
         let recordCount = Int(data.readUInt16BE(at: 76))
         guard recordCount > 0, 78 + recordCount * 8 <= data.count else { throw MOBIError.invalidFile }
 
+        let tableEnd = 78 + recordCount * 8
         var offsets: [Int] = []
         offsets.reserveCapacity(recordCount)
         for i in 0 ..< recordCount {
             offsets.append(Int(data.readUInt32BE(at: 78 + i * 8)))
         }
+        guard let firstOffset = offsets.first, firstOffset >= tableEnd, firstOffset <= data.count else {
+            throw MOBIError.invalidFile
+        }
         var ranges: [(start: Int, end: Int)] = []
         ranges.reserveCapacity(recordCount)
         for i in 0 ..< recordCount {
             let start = offsets[i]
-            guard start >= 0, start <= data.count else { throw MOBIError.invalidFile }
+            guard start >= tableEnd, start <= data.count else { throw MOBIError.invalidFile }
             let end = (i + 1 < recordCount) ? offsets[i + 1] : data.count
-            ranges.append((start, min(max(end, start), data.count)))
+            guard end >= start, end <= data.count else { throw MOBIError.invalidFile }
+            ranges.append((start, end))
         }
 
         let record0 = ranges[0]
@@ -98,7 +106,10 @@ public enum MOBIImageExtractor {
         var firstImageIndex: Int?
 
         let mobiStart = r0 + 16
-        if mobiStart + 8 <= record0.end, data.readASCII(at: mobiStart, length: 4) == "MOBI" {
+        guard mobiStart + 8 <= record0.end, data.readASCII(at: mobiStart, length: 4) == "MOBI" else {
+            throw MOBIError.invalidFile
+        }
+        do {
             let headerLength = Int(data.readUInt32BE(at: mobiStart + 4))
 
             if mobiStart + 0x60 <= record0.end {
@@ -184,8 +195,8 @@ public enum MOBIImageExtractor {
         }
         if let boundaryIndex, boundaryIndex + 1 < recordCount {
             let kf8Header = ranges[boundaryIndex + 1]
-            if kf8Header.end - kf8Header.start >= 16,
-               data.readUInt16BE(at: kf8Header.start + 12) != 0 {
+            guard kf8Header.end - kf8Header.start >= 16 else { throw MOBIError.invalidFile }
+            if data.readUInt16BE(at: kf8Header.start + 12) != 0 {
                 throw MOBIError.drmProtected
             }
         }
@@ -196,14 +207,25 @@ public enum MOBIImageExtractor {
             return first + thumbOffset
         }()
 
-        func scanImages(in recordRange: Range<Int>, skipThumb: Bool) -> [(data: Data, ext: String)] {
+        let maxPageCount = 5000
+        let maxExtractedBytes = 512 * 1024 * 1024
+        var extractedBytes = 0
+        var seenRanges = Set<String>()
+        func scanImages(in recordRange: Range<Int>, skipThumb: Bool) throws -> [(data: Data, ext: String)] {
             var collected: [(data: Data, ext: String)] = []
             for i in recordRange {
                 if skipThumb, let thumbRecordIndex, i == thumbRecordIndex { continue }
                 let range = ranges[i]
-                guard range.end > range.start,
-                      let slice = data.slice(at: range.start, length: range.end - range.start),
+                guard range.end > range.start else { continue }
+                let key = "\(range.start)-\(range.end)"
+                guard seenRanges.insert(key).inserted else { continue }
+                guard let slice = data.slice(at: range.start, length: range.end - range.start),
                       let ext = imageType(of: slice) else { continue }
+                guard collected.count < maxPageCount,
+                      extractedBytes + slice.count <= maxExtractedBytes else {
+                    throw MOBIError.tooLarge
+                }
+                extractedBytes += slice.count
                 collected.append((slice, ext))
             }
             return collected
@@ -214,15 +236,15 @@ public enum MOBIImageExtractor {
         var images: [(data: Data, ext: String)] = []
         if let boundaryIndex {
             let kf8Images = (boundaryIndex + 1 < recordCount)
-                ? scanImages(in: (boundaryIndex + 1) ..< recordCount, skipThumb: false)
+                ? try scanImages(in: (boundaryIndex + 1) ..< recordCount, skipThumb: false)
                 : []
             if !kf8Images.isEmpty {
                 images = kf8Images
             } else if searchStart >= 1 && searchStart < boundaryIndex {
-                images = scanImages(in: searchStart ..< boundaryIndex, skipThumb: true)
+                images = try scanImages(in: searchStart ..< boundaryIndex, skipThumb: true)
             }
         } else if searchStart >= 1 && searchStart < recordCount {
-            images = scanImages(in: searchStart ..< recordCount, skipThumb: true)
+            images = try scanImages(in: searchStart ..< recordCount, skipThumb: true)
         }
         guard !images.isEmpty else { throw MOBIError.noImages }
 
@@ -248,12 +270,17 @@ public enum MOBIImageExtractor {
 
         var imageURLs: [URL] = []
         imageURLs.reserveCapacity(images.count)
-        for (idx, image) in images.enumerated() {
-            try Task.checkCancellation()
-            let name = String(format: "%06d.%@", idx + 1, image.ext)
-            let url = cacheDirectory.appendingPathComponent(name)
-            try image.data.write(to: url)
-            imageURLs.append(url)
+        do {
+            for (idx, image) in images.enumerated() {
+                try Task.checkCancellation()
+                let name = String(format: "%06d.%@", idx + 1, image.ext)
+                let url = cacheDirectory.appendingPathComponent(name)
+                try image.data.write(to: url)
+                imageURLs.append(url)
+            }
+        } catch {
+            try? fm.removeItem(at: cacheDirectory)
+            throw error
         }
 
         let titleCandidate = (exthTitle ?? fullName)?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -286,6 +313,11 @@ public enum MOBIImageExtractor {
     }
 
     private static func imageType(of data: Data) -> String? {
+        guard let ext = magicImageType(of: data), isDecodableImage(data) else { return nil }
+        return ext
+    }
+
+    private static func magicImageType(of data: Data) -> String? {
         let bytes = [UInt8](data.prefix(12))
         if bytes.count >= 3, bytes[0] == 0xFF, bytes[1] == 0xD8, bytes[2] == 0xFF {
             return "jpg"
@@ -306,5 +338,21 @@ public enum MOBIImageExtractor {
             return "webp"
         }
         return nil
+    }
+
+    /// 除魔数外还验证可解码性与像素面积上限，防止「合法头 + 垃圾体」或像素炸弹进入缓存。
+    private static func isDecodableImage(_ data: Data) -> Bool {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let pixelWidth = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue,
+              let pixelHeight = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue,
+              pixelWidth.isFinite, pixelHeight.isFinite, pixelWidth > 0, pixelHeight > 0,
+              pixelWidth * pixelHeight <= 64_000_000 else { return false }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: 64,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) != nil
     }
 }

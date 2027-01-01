@@ -152,6 +152,11 @@ public enum DiagnosticsLog {
     private static let enabledKey = "reading.curl.log.enabled"
     private static let maxRingLines = 1500
     private static let maxFileBytes = 2_000_000
+    /// CR-349：磁盘读写/轮转/清理统一收敛到同一串行队列，调用线程（含主线程翻页路径）只入队不落盘。
+    private static let ioQueue = DispatchQueue(label: "com.interline.diagnostics.io", qos: .utility)
+    private static var diskHandle: FileHandle?
+    private static var diskHandleURL: URL?
+    private static var diskBytes = 0
     private static let lock = NSLock()
     private static var ringBuffer: [String] = []
 
@@ -182,7 +187,10 @@ public enum DiagnosticsLog {
         lock.unlock()
 
         if persist {
-            appendToDisk(line + "\n")
+            let payload = Data((line + "\n").utf8)
+            ioQueue.async {
+                appendToDisk(payload)
+            }
         }
     }
 
@@ -190,11 +198,14 @@ public enum DiagnosticsLog {
         lock.lock()
         ringBuffer.removeAll(keepingCapacity: false)
         lock.unlock()
-        let fm = FileManager.default
-        try? fm.removeItem(at: fileURL)
-        try? fm.removeItem(at: fileURL.deletingLastPathComponent().appendingPathComponent("interline-diag.1.log"))
-        try? fm.removeItem(at: legacyFileURL)
-        try? fm.removeItem(at: legacyFileURL.deletingLastPathComponent().appendingPathComponent("curl-diag.1.log"))
+        ioQueue.sync {
+            closeDiskHandle()
+            let fm = FileManager.default
+            try? fm.removeItem(at: fileURL)
+            try? fm.removeItem(at: fileURL.deletingLastPathComponent().appendingPathComponent("interline-diag.1.log"))
+            try? fm.removeItem(at: legacyFileURL)
+            try? fm.removeItem(at: legacyFileURL.deletingLastPathComponent().appendingPathComponent("curl-diag.1.log"))
+        }
     }
 
     /// 导出可分享的完整诊断报告文件（临时目录下带时间戳文件名，含环境摘要 + 自动异常分析 + 原始事件流）。
@@ -248,13 +259,14 @@ public enum DiagnosticsLog {
     }
 
     public static func collectRecentEvents() -> [String] {
-        var diskLines: [String] = []
-        let fm = FileManager.default
         let rotated = fileURL.deletingLastPathComponent().appendingPathComponent("interline-diag.1.log")
-        for candidate in [rotated, legacyFileURL, fileURL] where fm.fileExists(atPath: candidate.path) {
-            if let text = try? String(contentsOf: candidate, encoding: .utf8) {
-                diskLines.append(contentsOf: text.split(whereSeparator: \.isNewline).map(String.init))
+        let diskLines: [String] = ioQueue.sync {
+            var lines: [String] = []
+            // 轮转文件在前、当前文件在后；旧版 curl-diag.log 也按上限截尾读取，避免整份读入大文件。
+            for candidate in [rotated, legacyFileURL, fileURL] {
+                lines.append(contentsOf: readTailLines(of: candidate, maxBytes: maxFileBytes + 256 * 1024))
             }
+            return lines
         }
         lock.lock()
         let memLines = ringBuffer
@@ -290,24 +302,62 @@ public enum DiagnosticsLog {
         return formatter.string(from: Date())
     }
 
-    private static func appendToDisk(_ line: String) {
-        lock.lock()
-        defer { lock.unlock() }
+    /// 只在 ioQueue 上调用：常驻 FileHandle 追加，避免每条日志反复 open/seek/close。
+    private static func appendToDisk(_ data: Data) {
         let url = fileURL
-        let data = Data(line.utf8)
-        if let handle = try? FileHandle(forWritingTo: url) {
-            defer { try? handle.close() }
-            _ = try? handle.seekToEnd()
-            try? handle.write(contentsOf: data)
+        let fm = FileManager.default
+        if diskHandle == nil || diskHandleURL != url {
+            closeDiskHandle()
+            if !fm.fileExists(atPath: url.path) {
+                try? fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                fm.createFile(atPath: url.path, contents: nil)
+            }
+            if let handle = try? FileHandle(forWritingTo: url) {
+                diskHandle = handle
+                diskHandleURL = url
+                diskBytes = (try? handle.seekToEnd()).map { Int($0) } ?? 0
+            }
+        }
+        if let handle = diskHandle, diskHandleURL == url {
+            if (try? handle.write(contentsOf: data)) != nil {
+                diskBytes += data.count
+            } else {
+                closeDiskHandle()
+                return
+            }
         } else {
             try? data.write(to: url)
+            diskBytes = (try? fm.attributesOfItem(atPath: url.path)[.size] as? Int) ?? data.count
         }
-        if let size = try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int,
-           size > maxFileBytes {
+        if diskBytes > maxFileBytes {
+            closeDiskHandle()
             let old = url.deletingLastPathComponent().appendingPathComponent("interline-diag.1.log")
-            try? FileManager.default.removeItem(at: old)
-            try? FileManager.default.moveItem(at: url, to: old)
+            try? fm.removeItem(at: old)
+            try? fm.moveItem(at: url, to: old)
+            diskBytes = 0
         }
+    }
+
+    private static func closeDiskHandle() {
+        try? diskHandle?.close()
+        diskHandle = nil
+        diskHandleURL = nil
+    }
+
+    /// 容错读取文件尾部：非 UTF-8 字节不再导致整份日志丢失，且最多只读入 maxBytes。
+    private static func readTailLines(of url: URL, maxBytes: Int) -> [String] {
+        guard FileManager.default.fileExists(atPath: url.path),
+              let handle = try? FileHandle(forReadingFrom: url) else { return [] }
+        defer { try? handle.close() }
+        guard let end = try? handle.seekToEnd() else { return [] }
+        let start = end > UInt64(maxBytes) ? end - UInt64(maxBytes) : 0
+        guard (try? handle.seek(toOffset: start)) != nil,
+              let data = try? handle.readToEnd(), !data.isEmpty else { return [] }
+        var text = String(decoding: data, as: UTF8.self)
+        if start > 0, let newline = text.firstIndex(of: "\n") {
+            text = String(text[text.index(after: newline)...])
+        }
+        return text.split(whereSeparator: \.isNewline).map(String.init)
     }
 }
 

@@ -4,7 +4,7 @@ import UIKit
 
 /// 沙盒内文件布局：
 /// Application Support/Books/<sha256>.<ext>（epub / pdf / mobi）
-/// Application Support/Covers/<sha256>.jpg
+/// Application Support/Covers/<bookID>.jpg（旧版为 <sha256>.jpg，读取时兼容回退）
 /// Caches/ComicPages/<sha256>/（漫画图片缓存目录）
 public enum BookStorage {
     @TaskLocal public static var testRoot: URL? = nil
@@ -43,6 +43,22 @@ public enum BookStorage {
 
     public static func coverURL(forHash hash: String) -> URL {
         coversDirectory.appendingPathComponent("\(safeComponent(hash, fallback: "invalid")).jpg")
+    }
+
+    /// 每本书独立封面文件：同一 hash 以书籍/漫画两种身份导入时不会互相覆盖。
+    public static func coverURL(for bookID: UUID) -> URL {
+        coversDirectory.appendingPathComponent("\(bookID.uuidString).jpg")
+    }
+
+    /// 读取封面时优先取按书 ID 存储的新路径；没有时回退到旧版按 hash 存储的路径。
+    public static func existingCoverURL(forHash hash: String, bookID: UUID? = nil) -> URL? {
+        let fm = FileManager.default
+        if let bookID {
+            let current = coverURL(for: bookID)
+            if fm.fileExists(atPath: current.path) { return current }
+        }
+        let legacy = coverURL(forHash: hash)
+        return fm.fileExists(atPath: legacy.path) ? legacy : nil
     }
 
     /// 把标识规范成单个安全路径组件，阻止旧数据或外部数据中的分隔符/`..` 逃逸出存储目录。
@@ -93,13 +109,22 @@ public enum BookStorage {
 
     /// 批量导入时在主线程之外逐个读取文件，SwiftData 操作仍由导入器在主线程处理。
     public static func sha256(of url: URL) async throws -> String {
-        let handle = try FileHandle(forReadingFrom: url)
-        defer { try? handle.close() }
-
-        var hasher = SHA256()
-        while let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty {
-            hasher.update(data: chunk)
+        let task = Task.detached(priority: .userInitiated) { () throws -> String in
+            try Task.checkCancellation()
+            let handle = try FileHandle(forReadingFrom: url)
+            defer { try? handle.close() }
+            var hasher = SHA256()
+            while true {
+                try Task.checkCancellation()
+                guard let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty else { break }
+                hasher.update(data: chunk)
+            }
+            return hasher.finalize().map { String(format: "%02x", $0) }.joined()
         }
-        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        return try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            task.cancel()
+        }
     }
 }

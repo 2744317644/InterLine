@@ -15,6 +15,8 @@ public struct LibraryBackup: Codable, Sendable {
         public let progress: Double
         public let locator, bookmarks, preferences: Data?
         public var bangumiSubjectID: Int? = nil
+        public var bangumiMatchConfirmed: Bool? = nil
+        public var bangumiMatchSource: String? = nil
         public var seriesIndex: String? = nil
         public var subjects: String? = nil
 
@@ -49,6 +51,8 @@ public struct LibraryBackup: Codable, Sendable {
             bookmarks = book.bookmarkData
             preferences = book.readingPreferences
             bangumiSubjectID = book.bangumiSubjectID
+            bangumiMatchConfirmed = book.bangumiMatchConfirmed
+            bangumiMatchSource = book.bangumiMatchSource
         }
     }
 
@@ -63,6 +67,8 @@ public struct LibraryBackup: Codable, Sendable {
         public var platform: String? = nil
         public var bangumiScore: Double? = nil
         public var bangumiSubjectID: Int? = nil
+        public var bangumiMatchConfirmed: Bool? = nil
+        public var bangumiMatchSource: String? = nil
 
     public init(
         id: UUID,
@@ -74,7 +80,9 @@ public struct LibraryBackup: Codable, Sendable {
         publisher: String? = nil,
         platform: String? = nil,
         bangumiScore: Double? = nil,
-        bangumiSubjectID: Int? = nil
+        bangumiSubjectID: Int? = nil,
+        bangumiMatchConfirmed: Bool? = nil,
+        bangumiMatchSource: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -86,6 +94,8 @@ public struct LibraryBackup: Codable, Sendable {
         self.platform = platform
         self.bangumiScore = bangumiScore
         self.bangumiSubjectID = bangumiSubjectID
+        self.bangumiMatchConfirmed = bangumiMatchConfirmed
+        self.bangumiMatchSource = bangumiMatchSource
     }
     }
 
@@ -363,7 +373,9 @@ public struct LibraryBackup: Codable, Sendable {
                 publisher: $0.publisher,
                 platform: $0.platform,
                 bangumiScore: $0.bangumiScore,
-                bangumiSubjectID: $0.bangumiSubjectID
+                bangumiSubjectID: $0.bangumiSubjectID,
+                bangumiMatchConfirmed: $0.bangumiMatchConfirmed,
+                bangumiMatchSource: $0.bangumiMatchSource
             )
         }
         records = try context.fetch(FetchDescriptor<ReadingRecord>()).map {
@@ -382,9 +394,10 @@ public struct LibraryBackup: Codable, Sendable {
                 if !fm.fileExists(atPath: destination.path) {
                     try fm.copyItem(at: BookStorage.fileURL(forHash: item.hash, fileFormat: item.format), to: destination)
                 }
-                let cover = BookStorage.coverURL(forHash: item.hash)
-                let copy = root.appendingPathComponent(cover.lastPathComponent)
-                if fm.fileExists(atPath: cover.path), !fm.fileExists(atPath: copy.path) {
+                // CR-351：备份封面按条目的书籍 ID 命名，同一 hash 的不同书各自独立。
+                let copy = root.appendingPathComponent("\(item.id.uuidString).jpg")
+                if let cover = BookStorage.existingCoverURL(forHash: item.hash, bookID: item.id),
+                   !fm.fileExists(atPath: copy.path) {
                     try fm.copyItem(at: cover, to: copy)
                 }
             }
@@ -518,17 +531,23 @@ public struct LibraryBackup: Codable, Sendable {
             let changed = try await files.installBook(stagedBook,
                                                       hash: item.hash, format: item.format, copy: true)
             if changed && !newIDs.contains(item.id) { repaired += 1 }
-            let cover = try Self.stagedURL(in: directory, name: item.hash + ".jpg")
-            if FileManager.default.fileExists(atPath: cover.path) {
+            // 新备份为 <bookID>.jpg；旧备份为 <hash>.jpg，两种都接受。
+            let coverCandidates = ["\(item.id.uuidString).jpg", item.hash + ".jpg"]
+            let coverName = coverCandidates.first {
+                FileManager.default.fileExists(atPath: directory.appendingPathComponent($0).path)
+            }
+            if let coverName {
+                let cover = try Self.stagedURL(in: directory, name: coverName)
                 let info = try cover.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
                 guard info.isRegularFile == true, info.isSymbolicLink != true else { throw CocoaError(.fileReadCorruptFile) }
-                if !FileManager.default.fileExists(atPath: BookStorage.coverURL(forHash: item.hash).path) {
-                    guard files.addCover(try Data(contentsOf: cover), hash: item.hash) else { throw CocoaError(.fileWriteUnknown) }
+                let targetBookID = existingByID[item.id]?.id ?? existingByKey[item.key]?.id ?? item.id
+                if !FileManager.default.fileExists(atPath: BookStorage.coverURL(for: targetBookID).path) {
+                    guard files.addCover(try Data(contentsOf: cover), hash: item.hash, bookID: targetBookID) else { throw CocoaError(.fileWriteUnknown) }
                 }
             }
         }
         for book in existing {
-            book.hasCover = FileManager.default.fileExists(atPath: BookStorage.coverURL(forHash: book.fileHash).path)
+            book.hasCover = BookStorage.existingCoverURL(forHash: book.fileHash, bookID: book.id) != nil
         }
         var folders = Dictionary(uniqueKeysWithValues: try context.fetch(FetchDescriptor<BookFolder>()).map { ($0.id, $0.contentKind) })
         for folder in backup.folders where folders[folder.id] == nil {
@@ -544,7 +563,9 @@ public struct LibraryBackup: Codable, Sendable {
                 publisher: folder.publisher,
                 platform: folder.platform,
                 bangumiScore: folder.bangumiScore,
-                bangumiSubjectID: folder.bangumiSubjectID
+                bangumiSubjectID: folder.bangumiSubjectID,
+                bangumiMatchConfirmed: folder.bangumiMatchConfirmed,
+                bangumiMatchSource: folder.bangumiMatchSource
             ))
         }
         var inserted: [UUID: Book] = [:]
@@ -553,12 +574,14 @@ public struct LibraryBackup: Codable, Sendable {
                             language: item.language, writingDirection: item.direction, layoutType: item.layout,
                             addedAt: item.added, lastOpenedAt: item.opened, locatorJSON: item.locator,
                             totalProgression: item.progress,
-                            hasCover: FileManager.default.fileExists(atPath: BookStorage.coverURL(forHash: item.hash).path),
+                            hasCover: FileManager.default.fileExists(atPath: BookStorage.coverURL(for: item.id).path),
                             finishedAt: item.finished, folderID: item.folder.flatMap { folders[$0] == item.kind ? $0 : nil },
                             fileFormat: item.format, contentKind: item.kind, currentPageIndex: item.page, pageCount: item.count,
                             series: item.series, seriesIndex: item.seriesIndex, publisher: item.publisher,
                             publishDate: item.publishDate, isbn: item.isbn, subjects: item.subjects,
-                            summary: item.summary, bangumiSubjectID: item.bangumiSubjectID)
+                            summary: item.summary, bangumiSubjectID: item.bangumiSubjectID,
+                            bangumiMatchConfirmed: item.bangumiMatchConfirmed,
+                            bangumiMatchSource: item.bangumiMatchSource)
             book.bookmarkData = item.bookmarks
             book.readingPreferences = item.preferences
             context.insert(book)

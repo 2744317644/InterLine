@@ -96,8 +96,10 @@ public struct ComicImporter {
             language = result.language
             coverData = result.cover
         }
-        let hasCover = files.addCover(coverData, hash: hash)
+        let bookID = UUID()
+        let hasCover = files.addCover(coverData, hash: hash, bookID: bookID)
         let book = Book(
+            id: bookID,
             fileHash: hash,
             title: title,
             author: author,

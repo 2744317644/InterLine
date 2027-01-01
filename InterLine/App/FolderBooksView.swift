@@ -40,7 +40,7 @@ struct FolderBooksView: View {
     /// 当前居中的卷 id：增删书籍后用它保持浏览位置，而不是跳回「上次阅读卷」。
     @State private var fanCenteredID: UUID?
     @State private var backdropImage: UIImage?
-    @State private var backdropHash: String?
+    @State private var backdropBookID: UUID?
     @State private var coverRevision = 0
     @State private var deleteFeedback = 0
 
@@ -62,7 +62,7 @@ struct FolderBooksView: View {
         return fanBooks[min(max(fanIndex, 0), fanBooks.count - 1)]
     }
     private var backdropKey: String {
-        "\(fanCenterBook?.fileHash ?? "")-\(fanCenterBook?.hasCover ?? false)-\(coverRevision)"
+        "\(fanCenterBook?.id.uuidString ?? "")-\(fanCenterBook?.fileHash ?? "")-\(fanCenterBook?.hasCover ?? false)-\(coverRevision)"
     }
     private var currentFolder: BookFolder? { folders.first { $0.id == folderID } }
     private var displayName: String { currentFolder?.name ?? folderName }
@@ -130,7 +130,7 @@ struct FolderBooksView: View {
                 return
             }
             backdropImage = nil
-            backdropHash = nil
+            backdropBookID = nil
             coverRevision += 1
         }
         .appSensoryFeedback(.selection, trigger: selectionFeedback)
@@ -425,7 +425,7 @@ struct FolderBooksView: View {
                     .blur(radius: 40, opaque: true)
                     .scaleEffect(1.25)
                     // 换卷时按 id 重建并交叉淡化：原地替换 Image 内容不是可动画属性，否则背景会硬切。
-                    .id(backdropHash)
+                    .id(backdropBookID)
                     .transition(.opacity)
             } else {
                 LinearGradient(
@@ -444,7 +444,7 @@ struct FolderBooksView: View {
         }
         .clipped()
         .allowsHitTesting(false)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: backdropHash)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: backdropBookID)
     }
 
     private var grid: some View {
@@ -661,16 +661,17 @@ struct FolderBooksView: View {
 
     @MainActor
     private func loadBackdrop() async {
-        guard let hash = fanCenterBook?.fileHash else {
+        guard let book = fanCenterBook, book.hasCover else {
             backdropImage = nil
-            backdropHash = nil
+            backdropBookID = nil
             return
         }
-        if backdropHash == hash, backdropImage != nil { return }
-        let image = await CoverImages.load(hash, pixels: 600)
+        let bookID = book.id
+        if backdropBookID == bookID, backdropImage != nil { return }
+        let image = await CoverImages.load(book.fileHash, bookID: bookID, pixels: 600)
         guard !Task.isCancelled else { return }
         backdropImage = image
-        backdropHash = hash
+        backdropBookID = bookID
     }
 
     private func open(_ book: Book) {

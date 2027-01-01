@@ -461,7 +461,11 @@ private final class ComicBookmarksGridController: UIViewController,
     private lazy var collectionView = UICollectionView(frame: .zero, collectionViewLayout: flowLayout)
     private var lastLayoutWidth: CGFloat = 0
     private var hasPositionedInitialPage = false
-    private var prefetchTasks: [Int: Task<Void, Never>] = [:]
+    private final class ComicPrefetchToken {
+        let page: Int
+        init(page: Int) { self.page = page }
+    }
+    private var prefetchTasks: [Int: (token: ComicPrefetchToken, task: Task<Void, Never>)] = [:]
 
     init(
         source: ComicPageSource,
@@ -496,8 +500,8 @@ private final class ComicBookmarksGridController: UIViewController,
     }
 
     deinit {
-        for task in prefetchTasks.values {
-            task.cancel()
+        for entry in prefetchTasks.values {
+            entry.task.cancel()
         }
     }
 
@@ -572,6 +576,15 @@ private final class ComicBookmarksGridController: UIViewController,
         isShowingBookmarksTab = newIsBookmarksTab
 
         if slotsChanged {
+            let newPages = Set(newSlots.compactMap { $0 }.flatMap(\.pages))
+            let stalePages = prefetchTasks.keys.filter { !newPages.contains($0) }
+            for page in stalePages {
+                prefetchTasks[page]?.task.cancel()
+                prefetchTasks[page] = nil
+            }
+            if !stalePages.isEmpty {
+                source.cancelPrefetch(indices: stalePages)
+            }
             collectionView.reloadData()
             collectionView.layoutIfNeeded()
             if tabChanged {
@@ -781,10 +794,14 @@ private final class ComicBookmarksGridController: UIViewController,
             guard let spread = slots[indexPath.item] else { continue }
             for page in spread.pages {
                 guard source.cachedThumbnail(at: page) == nil, prefetchTasks[page] == nil else { continue }
-                prefetchTasks[page] = Task { [weak self] in
+                let token = ComicPrefetchToken(page: page)
+                let task = Task { [weak self] in
                     _ = await self?.source.thumbnail(at: page, maxPixelSize: maxPixel)
-                    self?.prefetchTasks[page] = nil
+                    if self?.prefetchTasks[page]?.token === token {
+                        self?.prefetchTasks[page] = nil
+                    }
                 }
+                prefetchTasks[page] = (token, task)
             }
         }
     }
@@ -793,7 +810,7 @@ private final class ComicBookmarksGridController: UIViewController,
         for indexPath in indexPaths where indexPath.item >= 0 && indexPath.item < slots.count {
             guard let spread = slots[indexPath.item] else { continue }
             for page in spread.pages {
-                prefetchTasks[page]?.cancel()
+                prefetchTasks[page]?.task.cancel()
                 prefetchTasks[page] = nil
             }
         }

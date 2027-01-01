@@ -541,7 +541,7 @@ struct BookDetailScreen: View {
     }
 
     private func loadAccent() async {
-        guard book.hasCover, let color = await CoverImages.accentColor(forHash: book.fileHash) else { return }
+        guard book.hasCover, let color = await CoverImages.accentColor(forHash: book.fileHash, bookID: book.id) else { return }
         accent = color
     }
 

@@ -20,7 +20,7 @@ public enum ImageCentering {
         box-sizing: border-box !important;
         margin: 0 !important;
         width: 100% !important;
-        min-height: 100vh !important;
+        min-height: 100% !important;
     }
     html.\(pageClass) body > * {
         max-width: 100% !important;
@@ -32,7 +32,7 @@ public enum ImageCentering {
     html.\(pageClass) body picture {
         display: block !important;
         max-width: 100% !important;
-        max-height: 100vh !important;
+        max-height: 100% !important;
         width: auto !important;
         height: auto !important;
         object-fit: contain !important;
@@ -41,14 +41,14 @@ public enum ImageCentering {
     html.\(pageClass) body svg {
         display: block !important;
         max-width: 100% !important;
-        max-height: 100vh !important;
+        max-height: 100% !important;
         margin: 0 auto !important;
     }
     /* 竖排滚动时 Readium 给根元素设置了自动宽度和左右留白。用单个视口
        容纳整张图，避免图片按高度撑宽文档、横滑被页内滚动抢走。 */
     html.\(pageClass).interline-single-art {
-        width: 100vw !important;
-        height: 100vh !important;
+        width: 100% !important;
+        height: 100% !important;
         padding: 0 !important;
         columns: auto !important;
     }
@@ -57,7 +57,6 @@ public enum ImageCentering {
         max-width: none !important;
         max-height: none !important;
         padding: 0 !important;
-        overflow: clip !important;
     }
     html.\(pageClass) body .interline-art-wrapper {
         display: contents !important;
@@ -67,9 +66,9 @@ public enum ImageCentering {
         position: absolute !important;
         inset: 0 !important;
         width: 100% !important;
-        height: 100vh !important;
+        height: 100% !important;
         max-width: 100% !important;
-        max-height: 100vh !important;
+        max-height: 100% !important;
         object-fit: contain !important;
         box-sizing: border-box !important;
         padding: 0 !important;
@@ -149,9 +148,14 @@ public enum ImageCentering {
                 let clear = 0, dark = 0;
                 for (let i = 0; i < pixels.length; i += 4) {
                     if (pixels[i + 3] < 16) clear++;
-                    if (pixels[i + 3] > 64 && Math.max(pixels[i], pixels[i+1], pixels[i+2]) < 90) dark++;
+                    if (pixels[i + 3] > 64) {
+                        const maxC = Math.max(pixels[i], pixels[i+1], pixels[i+2]);
+                        const minC = Math.min(pixels[i], pixels[i+1], pixels[i+2]);
+                        // 只把低饱和的暗色笔画视为墨水；透明底彩插的深色描边不应被提亮。
+                        if (maxC < 90 && maxC - minC <= 40) dark++;
+                    }
                 }
-                if (clear < size * size / 2 || dark < 4) return;
+                if (clear < size * size / 2 || dark < size * size * 0.02) return;
 
                 // 用 RGB 之和生成浅灰色蒙版，只提亮接近黑色的部分。
                 // atop 保留原图透明度和抗锯齿边缘，不反转彩色字和白字。
@@ -181,11 +185,16 @@ public enum ImageCentering {
                 document.documentElement.classList.add(pageClass);
                 const artwork = document.body.querySelectorAll('img, svg');
                 if (artwork.length === 1 && artwork[0].matches('img, svg[viewBox]')) {
-                    document.documentElement.classList.add('interline-single-art');
                     const art = artwork[0];
-                    art.classList.add('interline-art');
-                    for (let parent = art.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
-                        parent.classList.add('interline-art-wrapper');
+                    // 链接图片 / 图片热点图需要保留原生点击盒，跳过绝对定位与 display:contents 改造。
+                    const linked = !!art.closest('a[href]') || !!art.getAttribute('usemap')
+                        || !!document.body.querySelector('map, area');
+                    if (!linked) {
+                        document.documentElement.classList.add('interline-single-art');
+                        art.classList.add('interline-art');
+                        for (let parent = art.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
+                            parent.classList.add('interline-art-wrapper');
+                        }
                     }
                 }
                 document.body.querySelectorAll('img, svg image').forEach(image => {

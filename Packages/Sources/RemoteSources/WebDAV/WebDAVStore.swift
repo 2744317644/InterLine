@@ -569,19 +569,20 @@ public final class WebDAVStore: ObservableObject, ReadingSyncTriggering {
                 uploadedBooks += 1
             }
 
-            let coverURL = BookStorage.coverURL(forHash: item.hash)
-            let coverName = coverURL.lastPathComponent
-            let localCoverSize = Self.fileSize(of: coverURL, fm: fm)
-            if fm.fileExists(atPath: coverURL.path),
-               existingCovers[coverName] != localCoverSize {
-                try await uploadVerified(
-                    client: client,
-                    fileURL: coverURL,
-                    to: WebDAVServer.joinPath(coversDir, child: coverName),
-                    localSize: localCoverSize,
-                    parentDir: coversDir,
-                    contentType: "image/jpeg"
-                )
+            // CR-351：云端封面名使用书籍 ID，旧版 hash 命名仍然保留在清单之外，恢复时兼容回退。
+            if let coverURL = BookStorage.existingCoverURL(forHash: item.hash, bookID: item.id) {
+                let coverName = "\(item.id.uuidString).jpg"
+                let localCoverSize = Self.fileSize(of: coverURL, fm: fm)
+                if existingCovers[coverName] != localCoverSize {
+                    try await uploadVerified(
+                        client: client,
+                        fileURL: coverURL,
+                        to: WebDAVServer.joinPath(coversDir, child: coverName),
+                        localSize: localCoverSize,
+                        parentDir: coversDir,
+                        contentType: "image/jpeg"
+                    )
+                }
             }
         }
 
@@ -726,18 +727,27 @@ public final class WebDAVStore: ObservableObject, ReadingSyncTriggering {
             }
             stagedEntryIDs.insert(item.id)
 
-            let coverName = "\(item.hash).jpg"
-            let stagedCover = try LibraryBackup.stagedURL(in: stagingDir, name: coverName)
-            let localCover = BookStorage.coverURL(forHash: item.hash)
-            if fm.fileExists(atPath: localCover.path) {
+            let primaryCoverName = "\(item.id.uuidString).jpg"
+            let legacyCoverName = "\(item.hash).jpg"
+            let stagedCover = try LibraryBackup.stagedURL(in: stagingDir, name: primaryCoverName)
+            if let localCover = BookStorage.existingCoverURL(forHash: item.hash, bookID: item.id) {
                 if !fm.fileExists(atPath: stagedCover.path) {
                     try? fm.copyItem(at: localCover, to: stagedCover)
                 }
             } else {
-                try? await client.downloadFile(
-                    at: WebDAVServer.joinPath(coversDir, child: coverName),
-                    to: stagedCover
-                )
+                do {
+                    try await client.downloadFile(
+                        at: WebDAVServer.joinPath(coversDir, child: primaryCoverName),
+                        to: stagedCover
+                    )
+                } catch {
+                    if Task.isCancelled { throw CancellationError() }
+                    let stagedLegacy = try LibraryBackup.stagedURL(in: stagingDir, name: legacyCoverName)
+                    try? await client.downloadFile(
+                        at: WebDAVServer.joinPath(coversDir, child: legacyCoverName),
+                        to: stagedLegacy
+                    )
+                }
             }
         }
 

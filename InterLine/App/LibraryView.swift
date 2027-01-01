@@ -803,14 +803,15 @@ private struct LastReadCard: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var loaded: (hash: String, color: UIColor)?
+    @State private var loaded: (hash: String, bookID: UUID, color: UIColor)?
     @State private var revision = 0
 
     var body: some View {
         let hash = book.fileHash
-        let key = "\(hash)-\(book.hasCover)-\(revision)"
-        let accent = (book.hasCover ? CoverImages.cachedAccentColor(hash) : nil)
-            ?? (book.hasCover && loaded?.hash == hash ? loaded?.color : nil)
+        let bookID = book.id
+        let key = "\(hash)-\(bookID.uuidString)-\(book.hasCover)-\(revision)"
+        let accent = (book.hasCover ? CoverImages.cachedAccentColor(hash, bookID: bookID) : nil)
+            ?? (book.hasCover && loaded?.hash == hash && loaded?.bookID == bookID ? loaded?.color : nil)
 
         let progress = min(1, max(0, book.totalProgression))
         let author = book.author.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -848,8 +849,8 @@ private struct LastReadCard: View {
         .accessibilityLabel("继续阅读《\(book.title)》")
         .accessibilityValue(subtitle)
         .task(id: key) {
-            guard book.hasCover, let color = await CoverImages.accentColor(forHash: hash), !Task.isCancelled else { return }
-            loaded = (hash, color)
+            guard book.hasCover, let color = await CoverImages.accentColor(forHash: hash, bookID: bookID), !Task.isCancelled else { return }
+            loaded = (hash, bookID, color)
         }
         .onReceive(NotificationCenter.default.publisher(for: CoverImages.didInvalidate)) { note in
             if let changed = note.object as? String, changed != hash { return }
