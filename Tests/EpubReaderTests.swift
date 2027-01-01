@@ -6,10 +6,7 @@ import WebKit
 import XCTest
 @testable import InterLine
 @testable import InterLineCore
-@testable import CurlEngine
-@testable import ComicFeature
 @testable import EpubFeature
-@testable import RemoteSources
 
 /// EPUB 阅读引擎、彩底装帧保护、阅读方向、分页测算、目录索引与画布浮层保护测试（对应 InterLine/Reader/Engine/）。
 @MainActor

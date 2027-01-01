@@ -2,7 +2,6 @@ import Foundation
 import QuartzCore
 import ReadiumShared
 import UIKit
-import InterLineCore
 import CurlEngine
 
 /// 卷页引擎同步与预捕获状态机（从 `ReaderViewModel` 抽离）：

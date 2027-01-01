@@ -3,8 +3,6 @@ import SwiftData
 import XCTest
 @testable import InterLine
 @testable import InterLineCore
-@testable import CurlEngine
-@testable import ComicFeature
 @testable import EpubFeature
 @testable import RemoteSources
 

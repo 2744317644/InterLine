@@ -1,6 +1,5 @@
 import Metal
 import UIKit
-import InterLineCore
 import CurlEngine
 
 /// 漫画分页模式的 Metal 卷页快照合成器：

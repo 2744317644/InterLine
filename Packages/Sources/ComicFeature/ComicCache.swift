@@ -2,7 +2,6 @@ import Foundation
 import ImageIO
 import UIKit
 import InterLineCore
-import CurlEngine
 
 /// 漫画缓存目录校验失败的具体原因。
 public enum ComicCacheError: ImportDiagnosticError {

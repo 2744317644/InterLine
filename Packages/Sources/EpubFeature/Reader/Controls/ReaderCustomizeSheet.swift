@@ -1,7 +1,6 @@
 import SwiftUI
 import UIKit
 import InterLineCore
-import CurlEngine
 
 public enum ReaderCustomizeRoute: Hashable {
     case fontPicker

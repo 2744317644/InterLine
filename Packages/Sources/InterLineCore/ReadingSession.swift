@@ -91,9 +91,5 @@ public final class ReadingSession {
         }
     }
 
-    public init(
-        start: Date? = nil
-    ) {
-        self.start = start
-    }
+    public init() {}
 }

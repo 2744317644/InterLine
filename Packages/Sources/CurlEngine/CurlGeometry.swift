@@ -1,6 +1,5 @@
 import UIKit
 import simd
-import InterLineCore
 
 /// 传给 Metal 卷页着色器的统一参数块（与 Metal `CurlUniforms` 内存布局 1:1 对齐，总长 80 字节）。
 public struct CurlUniforms {

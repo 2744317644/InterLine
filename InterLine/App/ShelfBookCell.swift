@@ -1,9 +1,6 @@
 import SwiftUI
 import InterLineCore
-import CurlEngine
-import ComicFeature
 import EpubFeature
-import RemoteSources
 
 /// 封面底部渐变标题与进度条叠层：首页书架（书籍/漫画/文件夹）与系列详情页共用，保持完全一致的视觉呈现。
 struct ShelfCoverTitleOverlay: View {

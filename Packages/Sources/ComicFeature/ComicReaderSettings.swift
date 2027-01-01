@@ -3,7 +3,6 @@ import Foundation
 import SwiftUI
 import UIKit
 import InterLineCore
-import CurlEngine
 
 public enum ComicLayoutMode: String, Codable, CaseIterable, Identifiable {
     case single

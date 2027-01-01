@@ -3,7 +3,6 @@ import PDFKit
 import SwiftData
 import UIKit
 import InterLineCore
-import CurlEngine
 
 public enum ComicImportError: LocalizedError {
     case unsupportedFormat

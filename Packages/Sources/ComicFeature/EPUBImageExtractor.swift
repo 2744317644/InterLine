@@ -1,7 +1,6 @@
 import Compression
 import Foundation
 import InterLineCore
-import CurlEngine
 
 /// ZIP 容器无法解析的具体原因，用来把「无法解析」拆成可定位的说明。
 public enum EPUBArchiveFailure {

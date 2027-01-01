@@ -1,6 +1,5 @@
 import InterLineCore
 import SwiftUI
-import CurlEngine
 
 /// 电子书 HUD：展示当前页码/位置、百分比、电量与时间。
 public struct ReaderHUD: View {

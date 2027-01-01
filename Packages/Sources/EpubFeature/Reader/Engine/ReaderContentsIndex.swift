@@ -1,7 +1,5 @@
 import Foundation
 import ReadiumShared
-import InterLineCore
-import CurlEngine
 
 public enum ReaderContentsIndex {
     /// 同一 XHTML 可以包含多个章节，优先匹配锚点与标题，避免整页同时高亮。

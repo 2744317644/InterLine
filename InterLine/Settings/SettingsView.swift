@@ -1,6 +1,5 @@
 import SwiftUI
 import InterLineCore
-import CurlEngine
 import ComicFeature
 import EpubFeature
 import RemoteSources

@@ -92,11 +92,5 @@ public struct PageTurnPaceTracker: Equatable, Sendable {
         lo + (hi - lo) * t
     }
 
-    public init(
-        lastTapTime: CFTimeInterval? = nil,
-        smoothedInterval: TimeInterval? = nil
-    ) {
-        self.lastTapTime = lastTapTime
-        self.smoothedInterval = smoothedInterval
-    }
+    public init() {}
 }

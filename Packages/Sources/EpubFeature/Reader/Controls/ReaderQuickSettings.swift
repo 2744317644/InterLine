@@ -1,7 +1,6 @@
 import SwiftUI
 import UIKit
 import InterLineCore
-import CurlEngine
 
 /// 主题色卡：用纸色与墨色直接呈现效果，系统主题用明暗对半表示跟随外观。
 public struct ReaderThemeSwatches: View {

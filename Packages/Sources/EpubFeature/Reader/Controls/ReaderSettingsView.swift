@@ -1,7 +1,6 @@
 import SwiftUI
 import UIKit
 import InterLineCore
-import CurlEngine
 
 public struct ImportedFontsView: View {
     @EnvironmentObject private var store: ReaderSettingsStore

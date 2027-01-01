@@ -1,7 +1,6 @@
 import Foundation
 import ReadiumShared
 import InterLineCore
-import CurlEngine
 
 /// 将 Readium `Locator` 反序列化桥接隔离在阅读引擎层，使 `InterLine/Library/Book.swift` 保持纯 Foundation + SwiftData 零第三方依赖。
 extension Book {

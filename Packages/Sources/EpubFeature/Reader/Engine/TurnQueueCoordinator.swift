@@ -1,6 +1,5 @@
 import Foundation
 import InterLineCore
-import CurlEngine
 
 /// 连续点击翻页队列与节奏调度协调器（从 `ReaderViewModel` 抽离）：
 /// 管理单槽覆盖待播队列、`PageTurnPaceTracker` 无级节奏跟踪、在途 `turnTask`

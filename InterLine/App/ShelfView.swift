@@ -3,7 +3,6 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 import InterLineCore
-import CurlEngine
 import ComicFeature
 import EpubFeature
 import RemoteSources

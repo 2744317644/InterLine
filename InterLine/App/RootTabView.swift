@@ -2,7 +2,6 @@ import SwiftData
 import SwiftUI
 import UniformTypeIdentifiers
 import InterLineCore
-import CurlEngine
 import ComicFeature
 import EpubFeature
 import RemoteSources
@@ -17,10 +16,6 @@ struct RootTabView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @EnvironmentObject private var readerSettings: ReaderSettingsStore
-    @EnvironmentObject private var comics: ComicSettingsStore
-    @EnvironmentObject private var interaction: ReaderInteractionStore
-    @EnvironmentObject private var highRefresh: HighRefreshManager
     @EnvironmentObject private var webdav: WebDAVStore
     @EnvironmentObject private var cloud: CloudDriveStore
     @AppStorage("app.theme") private var theme = "auto"

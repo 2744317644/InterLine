@@ -2,8 +2,6 @@ import Charts
 import SwiftUI
 import UIKit
 import InterLineCore
-import CurlEngine
-import ComicFeature
 import EpubFeature
 import RemoteSources
 

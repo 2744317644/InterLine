@@ -1,8 +1,6 @@
 import ReadiumNavigator
 import SwiftUI
 import UIKit
-import InterLineCore
-import CurlEngine
 
 /// 承载 EPUBNavigatorViewController 的容器。
 /// CJK 开关切换会重建 navigator，容器负责热替换子控制器；同时被动监听页面上的滑动翻页/滚动手势以自动收起工具栏。

@@ -232,13 +232,11 @@ public struct ShelfCover: View {
         book: Book,
         width: CGFloat,
         icon: String,
-        showsPlaceholderTitle: Bool = true,
-        loaded: (hash: String, image: UIImage)? = nil
+        showsPlaceholderTitle: Bool = true
     ) {
         self.book = book
         self.width = width
         self.icon = icon
         self.showsPlaceholderTitle = showsPlaceholderTitle
-        self.loaded = loaded
     }
 }

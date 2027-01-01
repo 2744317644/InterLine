@@ -1,5 +1,4 @@
 import Foundation
-import InterLineCore
 
 /// 脱离 UIKit 与 Metal 的纯卷页物理数值核心（可直接在毫秒级纯 Swift 单元测试中确定性验证）。
 public enum CurlPhysicsMath {
