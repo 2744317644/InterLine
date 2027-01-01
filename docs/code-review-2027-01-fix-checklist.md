@@ -811,6 +811,15 @@
     6. **漫画与阅读器控制器交互**：`ComicPagerHostController`（测试里只实例化断言纯函数配置）补转场 `finished == false` 锚点对账、Metal 拖拽中外部 `update`、双页含封面 `targetPixelSize` 与快照缓存键一致、开启双击放大后边缘单击延迟；MOBI 非单调偏移、ZIP 累计预算/坏魔数主体/本地头与中央目录不一致（对应 CR-224、CR-304、CR-328~337、CR-301/302）。
     7. **设置取消状态机**：初始独立→切非独立改全局→取消；面板改完下滑 vs 点 × 一致性；非独立子 Store 在 `shared` 外部 `reloadFromDefaults` 后立即跟随且不反向写回（对应 CR-201~204）。
   - 验收：按类落地，Xcode/CI 全量测试通过。
+  - 进展（2027-01-02）：
+    - 第 1 类：`CurlEngineTests.testCurlSyncInvalidateResumesPendingTurnContinuationAndTimeoutWaiters` 等已覆盖 continuation 配对与超时恢复（`e37b129` 等）。
+    - 第 2 类：`LibraryAndShelfTests` 已有同 hash 书合并/0 记录/幂等/字体失败回滚/WebDAV 恢复端到端用例；快照 nil 键清旧值与 `.part` 重传待补。
+    - 第 3 类：`CloudDriveTests.testAliyunListRefreshesRotatedTokenOnAccessTokenExpired`、`testSelectDrivePersistsSelectionAndReReadsSession` 及刷新合并用例已覆盖核心；多实例交错刷新待补。
+    - 第 4 类：新增 `WebDAVTests.testXMLParserPreservesPercentLiteralHrefsDedupesResponsesAndIgnoresForeignNamespaces`（`4734fa3`）；真实 `URLSessionWebDAVTransport`/Digest/Retry-After 超大值待补。
+    - 第 5 类：新增 `SettingsAndStatsTests.testDiagnosticsLogFileRotationAndConcurrentRead`（`8ba5137`）；跨时区 `day` 拆分已有 `testSessionSplitsAtMidnightAndRetryDoesNotDoubleCount`。
+    - 第 6 类：新增 `ComicReaderTests.testMOBINonMonotonicRecordOffsetRejectedWithoutCacheArtifacts`（`bce36a1`）；ZIP 累计预算/坏魔数/本地头不一致、控制器 `finished == false` 对账、双击延迟待补。
+    - 第 7 类：新增 `ReaderControlsTests.testReaderSettingsDraftCancelRevertsIndependentSwitchAndGlobalPreferenceChanges`（`d6e6c22`），加上原有 `testReaderSettingsStoreFollowsSharedChangesAndDrafts`/`testAppConfigStoreDraftsDoNotWriteUntilCommit`；下滑与点 × 的 UI 一致性待真机/模拟器验证。
+    - 备注：以上新增用例均已通过本地 `swiftc -parse`；因 GitHub Actions 队列拥堵，CI 全量实测结果待跑出后补记。
 
 - [x] **CR-507 [低·S] 偏好键覆盖测试改为遍历 `AppConfigKeys` 全集减显式不备份集合**（来源：§5.2 #7；与 §4 联动总表）
   - 内容：`Tests/UIToolkitTests.swift:283-408` 目前手列键名白名单，建议遍历 `AppConfigKeys` 注册全集减去显式声明的不备份集合（设计排除项：`reading.brightness`、`library.detailOnOpen` 等设备本地状态需注释/文档说明，见 `AppConfigStore.swift:123` 注释只标了 `shelf.sort/filter` 不备份、UI 无提示）。
