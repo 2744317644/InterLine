@@ -1341,6 +1341,48 @@ final class CurlEngineTests: XCTestCase {
         XCTAssertFalse(vc.gestureRecognizer(double, shouldBeRequiredToFailBy: single))
     }
 
+    /// CR-506：UIPageViewController 转场结束后宿主以可见 controller 的 anchor 对账，
+    /// 取消转场（finished/transitionCompleted 为 false）时也只上报可见页变化一次。
+    func testPagerDidFinishAnimatingReconcilesVisibleControllerAnchor() throws {
+        let source = CurlTestComicSource(colors: [.red, .blue, .green])
+        let config = ComicPagerConfig(
+            layout: ComicSpread(count: 3, double: false, coverAlone: false),
+            rtl: false,
+            fit: "完整显示",
+            doubleTapZoomEnabled: false,
+            doubleZoom: 2.0,
+            renderOptions: ComicPageRenderOptions(),
+            background: .white,
+            pageTurnStyle: .slide,
+            edgeRatio: 0.3,
+            tapZones: ReaderTapZoneLayout()
+        )
+        var reported: [Int] = []
+        let host = ComicPagerHostController(
+            source: source,
+            initialPage: 0,
+            config: config,
+            onPageChanged: { reported.append($0) },
+            onToggleChrome: {},
+            onHideChrome: {}
+        )
+        host.loadViewIfNeeded()
+        host.view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        host.view.layoutIfNeeded()
+        let pager = try XCTUnwrap(host.children.compactMap { $0 as? UIPageViewController }.first)
+        let current = try XCTUnwrap(pager.viewControllers?.first as? ComicSpreadPageViewController)
+        XCTAssertEqual(current.anchor, 0)
+        let pending = try XCTUnwrap(host.pageViewController(pager, viewControllerAfter: current) as? ComicSpreadPageViewController)
+        XCTAssertEqual(pending.anchor, 1)
+        // 用户手势中途转向：UIKit 留下了待显示页可见，但 transitionCompleted == false。
+        pager.setViewControllers([pending], direction: .forward, animated: false)
+        host.pageViewController(pager, didFinishAnimating: false, previousViewControllers: [current], transitionCompleted: false)
+        XCTAssertEqual(reported, [1], "取消转场后应把宿主页码对账到可见页并上报一次")
+        // 同一可见页再次收到 finished 回调不应重复上报。
+        host.pageViewController(pager, didFinishAnimating: true, previousViewControllers: [current], transitionCompleted: true)
+        XCTAssertEqual(reported, [1])
+    }
+
     func testBackgroundGuardThermalProfileAndMipmapPipeline() throws {
         // 1. 前后台 MetalExecutionGuard 拦截验证：退后台时拒绝任何 GPU 提交，回前台恢复。
         let guardObj = MetalExecutionGuard()
