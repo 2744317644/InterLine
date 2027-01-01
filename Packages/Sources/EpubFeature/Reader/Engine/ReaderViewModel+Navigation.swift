@@ -33,7 +33,7 @@ extension ReaderViewModel {
             let style = settingsStore.settings.resolvedPageTurnStyle
             // slide 也自管边缘点击：Readium 内置边缘翻页在动画期间会忽略点击，连点会丢。
             if style == .curl || style == .fastFade || style == .slide, bounds.width > 0 {
-                let edgeRatio = UserDefaults.standard.object(forKey: "reading.edge") as? Double ?? 0.3
+                let edgeRatio = UserDefaults.standard.object(forKey: AppConfigKeys.readingEdge.rawKey) as? Double ?? AppConfigKeys.readingEdge.defaultValue
                 let xRatio = Double(point.x / bounds.width)
                 let isRTL = navigator.presentation.readingProgression == .rtl
                 if xRatio <= edgeRatio {

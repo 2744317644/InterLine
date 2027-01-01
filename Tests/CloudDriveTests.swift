@@ -259,7 +259,6 @@ final class CloudDriveTests: XCTestCase {
         XCTAssertEqual(code.deviceCode, "dc")
         XCTAssertEqual(code.userCode, "UC12")
         XCTAssertEqual(code.verificationURL.absoluteString, "https://openapi.baidu.com/oauth/2.0/device")
-        XCTAssertEqual(code.qrcodeURL?.absoluteString, "https://openapi.baidu.com/qr")
         XCTAssertEqual(code.expiresIn, 300)
         XCTAssertEqual(code.interval, 5)
 

@@ -154,7 +154,7 @@ public struct LibraryBackup: Codable, Sendable {
 
         public static func capture(from defaults: UserDefaults = .standard) -> PreferencesSnapshot {
             PreferencesSnapshot(
-                readerSettings: defaults.data(forKey: "reader.settings.v2"),
+                readerSettings: defaults.data(forKey: AppConfigKeys.readerSettingsV2.rawKey),
                 comicSettings: defaults.data(forKey: "comic.settings.v1"),
                 tapZones: defaults.data(forKey: "reader.tapZones.v1"),
                 comicTapZones: defaults.data(forKey: "reader.tapZones.comic.v1"),
@@ -190,7 +190,7 @@ public struct LibraryBackup: Codable, Sendable {
             func restore<T>(_ value: T?, _ key: String) {
                 if let value { defaults.set(value, forKey: key) } else { defaults.removeObject(forKey: key) }
             }
-            restore(readerSettings, "reader.settings.v2")
+            restore(readerSettings, AppConfigKeys.readerSettingsV2.rawKey)
             restore(comicSettings, "comic.settings.v1")
             restore(tapZones, "reader.tapZones.v1")
             restore(comicTapZones, "reader.tapZones.comic.v1")
@@ -222,7 +222,7 @@ public struct LibraryBackup: Codable, Sendable {
 
         /// WebDAV 增量同步：合并语义。只写非 nil 字段，nil 表示「这一端未设置」而非清除。
         public func applyMerge(to defaults: UserDefaults = .standard) {
-            if let readerSettings { defaults.set(readerSettings, forKey: "reader.settings.v2") }
+            if let readerSettings { defaults.set(readerSettings, forKey: AppConfigKeys.readerSettingsV2.rawKey) }
             if let comicSettings { defaults.set(comicSettings, forKey: "comic.settings.v1") }
             if let tapZones { defaults.set(tapZones, forKey: "reader.tapZones.v1") }
             if let comicTapZones { defaults.set(comicTapZones, forKey: "reader.tapZones.comic.v1") }

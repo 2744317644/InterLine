@@ -51,6 +51,16 @@ extension String: AppConfigStorable {
     }
 }
 
+extension Data: AppConfigStorable {
+    public static func read(from defaults: UserDefaults, forKey key: String) -> Data? {
+        defaults.data(forKey: key)
+    }
+
+    public func write(to defaults: UserDefaults, forKey key: String) {
+        defaults.set(self, forKey: key)
+    }
+}
+
 /// `String` 原始值枚举（`HUDBatteryStyle` / `ReaderStatusBarMode` / `ShelfSort` 等）的统一读写实现，
 /// 与 `@AppStorage` 对 `RawRepresentable` 的落盘格式完全一致（存 `rawValue`）。
 public extension AppConfigStorable where Self: RawRepresentable, Self.RawValue == String {
@@ -126,6 +136,11 @@ public enum AppConfigKeys {
 
     // 阅读统计
     public static let dailyGoalMinutes = AppConfigKey<Int>("stats.dailyGoalMinutes", default: 0)
+
+    // 阅读器快照与诊断（CR-502：收敛散落的字符串字面量）
+    public static let readerSettingsV2 = AppConfigKey<Data>("reader.settings.v2", default: Data())
+    public static let comicSettingsV1 = AppConfigKey<Data>("comic.settings.v1", default: Data())
+    public static let curlLogEnabled = AppConfigKey<Bool>("reading.curl.log.enabled", default: false)
 }
 
 /// 统一类型安全配置仓库：集中读写 `UserDefaults` 偏好，支持单测隔离注入自定义 `UserDefaults(suiteName:)`。

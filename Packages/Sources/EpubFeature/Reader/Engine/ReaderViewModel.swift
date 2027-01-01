@@ -173,7 +173,7 @@ public final class ReaderViewModel {
     @ObservationIgnored public let interaction: ReaderInteractionStore
     @ObservationIgnored public weak var highRefresh: HighRefreshManager?
     @ObservationIgnored private lazy var navigationAdapter = DirectionalNavigationAdapter(
-        pointerPolicy: .init(minimumHorizontalEdgeSize: 0, horizontalEdgeThresholdPercent: UserDefaults.standard.object(forKey: "reading.edge") as? Double ?? 0.3),
+        pointerPolicy: .init(minimumHorizontalEdgeSize: 0, horizontalEdgeThresholdPercent: UserDefaults.standard.object(forKey: AppConfigKeys.readingEdge.rawKey) as? Double ?? AppConfigKeys.readingEdge.defaultValue),
         animatedTransition: true,
         onNavigation: { [weak self] in
             self?.hideChrome()
@@ -286,7 +286,7 @@ public final class ReaderViewModel {
         let usesCustomTransition = style == .curl || style == .fastFade || style == .slide
         navigationAdapter.pointerPolicy.edges = (zones.preset == .custom || settingsStore.settings.scroll || usesCustomTransition)
             ? [] : .horizontal
-        navigationAdapter.pointerPolicy.horizontalEdgeThresholdPercent = UserDefaults.standard.object(forKey: "reading.edge") as? Double ?? 0.3
+        navigationAdapter.pointerPolicy.horizontalEdgeThresholdPercent = UserDefaults.standard.object(forKey: AppConfigKeys.readingEdge.rawKey) as? Double ?? AppConfigKeys.readingEdge.defaultValue
         let pagerActive = (style == .curl || style == .slide)
             && !settingsStore.settings.scroll
             && settingsStore.settings.isPageTurnAnimated
@@ -435,9 +435,9 @@ public final class ReaderViewModel {
     public var currentVerticalHUDInsets: (top: CGFloat, bottom: CGFloat) {
         let defaults = UserDefaults.standard
         return Self.verticalHUDInsets(
-            showProgress: defaults.object(forKey: "hud.showProgress") as? Bool ?? true,
-            showBattery: defaults.object(forKey: "hud.showBattery") as? Bool ?? true,
-            showTime: defaults.object(forKey: "hud.showTime") as? Bool ?? true
+            showProgress: defaults.object(forKey: AppConfigKeys.hudShowProgress.rawKey) as? Bool ?? AppConfigKeys.hudShowProgress.defaultValue,
+            showBattery: defaults.object(forKey: AppConfigKeys.hudShowBattery.rawKey) as? Bool ?? AppConfigKeys.hudShowBattery.defaultValue,
+            showTime: defaults.object(forKey: AppConfigKeys.hudShowTime.rawKey) as? Bool ?? AppConfigKeys.hudShowTime.defaultValue
         )
     }
 

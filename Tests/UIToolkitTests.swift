@@ -309,8 +309,11 @@ final class UIToolkitTests: XCTestCase {
             AppConfigKeys.comicZoom.rawKey,
             AppConfigKeys.comicFit.rawKey,
             AppConfigKeys.dailyGoalMinutes.rawKey,
+            AppConfigKeys.readerSettingsV2.rawKey,
+            AppConfigKeys.comicSettingsV1.rawKey,
+            AppConfigKeys.curlLogEnabled.rawKey,
         ]
-        XCTAssertEqual(keys.count, 28)
+        XCTAssertEqual(keys.count, 31)
         XCTAssertEqual(Set(keys).count, keys.count, "AppConfigKeys 出现重复 rawKey")
         XCTAssertEqual(keys, [
             "app.theme",
@@ -341,6 +344,9 @@ final class UIToolkitTests: XCTestCase {
             "comic.zoom",
             "comic.fit",
             "stats.dailyGoalMinutes",
+            "reader.settings.v2",
+            "comic.settings.v1",
+            "reading.curl.log.enabled",
         ])
     }
 

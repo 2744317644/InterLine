@@ -1,4 +1,5 @@
 import Foundation
+import InterLineCore
 import ReadiumNavigator
 import ReadiumShared
 import UIKit
@@ -84,7 +85,7 @@ public struct ScrollBoundaryMetrics: Equatable {
 
 extension ReaderViewModel {
     private static var isScrollChapterHapticsEnabled: Bool {
-        UserDefaults.standard.object(forKey: "app.haptics") as? Bool ?? true
+        UserDefaults.standard.object(forKey: AppConfigKeys.appHaptics.rawKey) as? Bool ?? AppConfigKeys.appHaptics.defaultValue
     }
 
     /// 滚动模式下确保可见 WKWebView 始终允许纵向橡皮筋回弹（即便是不足一屏的扉页/插图章也能顺手拉动切章）。

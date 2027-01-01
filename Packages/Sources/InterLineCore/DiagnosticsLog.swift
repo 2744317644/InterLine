@@ -149,7 +149,7 @@ public enum DiagnosticLogAnalyzer {
 /// - 开启「详细诊断日志」后同步持久化落盘（2MB 自动轮转），便于长会话追踪；
 /// - 导出文件顶部自动附带环境快照与 `DiagnosticLogAnalyzer` 异常检测摘要，用户只需一键分享日志即可。
 public enum DiagnosticsLog {
-    private static let enabledKey = "reading.curl.log.enabled"
+    private static let enabledKey = AppConfigKeys.curlLogEnabled.rawKey
     private static let maxRingLines = 1500
     private static let maxFileBytes = 2_000_000
     /// CR-349：磁盘读写/轮转/清理统一收敛到同一串行队列，调用线程（含主线程翻页路径）只入队不落盘。

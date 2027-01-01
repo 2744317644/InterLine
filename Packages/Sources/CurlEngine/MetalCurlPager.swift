@@ -831,7 +831,7 @@ public final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
     }
 
     private static var isHapticsEnabled: Bool {
-        UserDefaults.standard.object(forKey: "app.haptics") as? Bool ?? true
+        UserDefaults.standard.object(forKey: AppConfigKeys.appHaptics.rawKey) as? Bool ?? AppConfigKeys.appHaptics.defaultValue
     }
 
     private func targetTexture(forward: Bool) -> MTLTexture? {

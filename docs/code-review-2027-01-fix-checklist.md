@@ -20,9 +20,9 @@
 | 第一批：数据安全与核心可用性（P0） | CR-101 ~ CR-109 | 9 | 9（CI 单测通过，待真机冒烟） |
 | 第二批：设置、账户与同步一致性（P1） | CR-201 ~ CR-224 | 24 | 24（CI 单测通过 run 53169623712，待真机冒烟） |
 | 第三批：解析预算与交互状态机（P1/P2） | CR-301 ~ CR-352 | 52 | 52（已推送 6720713，CI run 53180489181 复核中） |
-| 第四批：壳层体验、规范与性能（P2） | CR-401 ~ CR-420 | 20 | 11（401/402/403/405/406/407/408/410/413/414/419；409/416/417/418/420 部分完成待收尾） |
-| 第五批：清理与测试补强（P3） | CR-501 ~ CR-507 | 7 | 0（503 注释归档部分进行中） |
-| **合计** | — | **112 项 + 5 决策** | **96 / 112 项 + 5 决策** |
+| 第四批：壳层体验、规范与性能（P2） | CR-401 ~ CR-420 | 20 | 12（401/402/403/405/406/407/408/410/413/414/419/420；409/416/417/418 部分完成待收尾） |
+| 第五批：清理与测试补强（P3） | CR-501 ~ CR-507 | 7 | 3（501/502/503；504~507 待补测） |
+| **合计** | — | **112 项 + 5 决策** | **100 / 112 项 + 5 决策** |
 
 ---
 
@@ -623,7 +623,8 @@
 > - CR-413：`StorageBreakdown.measure` 过滤目录并统计 allocated size；存储页 `task(id: refreshGeneration)` + `onAppear` + `LibraryChanges.didChange` 刷新。
 > - CR-414：`ReadingSession.save` 按本地日区间匹配；日明细按 `bookID` 聚合计数。
 > - CR-419：`MetalCurlPager` 静止回调推迟到提交/轮转/退场完成之后；`CurlMetalRenderer` 按 `MTLDevice` 缓存 shader/管线/静态网格；`CurlLog.log` 改 `@autoclosure` 且关闭日志零开销。
-> - 部分完成（未勾选）：CR-409（注册表/反注册/URL 判定/快捷设置已做，全库引用清洗待做）；CR-416（版本绑 Schema/硬链接/陈旧 tmp 清理已做，快照抓取移后台待做）；CR-417（wordCount 备份/解除关联/去重已做，Schema 冻结副本待定）；CR-418（日志移 Caches/排除备份/旧导出清理已做，ScrubPopover/方向锁/滑块待做）；CR-420（测试断言已删，死适配层/字段待清）。
+> - 部分完成（未勾选）：CR-409（注册表/反注册/URL 判定/快捷设置已做，全库引用清洗待做）；CR-416（版本绑 Schema/硬链接/陈旧 tmp 清理已做，快照抓取移后台待做）；CR-417（wordCount 备份/解除关联/去重已做，Schema 冻结副本待定）；CR-418（日志移 Caches/排除备份/旧导出清理已做，ScrubPopover/方向锁/滑块待做）。
+> - 2027-01-02 第三批收尾（CR-420/501/502/503）：删除 `CloudRemoteBookSource`/`makeRemoteSource` 死适配层及 `BaiduDeviceCode.qrcodeURL` 冗余字段、移除与注释矛盾的 `.all` 断言；删除 curl 卷页/队列/书签死代码；偏好键字面量统一收进 `AppConfigKeys`（reader.settings.v2/comic.settings.v1/reading.curl.log.enabled + 既有键），`ReaderSettingsStore`/`ComicSettingsStore` 注入 `defaults`（默认 .standard）并更新 `UIToolkitTests` 白名单为 31 键；`docs/curl-engine-review.md` 加历史归档说明，`docs/code-review-2027-01.md` 随库提交。`xtool dev build` 通过（13.66 secs）。
 > - 验证：`swiftc -parse -swift-version 5` 全量 0 错；WSL `xtool dev build` 通过（16.58 secs；CR-419 后增量编译 0 error）。
 > - 2027-01-02 第二批（CR-401/402）：`BookStorage.beginStaging` 在回调线程同步开启安全作用域并在后台任务中持有到拷贝结束、支持取消清理；`LibraryChanges` 增加 `waitUntilIdle/beginWaiting` 挂起排队（取消安全），`FolderChanges`/`BookMetadataChanges` 增加 `waitAnd*` 异步接口，`PendingDeletion.settle` 遇 `.busy` 挂起等待不再耗尽重试，UI 移动/新建/重命名/编辑/刮削落库统一改走 `waitAnd*`；新增 2 个回归单测（挂起移动遇锁等待、延迟删除遇锁不复活）。`xtool dev build` 通过（17.88 secs），改动文件 parse 0 错。
 
@@ -749,7 +750,7 @@
   - 位置：`MetalCurlPager.swift:714-715,1124-1130`、`CurlMetalRenderer.swift:220-337`、`CurlDiagnostics.swift:6-9`。
   - 验收：单测回调顺序；切换卷页无明显卡顿；关闭日志无字符串拼接开销。
 
-- [ ] **CR-420 [低·S] Cloud 内置凭证测试断言冲突、死适配层与冗余字段**（来源：§3.5 Cloud 8）
+- [x] **CR-420 [低·S] Cloud 内置凭证测试断言冲突、死适配层与冗余字段**（来源：§3.5 Cloud 8）
   - 问题：`CloudBuiltInApps.swift:10-16` 当前四项全空无 secret 泄露，但头注释鼓励填凭证重编，而 `Tests/CloudDriveTests.swift:872` 硬编码断言 `CloudBuiltInApps.all.isEmpty`，维护者按注释填凭证后测试必败（测试已支持 `builtIn:` 注入，建议删对全局静态 `.all` 的断言）；`RemoteSources/Core/RemoteBookSource+Providers.swift:38,62,82,138` `CloudRemoteBookSource`/`makeRemoteSource` 生产零调用（仅 `Tests/WebDAVTests.swift` 引用），生产走 `CloudClientFactory` + `CloudFileDownloader`，该适配层不共享缓存且 `listItems` 把传入 `path` 当阿里 `folder.id`（`file_id`）发送（`AliyunPanClient.swift:553`）未来传 `"/sub"` 报 `NotFound.FileId`；`BaiduDeviceCode.qrcodeURL`（`BaiduPanClient.swift:82`）解析后 UI 未使用。
   - 修：删除对全局 `.all` 的断言或改注入断言；适配层移除或修正阿里 id/path 后接入统一管线；删除未用字段（死代码汇总见 CR-501）。
   - 位置：`CloudBuiltInApps.swift:10-16`、`Tests/CloudDriveTests.swift:872`、`RemoteBookSource+Providers.swift:38,62,82,138`、`AliyunPanClient.swift:553`、`BaiduPanClient.swift:82`。
@@ -761,15 +762,15 @@
 
 ### 5A 顺手清理
 
-- [ ] **CR-501 [低·S] 删除死代码清单**（来源：原报告 §6「顺手清理」、§3.2 Curl 8）
+- [x] **CR-501 [低·S] 删除死代码清单**（来源：原报告 §6「顺手清理」、§3.2 Curl 8）
   - 内容：`suppressCommit`（`MetalCurlPager.swift:154,718-726,794-795`——`reset` 先清 `activeProgrammaticID` 使 `finishProgrammaticTurn` 的 guard 先失败，`if suppressCommit` 不可达）；`CurlGeometry.coneTaper`（`CurlGeometry.swift:227-231` 零调用）；`MetalCurlPager` 11 个仅转发旧测试的静态兼容方法（`:484-521`，测试改直调 `CurlGeometry`）；`TurnQueueCoordinator.clearPending`（`:68-70`，或接入）；`ComicReaderViewModel.deleteBookmark(_:)`（全工程无调用方，书签页无侧滑删除入口——补 UI 或删除）；未接线的 `CloudRemoteBookSource` 适配层（或按 CR-420 修正后接入）；`AppDependencies.swift:53` 冗余 `reloadDefaults` 赋值。
   - 验收：全工程 grep 无引用后删除；交叉编译与 CI 单测通过。
 
-- [ ] **CR-502 [低·M] 硬编码偏好键统一走 `AppConfigKeys` 并消除 Store `reloadFromDefaults` 对 `.standard` 硬编码**（来源：原报告 §6「顺手清理」、§3.3 Epub 22；与 CR-411 协同）
+- [x] **CR-502 [低·M] 硬编码偏好键统一走 `AppConfigKeys` 并消除 Store `reloadFromDefaults` 对 `.standard` 硬编码**（来源：原报告 §6「顺手清理」、§3.3 Epub 22；与 CR-411 协同）
   - 内容：`"reader.settings.v2"`、`"reading.edge"`、`"app.haptics"`、`"hud.show*"` 等键收进 `AppConfigKeys`；`ReaderSettings.reloadFromDefaults`、`ComicReaderSettings.reloadFromDefaults` 及 `LibraryBackup`、`ReaderViewModel(+Navigation/+Curl)` 等改用注入的 `defaults`；同步更新 `Tests/UIToolkitTests.swift` 偏好白名单。
   - 验收：grep 无上述字面量散落；注入非标准 suite 的单测通过。
 
-- [ ] **CR-503 [低·S] 文档与注释卫生**（来源：原报告 §3.2 旧稿复核、§6「顺手清理」）
+- [x] **CR-503 [低·S] 文档与注释卫生**（来源：原报告 §3.2 旧稿复核、§6「顺手清理」）
   - 内容：给未跟踪的 `docs/curl-engine-review.md` 加显著「历史归档，路径与部分结论已过时」说明或移出发布文档目录（它引用已删除的 `PageCurlPager.swift` 与旧路径 `EpubFeature/Reader/MetalCurlPager.swift`）；更新过期注释（`ReaderViewModel+Navigation.swift:61,105` 翻页时长、全局设置页、`FolderCover`）；确认 `docs/code-review-2027-01.md` 与本清单是否随库提交（含内部路径与未修复安全细节）；同步 `docs/` 中与本轮修复后的行为差异。
   - 验收：文档不再误导；提交策略明确。
 

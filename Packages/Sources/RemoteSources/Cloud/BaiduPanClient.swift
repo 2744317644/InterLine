@@ -5,7 +5,6 @@ public struct BaiduDeviceCode: Equatable, Sendable {
     public let deviceCode: String
     public let userCode: String
     public let verificationURL: URL
-    public let qrcodeURL: URL?
     public let expiresIn: TimeInterval
     public let interval: TimeInterval
 
@@ -13,14 +12,12 @@ public struct BaiduDeviceCode: Equatable, Sendable {
         deviceCode: String,
         userCode: String,
         verificationURL: URL,
-        qrcodeURL: URL? = nil,
         expiresIn: TimeInterval,
         interval: TimeInterval
     ) {
         self.deviceCode = deviceCode
         self.userCode = userCode
         self.verificationURL = verificationURL
-        self.qrcodeURL = qrcodeURL
         self.expiresIn = expiresIn
         self.interval = interval
     }
@@ -79,7 +76,6 @@ public struct BaiduRaw: Decodable, Sendable {
     public let deviceCode: String?
     public let userCode: String?
     public let verificationURL: String?
-    public let qrcodeURL: String?
     public let expiresIn: Int?
     public let interval: Int?
     public let accessToken: String?
@@ -97,7 +93,6 @@ public struct BaiduRaw: Decodable, Sendable {
         case deviceCode = "device_code"
         case userCode = "user_code"
         case verificationURL = "verification_url"
-        case qrcodeURL = "qrcode_url"
         case expiresIn = "expires_in"
         case interval
         case accessToken = "access_token"
@@ -116,7 +111,6 @@ public struct BaiduRaw: Decodable, Sendable {
         deviceCode: String? = nil,
         userCode: String? = nil,
         verificationURL: String? = nil,
-        qrcodeURL: String? = nil,
         expiresIn: Int? = nil,
         interval: Int? = nil,
         accessToken: String? = nil,
@@ -133,7 +127,6 @@ public struct BaiduRaw: Decodable, Sendable {
         self.deviceCode = deviceCode
         self.userCode = userCode
         self.verificationURL = verificationURL
-        self.qrcodeURL = qrcodeURL
         self.expiresIn = expiresIn
         self.interval = interval
         self.accessToken = accessToken
@@ -333,7 +326,6 @@ public actor BaiduPanClient: CloudDriveClient {
             deviceCode: deviceCode,
             userCode: userCode,
             verificationURL: verifyURL,
-            qrcodeURL: raw.qrcodeURL.flatMap(URL.init(string:)),
             expiresIn: TimeInterval(raw.expiresIn ?? 300),
             interval: TimeInterval(raw.interval ?? 5)
         )

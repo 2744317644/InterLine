@@ -716,6 +716,7 @@ public final class ReaderSettingsStore: ObservableObject {
     private let book: Book?
     private let shared: ReaderSettingsStore?
     private let context: ModelContext?
+    private let defaults: UserDefaults
     @Published public private(set) var isIndependent: Bool
     @Published public private(set) var isDrafting = false
     public var supportsOverride: Bool { book != nil }
@@ -725,10 +726,11 @@ public final class ReaderSettingsStore: ObservableObject {
     private var draftSnapshot: (settings: ReaderSettings, isIndependent: Bool)?
     private var saveTask: Task<Void, Never>?
 
-    public init(book: Book, shared: ReaderSettingsStore, context: ModelContext? = nil) {
+    public init(book: Book, shared: ReaderSettingsStore, context: ModelContext? = nil, defaults: UserDefaults = .standard) {
         self.book = book
         self.shared = shared
         self.context = context
+        self.defaults = defaults
         let custom = book.readingPreferences.flatMap { try? JSONDecoder().decode(ReaderSettings.self, from: $0) }
         self.isIndependent = custom != nil
         self.settings = custom ?? shared.settings
@@ -786,14 +788,15 @@ public final class ReaderSettingsStore: ObservableObject {
     }
 
     // v2：新增 lineHeight / pageMargins / theme.auto。
-    private let defaultsKey = "reader.settings.v2"
+    private let defaultsKey = AppConfigKeys.readerSettingsV2.rawKey
 
     public init() {
         book = nil
         shared = nil
         context = nil
+        defaults = .standard
         isIndependent = false
-        if let data = UserDefaults.standard.data(forKey: defaultsKey),
+        if let data = defaults.data(forKey: defaultsKey),
            let stored = try? JSONDecoder().decode(ReaderSettings.self, from: data)
         {
             settings = stored
@@ -804,7 +807,7 @@ public final class ReaderSettingsStore: ObservableObject {
 
     public func reloadFromDefaults() {
         guard book == nil else { return }
-        let stored = UserDefaults.standard.data(forKey: defaultsKey)
+        let stored = defaults.data(forKey: defaultsKey)
             .flatMap { try? JSONDecoder().decode(ReaderSettings.self, from: $0) } ?? ReaderSettings()
         applyExternal(stored)
     }
@@ -858,7 +861,7 @@ public final class ReaderSettingsStore: ObservableObject {
             return
         }
         if let data = try? JSONEncoder().encode(settings) {
-            UserDefaults.standard.set(data, forKey: defaultsKey)
+            defaults.set(data, forKey: defaultsKey)
         }
     }
 
