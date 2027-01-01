@@ -742,7 +742,7 @@ final class WebDAVTests: XCTestCase {
         XCTAssertEqual(mergedPrefs?.comicTapZones, Data("zones".utf8), "本机未设置的键由远端补齐")
         XCTAssertTrue(remoteNewer.applyRemotePreferences)
         XCTAssertTrue(remoteNewer.shouldUpload, "合并结果与本机/远端都不同，需要上传合并后的快照")
-        XCTAssertEqual(remoteNewer.mergedSnapshot.version, 1)
+        XCTAssertEqual(remoteNewer.mergedSnapshot.version, 2, "D5-A：合并写回的新快照以 version=2 作标记，行为按字段存在性裁决")
 
         // 本机快照更新时以本机冲突值为准，但远端独有字段仍保留。
         let localNewerSnap = WebDAVSyncSnapshot(version: 1, updatedAt: tNewer, books: [], records: [], preferences: localPrefs)
@@ -872,10 +872,11 @@ final class WebDAVTests: XCTestCase {
         try await Task.sleep(nanoseconds: 350_000_000)
         XCTAssertEqual(manager.activeLeaseCount, 0, "TTL 到期后应自动回收租约")
 
-        _ = manager.acquire(reason: .comicScroll)
-        _ = manager.acquire(reason: .comicZoom)
+        let scrollLease = manager.acquire(reason: .comicScroll)
+        let zoomLease = manager.acquire(reason: .comicZoom)
         XCTAssertEqual(manager.activeLeaseCount, 2)
         manager.releaseAllLeases()
         XCTAssertEqual(manager.activeLeaseCount, 0, "失活/退场应释放全部租约")
+        withExtendedLifetime((scrollLease, zoomLease)) {}
     }
 }

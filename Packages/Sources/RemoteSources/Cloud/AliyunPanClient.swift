@@ -300,6 +300,7 @@ public actor AliyunPanClient: CloudDriveClient {
 
     /// 把任意字符串编码为单个 URL 路径段（"/"、"%"+、"?"、"#" 等全部转义）。
     public static func pathSegment(_ value: String) -> String? {
+        guard !value.isEmpty else { return nil }
         var allowed = CharacterSet.urlPathAllowed
         allowed.remove(charactersIn: "/?#%+&=;")
         return value.addingPercentEncoding(withAllowedCharacters: allowed)
