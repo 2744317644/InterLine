@@ -152,6 +152,39 @@ final class ComicReaderTests: XCTestCase {
         XCTAssertTrue(ImportDiagnostics.reason(for: error).contains("全部无法解码"))
         XCTAssertTrue(ImportDiagnostics.detail(for: error)?.contains("OPS/A.png") == true)
     }
+    /// CR-506：本地头加密位与本地/中央目录文件名不一致时，拒绝该条目并在诊断中给出原因。
+    func testLocalHeaderEncryptionAndNameMismatchAreReported() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let clean = root.appendingPathComponent("clean.epub")
+        try EPUBFixture.writeArchive([
+            ("OPS/book.opf", Data(#"<package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata/><manifest><item id="p" href="page.xhtml" media-type="application/xhtml+xml"/><item id="a" href="A.png" media-type="image/png"/></manifest><spine><itemref idref="p"/></spine></package>"#.utf8)),
+            ("OPS/page.xhtml", Data(#"<html xmlns="http://www.w3.org/1999/xhtml"><body><img src="A.png"/></body></html>"#.utf8)),
+            ("OPS/A.png", EPUBFixture.png)
+        ], at: clean, deflate: false)
+        let cleanData = try Data(contentsOf: clean)
+        let nameRange = try XCTUnwrap(cleanData.range(of: Data("OPS/A.png".utf8)))
+        let localHeaderOffset = nameRange.lowerBound - 30
+        XCTAssertGreaterThanOrEqual(localHeaderOffset, 0)
+
+        // 1. 本地文件头标志位声称加密：即使内容可解压也必须拒绝。
+        var encrypted = cleanData
+        encrypted[localHeaderOffset + 6] |= 0x01
+        let encryptedFile = root.appendingPathComponent("encrypted.epub")
+        try encrypted.write(to: encryptedFile)
+        let encryptedError = extractError(from: encryptedFile, cache: root.appendingPathComponent("cache1", isDirectory: true))
+        XCTAssertTrue(ImportDiagnostics.reason(for: encryptedError).contains("全部无法解码"))
+        XCTAssertTrue(ImportDiagnostics.detail(for: encryptedError)?.contains("条目已加密") == true)
+
+        // 2. 本地文件名与中央目录不一致：拒绝而非按中央目录名强行解压。
+        var mismatched = cleanData
+        mismatched[nameRange.lowerBound + 4] = 0x58
+        let mismatchedFile = root.appendingPathComponent("mismatch.epub")
+        try mismatched.write(to: mismatchedFile)
+        let mismatchError = extractError(from: mismatchedFile, cache: root.appendingPathComponent("cache2", isDirectory: true))
+        XCTAssertTrue(ImportDiagnostics.reason(for: mismatchError).contains("全部无法解码"))
+        XCTAssertTrue(ImportDiagnostics.detail(for: mismatchError)?.contains("本地 OPS/X.png") == true)
+    }
     func testValidFixtureStillExtractsEveryPage() throws {
         let root = try makeRoot()
         defer { try? FileManager.default.removeItem(at: root) }
