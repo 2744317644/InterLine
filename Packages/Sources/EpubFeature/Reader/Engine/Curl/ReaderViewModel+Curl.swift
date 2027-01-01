@@ -1136,7 +1136,7 @@ extension ReaderViewModel {
             case .toggleMenu, .none: return false
             }
         }
-        let edgeRatio = UserDefaults.standard.object(forKey: AppConfigKeys.readingEdge.rawKey) as? Double ?? AppConfigKeys.readingEdge.defaultValue
+        let edgeRatio = defaults.object(forKey: AppConfigKeys.readingEdge.rawKey) as? Double ?? AppConfigKeys.readingEdge.defaultValue
         let xRatio = Double(point.x / bounds.width)
         return xRatio <= edgeRatio || xRatio >= 1.0 - edgeRatio
     }

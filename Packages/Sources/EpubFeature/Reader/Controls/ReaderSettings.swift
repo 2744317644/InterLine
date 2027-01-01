@@ -790,11 +790,11 @@ public final class ReaderSettingsStore: ObservableObject {
     // v2：新增 lineHeight / pageMargins / theme.auto。
     private let defaultsKey = AppConfigKeys.readerSettingsV2.rawKey
 
-    public init() {
+    public init(defaults: UserDefaults = .standard) {
         book = nil
         shared = nil
         context = nil
-        defaults = .standard
+        self.defaults = defaults
         isIndependent = false
         if let data = defaults.data(forKey: defaultsKey),
            let stored = try? JSONDecoder().decode(ReaderSettings.self, from: data)

@@ -7,3 +7,8 @@ DerivedData/
 xcuserdata/
 # ç”± XcodeGen ä» project.yml ç”Ÿæˆ
 InterLine/Info.plist__pycache__/
+
+# ±¾µØÆÀÉó²Î¿¼ÎÄµµÓëÍ¼±ê¸ÅÄî¸å²»Ëæ¿âÌá½»
+docs/code-review-2027-01.md
+docs/curl-engine-review.md
+icon-concepts/

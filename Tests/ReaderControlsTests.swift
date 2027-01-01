@@ -350,6 +350,21 @@ final class ReaderControlsTests: XCTestCase {
         store.commitDraft()
         XCTAssertNil(defaults.string(forKey: AppConfigKeys.appTheme.rawKey), "草稿中的重置提交后应删除键回默认")
     }
+
+    func testReaderSettingsStoreUsesInjectedDefaults() throws {
+        let suite = "test.reader.settings.defaults.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let shared = ReaderSettingsStore(defaults: defaults)
+        shared.settings.fontSize = 1.7
+        let stored = try XCTUnwrap(defaults.data(forKey: AppConfigKeys.readerSettingsV2.rawKey))
+        let decoded = try JSONDecoder().decode(ReaderSettings.self, from: stored)
+        XCTAssertEqual(decoded.fontSize, 1.7, accuracy: 0.0001, "场景一：写入应落到注入的偏好域")
+
+        let reloaded = ReaderSettingsStore(defaults: defaults)
+        XCTAssertEqual(reloaded.settings.fontSize, 1.7, accuracy: 0.0001, "注入域中的值应能被重新加载")
+    }
 }
 
 private struct PanelFixture: View {

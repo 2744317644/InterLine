@@ -20,9 +20,9 @@
 | 第一批：数据安全与核心可用性（P0） | CR-101 ~ CR-109 | 9 | 9（CI 单测通过，待真机冒烟） |
 | 第二批：设置、账户与同步一致性（P1） | CR-201 ~ CR-224 | 24 | 24（CI 单测通过 run 53169623712，待真机冒烟） |
 | 第三批：解析预算与交互状态机（P1/P2） | CR-301 ~ CR-352 | 52 | 52（已推送 6720713，CI run 53180489181 复核中） |
-| 第四批：壳层体验、规范与性能（P2） | CR-401 ~ CR-420 | 20 | 12（401/402/403/405/406/407/408/410/413/414/419/420；409/416/417/418 部分完成待收尾） |
+| 第四批：壳层体验、规范与性能（P2） | CR-401 ~ CR-420 | 20 | 13（401/402/403/405/406/407/408/410/411/413/414/419/420；409/416/417/418 部分完成待收尾） |
 | 第五批：清理与测试补强（P3） | CR-501 ~ CR-507 | 7 | 3（501/502/503；504~507 待补测） |
-| **合计** | — | **112 项 + 5 决策** | **100 / 112 项 + 5 决策** |
+| **合计** | — | **112 项 + 5 决策** | **101 / 112 项 + 5 决策** |
 
 ---
 
@@ -624,7 +624,8 @@
 > - CR-414：`ReadingSession.save` 按本地日区间匹配；日明细按 `bookID` 聚合计数。
 > - CR-419：`MetalCurlPager` 静止回调推迟到提交/轮转/退场完成之后；`CurlMetalRenderer` 按 `MTLDevice` 缓存 shader/管线/静态网格；`CurlLog.log` 改 `@autoclosure` 且关闭日志零开销。
 > - 部分完成（未勾选）：CR-409（注册表/反注册/URL 判定/快捷设置已做，全库引用清洗待做）；CR-416（版本绑 Schema/硬链接/陈旧 tmp 清理已做，快照抓取移后台待做）；CR-417（wordCount 备份/解除关联/去重已做，Schema 冻结副本待定）；CR-418（日志移 Caches/排除备份/旧导出清理已做，ScrubPopover/方向锁/滑块待做）。
-> - 2027-01-02 第三批收尾（CR-420/501/502/503）：删除 `CloudRemoteBookSource`/`makeRemoteSource` 死适配层及 `BaiduDeviceCode.qrcodeURL` 冗余字段、移除与注释矛盾的 `.all` 断言；删除 curl 卷页/队列/书签死代码；偏好键字面量统一收进 `AppConfigKeys`（reader.settings.v2/comic.settings.v1/reading.curl.log.enabled + 既有键），`ReaderSettingsStore`/`ComicSettingsStore` 注入 `defaults`（默认 .standard）并更新 `UIToolkitTests` 白名单为 31 键；`docs/curl-engine-review.md` 加历史归档说明，`docs/code-review-2027-01.md` 随库提交。`xtool dev build` 通过（13.66 secs）。
+> - 2027-01-02 第三批收尾（CR-420/501/502/503）：删除 `CloudRemoteBookSource`/`makeRemoteSource` 死适配层及 `BaiduDeviceCode.qrcodeURL` 冗余字段、移除与注释矛盾的 `.all` 断言；删除 curl 卷页/队列/书签死代码；偏好键字面量统一收进 `AppConfigKeys`（reader.settings.v2/comic.settings.v1/reading.curl.log.enabled + 既有键），`ReaderSettingsStore`/`ComicSettingsStore` 注入 `defaults`（默认 .standard）并更新 `UIToolkitTests` 白名单为 31 键；`docs/curl-engine-review.md` 加历史归档说明；`docs/code-review-2027-01.md`、`docs/curl-engine-review.md` 保持本地未跟踪（已从索引移除并加入 `.gitignore`）。`xtool dev build` 通过（13.66 secs）。
+> - 2027-01-02 CR-411：`ReaderSettingsStore`/`ComicSettingsStore` 的全局构造支持 `init(defaults:)` 注入偏好域；`ReaderViewModel` 新增 `defaults`（默认 `.standard`），`ReaderViewModel(+Navigation/+Curl)` 的边缘点击阈值改读注入域；新增 `testReaderSettingsStoreUsesInjectedDefaults` 与 `testComicSettingsStoreUsesInjectedDefaults`；`xtool dev build` 通过（19.18 secs）。
 > - 验证：`swiftc -parse -swift-version 5` 全量 0 错；WSL `xtool dev build` 通过（16.58 secs；CR-419 后增量编译 0 error）。
 > - 2027-01-02 第二批（CR-401/402）：`BookStorage.beginStaging` 在回调线程同步开启安全作用域并在后台任务中持有到拷贝结束、支持取消清理；`LibraryChanges` 增加 `waitUntilIdle/beginWaiting` 挂起排队（取消安全），`FolderChanges`/`BookMetadataChanges` 增加 `waitAnd*` 异步接口，`PendingDeletion.settle` 遇 `.busy` 挂起等待不再耗尽重试，UI 移动/新建/重命名/编辑/刮削落库统一改走 `waitAnd*`；新增 2 个回归单测（挂起移动遇锁等待、延迟删除遇锁不复活）。`xtool dev build` 通过（17.88 secs），改动文件 parse 0 错。
 
@@ -692,7 +693,7 @@
   - 位置：`Engine/ReaderContentsIndex.swift:14`、`Controls/TableOfContentsView.swift:18-20,136-143`、`ReaderSettingsFlow.swift:127,132`。
   - 验收：单测同文件后半小节高亮正确；分类参数生效或已移除。
 
-- [ ] **CR-411 [中·M] 偏好键字面量散落直读 `.standard`、过期注释、死代码与目录 TOC 回写**（来源：§3.3 Epub 22；与 CR-502 协同）
+- [x] **CR-411 [中·M] 偏好键字面量散落直读 `.standard`、过期注释、死代码与目录 TOC 回写**（来源：§3.3 Epub 22；与 CR-502 协同）
   - 问题：`ReaderSettings.swift:736`（`"reader.settings.v2"`，另见 `LibraryBackup.swift:144,176`）、`ReaderViewModel.swift:170,273,422-424`、`ReaderViewModel+Navigation.swift:36`、过期注释 `Navigation.swift:61,105`、`Curl/ReaderViewModel+Curl.swift:1040` 等偏好键仍硬编码并直读 `UserDefaults.standard`（绕过注入 `defaults`）；`reloadFromDefaults`（`ReaderSettings.swift:753`、`ComicReaderSettings.swift:254`）固定读 `.standard`；翻页时长注释写「0.36s→0.085s / 0.30s→0.085s」与 `PageTurnPaceTracker.swift:80-88`（curl 0.24–0.42s、slide 0.22–0.36s）及 `docs/epub-reader.md:95` 不符；`TurnQueueCoordinator.clearPending`（`:68-70`）零调用、`maxPendingTurns` 未接入队列；目录视图自拉 TOC 不写回 `viewModel.tocEntries` 致 `adjacentScrollChapterInfo` 缺标题。
   - 修：偏好键统一常量化并走注入 `defaults`；清理死代码/未接参数；同步注释与文档；目录视图 TOC 回写 `viewModel.tocEntries`。
   - 位置：`ReaderSettings.swift:736,753`、`LibraryBackup.swift:144,176`、`ReaderViewModel.swift:170,273,422-424`、`ReaderViewModel+Navigation.swift:36,61,105`、`ComicReaderSettings.swift:254`、`ReaderViewModel+Curl.swift:1040`、`TurnQueueCoordinator.swift:68-70`、`PageTurnPaceTracker.swift:80-88`。

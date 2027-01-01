@@ -170,10 +170,12 @@ public final class ReaderViewModel {
 
     @ObservationIgnored public let context: ModelContext
     @ObservationIgnored public let settingsStore: ReaderSettingsStore
+    /// 注入的偏好域（默认 `.standard`），避免引擎层直读全局标准域（CR-411/CR-502）。
+    @ObservationIgnored public var defaults: UserDefaults = .standard
     @ObservationIgnored public let interaction: ReaderInteractionStore
     @ObservationIgnored public weak var highRefresh: HighRefreshManager?
     @ObservationIgnored private lazy var navigationAdapter = DirectionalNavigationAdapter(
-        pointerPolicy: .init(minimumHorizontalEdgeSize: 0, horizontalEdgeThresholdPercent: UserDefaults.standard.object(forKey: AppConfigKeys.readingEdge.rawKey) as? Double ?? AppConfigKeys.readingEdge.defaultValue),
+        pointerPolicy: .init(minimumHorizontalEdgeSize: 0, horizontalEdgeThresholdPercent: self.defaults.object(forKey: AppConfigKeys.readingEdge.rawKey) as? Double ?? AppConfigKeys.readingEdge.defaultValue),
         animatedTransition: true,
         onNavigation: { [weak self] in
             self?.hideChrome()
@@ -286,7 +288,7 @@ public final class ReaderViewModel {
         let usesCustomTransition = style == .curl || style == .fastFade || style == .slide
         navigationAdapter.pointerPolicy.edges = (zones.preset == .custom || settingsStore.settings.scroll || usesCustomTransition)
             ? [] : .horizontal
-        navigationAdapter.pointerPolicy.horizontalEdgeThresholdPercent = UserDefaults.standard.object(forKey: AppConfigKeys.readingEdge.rawKey) as? Double ?? AppConfigKeys.readingEdge.defaultValue
+        navigationAdapter.pointerPolicy.horizontalEdgeThresholdPercent = defaults.object(forKey: AppConfigKeys.readingEdge.rawKey) as? Double ?? AppConfigKeys.readingEdge.defaultValue
         let pagerActive = (style == .curl || style == .slide)
             && !settingsStore.settings.scroll
             && settingsStore.settings.isPageTurnAnimated
@@ -433,7 +435,6 @@ public final class ReaderViewModel {
     }
 
     public var currentVerticalHUDInsets: (top: CGFloat, bottom: CGFloat) {
-        let defaults = UserDefaults.standard
         return Self.verticalHUDInsets(
             showProgress: defaults.object(forKey: AppConfigKeys.hudShowProgress.rawKey) as? Bool ?? AppConfigKeys.hudShowProgress.defaultValue,
             showBattery: defaults.object(forKey: AppConfigKeys.hudShowBattery.rawKey) as? Bool ?? AppConfigKeys.hudShowBattery.defaultValue,

@@ -292,11 +292,11 @@ public final class ComicSettingsStore: ObservableObject {
         }
     }
 
-    public init() {
+    public init(defaults: UserDefaults = .standard) {
         book = nil
         shared = nil
         context = nil
-        defaults = .standard
+        self.defaults = defaults
         isIndependent = false
         if let data = defaults.data(forKey: defaultsKey),
            let stored = try? JSONDecoder().decode(ComicReaderSettings.self, from: data) {

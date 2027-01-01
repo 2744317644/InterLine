@@ -643,6 +643,21 @@ final class ComicReaderTests: XCTestCase {
         XCTAssertEqual(local.settings.fit, "完整显示", "提交草稿后独立覆盖生效")
         XCTAssertEqual(shared.settings.layout, .vertical, "独立书的改动不影响全局")
     }
+
+    func testComicSettingsStoreUsesInjectedDefaults() throws {
+        let suite = "test.comic.settings.defaults.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let shared = ComicSettingsStore(defaults: defaults)
+        shared.settings.fit = "适应宽度"
+        let stored = try XCTUnwrap(defaults.data(forKey: AppConfigKeys.comicSettingsV1.rawKey))
+        let decoded = try JSONDecoder().decode(ComicReaderSettings.self, from: stored)
+        XCTAssertEqual(decoded.fit, "适应宽度", "漫画全局设置写入应落到注入的偏好域")
+
+        let reloaded = ComicSettingsStore(defaults: defaults)
+        XCTAssertEqual(reloaded.settings.fit, "适应宽度", "注入域中的漫画设置应能被重新加载")
+    }
 }
 
 private extension Data {
