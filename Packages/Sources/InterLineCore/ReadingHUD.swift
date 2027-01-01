@@ -18,6 +18,47 @@ public struct ReadingHUDContent {
     }
 }
 
+/// CR-505：HUD 进度文案与电量图标的纯展示逻辑，便于在单测中直接覆盖各分支。
+public enum ReadingHUDPresentation {
+    public static func statusProgress(
+        pageLabel: String,
+        percent: Double,
+        remainingLabel: String,
+        overArtwork: Bool,
+        progressStyle: HUDProgressStyle
+    ) -> String {
+        let progression = min(1, max(0, percent))
+        let percentText = overArtwork
+            ? "\(Int((progression * 100).rounded()))"
+            : String(format: "%.2f", progression * 100)
+        switch progressStyle {
+        case .page:
+            return pageLabel
+        case .percent:
+            return "\(percentText)%"
+        case .chapter:
+            return remainingLabel.isEmpty ? "\(percentText)%" : remainingLabel
+        case .combined:
+            if pageLabel.contains("%") { return "\(percentText)%" }
+            return "\(pageLabel) · \(percentText)%"
+        }
+    }
+
+    public static func batterySymbol(for level: Float) -> String {
+        switch level {
+        case 0.875...: return "battery.100"
+        case 0.625..<0.875: return "battery.75"
+        case 0.375..<0.625: return "battery.50"
+        case 0.125..<0.375: return "battery.25"
+        default: return "battery.0"
+        }
+    }
+
+    public static func clampedBatteryLevel(_ value: Float) -> Float {
+        value >= 0 ? min(1, max(0, value)) : -1
+    }
+}
+
 /// 沉浸阅读时叠加在正文底部的轻量状态栏：电量、进度与时间。
 public struct ReadingHUD: View {
     public let content: ReadingHUDContent
@@ -84,21 +125,13 @@ public struct ReadingHUD: View {
     }
 
     private var statusProgress: String {
-        let progression = min(1, max(0, content.percent))
-        let percent = overArtwork
-            ? "\(Int((progression * 100).rounded()))"
-            : String(format: "%.2f", progression * 100)
-        switch progressStyle {
-        case .page:
-            return content.pageLabel
-        case .percent:
-            return "\(percent)%"
-        case .chapter:
-            return content.remainingLabel.isEmpty ? "\(percent)%" : content.remainingLabel
-        case .combined:
-            if content.pageLabel.contains("%") { return "\(percent)%" }
-            return "\(content.pageLabel) · \(percent)%"
-        }
+        ReadingHUDPresentation.statusProgress(
+            pageLabel: content.pageLabel,
+            percent: content.percent,
+            remainingLabel: content.remainingLabel,
+            overArtwork: overArtwork,
+            progressStyle: progressStyle
+        )
     }
 
     public init(
@@ -154,7 +187,7 @@ private struct ReaderHUDStatus: View {
                 }
                 if hasBattery {
                     HStack(spacing: 3) {
-                        Image(systemName: Self.batterySymbol(for: battery.level))
+                        Image(systemName: ReadingHUDPresentation.batterySymbol(for: battery.level))
                             .font(.system(size: 11))
                         if batteryStyle == .percent {
                             Text("\(Int((battery.level * 100).rounded()))%")
@@ -182,7 +215,7 @@ private struct ReaderHUDStatus: View {
             HStack(spacing: 0) {
                 if showBattery, battery.level >= 0 {
                     HStack(spacing: 6) {
-                        Image(systemName: Self.batterySymbol(for: battery.level))
+                        Image(systemName: ReadingHUDPresentation.batterySymbol(for: battery.level))
                             .font(.system(size: 15))
                         if batteryStyle == .percent {
                             Text("\(Int((battery.level * 100).rounded()))%")
@@ -201,16 +234,6 @@ private struct ReaderHUDStatus: View {
         }
         .font(.subheadline)
         .foregroundStyle(.primary.opacity(0.6))
-    }
-
-    private static func batterySymbol(for level: Float) -> String {
-        switch level {
-        case 0.875...: return "battery.100"
-        case 0.625..<0.875: return "battery.75"
-        case 0.375..<0.625: return "battery.50"
-        case 0.125..<0.375: return "battery.25"
-        default: return "battery.0"
-        }
     }
 
     private static let timeFormatter: DateFormatter = {
@@ -250,7 +273,7 @@ private final class BatteryMonitor: ObservableObject {
             return
         }
         let value = UIDevice.current.batteryLevel
-        let clamped: Float = value >= 0 ? min(1, max(0, value)) : -1
+        let clamped: Float = ReadingHUDPresentation.clampedBatteryLevel(value)
         if abs(clamped - level) > 0.0001 { level = clamped }
     }
 }

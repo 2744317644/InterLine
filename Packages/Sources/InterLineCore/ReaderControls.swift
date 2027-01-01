@@ -156,6 +156,73 @@ public struct ReadingCircleMenu<Content: View>: View {
 
 /// 阅读进度滑轨：空闲时居中显示细轨道 + 小圆点 + 下方页码；手指放上左右滑动即立刻进入 Apple Books 样式——
 /// 轨道横向拉满并明显加粗，显示章节起点刻度与原阅读位置标记，上方由系统原生 Popover 实时跟随（贴边时气泡停住、底部三角形随手指移动）。
+/// CR-505：进度拖动条的纯几何判定与映射（起滑区、拖动方向拒绝、锚定映射），
+/// 抽离 SwiftUI 手势状态后可在单元测试中直接验证。
+public enum ReadingScrubberGeometry {
+    /// 轨道两端为滑块预留的固定内缩。
+    public static let inset: CGFloat = 9
+    /// 起滑点距空闲轨道边界允许的容差。
+    public static let startTolerance: CGFloat = 6
+    /// 起滑点靠近当前滑块时直接锚定当前进度的半径。
+    public static let thumbAnchorRadius: CGFloat = 28
+
+    public static func clampedIdleInset(_ idleSideInset: CGFloat, fullWidth: CGFloat) -> CGFloat {
+        min(idleSideInset, fullWidth * 0.35)
+    }
+
+    public static func allowsStart(startX: CGFloat, fullWidth: CGFloat, idleSideInset: CGFloat) -> Bool {
+        let inset = clampedIdleInset(idleSideInset, fullWidth: fullWidth)
+        return startX >= inset - startTolerance && startX <= fullWidth - inset + startTolerance
+    }
+
+    /// 纵向分量过大时拒绝起拖，避免纵向滚动误触进度条。
+    public static func isHorizontalDrag(translationWidth: CGFloat, translationHeight: CGFloat) -> Bool {
+        abs(translationWidth) >= abs(translationHeight) * 0.7
+    }
+
+    /// 触碰起滑位置映射：若落点靠近当前滑块（28pt 内）直接锚定当前进度避免展开瞬间跳动；否则按空闲轨道比例定位。
+    public static func initialProgress(
+        forStartX startX: CGFloat,
+        fullWidth: CGFloat,
+        idleInset: CGFloat,
+        currentProgress: Double
+    ) -> Double {
+        let clamped = min(1, max(0, currentProgress))
+        let clampedIdle = clampedIdleInset(idleInset, fullWidth: fullWidth)
+        let idleLeft = clampedIdle + inset
+        let idleRight = max(idleLeft + 1, fullWidth - clampedIdle - inset)
+        let idleTravel = idleRight - idleLeft
+        let thumbX = idleLeft + CGFloat(clamped) * idleTravel
+        if abs(startX - thumbX) <= thumbAnchorRadius {
+            return clamped
+        }
+        return Double(min(1, max(0, (startX - idleLeft) / idleTravel)))
+    }
+
+    /// 分段线性映射：起滑点 `startX` 精确对应 `startProgress`，轨道由窄变宽时零跳变，
+    /// 同时向左滑到轨道左端精确到达 0、向右滑到轨道右端精确到达 1。
+    public static func anchoredSeek(
+        x: CGFloat,
+        startX: CGFloat,
+        startProgress: Double,
+        fullWidth: CGFloat
+    ) -> Double {
+        let left = inset
+        let right = max(left + 1, fullWidth - inset)
+        let clampedX = min(right, max(left, x))
+        let anchorX = min(right, max(left, startX))
+        if clampedX >= anchorX {
+            let span = right - anchorX
+            guard span > 0.5 else { return 1 }
+            return min(1, max(0, startProgress + (1 - startProgress) * Double((clampedX - anchorX) / span)))
+        } else {
+            let span = anchorX - left
+            guard span > 0.5 else { return 0 }
+            return min(1, max(0, startProgress * Double((clampedX - left) / span)))
+        }
+    }
+}
+
 public struct ReadingScrubber: View {
     private enum ScrubSession: Equatable {
         case inactive
@@ -174,7 +241,7 @@ public struct ReadingScrubber: View {
     }
 
     /// 轨道两端为滑块预留的固定内缩：拖动映射与视觉位置在空闲、拖动两种状态下保持一致。
-    private static let inset: CGFloat = 9
+    private static let inset: CGFloat = ReadingScrubberGeometry.inset
 
     public let progress: Double
     public let label: String
@@ -334,7 +401,7 @@ public struct ReadingScrubber: View {
     }
 
     private func scrubGesture(fullWidth: CGFloat) -> some Gesture {
-        let clampedIdleInset = min(idleSideInset, fullWidth * 0.35)
+        let clampedIdleInset = ReadingScrubberGeometry.clampedIdleInset(idleSideInset, fullWidth: fullWidth)
 
         return DragGesture(minimumDistance: 4, coordinateSpace: .local)
             .updating($scrubSession) { value, state, _ in
@@ -343,13 +410,11 @@ public struct ReadingScrubber: View {
                     return
                 case .inactive:
                     let startX = value.startLocation.x
-                    guard startX >= clampedIdleInset - 6, startX <= fullWidth - clampedIdleInset + 6 else {
+                    guard ReadingScrubberGeometry.allowsStart(startX: startX, fullWidth: fullWidth, idleSideInset: idleSideInset) else {
                         state = .rejected
                         return
                     }
-                    let dx = abs(value.translation.width)
-                    let dy = abs(value.translation.height)
-                    guard dx >= dy * 0.7 else {
+                    guard ReadingScrubberGeometry.isHorizontalDrag(translationWidth: value.translation.width, translationHeight: value.translation.height) else {
                         state = .rejected
                         return
                     }
@@ -386,13 +451,11 @@ public struct ReadingScrubber: View {
                         fullWidth: fullWidth
                     )
                 } else {
-                    guard startX >= clampedIdleInset - 6, startX <= fullWidth - clampedIdleInset + 6 else {
+                    guard ReadingScrubberGeometry.allowsStart(startX: startX, fullWidth: fullWidth, idleSideInset: idleSideInset) else {
                         isGestureRejected = true
                         return
                     }
-                    let dx = abs(value.translation.width)
-                    let dy = abs(value.translation.height)
-                    guard dx >= dy * 0.7 else {
+                    guard ReadingScrubberGeometry.isHorizontalDrag(translationWidth: value.translation.width, translationHeight: value.translation.height) else {
                         isGestureRejected = true
                         return
                     }
@@ -428,14 +491,12 @@ public struct ReadingScrubber: View {
 
     /// 触碰起滑位置映射：若落点靠近当前滑块（28pt 内），直接锚定当前进度避免展开瞬间跳动；否则按空闲轨道比例定位。
     private func initialProgress(forStartX startX: CGFloat, fullWidth: CGFloat, idleInset: CGFloat) -> Double {
-        let idleLeft = idleInset + Self.inset
-        let idleRight = max(idleLeft + 1, fullWidth - idleInset - Self.inset)
-        let idleTravel = idleRight - idleLeft
-        let thumbX = idleLeft + CGFloat(clamped) * idleTravel
-        if abs(startX - thumbX) <= 28 {
-            return clamped
-        }
-        return Double(min(1, max(0, (startX - idleLeft) / idleTravel)))
+        ReadingScrubberGeometry.initialProgress(
+            forStartX: startX,
+            fullWidth: fullWidth,
+            idleInset: idleInset,
+            currentProgress: clamped
+        )
     }
 
     /// 分段线性映射：起滑点 `startX` 精确对应 `startProgress`（轨道由窄变宽时零跳变），
@@ -446,19 +507,12 @@ public struct ReadingScrubber: View {
         startProgress: Double,
         fullWidth: CGFloat
     ) -> Double {
-        let left = Self.inset
-        let right = max(left + 1, fullWidth - Self.inset)
-        let clampedX = min(right, max(left, x))
-        let anchorX = min(right, max(left, startX))
-        if clampedX >= anchorX {
-            let span = right - anchorX
-            guard span > 0.5 else { return 1 }
-            return min(1, max(0, startProgress + (1 - startProgress) * Double((clampedX - anchorX) / span)))
-        } else {
-            let span = anchorX - left
-            guard span > 0.5 else { return 0 }
-            return min(1, max(0, startProgress * Double((clampedX - left) / span)))
-        }
+        ReadingScrubberGeometry.anchoredSeek(
+            x: x,
+            startX: startX,
+            startProgress: startProgress,
+            fullWidth: fullWidth
+        )
     }
 }
 

@@ -21,8 +21,8 @@
 | 第二批：设置、账户与同步一致性（P1） | CR-201 ~ CR-224 | 24 | 24（CI 单测通过 run 53169623712，待真机冒烟） |
 | 第三批：解析预算与交互状态机（P1/P2） | CR-301 ~ CR-352 | 52 | 52（已推送 6720713，CI run 53180489181 复核中） |
 | 第四批：壳层体验、规范与性能（P2） | CR-401 ~ CR-420 | 20 | 20 |
-| 第五批：清理与测试补强（P3） | CR-501 ~ CR-507 | 7 | 4（501/502/503/507；504~506 待补测） |
-| **合计** | — | **112 项 + 5 决策** | **109 / 112 项 + 5 决策** |
+| 第五批：清理与测试补强（P3） | CR-501 ~ CR-507 | 7 | 5（501/502/503/505/507；504、506 待补测） |
+| **合计** | — | **112 项 + 5 决策** | **110 / 112 项 + 5 决策** |
 
 ---
 
@@ -634,6 +634,7 @@
 > - 2027-01-02 CR-409 收尾：`ImportedFont.removeReferences(to:in:)` 删除前清洗全库 `Book.readingPreferences` 中指向已删字体文件的 `importedFont` 字段（保留其余样式）；`ImportedFontsView` 与 `ReaderFontPickerView` 删除时先清洗全库再反注册/删文件并改用 `importedFont?.url != nil` 判定勾选；新增 `testRemovingImportedFontCleansAllBookPreferencesAndKeepsOtherFields`；`xtool dev build` 通过（26.87 secs）。
 > - 2027-01-02 CR-418 收尾：`ScrubPopover` 复用同一 `UIHostingController`，收起动画未结束时按令牌重试等 UIKit 空闲再 present（`Coordinator.attemptPresent(token:retriesLeft:)`），不再同 runloop dismiss 后立即 present；`ReadingOrientationLock` 通过 `WindowSceneReader` 取所在 `UIWindowScene`，`AppOrientation` 改为按场景令牌集合裁决（`setPortraitLock(token:on:)`/`removePortraitLock(token:)`/`effectiveMask(for:)`），多窗口方向锁互不影响并刷新场景全部窗口；`TapZoneRatioSlider` 增加 8pt 方向容差窗与抓握偏移相对位移；新增 `testOrientationPortraitLocksAreScopedByToken`；`xtool dev build` 通过（28.06 secs）。
 > - 2027-01-02 CR-404 收尾：`LibraryView` 将全量 `Book` 查询拆为按 `contentKind` 谓词查询的 `bookShelf`/`comicShelf`，`bookItems` 与状态栏总数在 body 内一次算好，`folderNames` 字典替代每书线性 `allFolders.first`；`FolderBooksView` 自定义 `init` 用 `#Predicate` 固定 `folderID`+`contentKind` 查询；`LibrarySearchView` 改为 `makeResults()` 单遍计算 `SearchResults`（最近阅读、匹配书/漫画/系列、`folderNames`、`folderCounts`），搜索用折叠大小写/变音符/宽度的规范化字符串单遍匹配，`folderRow` 不再每行过滤；`swiftc -parse` 3 文件 0 错，`xtool dev build` 通过（12.07 secs）。验收中 Instruments 实测仍需真机/模拟器手工确认（V-4）。
+> - 2027-01-02 CR-505 收尾：`InterLineCore/ReaderControls.swift` 抽出 `ReadingScrubberGeometry`（空轨起滑区 `allowsStart`、纵向分量拒绝 `isHorizontalDrag`、近滑块锚定 `initialProgress`、端到端映射 `anchoredSeek`），`ReadingScrubber` 手势两处判定与映射改为调用纯几何层；`InterLineCore/ReadingHUD.swift` 抽出 `ReadingHUDPresentation`（`statusProgress` 四种进度样式/夹紧/页码已含百分比、`batterySymbol` 分档、`clampedBatteryLevel`），`ReaderHUDStatus` 与 `BatteryMonitor` 复用；`Tests/ReaderControlsTests.swift` 新增 5 个用例（几何拒绝与锚定、音量键清除自写与抖动过滤、ScrubPopover 取消挂起幂等与 dismantle 清理、HUD 进度与电量分档）；`swiftc -parse` 3 文件 0 错，`xtool dev build` 通过（26.25 secs）。
 > - 验证：`swiftc -parse -swift-version 5` 全量 0 错；WSL `xtool dev build` 通过（16.58 secs；CR-419 后增量编译 0 error）。
 > - 2027-01-02 第二批（CR-401/402）：`BookStorage.beginStaging` 在回调线程同步开启安全作用域并在后台任务中持有到拷贝结束、支持取消清理；`LibraryChanges` 增加 `waitUntilIdle/beginWaiting` 挂起排队（取消安全），`FolderChanges`/`BookMetadataChanges` 增加 `waitAnd*` 异步接口，`PendingDeletion.settle` 遇 `.busy` 挂起等待不再耗尽重试，UI 移动/新建/重命名/编辑/刮削落库统一改走 `waitAnd*`；新增 2 个回归单测（挂起移动遇锁等待、延迟删除遇锁不复活）。`xtool dev build` 通过（17.88 secs），改动文件 parse 0 错。
 
@@ -795,7 +796,7 @@
   - 位置：`Tests/` 对应模块测试文件（`Tests/WebDAVTests.swift`、`Tests/CloudDriveTests.swift`、新增文件）。
   - 验收：上述用例入 CI 并稳定通过。
 
-- [ ] **CR-505 [中·M] `ReaderControlsTests` 名实相符 + VolumeKeyControl 抽纯逻辑层测试**（来源：§5.1）
+- [x] **CR-505 [中·M] `ReaderControlsTests` 名实相符 + VolumeKeyControl 抽纯逻辑层测试**（来源：§5.1）
   - 内容：`Tests/ReaderControlsTests.swift` 当前大部分测 `ReaderSettings` 模型，几乎没测 `ReadingScrubber`（拖动方向拒绝、取消清理）、`ScrubPopover`（present/dismiss 状态机）、`VolumeKeyControl`（全工程零测试）、`ReadingHUD`/`BatteryMonitor`；把 `VolumeKeyControl` 自写过滤/恢复顺序抽纯逻辑层补测（对应 CR-221）。
   - 验收：新增用例覆盖上述控件核心分支。
 

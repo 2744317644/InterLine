@@ -411,6 +411,116 @@ final class ReaderControlsTests: XCTestCase {
         let reloaded = ReaderSettingsStore(defaults: defaults)
         XCTAssertEqual(reloaded.settings.fontSize, 1.7, accuracy: 0.0001, "注入域中的值应能被重新加载")
     }
+
+    // MARK: - CR-505 进度拖动条纯几何与音量键步进
+    func testReadingScrubberGeometryRejectsOutsideStartAndVerticalDrags() {
+        XCTAssertTrue(ReadingScrubberGeometry.allowsStart(startX: 20, fullWidth: 300, idleSideInset: 0))
+        XCTAssertTrue(ReadingScrubberGeometry.allowsStart(startX: 3, fullWidth: 300, idleSideInset: 0))
+        XCTAssertFalse(ReadingScrubberGeometry.allowsStart(startX: -10, fullWidth: 300, idleSideInset: 0))
+        XCTAssertFalse(ReadingScrubberGeometry.allowsStart(startX: 310, fullWidth: 300, idleSideInset: 0))
+        // 侧边留白收窄起滑区：clampedIdleInset 上限为 35%。
+        XCTAssertEqual(ReadingScrubberGeometry.clampedIdleInset(120, fullWidth: 300), 105, accuracy: 0.0001)
+        XCTAssertFalse(ReadingScrubberGeometry.allowsStart(startX: 90, fullWidth: 300, idleSideInset: 120))
+        XCTAssertTrue(ReadingScrubberGeometry.isHorizontalDrag(translationWidth: 8, translationHeight: 10))
+        XCTAssertFalse(ReadingScrubberGeometry.isHorizontalDrag(translationWidth: 10, translationHeight: -20))
+    }
+
+    func testReadingScrubberGeometryAnchoredSeekMapsTrackEndpoints() {
+        XCTAssertEqual(
+            ReadingScrubberGeometry.initialProgress(forStartX: 150, fullWidth: 300, idleInset: 0, currentProgress: 0.5),
+            0.5,
+            accuracy: 0.0001
+        )
+        XCTAssertEqual(
+            ReadingScrubberGeometry.initialProgress(forStartX: 170, fullWidth: 300, idleInset: 0, currentProgress: 0.5),
+            0.5,
+            accuracy: 0.0001,
+            "靠近滑块起滑时直接锚定当前进度"
+        )
+        XCTAssertEqual(
+            ReadingScrubberGeometry.anchoredSeek(x: 0, startX: 80, startProgress: 0.3, fullWidth: 300),
+            0,
+            accuracy: 0.0001
+        )
+        XCTAssertEqual(
+            ReadingScrubberGeometry.anchoredSeek(x: 500, startX: 80, startProgress: 0.3, fullWidth: 300),
+            1,
+            accuracy: 0.0001
+        )
+        XCTAssertEqual(
+            ReadingScrubberGeometry.anchoredSeek(x: 80, startX: 80, startProgress: 0.3, fullWidth: 300),
+            0.3,
+            accuracy: 0.0001,
+            "起滑点精确对应起始进度，轨道展开零跳变"
+        )
+    }
+
+    func testVolumeKeyStepTrackerClearsStaleProgrammaticWritesAndFiltersJitter() {
+        var tracker = VolumeKeyControl.VolumeKeyStepTracker(currentVolume: 0.5)
+        tracker.programmaticTarget(0.45)
+        tracker.clearPendingSelfWrites()
+        XCTAssertNil(tracker.consumeChange(to: 0.499), "微小抖动不触发翻页")
+        XCTAssertEqual(tracker.consumeChange(to: 0.45), true, "清除后的真实下降视为用户步进")
+    }
+
+    func testScrubPopoverCoordinatorCancelPendingIsIdempotentAndDismantleClearsState() {
+        let host = UIViewController()
+        let coordinator = ScrubPopover.Coordinator()
+        let hosting = UIHostingController(
+            rootView: ScrubPopoverContent(title: "第 1 章", subtitle: "1 / 10")
+        )
+        coordinator.host = host
+        coordinator.hosting = hosting
+        coordinator.presented = hosting
+        coordinator.cancelPendingPresent()
+        coordinator.cancelPendingPresent()
+        XCTAssertTrue(coordinator.presented === hosting, "取消挂起仅作废未执行的呈现，不影响已呈现状态")
+
+        ScrubPopover.dismantleUIViewController(host, coordinator: coordinator)
+        XCTAssertNil(coordinator.presented)
+        XCTAssertNil(coordinator.hosting)
+    }
+
+    func testReadingHUDPresentationClampsAndFormatsProgressAndBattery() {
+        XCTAssertEqual(
+            ReadingHUDPresentation.statusProgress(
+                pageLabel: "12 / 100", percent: 0.1234, remainingLabel: "还剩 3 章",
+                overArtwork: false, progressStyle: .percent
+            ),
+            "12.34%"
+        )
+        XCTAssertEqual(
+            ReadingHUDPresentation.statusProgress(
+                pageLabel: "12 / 100", percent: 1.4, remainingLabel: "",
+                overArtwork: true, progressStyle: .chapter
+            ),
+            "100%",
+            "进度夹紧到 1，章节文案为空时回退百分比"
+        )
+        XCTAssertEqual(
+            ReadingHUDPresentation.statusProgress(
+                pageLabel: "50%", percent: -0.2, remainingLabel: "还剩 1 章",
+                overArtwork: true, progressStyle: .combined
+            ),
+            "0%",
+            "页码已含百分比时不再拼接"
+        )
+        XCTAssertEqual(
+            ReadingHUDPresentation.statusProgress(
+                pageLabel: "3 / 20", percent: 0.5, remainingLabel: "第 5 章",
+                overArtwork: false, progressStyle: .combined
+            ),
+            "3 / 20 · 50.00%"
+        )
+        XCTAssertEqual(ReadingHUDPresentation.batterySymbol(for: 0.95), "battery.100")
+        XCTAssertEqual(ReadingHUDPresentation.batterySymbol(for: 0.7), "battery.75")
+        XCTAssertEqual(ReadingHUDPresentation.batterySymbol(for: 0.5), "battery.50")
+        XCTAssertEqual(ReadingHUDPresentation.batterySymbol(for: 0.2), "battery.25")
+        XCTAssertEqual(ReadingHUDPresentation.batterySymbol(for: 0.05), "battery.0")
+        XCTAssertEqual(ReadingHUDPresentation.clampedBatteryLevel(-1), -1)
+        XCTAssertEqual(ReadingHUDPresentation.clampedBatteryLevel(2), 1)
+        XCTAssertEqual(ReadingHUDPresentation.clampedBatteryLevel(0.42), 0.42, accuracy: 0.0001)
+    }
 }
 
 private struct PanelFixture: View {
