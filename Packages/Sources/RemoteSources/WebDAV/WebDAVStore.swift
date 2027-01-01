@@ -48,6 +48,11 @@ public final class WebDAVStore: ObservableObject, ReadingSyncTriggering {
     private var lastBackgroundSyncAt: Date = .distantPast
     private var lastForegroundSyncAt: Date = .distantPast
     private var activeBackgroundTaskID: UIBackgroundTaskIdentifier = .invalid
+    private var autoSyncRunID = UUID()
+    private var progressSyncTask: Task<String, Error>?
+    private var progressSyncToken: UUID?
+    /// 正在阅读的书籍 ID：进度同步时不回写其进度，避免覆盖阅读器当前定位。
+    private var activeReadingBookIDs: Set<UUID> = []
     /// 远端偏好写回 UserDefaults 后需要重新加载的仓库集合（由 App 壳层强制注入，避免反向依赖特性模块；禁止默认空实现静默漏刷新）。
     public var reloadDefaults: @MainActor () -> Void
 
@@ -109,23 +114,32 @@ public final class WebDAVStore: ObservableObject, ReadingSyncTriggering {
         return value
     }
 
-    public func saveServer(_ raw: WebDAVServer, password: String) {
+    @discardableResult
+    public func saveServer(_ raw: WebDAVServer, password: String) -> Bool {
         let server = raw.trimmed
+        secrets.set(Data(password.utf8), forKey: passwordKey(for: server.id))
+        if let error = secrets.error(forKey: passwordKey(for: server.id)) {
+            lastSyncError = "保存服务器密码失败：\(error.localizedDescription)"
+            return false
+        }
         if let idx = servers.firstIndex(where: { $0.id == server.id }) {
             servers[idx] = server
         } else {
             servers.append(server)
         }
-        secrets.set(Data(password.utf8), forKey: passwordKey(for: server.id))
         persistServers()
         if syncConfig.serverID == nil {
             syncConfig.serverID = server.id
         }
+        return true
     }
 
     public func deleteServer(id: UUID) {
         servers.removeAll { $0.id == id }
         secrets.set(nil, forKey: passwordKey(for: id))
+        if let error = secrets.error(forKey: passwordKey(for: id)) {
+            lastSyncError = "删除服务器密码失败：\(error.localizedDescription)"
+        }
         persistServers()
         if syncConfig.serverID == id {
             syncConfig.serverID = servers.first?.id
@@ -154,6 +168,25 @@ public final class WebDAVStore: ObservableObject, ReadingSyncTriggering {
         return try makeClient(for: server)
     }
 
+    // MARK: - 在读保护
+
+    public func beginReading(book: Book) {
+        activeReadingBookIDs.insert(book.id)
+    }
+
+    public func endReading(book: Book) {
+        activeReadingBookIDs.remove(book.id)
+    }
+
+    /// 供测试/调用方显式标记某本书是否处于阅读中。
+    public func setReadingActive(bookID: UUID, active: Bool) {
+        if active {
+            activeReadingBookIDs.insert(bookID)
+        } else {
+            activeReadingBookIDs.remove(bookID)
+        }
+    }
+
     // MARK: - 自动静默同步（退出阅读 / 退后台抢同步 / 启动与回前台兜底）
 
     private func endActiveBackgroundTask() {
@@ -169,18 +202,12 @@ public final class WebDAVStore: ObservableObject, ReadingSyncTriggering {
         container: ModelContainer
     ) -> Bool {
         guard syncConfig.autoSyncOnExit, selectedSyncServer != nil else { return false }
-        if isSyncing {
+        if isSyncing || autoSyncTask != nil {
             pendingAutoSync = true
             return true
         }
-        autoSyncTask?.cancel()
         endActiveBackgroundTask()
-        autoSyncTask = Task { @MainActor [weak self] in
-            // 轻微防抖 350ms，等退出保存与动画完全收尾后再发网络请求。
-            try? await Task.sleep(for: .milliseconds(350))
-            guard let self, !Task.isCancelled else { return }
-            await self.runSilentSync(container: container)
-        }
+        scheduleAutoSync(container: container, delayMilliseconds: 350, needsBackgroundTask: false)
         return true
     }
 
@@ -195,24 +222,11 @@ public final class WebDAVStore: ObservableObject, ReadingSyncTriggering {
         guard syncConfig.autoSyncOnExit, selectedSyncServer != nil else { return false }
         guard now.timeIntervalSince(lastBackgroundSyncAt) >= minimumInterval else { return false }
         lastBackgroundSyncAt = now
-        if isSyncing {
+        if isSyncing || autoSyncTask != nil {
             pendingAutoSync = true
             return true
         }
-        autoSyncTask?.cancel()
-        endActiveBackgroundTask()
-        activeBackgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "InterLine.WebDAVSync") { [weak self] in
-            Task { @MainActor [weak self] in
-                self?.autoSyncTask?.cancel()
-                self?.endActiveBackgroundTask()
-            }
-        }
-        autoSyncTask = Task { @MainActor [weak self] in
-            guard let self else { return }
-            defer { self.endActiveBackgroundTask() }
-            guard !Task.isCancelled else { return }
-            await self.runSilentSync(container: container)
-        }
+        scheduleAutoSync(container: container, delayMilliseconds: 0, needsBackgroundTask: true)
         return true
     }
 
@@ -224,32 +238,65 @@ public final class WebDAVStore: ObservableObject, ReadingSyncTriggering {
         minimumInterval: TimeInterval = 60,
         now: Date = Date()
     ) -> Bool {
-        guard syncConfig.autoSyncOnExit, selectedSyncServer != nil, !isSyncing else { return false }
+        guard syncConfig.autoSyncOnExit, selectedSyncServer != nil else { return false }
+        if isSyncing || autoSyncTask != nil {
+            pendingAutoSync = true
+            return true
+        }
         if now.timeIntervalSince(lastForegroundSyncAt) < minimumInterval { return false }
         if let lastSyncedAt = syncConfig.lastSyncedAt, now.timeIntervalSince(lastSyncedAt) < minimumInterval {
             return false
         }
         lastForegroundSyncAt = now
-        autoSyncTask?.cancel()
-        endActiveBackgroundTask()
-        autoSyncTask = Task { @MainActor [weak self] in
-            guard let self, !Task.isCancelled else { return }
-            await self.runSilentSync(container: container)
-        }
+        scheduleAutoSync(container: container, delayMilliseconds: 0, needsBackgroundTask: false)
         return true
     }
 
-    private func runSilentSync(container: ModelContainer) async {
-        do {
-            _ = try await syncProgressNow(container: container)
-        } catch {
-            if case WebDAVError.cancelled = error { return }
-            lastSyncError = error.localizedDescription
+    /// 自动同步串行调度：已有任务在飞时不再取消，而是由 `pendingAutoSync` 在收尾后接续执行。
+    private func scheduleAutoSync(
+        container: ModelContainer,
+        delayMilliseconds: Int,
+        needsBackgroundTask: Bool
+    ) {
+        let runID = UUID()
+        autoSyncRunID = runID
+        if needsBackgroundTask {
+            endActiveBackgroundTask()
+            activeBackgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "InterLine.WebDAVSync") { [weak self] in
+                Task { @MainActor [weak self] in
+                    self?.autoSyncTask?.cancel()
+                    self?.endActiveBackgroundTask()
+                }
+            }
         }
-        if pendingAutoSync {
+        autoSyncTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            if delayMilliseconds > 0 {
+                try? await Task.sleep(for: .milliseconds(delayMilliseconds))
+            }
+            guard !Task.isCancelled else { return }
+            await self.runSilentSync(container: container, runID: runID)
+        }
+    }
+
+    private func runSilentSync(container: ModelContainer, runID: UUID) async {
+        defer {
+            if autoSyncRunID == runID {
+                autoSyncTask = nil
+                endActiveBackgroundTask()
+            }
+        }
+        repeat {
             pendingAutoSync = false
-            triggerAutoSyncOnExit(container: container)
-        }
+            do {
+                _ = try await syncProgressNow(container: container)
+            } catch {
+                if case WebDAVError.cancelled = error { return }
+                if Task.isCancelled { return }
+                lastSyncError = error.localizedDescription
+            }
+        } while pendingAutoSync && !Task.isCancelled
+        pendingAutoSync = false
     }
 
     // MARK: - 轻量双向同步（阅读进度、书签、阅读时长与可选全局设置）
@@ -258,6 +305,27 @@ public final class WebDAVStore: ObservableObject, ReadingSyncTriggering {
     public func syncProgressNow(
         container: ModelContainer
     ) async throws -> String {
+        // 已有同步在飞时等待其结束，再排队执行一次新的合并（手动同步返回真实结果而非伪“进行中”）。
+        while let existing = progressSyncTask {
+            _ = try? await existing.value
+        }
+        let token = UUID()
+        progressSyncToken = token
+        let task = Task { @MainActor [weak self] () throws -> String in
+            guard let self else { throw WebDAVError.cancelled }
+            return try await self.performProgressSync(container: container)
+        }
+        progressSyncTask = task
+        defer {
+            if progressSyncToken == token {
+                progressSyncTask = nil
+                progressSyncToken = nil
+            }
+        }
+        return try await task.value
+    }
+
+    private func performProgressSync(container: ModelContainer) async throws -> String {
         guard let server = selectedSyncServer else {
             throw WebDAVError.serverNotFound
         }
@@ -272,129 +340,171 @@ public final class WebDAVStore: ObservableObject, ReadingSyncTriggering {
 
         try await client.ensureDirectory(at: syncDir)
 
-        // 1. 拉取远端轻量清单（首次同步 404 时为 nil）
-        let remoteData = try await client.downloadDataIfPresent(at: syncFilePath)
-        let remoteSnapshot: WebDAVSyncSnapshot?
-        if let remoteData {
+        // 1. 拉取远端轻量清单与 ETag（首次同步 404 时为 nil）
+        let downloaded = try await client.downloadDataWithETagIfPresent(at: syncFilePath)
+        var remoteETag = downloaded?.etag
+        var createdRemote = downloaded == nil
+        var mutableRemoteSnapshot: WebDAVSyncSnapshot?
+        var corruptBackupPath: String?
+        if let remoteData = downloaded?.data {
             do {
-                remoteSnapshot = try JSONDecoder().decode(WebDAVSyncSnapshot.self, from: remoteData)
+                mutableRemoteSnapshot = try JSONDecoder().decode(WebDAVSyncSnapshot.self, from: remoteData)
             } catch {
-                throw WebDAVError.invalidBackup("无法解析远端进度清单 \(Self.syncFilename)。")
+                // 损坏自愈：把坏清单改名备份，再按“云端无清单”用本机重建。
+                let stamp = Int(Date().timeIntervalSince1970)
+                let backupPath = WebDAVServer.joinPath(syncDir, child: "InterLine-sync.corrupt-\(stamp).json")
+                try? await client.move(from: syncFilePath, to: backupPath, overwrite: false)
+                corruptBackupPath = backupPath
+                mutableRemoteSnapshot = nil
+                remoteETag = nil
+                createdRemote = true
             }
         } else {
-            remoteSnapshot = nil
+            mutableRemoteSnapshot = nil
         }
-
-        // 2. 采集本机书籍进度与阅读记录
         let context = ModelContext(container)
         context.autosaveEnabled = false
-        let localBooks = try context.fetch(FetchDescriptor<Book>())
-        let bookByID = Dictionary(localBooks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let bookByKey = Dictionary(localBooks.map { ("\($0.contentKind):\($0.fileHash)", $0) }, uniquingKeysWith: { first, _ in first })
-        let localRecords = try context.fetch(FetchDescriptor<ReadingRecord>())
-
-        let syncBooks = localBooks.map { WebDAVSyncSnapshot.BookProgress($0) }
-        let syncRecords: [WebDAVSyncSnapshot.ReadingDayRecord] = localRecords.compactMap { record in
-            guard let book = bookByID[record.bookID] else { return nil }
-            return WebDAVSyncSnapshot.ReadingDayRecord(
-                id: record.id,
-                bookKey: "\(book.contentKind):\(book.fileHash)",
-                bookTitle: record.bookTitle,
-                bookAuthor: record.bookAuthor,
-                day: record.day,
-                updatedAt: record.updatedAt,
-                duration: record.duration
-            )
-        }
-        let localSnapshot = WebDAVSyncSnapshot(
-            version: 1,
-            updatedAt: syncConfig.lastSyncedAt ?? Date(),
-            books: syncBooks,
-            records: syncRecords,
-            preferences: syncConfig.syncPreferences ? LibraryBackup.PreferencesSnapshot.capture(from: defaults) : nil
-        )
-
-        // 3. 纯函数双向合并（最新 lastOpenedAt 胜出；阅读时长同日取较大值；不丢其他设备书籍）
-        let merged = WebDAVSyncMerger.merge(
-            local: localSnapshot,
-            remote: remoteSnapshot,
-            syncPreferences: syncConfig.syncPreferences
-        )
-
-        // 4. 将远端更新写回本机数据库
-        var updatedBooksCount = 0
-        for item in merged.localBookUpdates {
-            guard let book = bookByKey[item.key] else { continue }
-            book.totalProgression = item.progress
-            book.currentPageIndex = item.page
-            book.pageCount = max(book.pageCount, item.count)
-            book.lastOpenedAt = item.openedAt
-            book.finishedAt = item.finishedAt
-            book.locatorJSON = item.locatorJSON
-            book.bookmarkData = item.bookmarkData
-            book.readingPreferences = item.readingPreferences
-            updatedBooksCount += 1
-        }
-
         let gregorian = Calendar(identifier: .gregorian)
-        var localRecordBySlot: [String: ReadingRecord] = [:]
-        for record in localRecords {
-            guard let book = bookByID[record.bookID] else { continue }
-            let dayStamp = Int64(gregorian.startOfDay(for: record.day).timeIntervalSince1970)
-            let slot = "\(book.contentKind):\(book.fileHash)|\(dayStamp)"
-            if let existing = localRecordBySlot[slot] {
-                if record.duration > existing.duration { localRecordBySlot[slot] = record }
-            } else {
-                localRecordBySlot[slot] = record
-            }
-        }
+        var updatedBooksCount = 0
         var updatedRecordsCount = 0
-        for item in merged.localRecordUpdates {
-            guard let book = bookByKey[item.bookKey] else { continue }
-            let dayStamp = Int64(gregorian.startOfDay(for: item.day).timeIntervalSince1970)
-            let slot = "\(item.bookKey)|\(dayStamp)"
-            if let existing = localRecordBySlot[slot] {
-                if item.duration > existing.duration + 0.5 {
-                    existing.duration = item.duration
-                    existing.updatedAt = max(existing.updatedAt, item.updatedAt)
+        var uploaded = false
+        var appliedRemotePreferences = false
+
+        // 遇到 412（其他设备并发修改）时重新拉取并重新合并，最多 3 轮。
+        for attempt in 0...2 {
+            // 2. 采集本机书籍进度与阅读记录
+            let localBooks = try context.fetch(FetchDescriptor<Book>())
+            let localRecords = try context.fetch(FetchDescriptor<ReadingRecord>())
+            let bookByID = Dictionary(localBooks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let bookByKey = Dictionary(localBooks.map { ("\($0.contentKind):\($0.fileHash)", $0) }, uniquingKeysWith: { first, _ in first })
+            let localSnapshot = WebDAVSyncSnapshot(
+                version: 2,
+                updatedAt: syncConfig.lastSyncedAt ?? Date(),
+                books: localBooks.map { WebDAVSyncSnapshot.BookProgress($0) },
+                records: localRecords.compactMap { record in
+                    guard let book = bookByID[record.bookID] else { return nil }
+                    return WebDAVSyncSnapshot.ReadingDayRecord(
+                        id: record.id,
+                        bookKey: "\(book.contentKind):\(book.fileHash)",
+                        bookTitle: record.bookTitle,
+                        bookAuthor: record.bookAuthor,
+                        day: record.day,
+                        updatedAt: record.updatedAt,
+                        duration: record.duration
+                    )
+                },
+                preferences: syncConfig.syncPreferences ? LibraryBackup.PreferencesSnapshot.capture(from: defaults) : nil
+            )
+
+            // 3. 纯函数双向合并（最新进度时间胜出；阅读时长同日取较大值；书签并集+墓碑）
+            let merged = WebDAVSyncMerger.merge(
+                local: localSnapshot,
+                remote: mutableRemoteSnapshot,
+                syncPreferences: syncConfig.syncPreferences
+            )
+
+            // 4. 将远端更新写回本机数据库；正在阅读的书跳过远端回写，避免覆盖阅读器当前定位。
+            for item in merged.localBookUpdates {
+                guard let book = bookByKey[item.key],
+                      !activeReadingBookIDs.contains(book.id) else { continue }
+                book.totalProgression = item.progress
+                book.currentPageIndex = item.page
+                book.pageCount = max(book.pageCount, item.count)
+                book.lastOpenedAt = item.openedAt
+                book.finishedAt = item.finishedAt
+                book.locatorJSON = item.locatorJSON
+                book.bookmarkData = item.bookmarkData
+                book.bookmarkTombstones = BookmarkSync.encodeTombstones(item.bookmarkTombstones ?? [:])
+                book.readingPreferences = item.readingPreferences
+                // 远端回写本机时保留远端进度时间，不刷新为当前时间。
+                book.progressUpdatedAt = item.progressUpdatedAt
+                updatedBooksCount += 1
+            }
+
+            var localRecordBySlot: [String: ReadingRecord] = [:]
+            for record in localRecords {
+                guard let book = bookByID[record.bookID] else { continue }
+                let dayStamp = Int64(gregorian.startOfDay(for: record.day).timeIntervalSince1970)
+                let slot = "\(book.contentKind):\(book.fileHash)|\(dayStamp)"
+                if let existing = localRecordBySlot[slot] {
+                    if record.duration > existing.duration { localRecordBySlot[slot] = record }
+                } else {
+                    localRecordBySlot[slot] = record
+                }
+            }
+            for item in merged.localRecordUpdates {
+                guard let book = bookByKey[item.bookKey] else { continue }
+                let dayStamp = Int64(gregorian.startOfDay(for: item.day).timeIntervalSince1970)
+                let slot = "\(item.bookKey)|\(dayStamp)"
+                if let existing = localRecordBySlot[slot] {
+                    if item.duration > existing.duration + 0.5 {
+                        existing.duration = item.duration
+                        existing.updatedAt = max(existing.updatedAt, item.updatedAt)
+                        updatedRecordsCount += 1
+                    }
+                } else {
+                    let inserted = ReadingRecord(
+                        id: item.id,
+                        bookID: book.id,
+                        bookTitle: book.title,
+                        bookAuthor: book.author,
+                        day: item.day,
+                        duration: item.duration,
+                        updatedAt: item.updatedAt
+                    )
+                    context.insert(inserted)
+                    localRecordBySlot[slot] = inserted
                     updatedRecordsCount += 1
                 }
-            } else {
-                let inserted = ReadingRecord(
-                    id: item.id,
-                    bookID: book.id,
-                    bookTitle: book.title,
-                    bookAuthor: book.author,
-                    day: item.day,
-                    duration: item.duration,
-                    updatedAt: item.updatedAt
-                )
-                context.insert(inserted)
-                localRecordBySlot[slot] = inserted
-                updatedRecordsCount += 1
             }
-        }
 
-        if updatedBooksCount > 0 || updatedRecordsCount > 0 {
-            try context.save()
-        }
+            if updatedBooksCount > 0 || updatedRecordsCount > 0 {
+                try context.save()
+            }
 
-        if merged.applyRemotePreferences, let mergedPrefs = merged.mergedSnapshot.preferences {
-            mergedPrefs.applyMerge(to: defaults)
-            reloadDefaults()
-        }
+            if merged.applyRemotePreferences, let mergedPrefs = merged.mergedSnapshot.preferences {
+                mergedPrefs.applyMerge(to: defaults)
+                appliedRemotePreferences = true
+                reloadDefaults()
+            }
 
-        // 5. 若合并结果相对远端有新内容，回传至 WebDAV
-        if merged.shouldUpload {
+            // 5. 若合并结果相对远端有新内容，带条件头回传至 WebDAV
+            if !merged.shouldUpload { break }
+
             let encoded = try JSONEncoder().encode(merged.mergedSnapshot)
-            try await client.uploadData(encoded, to: syncFilePath)
+            do {
+                try await client.uploadData(
+                    encoded,
+                    to: syncFilePath,
+                    ifMatch: remoteETag,
+                    createOnly: createdRemote
+                )
+                uploaded = true
+                break
+            } catch WebDAVError.preconditionFailed where attempt < 2 {
+                let latest = try await client.downloadDataWithETagIfPresent(at: syncFilePath)
+                remoteETag = latest?.etag
+                createdRemote = latest == nil
+                if let data = latest?.data {
+                    do {
+                        mutableRemoteSnapshot = try JSONDecoder().decode(WebDAVSyncSnapshot.self, from: data)
+                    } catch {
+                        mutableRemoteSnapshot = nil
+                        remoteETag = nil
+                        createdRemote = true
+                    }
+                } else {
+                    mutableRemoteSnapshot = nil
+                }
+            }
         }
 
         var parts: [String] = []
         if updatedBooksCount > 0 { parts.append("更新本机 \(updatedBooksCount) 本进度") }
         if updatedRecordsCount > 0 { parts.append("合并 \(updatedRecordsCount) 条阅读记录") }
-        if merged.applyRemotePreferences { parts.append("已同步全局设置") }
-        if merged.shouldUpload { parts.append("已上传云端") }
+        if appliedRemotePreferences { parts.append("已同步全局设置") }
+        if uploaded { parts.append("已上传云端") }
+        if corruptBackupPath != nil { parts.append("已将损坏的远端清单备份并重建") }
         let summary = parts.isEmpty ? "已与云端保持一致" : parts.joined(separator: "，")
         syncConfig.lastSyncedAt = Date()
         syncConfig.lastSyncSummary = summary
@@ -428,9 +538,10 @@ public final class WebDAVStore: ObservableObject, ReadingSyncTriggering {
         try await client.ensureDirectory(at: fontsDir)
 
         onStatus("正在比对云端已有文件…")
-        let existingBooks = Set((try await client.listDirectory(at: booksDir)).filter { !$0.isDirectory }.map(\.name))
-        let existingCovers = Set((try await client.listDirectory(at: coversDir)).filter { !$0.isDirectory }.map(\.name))
-        let existingFonts = Set((try await client.listDirectory(at: fontsDir)).filter { !$0.isDirectory }.map(\.name))
+        // 远端同名文件仅当大小与本地一致时才视为“已存在”；半截文件会重新上传。
+        let existingBooks = Dictionary((try await client.listDirectory(at: booksDir)).filter { !$0.isDirectory }.map { ($0.name, $0.size) }, uniquingKeysWith: { _, last in last })
+        let existingCovers = Dictionary((try await client.listDirectory(at: coversDir)).filter { !$0.isDirectory }.map { ($0.name, $0.size) }, uniquingKeysWith: { _, last in last })
+        let existingFonts = Dictionary((try await client.listDirectory(at: fontsDir)).filter { !$0.isDirectory }.map { ($0.name, $0.size) }, uniquingKeysWith: { _, last in last })
 
         let context = ModelContext(container)
         var backup = try LibraryBackup(context: context, defaults: defaults)
@@ -441,23 +552,32 @@ public final class WebDAVStore: ObservableObject, ReadingSyncTriggering {
         for (idx, item) in backup.entries.enumerated() {
             try Task.checkCancellation()
             let bookURL = BookStorage.fileURL(forHash: item.hash, fileFormat: item.format)
-            if existingBooks.contains(item.filename) {
+            let localBookSize = Self.fileSize(of: bookURL, fm: fm)
+            if let remoteSize = existingBooks[item.filename], remoteSize == localBookSize {
                 skippedBooks += 1
             } else if fm.fileExists(atPath: bookURL.path) {
                 onStatus("正在上传原书（\(idx + 1)/\(backup.entries.count)）…")
-                try await client.uploadFile(
-                    from: bookURL,
-                    to: WebDAVServer.joinPath(booksDir, child: item.filename)
+                try await uploadVerified(
+                    client: client,
+                    fileURL: bookURL,
+                    to: WebDAVServer.joinPath(booksDir, child: item.filename),
+                    localSize: localBookSize,
+                    parentDir: booksDir
                 )
                 uploadedBooks += 1
             }
 
             let coverURL = BookStorage.coverURL(forHash: item.hash)
             let coverName = coverURL.lastPathComponent
-            if !existingCovers.contains(coverName), fm.fileExists(atPath: coverURL.path) {
-                try await client.uploadFile(
-                    from: coverURL,
+            let localCoverSize = Self.fileSize(of: coverURL, fm: fm)
+            if fm.fileExists(atPath: coverURL.path),
+               existingCovers[coverName] != localCoverSize {
+                try await uploadVerified(
+                    client: client,
+                    fileURL: coverURL,
                     to: WebDAVServer.joinPath(coversDir, child: coverName),
+                    localSize: localCoverSize,
+                    parentDir: coversDir,
                     contentType: "image/jpeg"
                 )
             }
@@ -469,11 +589,15 @@ public final class WebDAVStore: ObservableObject, ReadingSyncTriggering {
             guard let source = font.url, fm.fileExists(atPath: source.path) else { continue }
             let hash = try await BookStorage.sha256(of: source)
             fontManifest.append(LibraryBackup.FontFile(file: font.file, hash: hash))
-            if !existingFonts.contains(font.file) {
+            let localFontSize = Self.fileSize(of: source, fm: fm)
+            if existingFonts[font.file] != localFontSize {
                 onStatus("正在上传导入字体 \(font.file)…")
-                try await client.uploadFile(
-                    from: source,
-                    to: WebDAVServer.joinPath(fontsDir, child: font.file)
+                try await uploadVerified(
+                    client: client,
+                    fileURL: source,
+                    to: WebDAVServer.joinPath(fontsDir, child: font.file),
+                    localSize: localFontSize,
+                    parentDir: fontsDir
                 )
             }
         }
@@ -492,6 +616,31 @@ public final class WebDAVStore: ObservableObject, ReadingSyncTriggering {
         syncConfig.lastSyncedAt = Date()
         syncConfig.lastSyncSummary = summary
         return summary
+    }
+
+    private static func fileSize(of url: URL, fm: FileManager) -> Int64 {
+        guard let attrs = try? fm.attributesOfItem(atPath: url.path),
+              let size = attrs[.size] as? NSNumber else { return 0 }
+        return size.int64Value
+    }
+
+    /// 原子上传（.part → MOVE）后用远端目录列表校验文件大小。
+    @discardableResult
+    private func uploadVerified(
+        client: WebDAVClient,
+        fileURL: URL,
+        to remotePath: String,
+        localSize: Int64,
+        parentDir: String,
+        contentType: String = "application/octet-stream"
+    ) async throws -> Bool {
+        try await client.uploadFileAtomically(from: fileURL, to: remotePath, contentType: contentType)
+        let fileName = remotePath.split(separator: "/").last.map(String.init) ?? fileURL.lastPathComponent
+        let listed = try await client.listDirectory(at: parentDir)
+        guard listed.contains(where: { !$0.isDirectory && $0.name == fileName && $0.size == localSize }) else {
+            throw WebDAVError.network("云端文件大小校验失败（\(fileName)），已重新上传失败，请重试。")
+        }
+        return true
     }
 
     public func restoreLibraryFromWebDAV(
@@ -531,29 +680,49 @@ public final class WebDAVStore: ObservableObject, ReadingSyncTriggering {
         try fm.createDirectory(at: stagingDir, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: stagingDir) }
 
-        try manifestData.write(to: stagingDir.appendingPathComponent(Self.backupManifestFilename), options: .atomic)
-
         let booksDir = WebDAVServer.joinPath(syncDir, child: "books")
         let coversDir = WebDAVServer.joinPath(syncDir, child: "covers")
         let fontsDir = WebDAVServer.joinPath(syncDir, child: "fonts")
+
+        var stagedEntryIDs = Set<UUID>()
+        var stagedFontFiles = Set<String>()
+        var failedTitles: [String] = []
 
         for (idx, item) in backup.entries.enumerated() {
             try Task.checkCancellation()
             let stagedBook = try LibraryBackup.stagedURL(in: stagingDir, name: item.filename)
             let localExisting = BookStorage.fileURL(forHash: item.hash, fileFormat: item.format)
             // 本机已有相同 SHA-256 的原书直接复用，免去重复下载流量。
+            var bookStaged = false
             if fm.fileExists(atPath: localExisting.path),
                (try? await BookStorage.sha256(of: localExisting)) == item.hash {
                 if !fm.fileExists(atPath: stagedBook.path) {
                     try fm.copyItem(at: localExisting, to: stagedBook)
                 }
+                bookStaged = (try? await BookStorage.sha256(of: stagedBook)) == item.hash
             } else {
-                onStatus("正在下载原书（\(idx + 1)/\(backup.entries.count)）…")
-                try await client.downloadFile(
-                    at: WebDAVServer.joinPath(booksDir, child: item.filename),
-                    to: stagedBook
-                )
+                let remoteBookPath = WebDAVServer.joinPath(booksDir, child: item.filename)
+                // 单本下载/校验失败重试一次；仍失败则跳过该本，不拖垮整次恢复。
+                for attempt in 0..<2 {
+                    if attempt > 0 { try? fm.removeItem(at: stagedBook) }
+                    do {
+                        onStatus("正在下载原书（\(idx + 1)/\(backup.entries.count)）…")
+                        try await client.downloadFile(at: remoteBookPath, to: stagedBook)
+                        if (try? await BookStorage.sha256(of: stagedBook)) == item.hash {
+                            bookStaged = true
+                            break
+                        }
+                    } catch {
+                        if Task.isCancelled { throw CancellationError() }
+                    }
+                }
             }
+            guard bookStaged else {
+                try? fm.removeItem(at: stagedBook)
+                failedTitles.append(item.title)
+                continue
+            }
+            stagedEntryIDs.insert(item.id)
 
             let coverName = "\(item.hash).jpg"
             let stagedCover = try LibraryBackup.stagedURL(in: stagingDir, name: coverName)
@@ -577,22 +746,68 @@ public final class WebDAVStore: ObservableObject, ReadingSyncTriggering {
                 try Task.checkCancellation()
                 onStatus("正在下载字体 \(font.file)…")
                 let stagedFont = try LibraryBackup.stagedURL(in: stagedFontsDir, name: font.file)
-                try await client.downloadFile(
-                    at: WebDAVServer.joinPath(fontsDir, child: font.file),
-                    to: stagedFont
-                )
+                do {
+                    try await client.downloadFile(
+                        at: WebDAVServer.joinPath(fontsDir, child: font.file),
+                        to: stagedFont
+                    )
+                    if (try? await BookStorage.sha256(of: stagedFont)) == font.hash {
+                        stagedFontFiles.insert(font.file)
+                    } else {
+                        try? fm.removeItem(at: stagedFont)
+                    }
+                } catch {
+                    if Task.isCancelled { throw CancellationError() }
+                    try? fm.removeItem(at: stagedFont)
+                }
             }
         }
 
+        // 只把成功落盘的原书/字体写进暂存清单，避免校验失败的文件阻断整库恢复。
+        let trimmedManifest = Self.manifestData(
+            from: manifestData,
+            keepingEntryIDs: stagedEntryIDs,
+            keepingFontFiles: stagedFontFiles
+        )
+        try trimmedManifest.write(to: stagingDir.appendingPathComponent(Self.backupManifestFilename), options: .atomic)
+
         onStatus("正在校验并写入本机书库…")
-        let summary = try await LibraryBackup.restore(
+        var summary = try await LibraryBackup.restore(
             from: stagingDir,
             container: container,
             defaults: defaults,
             reloadDefaults: reloadDefaults
         )
+        if !failedTitles.isEmpty {
+            let preview = failedTitles.prefix(3).joined(separator: "、")
+            let more = failedTitles.count > 3 ? " 等" : ""
+            summary += "；\(failedTitles.count) 本下载校验失败已跳过：\(preview)\(more)"
+        }
         syncConfig.lastSyncedAt = Date()
         syncConfig.lastSyncSummary = summary
         return summary
+    }
+
+    private static func manifestData(
+        from original: Data,
+        keepingEntryIDs: Set<UUID>,
+        keepingFontFiles: Set<String>
+    ) -> Data {
+        guard var object = (try? JSONSerialization.jsonObject(with: original)) as? [String: Any] else {
+            return original
+        }
+        if let entries = object["entries"] as? [[String: Any]] {
+            object["entries"] = entries.filter { entry in
+                guard let idString = entry["id"] as? String, let id = UUID(uuidString: idString) else { return false }
+                return keepingEntryIDs.contains(id)
+            }
+        }
+        if let fonts = object["fonts"] as? [[String: Any]] {
+            object["fonts"] = fonts.filter { font in
+                guard let file = font["file"] as? String else { return false }
+                return keepingFontFiles.contains(file)
+            }
+        }
+        return (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? original
     }
 }

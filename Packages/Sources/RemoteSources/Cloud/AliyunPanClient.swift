@@ -240,7 +240,7 @@ public actor AliyunPanClient: CloudDriveClient {
     public init(
         credentials: CloudCredentials,
         store: CloudCredentialStore,
-        transport: CloudHTTPTransport = URLSessionCloudTransport(),
+        transport: CloudHTTPTransport = CloudRetryTransport(),
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.credentials = credentials
@@ -282,16 +282,31 @@ public actor AliyunPanClient: CloudDriveClient {
 
     // MARK: - 请求构造（纯函数，便于测试）
 
-    public static func url(path: String, query: [URLQueryItem] = []) -> URL {
-        var components = URLComponents(string: baseURL + path)!
+    public static func url(path: String, query: [URLQueryItem] = []) throws -> URL {
+        guard var components = URLComponents(string: baseURL + path) else {
+            throw CloudDriveError.invalidResponse
+        }
         if !query.isEmpty {
             components.queryItems = query
         }
-        return components.url!
+        if let encoded = components.percentEncodedQuery {
+            components.percentEncodedQuery = encoded.replacingOccurrences(of: "+", with: "%2B")
+        }
+        guard let url = components.url else {
+            throw CloudDriveError.invalidResponse
+        }
+        return url
     }
 
-    public static func request(path: String, method: String = "POST", query: [URLQueryItem] = [], token: String? = nil, json: [String: Any]? = nil) -> URLRequest {
-        var request = URLRequest(url: url(path: path, query: query))
+    /// 把任意字符串编码为单个 URL 路径段（"/"、"%"+、"?"、"#" 等全部转义）。
+    public static func pathSegment(_ value: String) -> String? {
+        var allowed = CharacterSet.urlPathAllowed
+        allowed.remove(charactersIn: "/?#%+&=;")
+        return value.addingPercentEncoding(withAllowedCharacters: allowed)
+    }
+
+    public static func request(path: String, method: String = "POST", query: [URLQueryItem] = [], token: String? = nil, json: [String: Any]? = nil) throws -> URLRequest {
+        var request = URLRequest(url: try url(path: path, query: query))
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if let token {
@@ -299,13 +314,17 @@ public actor AliyunPanClient: CloudDriveClient {
         }
         if let json {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.httpBody = try? JSONSerialization.data(withJSONObject: json, options: [.sortedKeys])
+            do {
+                request.httpBody = try JSONSerialization.data(withJSONObject: json, options: [.sortedKeys])
+            } catch {
+                throw CloudDriveError.invalidResponse
+            }
         }
         return request
     }
 
-    public static func qrCodeRequest(clientId: String, codeChallenge: String) -> URLRequest {
-        request(path: "/oauth/authorize/qrcode", json: [
+    public static func qrCodeRequest(clientId: String, codeChallenge: String) throws -> URLRequest {
+        try request(path: "/oauth/authorize/qrcode", json: [
             "client_id": clientId,
             "scopes": scopes,
             "code_challenge": codeChallenge,
@@ -446,7 +465,7 @@ public actor AliyunPanClient: CloudDriveClient {
         guard !trimmed.clientId.isEmpty else { throw CloudDriveError.notConfigured }
         let verifier = Self.makeCodeVerifier()
         let challenge = Self.codeChallenge(for: verifier)
-        let request = Self.qrCodeRequest(clientId: trimmed.clientId, codeChallenge: challenge)
+        let request = try Self.qrCodeRequest(clientId: trimmed.clientId, codeChallenge: challenge)
         let (data, response) = try await transport.send(request)
         if let error = Self.error(forBody: data) { throw error }
         guard (200..<300).contains(response.statusCode) else {
@@ -459,7 +478,10 @@ public actor AliyunPanClient: CloudDriveClient {
     }
 
     public func pollQRCodeStatus(sid: String) async throws -> AliyunQRLoginStatus {
-        let request = Self.request(path: "/oauth/qrcode/\(sid)/status", method: "GET")
+        guard let encodedSid = Self.pathSegment(sid), !encodedSid.isEmpty else {
+            throw CloudDriveError.invalidResponse
+        }
+        let request = try Self.request(path: "/oauth/qrcode/\(encodedSid)/status", method: "GET")
         let (data, response) = try await transport.send(request)
         if let body = try? JSONDecoder().decode(AliyunErrorBody.self, from: data),
            let code = body.code, !code.isEmpty {
@@ -563,7 +585,11 @@ public actor AliyunPanClient: CloudDriveClient {
             body["marker"] = marker
         }
         let data = try await authorizedRequest(path: "/adrive/v1.0/openFile/list", json: body)
-        return try Self.parseList(data)
+        let page = try Self.parseList(data)
+        if let marker, !marker.isEmpty, page.nextMarker == marker {
+            return CloudPage(entries: page.entries, nextMarker: nil)
+        }
+        return page
     }
 
     public func downloadRequest(for entry: CloudEntry) async throws -> URLRequest {
@@ -576,7 +602,14 @@ public actor AliyunPanClient: CloudDriveClient {
         guard let response = try? JSONDecoder().decode(AliyunDownloadURLResponse.self, from: data) else {
             throw CloudDriveError.invalidResponse
         }
-        return URLRequest(url: response.url)
+        // 下载直链强制使用 https，避免明文传输文件内容。
+        var url = response.url
+        if url.scheme?.lowercased() == "http",
+           var components = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+            components.scheme = "https"
+            if let https = components.url { url = https }
+        }
+        return URLRequest(url: url)
     }
 
     // MARK: - 令牌管理
@@ -586,25 +619,34 @@ public actor AliyunPanClient: CloudDriveClient {
             throw CloudDriveError.authorizationRequired
         }
         if session.isExpired(at: now()) {
-            return try await accessToken(forceRefresh: true)
+            return try await accessToken(forceRefresh: true, failedToken: nil)
         }
         return session.accessToken
     }
 
-    private func accessToken(forceRefresh: Bool) async throws -> String {
-        if !forceRefresh, let session = store.session(for: .aliyun), !session.accessToken.isEmpty, !session.isExpired(at: now()) {
-            return session.accessToken
+    /// 与百度一致：刷新前先比较钥匙串里的令牌；并发刷新经 CloudTokenRefreshHub 合并，避免误删刚写入的新会话。
+    private func accessToken(forceRefresh: Bool, failedToken: String?) async throws -> String {
+        if let current = store.session(for: .aliyun), !current.accessToken.isEmpty, !current.isExpired(at: now()) {
+            if !forceRefresh || failedToken == nil || current.accessToken != failedToken {
+                return current.accessToken
+            }
         }
         if let refreshTask {
             return try await refreshTask.value
         }
         guard let session = store.session(for: .aliyun),
               let refreshToken = session.refreshToken, !refreshToken.isEmpty else {
-            store.clearSession(for: .aliyun)
+            if let current = store.session(for: .aliyun) {
+                store.clearSession(for: .aliyun, ifMatchingAccessToken: current.accessToken)
+            }
             throw CloudDriveError.authorizationRequired
         }
+        let key = "aliyun|\(credentials.trimmed.clientId)"
         let task = Task<String, Error> {
-            try await self.performRefresh(session: session, refreshToken: refreshToken)
+            try await CloudTokenRefreshHub.shared.refresh(key: key) { [weak self] in
+                guard let self else { throw CloudDriveError.authorizationRequired }
+                return try await self.performRefresh(session: session, refreshToken: refreshToken)
+            }
         }
         refreshTask = task
         defer { refreshTask = nil }
@@ -621,7 +663,10 @@ public actor AliyunPanClient: CloudDriveClient {
                 refreshToken: refreshToken
             ))
             let expiresIn = token.expiresIn ?? 7200
-            var updated = session
+            // 保存前重读最新会话，只合并刷新得到的令牌字段；会话已退出登录则不写回。
+            guard var updated = store.session(for: .aliyun) else {
+                throw CloudDriveError.authorizationRequired
+            }
             updated.accessToken = token.accessToken
             if let rotated = token.refreshToken, !rotated.isEmpty {
                 updated.refreshToken = rotated
@@ -638,7 +683,7 @@ public actor AliyunPanClient: CloudDriveClient {
         } catch let error as CloudDriveError {
             switch error {
             case .authorizationExpired, .authorizationDenied:
-                store.clearSession(for: .aliyun)
+                store.clearSession(for: .aliyun, ifMatchingRefreshToken: refreshToken)
             default:
                 break
             }
@@ -647,7 +692,7 @@ public actor AliyunPanClient: CloudDriveClient {
     }
 
     private func sendTokenRequest(body: [String: Any]) async throws -> AliyunTokenResponse {
-        let request = Self.request(path: "/oauth/access_token", method: "POST", json: body)
+        let request = try Self.request(path: "/oauth/access_token", method: "POST", json: body)
         let (data, response) = try await transport.send(request)
         if let error = Self.error(forBody: data) { throw error }
         guard (200..<300).contains(response.statusCode) else {
@@ -669,18 +714,18 @@ public actor AliyunPanClient: CloudDriveClient {
         do {
             return try await sendAuthorized(path: path, json: json, token: token)
         } catch is AliyunTokenExpired {
-            let refreshed = try await accessToken(forceRefresh: true)
+            let refreshed = try await accessToken(forceRefresh: true, failedToken: token)
             do {
                 return try await sendAuthorized(path: path, json: json, token: refreshed)
             } catch is AliyunTokenExpired {
-                store.clearSession(for: .aliyun)
+                store.clearSession(for: .aliyun, ifMatchingAccessToken: refreshed)
                 throw CloudDriveError.authorizationExpired("登录已过期，请重新授权阿里云盘。")
             }
         }
     }
 
     private func sendAuthorized(path: String, json: [String: Any], token: String) async throws -> Data {
-        let request = Self.request(path: path, method: "POST", token: token, json: json)
+        let request = try Self.request(path: path, method: "POST", token: token, json: json)
         let (data, response) = try await transport.send(request)
         if let body = try? JSONDecoder().decode(AliyunErrorBody.self, from: data),
            let code = body.code, !code.isEmpty {

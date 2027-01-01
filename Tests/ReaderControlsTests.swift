@@ -296,6 +296,60 @@ final class ReaderControlsTests: XCTestCase {
         XCTAssertFalse(restored.isParagraphSpacingEnabled)
         XCTAssertTrue(restored.customColorsEnabled)
     }
+
+    func testReaderSettingsStoreFollowsSharedChangesAndDrafts() throws {
+        let key = "reader.settings.v2"
+        let backup = UserDefaults.standard.data(forKey: key)
+        defer { UserDefaults.standard.set(backup, forKey: key) }
+
+        let shared = ReaderSettingsStore()
+        shared.settings.fontSize = 1.0
+        let book = Book(fileHash: "reader-follow", title: "Follow")
+        let local = ReaderSettingsStore(book: book, shared: shared)
+        XCTAssertFalse(local.isIndependent)
+
+        var updated = ReaderSettings()
+        updated.fontSize = 1.6
+        UserDefaults.standard.set(try JSONEncoder().encode(updated), forKey: key)
+        shared.reloadFromDefaults()
+        XCTAssertEqual(local.settings.fontSize, 1.6, accuracy: 0.0001, "非独立书应实时跟随全局设置刷新")
+
+        local.beginDraft()
+        local.settings.fontSize = 1.9
+        XCTAssertEqual(shared.settings.fontSize, 1.6, accuracy: 0.0001, "草稿期间不得写回全局")
+        local.discardDraft()
+        XCTAssertEqual(local.settings.fontSize, 1.6, accuracy: 0.0001, "丢弃草稿应恢复原值")
+
+        local.beginDraft()
+        local.settings.fontSize = 2.0
+        local.commitDraft()
+        XCTAssertEqual(shared.settings.fontSize, 2.0, accuracy: 0.0001, "提交草稿后写入全局")
+    }
+
+    func testAppConfigStoreDraftsDoNotWriteUntilCommit() throws {
+        let suite = "test.appconfig.draft.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = AppConfigStore(defaults: defaults)
+
+        store.beginDraft()
+        store[AppConfigKeys.appTheme] = "dark"
+        XCTAssertNil(defaults.string(forKey: AppConfigKeys.appTheme.rawKey), "草稿期间不得落盘")
+        XCTAssertEqual(store[AppConfigKeys.appTheme], "dark")
+        store.discardDraft()
+        XCTAssertNotEqual(store[AppConfigKeys.appTheme], "dark")
+
+        store.beginDraft()
+        store[AppConfigKeys.appTheme] = "dark"
+        store.commitDraft()
+        XCTAssertEqual(defaults.string(forKey: AppConfigKeys.appTheme.rawKey), "dark")
+
+        store.beginDraft()
+        store.reset(AppConfigKeys.appTheme)
+        XCTAssertEqual(defaults.string(forKey: AppConfigKeys.appTheme.rawKey), "dark")
+        store.commitDraft()
+        XCTAssertNil(defaults.string(forKey: AppConfigKeys.appTheme.rawKey), "草稿中的重置提交后应删除键回默认")
+    }
 }
 
 private struct PanelFixture: View {

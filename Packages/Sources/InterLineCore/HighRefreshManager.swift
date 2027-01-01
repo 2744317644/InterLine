@@ -56,6 +56,25 @@ public final class HighRefreshManager: ObservableObject {
         deinit {
             release()
         }
+
+        /// 续期当前租约（长时滚动/拖拽/缩放期间定期调用，避免被 TTL 误回收）。
+        public func renew() {
+            lock.lock()
+            let released = self.released
+            let id = self.id
+            let manager = self.manager
+            lock.unlock()
+            guard !released, let manager else { return }
+            if Thread.isMainThread {
+                MainActor.assumeIsolated {
+                    manager.renewLease(id: id)
+                }
+            } else {
+                Task { @MainActor in
+                    manager.renewLease(id: id)
+                }
+            }
+        }
     }
 
     @Published public var isEnabled: Bool {
@@ -68,6 +87,8 @@ public final class HighRefreshManager: ObservableObject {
 
     /// 最后一个租约释放后的防抖冷却时长（秒），防止连续翻页/滚动期间频繁启停 CADisplayLink。
     public var cooldownDuration: TimeInterval = 0.30
+    /// 租约默认 TTL（秒）：宿主漏调 `release()` 时兜底回收，避免高刷常驻耗电。
+    public var leaseTTL: TimeInterval = 5.0
 
     private let defaults: UserDefaults
     private var isForeground: Bool
@@ -78,6 +99,7 @@ public final class HighRefreshManager: ObservableObject {
     private var cooldownTask: Task<Void, Never>?
     private var displayLink: CADisplayLink?
     private var cancellables: Set<AnyCancellable> = []
+    private var leaseExpiryTasks: [UUID: Task<Void, Never>] = [:]
 
     /// 当前是否存在活跃高刷需求（持有未释放租约，或处于脉冲/释放冷却窗口内）。
     public var hasActiveDemand: Bool {
@@ -121,7 +143,7 @@ public final class HighRefreshManager: ObservableObject {
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
                 self?.isForeground = false
-                self?.reconcileDisplayLink()
+                self?.releaseAllLeases()
             }
             .store(in: &cancellables)
         center.publisher(for: .NSProcessInfoPowerStateDidChange)
@@ -142,6 +164,7 @@ public final class HighRefreshManager: ObservableObject {
 
     deinit {
         cooldownTask?.cancel()
+        leaseExpiryTasks.values.forEach { $0.cancel() }
         displayLink?.invalidate()
     }
 
@@ -155,13 +178,25 @@ public final class HighRefreshManager: ObservableObject {
 
     /// 申请一段交互高刷租约；调用方必须在交互结束时 `release()` 或释放句柄。
     @discardableResult
-    public func acquire(reason: Reason) -> Lease {
+    public func acquire(reason: Reason, ttl: TimeInterval? = nil) -> Lease {
         let lease = Lease(manager: self)
         activeLeases[lease.id] = reason
         cooldownTask?.cancel()
         cooldownTask = nil
         reconcileDisplayLink()
+        scheduleLeaseExpiry(for: lease.id, after: ttl ?? leaseTTL)
         return lease
+    }
+
+    /// 立即释放所有租约（进入后台/非活跃、视图消失等场景的兜底熔断）。
+    public func releaseAllLeases() {
+        leaseExpiryTasks.values.forEach { $0.cancel() }
+        leaseExpiryTasks.removeAll()
+        cooldownTask?.cancel()
+        cooldownTask = nil
+        activeLeases.removeAll()
+        pulseDeadline = 0
+        reconcileDisplayLink()
     }
 
     /// 为短时过渡动画（如单次滑动/淡入翻页）续期一段高刷窗口，到期后自动释放回 LTPO 低刷。
@@ -177,6 +212,8 @@ public final class HighRefreshManager: ObservableObject {
     }
 
     fileprivate func releaseLease(id: UUID) {
+        leaseExpiryTasks[id]?.cancel()
+        leaseExpiryTasks[id] = nil
         guard activeLeases.removeValue(forKey: id) != nil else { return }
         if activeLeases.isEmpty {
             if cooldownDuration > 0 {
@@ -190,6 +227,30 @@ public final class HighRefreshManager: ObservableObject {
                 reconcileDisplayLink()
             }
         }
+    }
+
+    fileprivate func renewLease(id: UUID) {
+        guard activeLeases[id] != nil else { return }
+        scheduleLeaseExpiry(for: id, after: leaseTTL)
+    }
+
+    private func scheduleLeaseExpiry(for id: UUID, after delay: TimeInterval) {
+        leaseExpiryTasks[id]?.cancel()
+        let safeDelay = max(0.05, delay)
+        leaseExpiryTasks[id] = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(safeDelay * 1_000_000_000))
+            guard !Task.isCancelled, let self, self.activeLeases[id] != nil else { return }
+            self.leaseExpiryTasks[id] = nil
+            self.releaseLease(id: id)
+        }
+    }
+
+    /// 测试入口：手动触发 TTL 线程池等待（实际回收仍受 Task 时钟控制）。
+    func forceExpireLeaseForTesting(id: UUID) {
+        guard activeLeases[id] != nil else { return }
+        leaseExpiryTasks[id]?.cancel()
+        leaseExpiryTasks[id] = nil
+        releaseLease(id: id)
     }
 
     func setForegroundForTesting(_ active: Bool) {

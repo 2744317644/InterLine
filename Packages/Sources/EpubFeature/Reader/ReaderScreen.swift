@@ -52,7 +52,7 @@ public struct ReaderScreen: View {
                     book: book,
                     publication: publication,
                     context: context,
-                    settingsStore: ReaderSettingsStore(book: book, shared: settingsStore),
+                    settingsStore: ReaderSettingsStore(book: book, shared: settingsStore, context: context),
                     systemIsDark: colorScheme == .dark,
                     interaction: interaction,
                     highRefresh: highRefresh
@@ -63,6 +63,12 @@ public struct ReaderScreen: View {
         }
         .readingBrightness()
         .readingOrientationLock()
+        .onAppear {
+            sync.beginReading(book: book)
+        }
+        .onDisappear {
+            sync.endReading(book: book)
+        }
     }
 
     private func closeReader() {
@@ -104,6 +110,10 @@ private struct ReaderContent: View {
     }
     private var volumeKeys: Bool {
         MainActor.assumeIsolated { config[AppConfigKeys.readingVolumeKeys] }
+    }
+    private var isVolumeKeysEnabled: Bool {
+        volumeKeys && scenePhase == .active
+            && !isTOCPresented && !isSettingsPresented && viewModel.footnote == nil
     }
     private var edgeWidth: Double {
         MainActor.assumeIsolated { config[AppConfigKeys.readingEdge] }
@@ -162,7 +172,8 @@ private struct ReaderContent: View {
             chrome.environment(\.colorScheme, viewModel.isChromeVisible ? pageScheme : controlsScheme)
 
             if volumeKeys {
-                VolumeKeyControl(enabled: scenePhase == .active) { forward in
+                VolumeKeyControl(enabled: isVolumeKeysEnabled) { forward in
+                    guard isVolumeKeysEnabled else { return }
                     Task { await viewModel.advance(forward: forward) }
                 }
                 .frame(width: 1, height: 1)
@@ -245,6 +256,7 @@ private struct ReaderContent: View {
     }
 
     private func saveOnDisappear() {
+        sync.endReading(book: viewModel.book)
         _ = viewModel.flushProgress()
         sync.triggerAutoSyncOnExit(container: viewModel.context.container)
     }

@@ -1,26 +1,34 @@
 import AVFoundation
+import Foundation
 import MediaPlayer
 import SwiftUI
 
-/// 隐藏的系统音量视图，用于捕获实体音量键并映射为上一页/下一页。
-/// 按下音量减 → 下一页，音量加 → 上一页；停止或退到后台前恢复进入前的系统音量。
+/// 音量键翻页桥（CR-221）：把系统音量键的增减转换为翻页回调，同时把系统音量回写回锚点。
+/// 通过 `VolumeKeyStepTracker` 区分用户按键与程序化回写，并支持连续快速按键。
 public struct VolumeKeyControl: UIViewRepresentable {
     public let enabled: Bool
     public let onStep: (Bool) -> Void
 
-    public func makeCoordinator() -> Coordinator { Coordinator() }
+    public init(enabled: Bool, onStep: @escaping (Bool) -> Void) {
+        self.enabled = enabled
+        self.onStep = onStep
+    }
+
+    public func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
 
     public func makeUIView(context: Context) -> UIView {
         let host = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
-        host.clipsToBounds = true
-        let volumeView = MPVolumeView(frame: host.bounds)
-        volumeView.showsVolumeSlider = true
+        host.backgroundColor = .clear
+        host.isUserInteractionEnabled = false
+        let volumeView = MPVolumeView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
         volumeView.alpha = 0.01
+        volumeView.showsRouteButton = false
+        volumeView.showsVolumeSlider = true
         host.addSubview(volumeView)
         context.coordinator.host = host
         context.coordinator.volumeView = volumeView
-        context.coordinator.onStep = onStep
-        context.coordinator.setEnabled(enabled)
         return host
     }
 
@@ -33,36 +41,84 @@ public struct VolumeKeyControl: UIViewRepresentable {
         coordinator.stop()
     }
 
+    /// 纯逻辑的音量键步进判定：区分用户按键与程序化回写、支持连续快速按键。
+    /// 返回 `true` 表示向前（音量减 / 下一页），`false` 表示向后（音量加 / 上一页），`nil` 表示忽略。
+    public struct VolumeKeyStepTracker: Equatable {
+        /// 每次翻页后系统音量被回写的目标值（保留在可调区间内，避免顶到 0/1 后 KVO 不再触发）。
+        public let anchorVolume: Float
+        public private(set) var lastVolume: Float
+        private var pendingSelfWrites: [Float] = []
+
+        public init(currentVolume: Float) {
+            let clamped = min(max(currentVolume, 0.125), 0.875)
+            anchorVolume = clamped
+            lastVolume = currentVolume
+        }
+
+        /// 记录一次即将到来的程序化音量写入。
+        public mutating func programmaticTarget(_ target: Float) {
+            pendingSelfWrites.append(target)
+            if pendingSelfWrites.count > 8 {
+                pendingSelfWrites.removeFirst(pendingSelfWrites.count - 8)
+            }
+        }
+
+        public mutating func clearPendingSelfWrites() {
+            pendingSelfWrites.removeAll()
+        }
+
+        public mutating func consumeChange(to value: Float) -> Bool? {
+            // 自写回写：只忽略与队首目标匹配的 KVO 变化，连续快速按键不会被整段时间窗口吞掉。
+            if let first = pendingSelfWrites.first, abs(value - first) <= 0.02 {
+                pendingSelfWrites.removeFirst()
+                lastVolume = value
+                return nil
+            }
+            if !pendingSelfWrites.isEmpty {
+                pendingSelfWrites.removeAll()
+            }
+            let delta = value - lastVolume
+            lastVolume = value
+            guard abs(delta) > 0.01 else { return nil }
+            return delta < 0
+        }
+    }
+
     public final class Coordinator {
         public weak var host: UIView?
         public var volumeView: MPVolumeView?
         public var onStep: ((Bool) -> Void)?
+
         private var observation: NSKeyValueObservation?
         private var enabled = false
-        private var anchorVolume: Float = 0.5
-        private var lastVolume: Float = 0.5
-        private var suppressUntil = Date.distantPast
+        private var tracker = VolumeKeyStepTracker(currentVolume: 0.5)
         private var savedVolume: Float?
         private var audioSessionActivated = false
+        private var generation = 0
         private var lifecycleObservers: [NSObjectProtocol] = []
         private let session = AVAudioSession.sharedInstance()
 
         public init() {
             let center = NotificationCenter.default
-            lifecycleObservers.append(center.addObserver(
-                forName: UIApplication.willResignActiveNotification, object: nil, queue: .main
+            let willResign = center.addObserver(
+                forName: UIApplication.willResignActiveNotification,
+                object: nil,
+                queue: .main
             ) { [weak self] _ in
                 self?.handleWillResignActive()
-            })
-            lifecycleObservers.append(center.addObserver(
-                forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
+            }
+            let didBecome = center.addObserver(
+                forName: UIApplication.didBecomeActiveNotification,
+                object: nil,
+                queue: .main
             ) { [weak self] _ in
                 self?.handleDidBecomeActive()
-            })
+            }
+            lifecycleObservers = [willResign, didBecome]
         }
 
         deinit {
-            lifecycleObservers.forEach(NotificationCenter.default.removeObserver)
+            lifecycleObservers.forEach { NotificationCenter.default.removeObserver($0) }
             observation?.invalidate()
             observation = nil
             if audioSessionActivated {
@@ -70,17 +126,10 @@ public struct VolumeKeyControl: UIViewRepresentable {
             }
         }
 
-        // 退后台前趁 MPVolumeView 仍在屏幕上先静默恢复音量；
-        // 若等 SwiftUI 把 scenePhase 传进来再恢复，应用已离屏，系统会弹出音量胶囊。
         private func handleWillResignActive() {
             guard enabled, observation != nil else { return }
-            restoreSavedVolume()
-            observation?.invalidate()
-            observation = nil
-            if audioSessionActivated {
-                try? session.setActive(false, options: .notifyOthersOnDeactivation)
-                audioSessionActivated = false
-            }
+            // 失活与 stop() 走同一拆除顺序：先停观察并丢弃队列回调，再恢复用户原音量。
+            teardown()
         }
 
         private func handleDidBecomeActive() {
@@ -91,43 +140,18 @@ public struct VolumeKeyControl: UIViewRepresentable {
         public func setEnabled(_ value: Bool) {
             guard value != enabled else { return }
             enabled = value
-            if value { start() } else { stop() }
-        }
-
-        private func start() {
-            guard observation == nil else { return }
-            // 激活混音音频会话，保证无媒体播放时 outputVolume KVO 在真机稳定回调。
-            do {
-                try session.setCategory(.ambient, options: .mixWithOthers)
-                try session.setActive(true)
-                audioSessionActivated = true
-            } catch {
-                audioSessionActivated = false
-            }
-
-            let current = session.outputVolume
-            savedVolume = current
-            // 保留用户当前音量附近作为锚点（夹在 0.125...0.875 确保上下键均可步进），避免强制拉到 50% 爆音。
-            let anchor = min(max(current, 0.125), 0.875)
-            anchorVolume = anchor
-            lastVolume = current
-
-            observation = session.observe(\.outputVolume, options: [.new]) { [weak self] _, change in
-                guard let value = change.newValue else { return }
-                DispatchQueue.main.async { self?.volumeChanged(to: value) }
-            }
-
-            if abs(current - anchor) > 0.01 {
-                suppressUntil = Date().addingTimeInterval(0.35)
-                setSystemVolume(anchor) { [weak self] applied in
-                    if applied { self?.lastVolume = anchor }
-                }
+            if value {
+                start()
+            } else {
+                teardown()
             }
         }
 
-        public func stop() {
+        private func teardown() {
+            generation &+= 1
             observation?.invalidate()
             observation = nil
+            tracker.clearPendingSelfWrites()
             restoreSavedVolume()
             if audioSessionActivated {
                 try? session.setActive(false, options: .notifyOthersOnDeactivation)
@@ -135,86 +159,97 @@ public struct VolumeKeyControl: UIViewRepresentable {
             }
         }
 
+        private func start() {
+            guard observation == nil else { return }
+            // 不改全局 Category，仅在没有其它音频占用时激活会话以稳定 KVO 回调。
+            if !session.isOtherAudioPlaying {
+                do {
+                    try session.setActive(true)
+                    audioSessionActivated = true
+                } catch {
+                    audioSessionActivated = false
+                }
+            }
+            let current = session.outputVolume
+            savedVolume = current
+            tracker = VolumeKeyStepTracker(currentVolume: current)
+            let anchor = tracker.anchorVolume
+            let gen = generation
+
+            observation = session.observe(\.outputVolume, options: [.new]) { [weak self] _, change in
+                guard let value = change.newValue else { return }
+                DispatchQueue.main.async { self?.volumeChanged(to: value, generation: gen) }
+            }
+
+            if abs(current - anchor) > 0.01 {
+                setSystemVolume(anchor, generation: gen)
+            }
+        }
+
+        public func stop() {
+            enabled = false
+            teardown()
+        }
+
         private func restoreSavedVolume() {
             guard let savedVolume else { return }
             self.savedVolume = nil
             guard abs(session.outputVolume - savedVolume) > 0.01 else { return }
-            if volumeView?.window != nil {
-                setSystemVolume(savedVolume, completion: nil)
-                return
-            }
-            // 视图已离窗（阅读器 dismantled）时，临时挂一个 MPVolumeView 到关键窗口压住系统音量胶囊。
-            guard UIApplication.shared.applicationState == .active,
-                  let window = UIApplication.shared.connectedScenes
-                      .compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first else { return }
-            let temp = MPVolumeView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
-            temp.alpha = 0.01
-            temp.isUserInteractionEnabled = false
-            window.addSubview(temp)
-            DispatchQueue.main.async {
-                if let slider = Self.findSlider(in: temp) {
-                    slider.setValue(savedVolume, animated: false)
-                    slider.sendActions(for: .touchUpInside)
-                }
+            setSystemVolume(savedVolume, generation: nil)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let window = Self.keyWindow() else { return }
+                let temporary = MPVolumeView(frame: CGRect(x: -1000, y: -1000, width: 1, height: 1))
+                temporary.alpha = 0.01
+                window.addSubview(temporary)
+                self.setSystemVolume(savedVolume, generation: nil)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-                    temp.removeFromSuperview()
+                    temporary.removeFromSuperview()
                 }
             }
         }
 
-        private func volumeChanged(to value: Float) {
-            guard enabled else { return }
-            guard Date() >= suppressUntil else {
-                lastVolume = value
-                return
-            }
-            let delta = value - lastVolume
-            guard abs(delta) > 0.01 else {
-                lastVolume = value
-                return
-            }
-            let forward = delta < 0
-            let target = anchorVolume
-            suppressUntil = Date().addingTimeInterval(0.25)
-            setSystemVolume(target) { [weak self] applied in
-                self?.lastVolume = applied ? target : value
-            }
+        private func volumeChanged(to value: Float, generation observedGeneration: Int) {
+            guard enabled, observedGeneration == generation else { return }
+            guard let forward = tracker.consumeChange(to: value) else { return }
+            setSystemVolume(tracker.anchorVolume, generation: generation)
             onStep?(forward)
         }
 
-        private func setSystemVolume(_ value: Float, completion: ((Bool) -> Void)?) {
+        private func setSystemVolume(_ value: Float, generation observedGeneration: Int?) {
+            tracker.programmaticTarget(value)
             if let slider = Self.findSlider(in: volumeView) {
                 slider.setValue(value, animated: false)
                 slider.sendActions(for: .touchUpInside)
-                completion?(true)
                 return
             }
             DispatchQueue.main.async { [weak self] in
-                guard let self, let slider = Self.findSlider(in: self.volumeView) else {
-                    completion?(false)
-                    return
-                }
+                guard let self else { return }
+                if let observedGeneration, observedGeneration != self.generation { return }
+                guard let slider = Self.findSlider(in: self.volumeView) else { return }
                 slider.setValue(value, animated: false)
                 slider.sendActions(for: .touchUpInside)
-                completion?(true)
             }
+        }
+
+        private static func keyWindow() -> UIWindow? {
+            if Thread.isMainThread {
+                return MainActor.assumeIsolated {
+                    UIApplication.shared.connectedScenes
+                        .compactMap { $0 as? UIWindowScene }
+                        .flatMap(\.windows)
+                        .first { $0.isKeyWindow }
+                }
+            }
+            return nil
         }
 
         private static func findSlider(in view: UIView?) -> UISlider? {
             guard let view else { return nil }
             if let slider = view as? UISlider { return slider }
-            for child in view.subviews {
-                if let found = findSlider(in: child) { return found }
+            for subview in view.subviews {
+                if let slider = findSlider(in: subview) { return slider }
             }
             return nil
         }
-    }
-
-    public init(
-        enabled: Bool,
-        onStep: @escaping (Bool) -> Void
-    ) {
-        self.enabled = enabled
-        self.onStep = onStep
     }
 }

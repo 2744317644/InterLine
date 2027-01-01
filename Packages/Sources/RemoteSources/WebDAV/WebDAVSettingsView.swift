@@ -70,7 +70,7 @@ public struct WebDAVSettingsView: View {
             } header: {
                 Text("服务器")
             } footer: {
-                Text("支持坚果云、群晖/飞牛/极空间 NAS、AList / OpenList、Nextcloud 等标准 WebDAV 服务。密码仅保存在本机钥匙串，不写入备份或日志。")
+                Text("支持坚果云、群晖/飞牛/极空间 NAS、AList / OpenList、Nextcloud 等标准 WebDAV 服务。密码仅保存在本机钥匙串，不写入备份或日志。公网地址请使用 https://；iOS 安全策略仅放行局域网明文 HTTP，明文公网地址会被系统拦截。")
             }
 
             if !webdav.servers.isEmpty {
@@ -214,6 +214,7 @@ public struct WebDAVServerEditorSheet: View {
     @State private var testing = false
     @State private var testFeedback: (ok: Bool, message: String)?
     @State private var confirmDelete = false
+    @State private var saveError: String?
 
     public init(server: WebDAVServer?) {
         self.existing = server
@@ -317,8 +318,11 @@ public struct WebDAVServerEditorSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存") {
-                        webdav.saveServer(draftServer, password: password)
-                        dismiss()
+                        if webdav.saveServer(draftServer, password: password) {
+                            dismiss()
+                        } else {
+                            saveError = webdav.lastSyncError ?? "保存服务器密码失败。"
+                        }
                     }
                     .disabled(!canSave)
                 }
@@ -336,6 +340,14 @@ public struct WebDAVServerEditorSheet: View {
                     dismiss()
                 }
                 Button("取消", role: .cancel) {}
+            }
+            .alert("保存失败", isPresented: Binding(
+                get: { saveError != nil },
+                set: { if !$0 { saveError = nil } }
+            )) {
+                Button("好", role: .cancel) {}
+            } message: {
+                Text(saveError ?? "")
             }
         }
     }

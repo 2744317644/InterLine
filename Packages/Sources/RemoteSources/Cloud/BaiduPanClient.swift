@@ -170,7 +170,7 @@ public actor BaiduPanClient: CloudDriveClient {
     public init(
         credentials: CloudCredentials,
         store: CloudCredentialStore,
-        transport: CloudHTTPTransport = URLSessionCloudTransport(),
+        transport: CloudHTTPTransport = CloudRetryTransport(),
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.credentials = credentials
@@ -195,6 +195,11 @@ public actor BaiduPanClient: CloudDriveClient {
     private static func endpoint(_ base: String, queryItems: [URLQueryItem]) throws -> URL {
         guard var components = URLComponents(string: base) else { throw CloudDriveError.invalidResponse }
         components.queryItems = queryItems
+        // URLComponents 不会把查询值里的 "+" 转义为 "%2B"，服务端会把它当空格解码；
+        // 这里按 RFC 3986 把字面 "+" 显式编码，避免含 "+" 的目录/令牌被篡改。
+        if let encoded = components.percentEncodedQuery {
+            components.percentEncodedQuery = encoded.replacingOccurrences(of: "+", with: "%2B")
+        }
         guard let url = components.url else { throw CloudDriveError.invalidResponse }
         return url
     }
@@ -249,10 +254,12 @@ public actor BaiduPanClient: CloudDriveClient {
     }
 
     public static func fileMetaRequest(accessToken: String, fsId: String) throws -> URLRequest {
+        guard let numericId = Int64(fsId) else { throw CloudDriveError.invalidResponse }
+        let fsids = "[\(numericId)]"
         let url = try endpoint(mediaEndpoint, queryItems: [
             URLQueryItem(name: "method", value: "filemetas"),
             URLQueryItem(name: "access_token", value: accessToken),
-            URLQueryItem(name: "fsids", value: "[\(fsId)]"),
+            URLQueryItem(name: "fsids", value: fsids),
             URLQueryItem(name: "dlink", value: "1")
         ])
         return makeRequest(url: url)
@@ -368,12 +375,13 @@ public actor BaiduPanClient: CloudDriveClient {
         }
         let items = raw.list ?? []
         let entries: [CloudEntry] = items.compactMap { item in
+            // 缺少 fs_id 的条目无法构造文件元信息/下载请求，跳过而不是退化成名称 ID。
+            guard let fsId = item.fsId else { return nil }
             let fallbackName = item.path.map { ($0 as NSString).lastPathComponent }
             guard let name = item.serverFilename ?? fallbackName, !name.isEmpty else { return nil }
-            let id = item.fsId.map(String.init) ?? item.path ?? name
             let modified = item.serverMtime.map { Date(timeIntervalSince1970: TimeInterval($0)) }
             return CloudEntry(
-                id: id,
+                id: String(fsId),
                 name: name,
                 isDirectory: (item.isDir ?? 0) == 1,
                 size: item.size ?? 0,
@@ -381,7 +389,7 @@ public actor BaiduPanClient: CloudDriveClient {
                 path: item.path
             )
         }
-        let next = items.count >= limit ? String(start + items.count) : nil
+        let next = (items.count >= limit && !items.isEmpty) ? String(start + items.count) : nil
         return CloudPage(entries: entries, nextMarker: next)
     }
 
@@ -414,6 +422,23 @@ public actor BaiduPanClient: CloudDriveClient {
     public func pollDeviceToken(_ deviceCode: String) async throws -> BaiduTokenPoll {
         let request = try Self.deviceTokenRequest(credentials: credentials, deviceCode: deviceCode)
         let (data, response) = try await transport.send(request)
+        // 先看响应体里的 OAuth 错误码（如 expired_token / access_denied），再看 HTTP 状态码，最后才解析令牌。
+        let raw = try? Self.decodeRaw(data)
+        if let raw, let error = raw.error, !error.isEmpty {
+            throw Self.mapOAuthError(error, description: raw.errorDescription ?? raw.errmsg)
+        }
+        if !(200..<300).contains(response.statusCode) {
+            if let raw, let errno = raw.errno, errno != 0 {
+                throw Self.apiError(errno: errno, errmsg: raw.errmsg)
+            }
+            if response.statusCode == 429 {
+                throw CloudDriveError.rateLimited(HTTPURLResponse.localizedString(forStatusCode: response.statusCode))
+            }
+            throw CloudDriveError.server(
+                code: String(response.statusCode),
+                message: HTTPURLResponse.localizedString(forStatusCode: response.statusCode)
+            )
+        }
         let poll = try Self.parseTokenPoll(data, now: now())
         if case .authorized(var session) = poll {
             session.clientId = credentials.trimmed.clientId
@@ -422,12 +447,6 @@ public actor BaiduPanClient: CloudDriveClient {
             }
             store.saveSession(session, for: .baidu)
             return .authorized(session)
-        }
-        if !(200..<300).contains(response.statusCode) {
-            throw CloudDriveError.server(
-                code: String(response.statusCode),
-                message: HTTPURLResponse.localizedString(forStatusCode: response.statusCode)
-            )
         }
         return poll
     }
@@ -460,26 +479,30 @@ public actor BaiduPanClient: CloudDriveClient {
     public func list(folder: CloudFolder, marker: String?) async throws -> CloudPage {
         let start = Int(marker ?? "0") ?? 0
         let dir = folder.path ?? folder.id
+        let token = try await validAccessToken()
         do {
-            return try await fetchList(dir: dir, start: start)
+            let page = try await fetchList(dir: dir, start: start, token: token)
+            return normalizeMarker(page, marker: marker)
         } catch is BaiduTokenExpired {
+            let refreshed = try await accessToken(forceRefresh: true, failedToken: token)
             do {
-                let token = try await accessToken(forceRefresh: true)
-                return try await fetchList(dir: dir, start: start, overrideToken: token)
+                let page = try await fetchList(dir: dir, start: start, token: refreshed)
+                return normalizeMarker(page, marker: marker)
             } catch is BaiduTokenExpired {
-                store.clearSession(for: .baidu)
+                store.clearSession(for: .baidu, ifMatchingAccessToken: refreshed)
                 throw CloudDriveError.authorizationExpired("登录已过期，请重新授权百度网盘。")
             }
         }
     }
 
-    private func fetchList(dir: String, start: Int, overrideToken: String? = nil) async throws -> CloudPage {
-        let token: String
-        if let overrideToken {
-            token = overrideToken
-        } else {
-            token = try await validAccessToken()
+    private func normalizeMarker(_ page: CloudPage, marker: String?) -> CloudPage {
+        if let marker, page.nextMarker == marker {
+            return CloudPage(entries: page.entries, nextMarker: nil)
         }
+        return page
+    }
+
+    private func fetchList(dir: String, start: Int, token: String) async throws -> CloudPage {
         let request = try Self.listRequest(accessToken: token, dir: dir, start: start)
         let (data, response) = try await transport.send(request)
         if let raw = try? Self.decodeRaw(data) {
@@ -492,21 +515,21 @@ public actor BaiduPanClient: CloudDriveClient {
     }
 
     public func downloadRequest(for entry: CloudEntry) async throws -> URLRequest {
+        let token = try await validAccessToken()
         do {
-            return try await buildDownloadRequest(for: entry)
+            return try await buildDownloadRequest(for: entry, token: token)
         } catch is BaiduTokenExpired {
+            let refreshed = try await accessToken(forceRefresh: true, failedToken: token)
             do {
-                _ = try await accessToken(forceRefresh: true)
-                return try await buildDownloadRequest(for: entry)
+                return try await buildDownloadRequest(for: entry, token: refreshed)
             } catch is BaiduTokenExpired {
-                store.clearSession(for: .baidu)
+                store.clearSession(for: .baidu, ifMatchingAccessToken: refreshed)
                 throw CloudDriveError.authorizationExpired("登录已过期，请重新授权百度网盘。")
             }
         }
     }
 
-    private func buildDownloadRequest(for entry: CloudEntry) async throws -> URLRequest {
-        let token = try await validAccessToken()
+    private func buildDownloadRequest(for entry: CloudEntry, token: String) async throws -> URLRequest {
         let metaRequest = try Self.fileMetaRequest(accessToken: token, fsId: entry.id)
         let (data, response) = try await transport.send(metaRequest)
         if let raw = try? Self.decodeRaw(data) {
@@ -538,24 +561,33 @@ public actor BaiduPanClient: CloudDriveClient {
             throw CloudDriveError.authorizationRequired
         }
         if session.isExpired(at: now()) {
-            return try await accessToken(forceRefresh: true)
+            return try await accessToken(forceRefresh: true, failedToken: nil)
         }
         return session.accessToken
     }
 
-    private func accessToken(forceRefresh: Bool) async throws -> String {
-        if !forceRefresh, let session = store.session(for: .baidu), !session.accessToken.isEmpty, !session.isExpired(at: now()) {
-            return session.accessToken
+    /// 取可用访问令牌。forceRefresh 且传入 failedToken 时，若钥匙串里已是另一客户端刷新出的新令牌（与失败请求使用的不同且未过期），直接使用新值，避免重复刷新与误删新会话。
+    private func accessToken(forceRefresh: Bool, failedToken: String?) async throws -> String {
+        if let current = store.session(for: .baidu), !current.accessToken.isEmpty, !current.isExpired(at: now()) {
+            if !forceRefresh || failedToken == nil || current.accessToken != failedToken {
+                return current.accessToken
+            }
         }
         if let refreshTask {
             return try await refreshTask.value
         }
         guard let session = store.session(for: .baidu), session.canRefresh else {
-            store.clearSession(for: .baidu)
+            if let current = store.session(for: .baidu) {
+                store.clearSession(for: .baidu, ifMatchingAccessToken: current.accessToken)
+            }
             throw CloudDriveError.authorizationRequired
         }
+        let key = "baidu|\(credentials.trimmed.clientId)"
         let task = Task<String, Error> {
-            try await self.performRefresh(session: session)
+            try await CloudTokenRefreshHub.shared.refresh(key: key) { [weak self] in
+                guard let self else { throw CloudDriveError.authorizationRequired }
+                return try await self.performRefresh(session: session)
+            }
         }
         refreshTask = task
         defer { refreshTask = nil }
@@ -564,7 +596,7 @@ public actor BaiduPanClient: CloudDriveClient {
 
     private func performRefresh(session: CloudSession) async throws -> String {
         guard let refreshToken = session.refreshToken, !refreshToken.isEmpty else {
-            store.clearSession(for: .baidu)
+            store.clearSession(for: .baidu, ifMatchingRefreshToken: session.refreshToken)
             throw CloudDriveError.authorizationRequired
         }
         let request = try Self.refreshRequest(credentials: credentials, refreshToken: refreshToken)
@@ -573,7 +605,7 @@ public actor BaiduPanClient: CloudDriveClient {
             let mapped = Self.mapOAuthError(error, description: raw.errorDescription)
             switch mapped {
             case .authorizationExpired, .authorizationDenied:
-                store.clearSession(for: .baidu)
+                store.clearSession(for: .baidu, ifMatchingRefreshToken: refreshToken)
             default:
                 break
             }
@@ -587,7 +619,11 @@ public actor BaiduPanClient: CloudDriveClient {
             throw CloudDriveError.invalidResponse
         }
         let expiresIn = TimeInterval(raw.expiresIn ?? 2592000)
-        var updated = session
+        // 保存前重读钥匙串里的最新会话，只合并本次刷新的令牌字段，避免覆盖并发写入的账号名/存储盘选择；
+        // 若会话已被退出登录清除，则不重新写回。
+        guard var updated = store.session(for: .baidu) else {
+            throw CloudDriveError.authorizationRequired
+        }
         updated.accessToken = token
         if let newRefresh = raw.refreshToken, !newRefresh.isEmpty {
             updated.refreshToken = newRefresh

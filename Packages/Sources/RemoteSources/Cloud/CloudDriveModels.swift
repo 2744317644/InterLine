@@ -211,6 +211,7 @@ public enum CloudDriveError: LocalizedError, Equatable, Sendable {
     case cancelled
     case invalidResponse
     case unsupportedFormat(String)
+    case linkExpired(String)
 
     public var errorDescription: String? {
         switch self {
@@ -240,6 +241,8 @@ public enum CloudDriveError: LocalizedError, Equatable, Sendable {
             return "网盘返回了无法识别的数据。"
         case .unsupportedFormat(let message):
             return message
+        case .linkExpired(let message):
+            return "下载链接已失效：\(message)"
         }
     }
 
@@ -251,18 +254,32 @@ public enum CloudDriveError: LocalizedError, Equatable, Sendable {
             return false
         }
     }
+
+    /// 下载直链过期、被拒绝或登录失效时需要刷新链接后重试的错误。
+    public var isDownloadLinkFailure: Bool {
+        switch self {
+        case .linkExpired, .authorizationExpired, .authorizationRequired:
+            return true
+        default:
+            return false
+        }
+    }
 }
 
 public struct CloudSelectionKey: Hashable, Sendable {
     public let provider: CloudProvider
     public let entryID: String
+    /// 账号/存储盘/起始目录作用域，切换后旧勾选自动失效。
+    public let scope: String
 
     public init(
         provider: CloudProvider,
-        entryID: String
+        entryID: String,
+        scope: String = ""
     ) {
         self.provider = provider
         self.entryID = entryID
+        self.scope = scope
     }
 }
 

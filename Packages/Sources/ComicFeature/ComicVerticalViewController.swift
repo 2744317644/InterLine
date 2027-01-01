@@ -207,7 +207,8 @@ public struct ComicVerticalRepresentable: UIViewControllerRepresentable {
 public final class ComicVerticalHostController: UIViewController,
     UICollectionViewDataSource,
     UICollectionViewDelegate,
-    UICollectionViewDataSourcePrefetching
+    UICollectionViewDataSourcePrefetching,
+    UIGestureRecognizerDelegate
 {
     private let source: ComicPageSource
     private var config: ComicVerticalConfig
@@ -222,6 +223,7 @@ public final class ComicVerticalHostController: UIViewController,
     private let layout = ComicVerticalLayout()
     private lazy var collectionView = UICollectionView(frame: .zero, collectionViewLayout: layout)
     private var doubleTapGesture: UITapGestureRecognizer?
+    private weak var singleTapGesture: UITapGestureRecognizer?
     private var hasPositionedInitialPage = false
     private var lastViewportWidth: CGFloat = 0
     private var isApplyingProgrammaticScroll = false
@@ -291,7 +293,9 @@ public final class ComicVerticalHostController: UIViewController,
 
         let singleTap = UITapGestureRecognizer(target: self, action: #selector(handleSingleTap(_:)))
         singleTap.numberOfTapsRequired = 1
-        singleTap.require(toFail: doubleTap)
+        singleTap.delegate = self
+        doubleTap.delegate = self
+        singleTapGesture = singleTap
         collectionView.addGestureRecognizer(singleTap)
 
         let pinch = UIPinchGestureRecognizer(target: self, action: #selector(handlePinch(_:)))
@@ -555,6 +559,19 @@ public final class ComicVerticalHostController: UIViewController,
     @objc private func handleSingleTap(_ recognizer: UITapGestureRecognizer) {
         guard recognizer.state == .ended else { return }
         onToggleChrome()
+    }
+
+    // MARK: - UIGestureRecognizerDelegate
+
+    /// 未放大态单击（切换工具栏）立即响应；仅在放大态才等待双击用于缩回（CR-224）。
+    public func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        guard gestureRecognizer === singleTapGesture, otherGestureRecognizer === doubleTapGesture else {
+            return false
+        }
+        return layout.zoomScale > 1.05
     }
 
     @objc private func handleDoubleTap(_ recognizer: UITapGestureRecognizer) {

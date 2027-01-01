@@ -12,6 +12,7 @@ public enum WebDAVXMLParser {
         let parser = XMLParser(data: data)
         parser.shouldProcessNamespaces = true
         parser.shouldReportNamespacePrefixes = false
+        parser.shouldResolveExternalEntities = false
         parser.delegate = delegate
         guard parser.parse() else {
             throw WebDAVError.invalidXML
@@ -28,17 +29,21 @@ public enum WebDAVXMLParser {
     public static func relativePath(fromHref rawHref: String, baseURL: URL) -> String {
         let trimmed = rawHref.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "/" }
+        // 先剥离 fragment 与 query，避免把文件名里的 ? / # 当分隔符。
+        let withoutFragment = trimmed.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? trimmed
+        let withoutQuery = withoutFragment.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? withoutFragment
 
         let extractedPath: String
         if let parsed = URL(string: trimmed), parsed.scheme != nil {
-            extractedPath = parsed.path
+            // 使用 percentEncodedPath：URL.path 已解码一次，再整体解码会导致 % 字面量被重复解码。
+            extractedPath = URLComponents(url: parsed, resolvingAgainstBaseURL: false)?.percentEncodedPath ?? parsed.path
         } else {
-            let noQuery = trimmed.split(separator: "?", maxSplits: 1).first.map(String.init) ?? trimmed
-            extractedPath = noQuery
+            extractedPath = withoutQuery
         }
 
-        let decodedPath = fullyDecodePercent(extractedPath)
-        let basePath = fullyDecodePercent(baseURL.path).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        // 仅解码一次：服务端返回的 href 是 percent-encoded 形式，文件名中的字面量 % 应保持为 %。
+        let decodedPath = extractedPath.removingPercentEncoding ?? extractedPath
+        let basePath = baseURL.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         let cleanFull = WebDAVServer.normalizePath(decodedPath, defaultPath: "/")
 
         guard !basePath.isEmpty else { return cleanFull }
@@ -53,26 +58,17 @@ public enum WebDAVXMLParser {
         return cleanFull
     }
 
-    private static func fullyDecodePercent(_ raw: String) -> String {
-        var current = raw
-        // 部分服务端（如部分旧版 NAS / 反向代理）会对中文路径做两次编码，最多解码 2 次避免死循环。
-        for _ in 0..<2 {
-            guard let decoded = current.removingPercentEncoding, decoded != current else { break }
-            current = decoded
-        }
-        return current
-    }
-
     private final class ParserDelegate: NSObject, XMLParserDelegate {
         let baseURL: URL
         let normalizedRequestedPath: String
         var entries: [WebDAVEntry] = []
+        private var seenPaths = Set<String>()
 
         private var inResponse = false
         private var inPropStat = false
         private var inResourceType = false
-        private var currentElement = ""
-        private var textBuffer = ""
+        private var textStack: [String] = []
+        private var davDepthStack: [Bool] = []
 
         private var href: String?
         private var displayName: String?
@@ -122,9 +118,11 @@ public enum WebDAVXMLParser {
             qualifiedName qName: String?,
             attributes attributeDict: [String: String] = [:]
         ) {
+            let isDAV = namespaceURI == nil || namespaceURI == "DAV:"
+            davDepthStack.append(isDAV)
+            textStack.append("")
+            guard isDAV else { return }
             let local = elementName.lowercased()
-            currentElement = local
-            textBuffer = ""
 
             switch local {
             case "response":
@@ -156,7 +154,8 @@ public enum WebDAVXMLParser {
         }
 
         func parser(_ parser: XMLParser, foundCharacters string: String) {
-            textBuffer.append(string)
+            guard davDepthStack.last != false, !textStack.isEmpty else { return }
+            textStack[textStack.count - 1].append(string)
         }
 
         func parser(
@@ -165,8 +164,11 @@ public enum WebDAVXMLParser {
             namespaceURI: String?,
             qualifiedName qName: String?
         ) {
+            let isDAV = davDepthStack.popLast() ?? true
+            let buffered = textStack.popLast() ?? ""
+            guard isDAV else { return }
             let local = elementName.lowercased()
-            let text = textBuffer.trimmingCharacters(in: .whitespacesAndNewlines)
+            let text = buffered.trimmingCharacters(in: .whitespacesAndNewlines)
 
             if inResponse {
                 switch local {
@@ -198,7 +200,7 @@ public enum WebDAVXMLParser {
                     inResourceType = false
                 case "propstat":
                     // 仅采纳 HTTP 200 的属性块，忽略 404 Not Found 属性块。
-                    let isOK = propStatStatus.isEmpty || propStatStatus.contains(" 200 ") || propStatStatus.hasSuffix(" 200")
+                    let isOK = propStatStatus.contains(" 200 ") || propStatStatus.hasSuffix(" 200")
                     if isOK {
                         hasValidPropStat = true
                         if let name = psDisplayName { displayName = name }
@@ -215,17 +217,17 @@ public enum WebDAVXMLParser {
                     break
                 }
             }
-            textBuffer = ""
-            currentElement = ""
         }
 
         private func commitResponse() {
+            guard hasValidPropStat else { return }
             guard let rawHref = href else { return }
             let relPath = WebDAVXMLParser.relativePath(fromHref: rawHref, baseURL: baseURL)
             // 过滤当前被列举的目录自身，防止出现无限套娃子目录。
             if relPath == normalizedRequestedPath {
                 return
             }
+            guard seenPaths.insert(relPath).inserted else { return }
             // 部分服务端用 href 尾随 "/" 标识目录但未返回 <collection/>。
             let inferredDir = isCollection || rawHref.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("/")
             let fallbackName = (relPath as NSString).lastPathComponent
@@ -246,9 +248,7 @@ public enum WebDAVXMLParser {
                 modifiedAt: lastModified,
                 etag: etag
             )
-            if hasValidPropStat || !entries.contains(where: { $0.path == entry.path }) {
-                entries.append(entry)
-            }
+            entries.append(entry)
         }
 
         private func parseDate(_ raw: String) -> Date? {

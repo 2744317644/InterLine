@@ -12,4 +12,15 @@ public protocol ReadingSyncTriggering: AnyObject {
     /// 阅读中切到后台 / 锁屏时立即抢同步。
     @discardableResult
     func triggerAutoSyncOnBackground(container: ModelContainer, minimumInterval: TimeInterval, now: Date) -> Bool
+
+    /// 进入阅读器时登记在读状态（远端进度同步不回写正在阅读的书）。
+    func beginReading(book: Book)
+
+    /// 退出阅读器时注销在读状态。
+    func endReading(book: Book)
+}
+
+public extension ReadingSyncTriggering {
+    func beginReading(book: Book) {}
+    func endReading(book: Book) {}
 }

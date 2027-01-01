@@ -81,7 +81,7 @@ public struct CloudBrowserView: View {
                     section: section,
                     selection: $selection
                 )
-                .id("\(provider.rawValue)|\(folder.id)")
+                .id("\(provider.rawValue)|\(folder.id)|\(cloud.selectionScope(for: provider))")
             }
         }
         .safeAreaInset(edge: .bottom) {
@@ -107,10 +107,11 @@ public struct CloudBrowserView: View {
         }
         .onChange(of: cloud.sessions) { _, newValue in
             path.removeAll()
-            selection = selection.filter { key, _ in newValue[key.provider] != nil }
+            pruneSelection()
         }
         .onChange(of: cloud.credentials) { _, _ in
             path.removeAll()
+            pruneSelection()
         }
     }
 
@@ -144,7 +145,14 @@ public struct CloudBrowserView: View {
             )
             // 平台或起始目录变化时重建列表：否则会保留上一个平台/目录的 @State 条目，
             // 刷新完成前旧条目仍可点击，且会以新 provider 去请求旧 entryID。
-            .id("\(provider.rawValue)|\(root.id)")
+            .id("\(provider.rawValue)|\(root.id)|\(cloud.selectionScope(for: provider))")
+        }
+    }
+
+    /// 账号/存储盘/起始目录作用域变化后丢弃不属于当前作用域的勾选，避免跨账号或跨存储盘误导入。
+    private func pruneSelection() {
+        selection = selection.filter { key, _ in
+            cloud.isSignedIn(key.provider) && key.scope == cloud.selectionScope(for: key.provider)
         }
     }
 
@@ -365,7 +373,7 @@ public struct CloudFolderListView: View {
     @ViewBuilder
     private func fileRow(_ entry: CloudEntry) -> some View {
         let supported = section.supportsCloudFile(named: entry.name)
-        let key = CloudSelectionKey(provider: provider, entryID: entry.id)
+        let key = CloudSelectionKey(provider: provider, entryID: entry.id, scope: scope)
         let selected = selection[key] != nil
         Button {
             toggle(entry)
@@ -437,12 +445,16 @@ public struct CloudFolderListView: View {
     }
 
     private func toggle(_ entry: CloudEntry) {
-        let key = CloudSelectionKey(provider: provider, entryID: entry.id)
+        let key = CloudSelectionKey(provider: provider, entryID: entry.id, scope: scope)
         if selection[key] != nil {
             selection.removeValue(forKey: key)
         } else {
             selection[key] = CloudDownloadItem(provider: provider, entry: entry)
         }
+    }
+
+    private var scope: String {
+        cloud.selectionScope(for: provider)
     }
 
     private func sortEntries() {
@@ -551,12 +563,15 @@ public struct CloudSelectionSummaryView: View {
     @Environment(\.dismiss) private var dismiss
     @Binding public var selection: [CloudSelectionKey: CloudDownloadItem]
 
-    private var items: [CloudDownloadItem] {
-        selection.values.sorted { lhs, rhs in
-            if lhs.provider != rhs.provider { return lhs.provider.rawValue < rhs.provider.rawValue }
-            let order = lhs.entry.name.localizedStandardCompare(rhs.entry.name)
+    private var items: [(key: CloudSelectionKey, item: CloudDownloadItem)] {
+        selection.map { (key: $0.key, item: $0.value) }.sorted { lhs, rhs in
+            let left = lhs.item
+            let right = rhs.item
+            if left.provider != right.provider { return left.provider.rawValue < right.provider.rawValue }
+            let order = left.entry.name.localizedStandardCompare(right.entry.name)
             if order != .orderedSame { return order == .orderedAscending }
-            return lhs.entry.id < rhs.entry.id
+            if left.entry.id != right.entry.id { return left.entry.id < right.entry.id }
+            return lhs.key.entryID < rhs.key.entryID
         }
     }
 
@@ -567,9 +582,10 @@ public struct CloudSelectionSummaryView: View {
                     ContentUnavailableView("尚未选择文件", systemImage: "checkmark.circle")
                 } else {
                     List {
-                        Text(CloudSelectionSize(sizes: items.map { $0.entry.size }).label)
+                        Text(CloudSelectionSize(sizes: items.map { $0.item.entry.size }).label)
                             .font(.subheadline).foregroundStyle(.secondary)
-                        ForEach(items, id: \.self) { item in
+                        ForEach(items, id: \.key) { pair in
+                            let item = pair.item
                             HStack(spacing: 10) {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(item.entry.name)
@@ -580,7 +596,7 @@ public struct CloudSelectionSummaryView: View {
                                 }
                                 Spacer(minLength: 0)
                                 Button {
-                                    selection.removeValue(forKey: CloudSelectionKey(provider: item.provider, entryID: item.entry.id))
+                                    selection.removeValue(forKey: pair.key)
                                 } label: {
                                     Image(systemName: "minus.circle").frame(width: 44, height: 44)
                                 }

@@ -50,7 +50,7 @@ public final class ReadingSession {
     public func save(book: Book, context: ModelContext, locator: Data? = nil, progress: Double? = nil,
               page: Int? = nil, count: Int? = nil, commit: (ModelContext) throws -> Void = { try $0.save() }) throws {
         let previous = (book.locatorJSON, book.totalProgression, book.currentPageIndex, book.pageCount,
-                        book.lastOpenedAt, book.finishedAt)
+                        book.lastOpenedAt, book.finishedAt, book.progressUpdatedAt)
         var existing: [(ReadingRecord, Double, Date)] = []
         var inserted: [ReadingRecord] = []
         do {
@@ -68,6 +68,8 @@ public final class ReadingSession {
                     inserted.append(record)
                 }
             }
+            let locatorChanged = locator != nil && locator != previous.0
+            let pageChanged = page != nil && page != previous.2
             if let locator { book.locatorJSON = locator }
             if let page { book.currentPageIndex = page }
             if let count { book.pageCount = count }
@@ -76,12 +78,14 @@ public final class ReadingSession {
                 if progress >= 0.99 && book.finishedAt == nil { book.finishedAt = .now }
                 if progress < 0.95 { book.finishedAt = nil }
             }
+            // 仅当阅读位置/页码真实变化时才推进进度时间；单纯打开书或切后台不刷新。
+            if locatorChanged || pageChanged { book.progressUpdatedAt = .now }
             book.lastOpenedAt = .now
             try commit(context)
             pending.removeAll()
         } catch {
             (book.locatorJSON, book.totalProgression, book.currentPageIndex, book.pageCount,
-             book.lastOpenedAt, book.finishedAt) = previous
+             book.lastOpenedAt, book.finishedAt, book.progressUpdatedAt) = previous
             for (record, seconds, date) in existing {
                 record.duration = seconds
                 record.updatedAt = date

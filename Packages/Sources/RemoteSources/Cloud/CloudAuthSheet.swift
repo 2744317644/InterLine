@@ -260,6 +260,7 @@ public struct CloudAuthSheet: View {
         verifyURL = info.verificationURL
         statusText = "等待授权…"
         var interval = max(info.interval, 5)
+        var transientFailures = 0
         let deadline = Date().addingTimeInterval(info.expiresIn)
         while !Task.isCancelled {
             if Date() >= deadline {
@@ -269,7 +270,14 @@ public struct CloudAuthSheet: View {
             }
             try await Task.sleep(for: .seconds(interval))
             if Task.isCancelled { return }
-            let poll = try await baidu.pollDeviceToken(info.deviceCode)
+            let poll: BaiduTokenPoll
+            do {
+                poll = try await baidu.pollDeviceToken(info.deviceCode)
+                transientFailures = 0
+            } catch {
+                try await handleTransientPollFailure(error, failures: &transientFailures)
+                continue
+            }
             switch poll {
             case .pending:
                 continue
@@ -291,6 +299,7 @@ public struct CloudAuthSheet: View {
         qrImage = CloudQRCode.image(from: login.qrCodeURL.absoluteString)
         qrURL = login.qrCodeURL
         statusText = "请使用阿里云盘 App 扫描二维码"
+        var transientFailures = 0
         let deadline = Date().addingTimeInterval(180)
         while !Task.isCancelled {
             if Date() >= deadline {
@@ -300,7 +309,14 @@ public struct CloudAuthSheet: View {
             }
             try await Task.sleep(for: .seconds(2))
             if Task.isCancelled { return }
-            let status = try await aliyun.pollQRCodeStatus(sid: login.sid)
+            let status: AliyunQRLoginStatus
+            do {
+                status = try await aliyun.pollQRCodeStatus(sid: login.sid)
+                transientFailures = 0
+            } catch {
+                try await handleTransientPollFailure(error, failures: &transientFailures)
+                continue
+            }
             switch status {
             case .waitLogin:
                 statusText = "请使用阿里云盘 App 扫描二维码"
@@ -320,6 +336,35 @@ public struct CloudAuthSheet: View {
             }
         }
     }
+
+    /// 轮询期间的网络抖动、限流与 5xx 短暂容忍并退避；拒绝授权、码失效、取消立即终止。
+    @MainActor
+    private func handleTransientPollFailure(_ error: Error, failures: inout Int) async throws {
+        if error is CancellationError { throw CancellationError() }
+        if Task.isCancelled { throw CancellationError() }
+        let transient: Bool
+        if let driveError = error as? CloudDriveError {
+            switch driveError {
+            case .network, .rateLimited:
+                transient = true
+            case .server(let code, _):
+                transient = Int(code).map { (500..<600).contains($0) } ?? false
+            case .authorizationDenied, .authorizationExpired:
+                throw driveError
+            default:
+                transient = false
+            }
+        } else {
+            transient = true
+        }
+        guard transient else { throw error }
+        failures += 1
+        guard failures <= Self.maxTransientPollFailures else { throw error }
+        statusText = "网络波动，正在重试（\(failures)/\(Self.maxTransientPollFailures)）…"
+        try? await Task.sleep(for: .seconds(min(Double(failures), 3)))
+    }
+
+    private static let maxTransientPollFailures = 4
 
     @MainActor
     private func finishSuccess() async {

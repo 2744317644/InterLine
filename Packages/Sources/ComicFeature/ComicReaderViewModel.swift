@@ -185,12 +185,21 @@ public final class ComicReaderViewModel {
             return
         }
         let previous = book.bookmarkData
+        let previousTombstones = book.bookmarkTombstones
         do {
-            book.bookmarkData = try JSONEncoder().encode(updated)
+            let encoded = try JSONEncoder().encode(updated)
+            book.bookmarkData = encoded
+            book.bookmarkTombstones = BookmarkSync.recordEdits(
+                kind: "comic",
+                previous: previous,
+                updated: encoded,
+                existingTombstones: previousTombstones
+            )
             try context.save()
             bookmarks = updated
         } catch {
             book.bookmarkData = previous
+            book.bookmarkTombstones = previousTombstones
             bookmarkError = "无法保存书签，请稍后重试。"
         }
     }

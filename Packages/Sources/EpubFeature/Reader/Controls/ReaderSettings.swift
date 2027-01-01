@@ -1,6 +1,8 @@
 import Foundation
+import Combine
 import ReadiumNavigator
 import ReadiumShared
+import SwiftData
 import UIKit
 import InterLineCore
 
@@ -705,31 +707,82 @@ public struct ReaderSettings: Codable, Equatable {
 @MainActor
 public final class ReaderSettingsStore: ObservableObject {
     @Published public var settings: ReaderSettings {
-        didSet { persist() }
+        didSet {
+            guard !isApplyingExternal else { return }
+            persist()
+        }
     }
 
     private let book: Book?
     private let shared: ReaderSettingsStore?
+    private let context: ModelContext?
     @Published public private(set) var isIndependent: Bool
+    @Published public private(set) var isDrafting = false
     public var supportsOverride: Bool { book != nil }
 
-    public init(book: Book, shared: ReaderSettingsStore) {
+    private var subscription: AnyCancellable?
+    private var isApplyingExternal = false
+    private var draftSnapshot: (settings: ReaderSettings, isIndependent: Bool)?
+    private var saveTask: Task<Void, Never>?
+
+    public init(book: Book, shared: ReaderSettingsStore, context: ModelContext? = nil) {
         self.book = book
         self.shared = shared
+        self.context = context
         let custom = book.readingPreferences.flatMap { try? JSONDecoder().decode(ReaderSettings.self, from: $0) }
         self.isIndependent = custom != nil
         self.settings = custom ?? shared.settings
+        // 非独立时实时跟随全局设置：备份恢复、WebDAV 同步或全局页改动都会经 shared.settings 转发到这里。
+        self.subscription = shared.$settings
+            .dropFirst()
+            .sink { [weak self] newValue in
+                MainActor.assumeIsolated {
+                    self?.sharedSettingsChanged(newValue)
+                }
+            }
+        if custom != nil {
+            observeBookPreferences()
+        }
     }
 
     public func setIndependent(_ enabled: Bool) {
         guard let book, let shared else { return }
+        if isDrafting {
+            isIndependent = enabled
+            if !enabled { applyExternal(shared.settings) }
+            return
+        }
         isIndependent = enabled
         if enabled {
             persist()
         } else {
             book.readingPreferences = nil
-            settings = shared.settings
+            applyExternal(shared.settings)
+            scheduleContextSave()
         }
+    }
+
+    // MARK: - 草稿（设置面板：仅「完成」提交，取消/下滑全部丢弃）
+
+    public func beginDraft() {
+        guard !isDrafting else { return }
+        draftSnapshot = (settings, isIndependent)
+        isDrafting = true
+    }
+
+    public func commitDraft() {
+        guard isDrafting else { return }
+        isDrafting = false
+        draftSnapshot = nil
+        persist()
+    }
+
+    public func discardDraft() {
+        guard isDrafting, let snapshot = draftSnapshot else { return }
+        isDrafting = false
+        draftSnapshot = nil
+        isIndependent = snapshot.isIndependent
+        applyExternal(snapshot.settings)
     }
 
     // v2：新增 lineHeight / pageMargins / theme.auto。
@@ -738,6 +791,7 @@ public final class ReaderSettingsStore: ObservableObject {
     public init() {
         book = nil
         shared = nil
+        context = nil
         isIndependent = false
         if let data = UserDefaults.standard.data(forKey: defaultsKey),
            let stored = try? JSONDecoder().decode(ReaderSettings.self, from: data)
@@ -750,22 +804,72 @@ public final class ReaderSettingsStore: ObservableObject {
 
     public func reloadFromDefaults() {
         guard book == nil else { return }
-        if let data = UserDefaults.standard.data(forKey: defaultsKey),
-           let stored = try? JSONDecoder().decode(ReaderSettings.self, from: data) {
-            settings = stored
-        } else {
-            settings = ReaderSettings()
+        let stored = UserDefaults.standard.data(forKey: defaultsKey)
+            .flatMap { try? JSONDecoder().decode(ReaderSettings.self, from: $0) } ?? ReaderSettings()
+        applyExternal(stored)
+    }
+
+    // MARK: - 同步
+
+    private func sharedSettingsChanged(_ newValue: ReaderSettings) {
+        guard !isIndependent, !isDrafting else { return }
+        applyExternal(newValue)
+    }
+
+    private func applyExternal(_ newValue: ReaderSettings) {
+        guard settings != newValue else { return }
+        isApplyingExternal = true
+        settings = newValue
+        isApplyingExternal = false
+    }
+
+    /// 独立模式：本书 `readingPreferences` 被外部改写（备份恢复 / WebDAV / 另一界面）时刷新内存副本。
+    private func observeBookPreferences() {
+        guard let book else { return }
+        withObservationTracking {
+            _ = book.readingPreferences
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.bookPreferencesChanged()
+                self.observeBookPreferences()
+            }
         }
     }
 
+    private func bookPreferencesChanged() {
+        guard let book, !isDrafting, isIndependent else { return }
+        guard let stored = book.readingPreferences
+            .flatMap({ try? JSONDecoder().decode(ReaderSettings.self, from: $0) }) else { return }
+        applyExternal(stored)
+    }
+
     private func persist() {
+        guard !isDrafting else { return }
         if let shared {
-            if isIndependent { book?.readingPreferences = try? JSONEncoder().encode(settings) }
-            else { shared.settings = settings }
+            if isIndependent {
+                book?.readingPreferences = try? JSONEncoder().encode(settings)
+                scheduleContextSave()
+            } else {
+                // 非独立：本界面改动同步到全局；订阅保证内存里始终是最新全局值，不会把过期快照写回。
+                if shared.settings != settings { shared.settings = settings }
+                scheduleContextSave()
+            }
             return
         }
         if let data = try? JSONEncoder().encode(settings) {
             UserDefaults.standard.set(data, forKey: defaultsKey)
+        }
+    }
+
+    /// 单书设置改动不会触发翻页/退出保存，这里做一次防抖落盘，避免退出 App 前丢失。
+    private func scheduleContextSave() {
+        guard let context else { return }
+        saveTask?.cancel()
+        saveTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            guard !Task.isCancelled else { return }
+            try? context.save()
         }
     }
 

@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import SwiftData
 import SwiftUI
 import UIKit
 import InterLineCore
@@ -110,6 +111,26 @@ public enum ComicPageTurnStyle: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+/// 四项原本位于全局 `AppConfigKeys` 的漫画偏好：本书独立设置未覆盖时的回退值。
+public struct ComicExternalPreferences: Equatable {
+    public var fit: String
+    public var doubleTapZoomEnabled: Bool
+    public var doubleZoom: Double
+    public var autoDoublePage: Bool
+
+    public init(
+        fit: String = "完整显示",
+        doubleTapZoomEnabled: Bool = false,
+        doubleZoom: Double = 2.0,
+        autoDoublePage: Bool = false
+    ) {
+        self.fit = fit
+        self.doubleTapZoomEnabled = doubleTapZoomEnabled
+        self.doubleZoom = doubleZoom
+        self.autoDoublePage = autoDoublePage
+    }
+}
+
 public struct ComicReaderSettings: Codable, Equatable {
     public var layout: ComicLayoutMode = .vertical
     /// true = RTL（日漫从右到左）。
@@ -132,6 +153,14 @@ public struct ComicReaderSettings: Codable, Equatable {
     public var animatePageTurn: Bool?
     /// 单页/双页翻页效果（滑动 / 卷页 / 无动画）；nil = 按 animatePageTurn 推断。
     public var pageTurnStyle: ComicPageTurnStyle?
+    /// 单页适配（完整显示 / 适宽 / 适高）；nil = 回退全局 `comic.fit`。
+    public var fit: String?
+    /// 双击放大开关；nil = 回退全局 `comic.doubleTapZoom`。
+    public var doubleTapZoomEnabled: Bool?
+    /// 双击放大倍数；nil = 回退全局 `comic.zoom`。
+    public var doubleZoom: Double?
+    /// 横屏自动双页；nil = 回退全局 `comic.autoDouble`。
+    public var autoDoublePage: Bool?
 
     public var verticalSpacingPoints: CGFloat {
         CGFloat(min(24, max(0, verticalSpacing ?? 0)))
@@ -188,7 +217,11 @@ public struct ComicReaderSettings: Codable, Equatable {
         autoTurnInterval: Double? = nil,
         autoTurnEnabled: Bool? = nil,
         animatePageTurn: Bool? = nil,
-        pageTurnStyle: ComicPageTurnStyle? = nil
+        pageTurnStyle: ComicPageTurnStyle? = nil,
+        fit: String? = nil,
+        doubleTapZoomEnabled: Bool? = nil,
+        doubleZoom: Double? = nil,
+        autoDoublePage: Bool? = nil
     ) {
         self.layout = layout
         self.rightToLeft = rightToLeft
@@ -201,33 +234,60 @@ public struct ComicReaderSettings: Codable, Equatable {
         self.autoTurnEnabled = autoTurnEnabled
         self.animatePageTurn = animatePageTurn
         self.pageTurnStyle = pageTurnStyle
+        self.fit = fit
+        self.doubleTapZoomEnabled = doubleTapZoomEnabled
+        self.doubleZoom = doubleZoom
+        self.autoDoublePage = autoDoublePage
     }
 }
 
 @MainActor
 public final class ComicSettingsStore: ObservableObject {
     @Published public var settings: ComicReaderSettings {
-        didSet { persist() }
+        didSet {
+            guard !isApplyingExternal else { return }
+            persist()
+        }
     }
 
     private let book: Book?
     private let shared: ComicSettingsStore?
+    private let context: ModelContext?
     @Published public private(set) var isIndependent: Bool
+    @Published public private(set) var isDrafting = false
     public var supportsOverride: Bool { book != nil }
+
+    private var subscription: AnyCancellable?
+    private var isApplyingExternal = false
+    private var draftSnapshot: (settings: ComicReaderSettings, isIndependent: Bool)?
+    private var saveTask: Task<Void, Never>?
 
     private let defaultsKey = "comic.settings.v1"
 
-    public init(book: Book, shared: ComicSettingsStore) {
+    public init(book: Book, shared: ComicSettingsStore, context: ModelContext? = nil) {
         self.book = book
         self.shared = shared
+        self.context = context
         let custom = book.readingPreferences.flatMap { try? JSONDecoder().decode(ComicReaderSettings.self, from: $0) }
         self.isIndependent = custom != nil
         self.settings = custom ?? shared.settings
+        // 非独立时实时跟随全局设置：备份恢复、WebDAV 同步或全局页改动都会经 shared.settings 转发到这里。
+        self.subscription = shared.$settings
+            .dropFirst()
+            .sink { [weak self] newValue in
+                MainActor.assumeIsolated {
+                    self?.sharedSettingsChanged(newValue)
+                }
+            }
+        if custom != nil {
+            observeBookPreferences()
+        }
     }
 
     public init() {
         book = nil
         shared = nil
+        context = nil
         isIndependent = false
         if let data = UserDefaults.standard.data(forKey: defaultsKey),
            let stored = try? JSONDecoder().decode(ComicReaderSettings.self, from: data) {
@@ -237,38 +297,151 @@ public final class ComicSettingsStore: ObservableObject {
         }
     }
 
-    public func setIndependent(_ enabled: Bool) {
+    public func setIndependent(_ enabled: Bool, seedingFrom global: ComicExternalPreferences? = nil) {
         guard let book, let shared else { return }
+        if isDrafting {
+            isIndependent = enabled
+            if enabled {
+                applySeeding(global ?? ComicExternalPreferences())
+            } else {
+                applyExternal(shared.settings)
+            }
+            return
+        }
         isIndependent = enabled
         if enabled {
+            applySeeding(global ?? ComicExternalPreferences())
             persist()
         } else {
             book.readingPreferences = nil
-            settings = shared.settings
+            applyExternal(shared.settings)
+            scheduleContextSave()
         }
+    }
+
+    /// 开启本书独立设置时，用当前生效的全局值作为四项外置偏好的初值；已有覆盖值保持不变。
+    private func applySeeding(_ global: ComicExternalPreferences) {
+        var next = settings
+        if next.fit == nil { next.fit = global.fit }
+        if next.doubleTapZoomEnabled == nil { next.doubleTapZoomEnabled = global.doubleTapZoomEnabled }
+        if next.doubleZoom == nil { next.doubleZoom = global.doubleZoom }
+        if next.autoDoublePage == nil { next.autoDoublePage = global.autoDoublePage }
+        if next != settings { settings = next }
+    }
+
+    // MARK: - 四项外置偏好解析（独立覆盖优先，否则回退全局）
+
+    public func resolvedFit(using global: ComicExternalPreferences) -> String {
+        if isIndependent, let value = settings.fit { return value }
+        return global.fit
+    }
+
+    public func resolvedDoubleTapZoomEnabled(using global: ComicExternalPreferences) -> Bool {
+        if isIndependent, let value = settings.doubleTapZoomEnabled { return value }
+        return global.doubleTapZoomEnabled
+    }
+
+    public func resolvedDoubleZoom(using global: ComicExternalPreferences) -> Double {
+        if isIndependent, let value = settings.doubleZoom { return value }
+        return global.doubleZoom
+    }
+
+    public func resolvedAutoDoublePage(using global: ComicExternalPreferences) -> Bool {
+        if isIndependent, let value = settings.autoDoublePage { return value }
+        return global.autoDoublePage
+    }
+
+    // MARK: - 草稿（设置面板：仅「完成」提交，取消/下滑全部丢弃）
+
+    public func beginDraft() {
+        guard !isDrafting else { return }
+        draftSnapshot = (settings, isIndependent)
+        isDrafting = true
+    }
+
+    public func commitDraft() {
+        guard isDrafting else { return }
+        isDrafting = false
+        draftSnapshot = nil
+        persist()
+    }
+
+    public func discardDraft() {
+        guard isDrafting, let snapshot = draftSnapshot else { return }
+        isDrafting = false
+        draftSnapshot = nil
+        isIndependent = snapshot.isIndependent
+        applyExternal(snapshot.settings)
     }
 
     public func reloadFromDefaults() {
         guard book == nil else { return }
-        if let data = UserDefaults.standard.data(forKey: defaultsKey),
-           let stored = try? JSONDecoder().decode(ComicReaderSettings.self, from: data) {
-            settings = stored
-        } else {
-            settings = ComicReaderSettings()
+        let stored = UserDefaults.standard.data(forKey: defaultsKey)
+            .flatMap { try? JSONDecoder().decode(ComicReaderSettings.self, from: $0) } ?? ComicReaderSettings()
+        applyExternal(stored)
+    }
+
+    // MARK: - 同步
+
+    private func sharedSettingsChanged(_ newValue: ComicReaderSettings) {
+        guard !isIndependent, !isDrafting else { return }
+        applyExternal(newValue)
+    }
+
+    private func applyExternal(_ newValue: ComicReaderSettings) {
+        guard settings != newValue else { return }
+        isApplyingExternal = true
+        settings = newValue
+        isApplyingExternal = false
+    }
+
+    /// 独立模式：本书 `readingPreferences` 被外部改写（备份恢复 / WebDAV / 另一界面）时刷新内存副本。
+    private func observeBookPreferences() {
+        guard let book else { return }
+        withObservationTracking {
+            _ = book.readingPreferences
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.bookPreferencesChanged()
+                self.observeBookPreferences()
+            }
         }
     }
 
+    private func bookPreferencesChanged() {
+        guard let book, !isDrafting, isIndependent else { return }
+        guard let stored = book.readingPreferences
+            .flatMap({ try? JSONDecoder().decode(ComicReaderSettings.self, from: $0) }) else { return }
+        applyExternal(stored)
+    }
+
     private func persist() {
+        guard !isDrafting else { return }
         if let shared {
             if isIndependent {
                 book?.readingPreferences = try? JSONEncoder().encode(settings)
+                scheduleContextSave()
             } else {
-                shared.settings = settings
+                // 非独立：本界面改动同步到全局；订阅保证内存里始终是最新全局值，不会把过期快照写回。
+                if shared.settings != settings { shared.settings = settings }
+                scheduleContextSave()
             }
             return
         }
         if let data = try? JSONEncoder().encode(settings) {
             UserDefaults.standard.set(data, forKey: defaultsKey)
+        }
+    }
+
+    /// 单书设置改动不会触发翻页/退出保存，这里做一次防抖落盘，避免退出 App 前丢失。
+    private func scheduleContextSave() {
+        guard let context else { return }
+        saveTask?.cancel()
+        saveTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            guard !Task.isCancelled else { return }
+            try? context.save()
         }
     }
 }

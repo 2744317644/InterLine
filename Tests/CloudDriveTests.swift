@@ -20,15 +20,24 @@ private final class InMemorySecretStore: CloudSecretStore, @unchecked Sendable {
     }
 }
 
+/// 模拟钥匙串写入失败：所有写入都不落盘且错误状态保持。
+private final class FailingSecretStore: CloudSecretStore, @unchecked Sendable {
+    func data(forKey key: String) -> Data? { nil }
+    func set(_ data: Data?, forKey key: String) {}
+    func error(forKey key: String) -> Error? { CloudKeychainError.storageFailed(-34018) }
+}
+
 /// 按顺序返回预设响应，并记录所有请求。
 private final class MockCloudTransport: CloudHTTPTransport, @unchecked Sendable {
     struct Stub {
         let status: Int
         let body: String
+        let headers: [String: String]?
 
-        init(status: Int = 200, body: String) {
+        init(status: Int = 200, body: String, headers: [String: String]? = nil) {
             self.status = status
             self.body = body
+            self.headers = headers
         }
     }
 
@@ -54,7 +63,7 @@ private final class MockCloudTransport: CloudHTTPTransport, @unchecked Sendable 
             url: request.url ?? URL(string: "https://example.invalid")!,
             statusCode: stub.status,
             httpVersion: "HTTP/1.1",
-            headerFields: nil
+            headerFields: stub.headers
         )!
         return (Data(stub.body.utf8), response)
     }
@@ -463,7 +472,7 @@ final class CloudDriveTests: XCTestCase {
     }
 
     func testAliyunQRCodeAndTokenBodies() throws {
-        let request = AliyunPanClient.qrCodeRequest(clientId: "cid", codeChallenge: "chal")
+        let request = try AliyunPanClient.qrCodeRequest(clientId: "cid", codeChallenge: "chal")
         XCTAssertEqual(request.url?.absoluteString, "https://openapi.alipan.com/oauth/authorize/qrcode")
         XCTAssertEqual(request.httpMethod, "POST")
         XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
@@ -1021,5 +1030,120 @@ final class CloudDriveTests: XCTestCase {
         let size = CloudSelectionSize(sizes: [0, 24, -1, 100])
         XCTAssertEqual(size.known, 124)
         XCTAssertEqual(size.unknown, 2)
+    }
+
+    // MARK: - P1 批次（CR-205~211）回归
+
+    func testAliyunRequestEncodesPlusInQueryAndEscapesSidPath() throws {
+        let url = try AliyunPanClient.url(
+            path: "/adrive/v1.0/openFile/list",
+            query: [URLQueryItem(name: "marker", value: "a+b c")]
+        )
+        XCTAssertTrue(url.absoluteString.contains("marker=a%2Bb%20c"), url.absoluteString)
+        let segment = try XCTUnwrap(AliyunPanClient.pathSegment("sid/with+chars?#"))
+        XCTAssertFalse(segment.contains("/"))
+        XCTAssertFalse(segment.contains("+"))
+        XCTAssertFalse(segment.contains("?"))
+        XCTAssertFalse(segment.contains("#"))
+        XCTAssertNil(AliyunPanClient.pathSegment(""))
+    }
+
+    func testBaiduParseListSkipsEntriesWithoutFsId() throws {
+        let json = #"{"errno":0,"list":[{"fs_id":123,"path":"/apps/demo/a.epub","server_filename":"a.epub","size":10,"isdir":0},{"path":"/apps/demo/ghost.epub","server_filename":"ghost.epub","size":3,"isdir":0}]}"#
+        let page = try BaiduPanClient.parseList(Data(json.utf8), start: 0, limit: 10)
+        XCTAssertEqual(page.entries.map(\.id), ["123"])
+        XCTAssertEqual(page.entries.map(\.name), ["a.epub"])
+        XCTAssertNil(page.nextMarker)
+
+        let limited = try BaiduPanClient.parseList(
+            Data(#"{"errno":0,"list":[{"fs_id":1,"path":"/apps/demo/a.epub","server_filename":"a.epub","size":1,"isdir":0},{"fs_id":2,"path":"/apps/demo/b.epub","server_filename":"b.epub","size":1,"isdir":0}]}"#.utf8),
+            start: 5,
+            limit: 2
+        )
+        XCTAssertEqual(limited.nextMarker, "7")
+    }
+
+    func testRetryTransportBacksOffOnRateLimitAndRetries() async throws {
+        let transport = MockCloudTransport([
+            .init(status: 429, body: "{}", headers: ["Retry-After": "1"]),
+            .init(status: 429, body: #"{"code":"TooManyRequests","message":"降低频率"}"#),
+            .init(status: 200, body: #"{"ok":true}"#)
+        ])
+        let retry = CloudRetryTransport(
+            inner: transport,
+            policy: CloudRetryPolicy(maxRetries: 2, baseDelay: 0.01, maxDelay: 0.02, requestTimeout: 1),
+            sleep: { _ in }
+        )
+        let (data, response) = try await retry.send(URLRequest(url: URL(string: "https://example.invalid/list")!))
+        XCTAssertEqual(response.statusCode, 200)
+        XCTAssertEqual(String(data: data, encoding: .utf8), #"{"ok":true}"#)
+        XCTAssertEqual(transport.requests.count, 3)
+        XCTAssertEqual(
+            CloudRetryTransport.retryDelay(
+                data: Data(),
+                response: HTTPURLResponse(
+                    url: URL(string: "https://example.invalid")!,
+                    statusCode: 429,
+                    httpVersion: nil,
+                    headerFields: ["Retry-After": "1e20"]
+                )!,
+                attempt: 0,
+                policy: CloudRetryPolicy(maxRetries: 2, baseDelay: 0.5, maxDelay: 8)
+            ),
+            8
+        )
+    }
+
+    func testRetryTransportThrowsRateLimitedAfterRetries() async {
+        let transport = MockCloudTransport([
+            .init(status: 429, body: #"{"errno":20012,"errmsg":"too many"}"#),
+            .init(status: 200, body: #"{"errno":20012,"errmsg":"too many"}"#),
+            .init(status: 200, body: #"{"errno":20012,"errmsg":"too many"}"#)
+        ])
+        let retry = CloudRetryTransport(
+            inner: transport,
+            policy: CloudRetryPolicy(maxRetries: 2, baseDelay: 0.01, maxDelay: 0.02, requestTimeout: 1),
+            sleep: { _ in }
+        )
+        do {
+            _ = try await retry.send(URLRequest(url: URL(string: "https://example.invalid/list")!))
+            XCTFail("应抛限流错误")
+        } catch let error as CloudDriveError {
+            guard case .rateLimited(let message) = error else {
+                return XCTFail("应为 rateLimited，实际 \(error)")
+            }
+            XCTAssertTrue(message.contains("too many"))
+        } catch {
+            XCTFail("错误类型不对：\(error)")
+        }
+        XCTAssertEqual(transport.requests.count, 3)
+    }
+
+    func testDownloadLinkErrorsAndDownloaderHelpers() {
+        XCTAssertTrue(CloudDriveError.linkExpired("x").isDownloadLinkFailure)
+        XCTAssertTrue(CloudDriveError.authorizationExpired("x").isDownloadLinkFailure)
+        XCTAssertFalse(CloudDriveError.rateLimited("x").isDownloadLinkFailure)
+
+        XCTAssertEqual(CloudFileDownloader.parseContentRange("bytes 10-19/100")?.start, 10)
+        XCTAssertEqual(CloudFileDownloader.parseContentRange("bytes 10-19/100")?.end, 19)
+        XCTAssertEqual(CloudFileDownloader.parseContentRange("bytes 10-19/100")?.total, 100)
+        XCTAssertEqual(CloudFileDownloader.parseContentRange("bytes 10-19/*")?.start, 10)
+        XCTAssertNil(CloudFileDownloader.parseContentRange("bytes 10-19/*")?.total)
+        XCTAssertNil(CloudFileDownloader.parseContentRange("items 0-1/2"))
+
+        guard case .linkExpired = CloudFileDownloader.detectErrorBody(Data(#"{"code":"AccessTokenExpired","message":"expired"}"#.utf8)) else {
+            return XCTFail("应识别为直链失效")
+        }
+        XCTAssertNil(CloudFileDownloader.detectErrorBody(Data("PK\u{03}\u{04}zipdata".utf8)))
+    }
+
+    func testCredentialStoreReportsKeychainWriteFailure() {
+        let store = CloudCredentialStore(store: FailingSecretStore())
+        let session = CloudSession(accessToken: "at", refreshToken: "rt")
+        XCTAssertThrowsError(try store.saveSessionChecked(session, for: .aliyun))
+        XCTAssertNotNil(store.sessionError(for: .aliyun))
+        XCTAssertNil(store.session(for: .aliyun))
+        store.saveSession(session, for: .aliyun)
+        XCTAssertNotNil(store.sessionError(for: .aliyun))
     }
 }

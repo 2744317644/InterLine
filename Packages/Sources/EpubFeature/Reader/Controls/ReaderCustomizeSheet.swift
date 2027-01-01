@@ -10,6 +10,8 @@ public enum ReaderCustomizeRoute: Hashable {
 /// 独立全高「自定义主题」弹窗容器（原生 .large 高度，对齐 Apple Books，无横推后再拉伸导致的下半部闪现）。
 public struct ReaderCustomizeSheetContainer: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @EnvironmentObject private var store: ReaderSettingsStore
+    @Environment(AppConfigStore.self) private var config
     @State private var path: [ReaderCustomizeRoute] = []
 
     public let previewText: String?
@@ -37,6 +39,15 @@ public struct ReaderCustomizeSheetContainer: View {
         .environment(\.readingPanelRow, ReadingSheetBackground.rowColor(reduceTransparency: reduceTransparency))
         .presentationDetents([.large])
         .presentationDragIndicator(.hidden)
+        .onAppear {
+            store.beginDraft()
+            config.beginDraft()
+        }
+        .onDisappear {
+            // 下滑关闭等未走 × 的路径也统一丢弃草稿；✓ 已提交时 isDrafting 为 false，这里是空操作。
+            if store.isDrafting { store.discardDraft() }
+            if config.isDrafting { config.discardDraft() }
+        }
     }
 
     public init(
@@ -55,6 +66,7 @@ public struct ReaderCustomizeSheetContainer: View {
 /// 下方合并原「外观」「排版」「页面」中与上一级不重复的设置项，手势移至全局「设置 → 手势与操作」。
 private struct ReaderCustomizeSettingsView: View {
     @EnvironmentObject private var store: ReaderSettingsStore
+    @Environment(AppConfigStore.self) private var config
     @Environment(\.colorScheme) private var scheme
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -63,8 +75,7 @@ private struct ReaderCustomizeSettingsView: View {
     let brightnessValue: Double
     let onClose: () -> Void
 
-    @State private var initialSettings: ReaderSettings?
-    @State private var initialIndependent: Bool?
+    @State private var didAppear = false
     @State private var customLayoutExpanded = false
     @State private var resetKind: ReaderSettingsResetKind?
     @State private var showResetChooser = false
@@ -101,7 +112,7 @@ private struct ReaderCustomizeSettingsView: View {
                         .foregroundStyle(palette.ink)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(action: onClose) {
+                    Button(action: commitAndClose) {
                         Image(systemName: "checkmark")
                             .font(.system(size: 15, weight: .semibold))
                             .foregroundStyle(palette.paper)
@@ -113,9 +124,8 @@ private struct ReaderCustomizeSettingsView: View {
             }
         }
         .onAppear {
-            if initialSettings == nil {
-                initialSettings = store.settings
-                initialIndependent = store.isIndependent
+            if !didAppear {
+                didAppear = true
                 customLayoutExpanded = hasCustomSpacing
             }
         }
@@ -731,12 +741,14 @@ private struct ReaderCustomizeSettingsView: View {
     }
 
     private func cancelAndClose() {
-        if let initialIndependent, store.isIndependent != initialIndependent {
-            store.setIndependent(initialIndependent)
-        }
-        if let initialSettings, store.settings != initialSettings {
-            store.settings = initialSettings
-        }
+        store.discardDraft()
+        config.discardDraft()
+        onClose()
+    }
+
+    private func commitAndClose() {
+        store.commitDraft()
+        config.commitDraft()
         onClose()
     }
 

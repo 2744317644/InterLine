@@ -475,6 +475,7 @@ private struct ComicCustomizeSheetContainer: View {
     @ObservedObject var settingsStore: ComicSettingsStore
     let onClose: () -> Void
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(AppConfigStore.self) private var config
 
     var body: some View {
         NavigationStack {
@@ -494,6 +495,15 @@ private struct ComicCustomizeSheetContainer: View {
         .environment(\.readingPanelRow, ReadingSheetBackground.rowColor(reduceTransparency: reduceTransparency))
         .presentationDetents([.large])
         .presentationDragIndicator(.hidden)
+        .onAppear {
+            settingsStore.beginDraft()
+            config.beginDraft()
+        }
+        .onDisappear {
+            // 下滑关闭等未走 × 的路径也统一丢弃草稿；✓ 已提交时 isDrafting 为 false，这里是空操作。
+            if settingsStore.isDrafting { settingsStore.discardDraft() }
+            if config.isDrafting { config.discardDraft() }
+        }
     }
 }
 
@@ -516,29 +526,55 @@ private struct ComicCustomizeSettingsView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.readingPanelRow) private var panelRow
     @Environment(AppConfigStore.self) private var config
+    private var globalPreferences: ComicExternalPreferences {
+        ComicExternalPreferences(
+            fit: MainActor.assumeIsolated { config[AppConfigKeys.comicFit] },
+            doubleTapZoomEnabled: MainActor.assumeIsolated { config[AppConfigKeys.comicDoubleTapZoom] },
+            doubleZoom: MainActor.assumeIsolated { config[AppConfigKeys.comicZoom] },
+            autoDoublePage: MainActor.assumeIsolated { config[AppConfigKeys.comicAutoDouble] }
+        )
+    }
     private var autoDouble: Bool {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.comicAutoDouble] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.comicAutoDouble] = newValue } }
+        get { settingsStore.resolvedAutoDoublePage(using: globalPreferences) }
+        nonmutating set {
+            if settingsStore.isIndependent {
+                settingsStore.settings.autoDoublePage = newValue
+            } else {
+                MainActor.assumeIsolated { config[AppConfigKeys.comicAutoDouble] = newValue }
+            }
+        }
     }
     private var doubleTapZoom: Bool {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.comicDoubleTapZoom] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.comicDoubleTapZoom] = newValue } }
+        get { settingsStore.resolvedDoubleTapZoomEnabled(using: globalPreferences) }
+        nonmutating set {
+            if settingsStore.isIndependent {
+                settingsStore.settings.doubleTapZoomEnabled = newValue
+            } else {
+                MainActor.assumeIsolated { config[AppConfigKeys.comicDoubleTapZoom] = newValue }
+            }
+        }
     }
     private var zoom: Double {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.comicZoom] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.comicZoom] = newValue } }
+        get { settingsStore.resolvedDoubleZoom(using: globalPreferences) }
+        nonmutating set {
+            if settingsStore.isIndependent {
+                settingsStore.settings.doubleZoom = newValue
+            } else {
+                MainActor.assumeIsolated { config[AppConfigKeys.comicZoom] = newValue }
+            }
+        }
     }
     private var fit: String {
-        get { MainActor.assumeIsolated { config[AppConfigKeys.comicFit] } }
-        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.comicFit] = newValue } }
+        get { settingsStore.resolvedFit(using: globalPreferences) }
+        nonmutating set {
+            if settingsStore.isIndependent {
+                settingsStore.settings.fit = newValue
+            } else {
+                MainActor.assumeIsolated { config[AppConfigKeys.comicFit] = newValue }
+            }
+        }
     }
 
-    @State private var initialSettings: ComicReaderSettings?
-    @State private var initialIndependent: Bool?
-    @State private var initialAutoDouble = false
-    @State private var initialDoubleTapZoom = false
-    @State private var initialZoom = 2.0
-    @State private var initialFit = "完整显示"
     @State private var useDefaults = false
     @State private var confirmReset = false
 
@@ -576,7 +612,7 @@ private struct ComicCustomizeSettingsView: View {
                 .tint(.green)
 
                 if settings.layout == .single {
-                    Picker(selection: config.binding(AppConfigKeys.comicFit)) {
+                    Picker(selection: Binding(get: { fit }, set: { fit = $0 })) {
                         ForEach(["完整显示", "适宽", "适高"], id: \.self) { Text($0) }
                     } label: {
                         Label("单页适配", systemImage: "arrow.up.left.and.arrow.down.right")
@@ -585,13 +621,13 @@ private struct ComicCustomizeSettingsView: View {
                 }
 
                 if settings.layout != .doublePage {
-                    Toggle(isOn: config.binding(AppConfigKeys.comicDoubleTapZoom)) {
+                    Toggle(isOn: Binding(get: { doubleTapZoom }, set: { doubleTapZoom = $0 })) {
                         Label("双击放大", systemImage: "plus.magnifyingglass")
                     }
                     .tint(.green)
 
                     if doubleTapZoom {
-                        Stepper(value: config.binding(AppConfigKeys.comicZoom), in: 1.5...4, step: 0.5) {
+                        Stepper(value: Binding(get: { zoom }, set: { zoom = $0 }), in: 1.5...4, step: 0.5) {
                             Label("放大倍数 \(zoom.formatted())×", systemImage: "magnifyingglass")
                         }
                         .appSensoryFeedback(.selection, trigger: zoom)
@@ -612,7 +648,7 @@ private struct ComicCustomizeSettingsView: View {
                     .tint(.green)
 
                     if settings.layout == .single {
-                        Toggle(isOn: config.binding(AppConfigKeys.comicAutoDouble)) {
+                        Toggle(isOn: Binding(get: { autoDouble }, set: { autoDouble = $0 })) {
                             Label("横屏自动双页", systemImage: "rectangle.split.2x1")
                         }
                         .tint(.green)
@@ -700,7 +736,7 @@ private struct ComicCustomizeSettingsView: View {
                 .accessibilityLabel("取消")
             }
             ToolbarItem(placement: .confirmationAction) {
-                Button(action: onClose) {
+                Button(action: commitAndClose) {
                     Image(systemName: "checkmark")
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(colorScheme == .dark ? .black : .white)
@@ -710,24 +746,21 @@ private struct ComicCustomizeSettingsView: View {
                 .accessibilityLabel("完成")
             }
         }
-        .onAppear {
-            if initialSettings == nil {
-                initialSettings = settingsStore.settings
-                initialIndependent = settingsStore.isIndependent
-                initialAutoDouble = autoDouble
-                initialDoubleTapZoom = doubleTapZoom
-                initialZoom = zoom
-                initialFit = fit
-            }
-        }
         .confirmationDialog("清除本书的阅读模式、翻页方向和画面偏好，改用全局设置？", isPresented: $useDefaults, titleVisibility: .visible) {
             Button("使用全局设置", role: .destructive) { settingsStore.setIndependent(false) }
             Button("取消", role: .cancel) {}
         }
         .confirmationDialog("恢复漫画默认设置？", isPresented: $confirmReset, titleVisibility: .visible) {
             Button("恢复默认", role: .destructive) {
-                settingsStore.settings = ComicReaderSettings()
-                if !settingsStore.isIndependent {
+                if settingsStore.isIndependent {
+                    var reset = ComicReaderSettings()
+                    reset.fit = "完整显示"
+                    reset.doubleTapZoomEnabled = false
+                    reset.doubleZoom = 2.0
+                    reset.autoDoublePage = false
+                    settingsStore.settings = reset
+                } else {
+                    settingsStore.settings = ComicReaderSettings()
                     autoDouble = false
                     doubleTapZoom = false
                     zoom = 2.0
@@ -743,16 +776,14 @@ private struct ComicCustomizeSettingsView: View {
     }
 
     private func cancelAndClose() {
-        if let initialIndependent, settingsStore.isIndependent != initialIndependent {
-            settingsStore.setIndependent(initialIndependent)
-        }
-        if let initialSettings {
-            settingsStore.settings = initialSettings
-        }
-        autoDouble = initialAutoDouble
-        doubleTapZoom = initialDoubleTapZoom
-        zoom = initialZoom
-        fit = initialFit
+        settingsStore.discardDraft()
+        config.discardDraft()
+        onClose()
+    }
+
+    private func commitAndClose() {
+        settingsStore.commitDraft()
+        config.commitDraft()
         onClose()
     }
 
@@ -763,7 +794,7 @@ private struct ComicCustomizeSettingsView: View {
             get: { settingsStore.isIndependent },
             set: { enabled in
                 if enabled {
-                    settingsStore.setIndependent(true)
+                    settingsStore.setIndependent(true, seedingFrom: globalPreferences)
                 } else {
                     useDefaults = true
                 }

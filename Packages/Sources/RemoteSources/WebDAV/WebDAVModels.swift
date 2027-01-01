@@ -159,6 +159,7 @@ public enum WebDAVError: LocalizedError, Equatable, Sendable {
     case forbidden(String)
     case notFound(String)
     case conflict(String)
+    case preconditionFailed
     case rateLimited
     case server(statusCode: Int, message: String)
     case network(String)
@@ -180,6 +181,8 @@ public enum WebDAVError: LocalizedError, Equatable, Sendable {
             return "远端路径不存在：\(path)"
         case .conflict(let detail):
             return detail.isEmpty ? "远端目录冲突（409），请确认父目录存在。" : "远端目录冲突（409）：\(detail)"
+        case .preconditionFailed:
+            return "云端文件已被其他设备修改（412），正在重新同步。"
         case .rateLimited:
             return "WebDAV 请求过于频繁（429），请稍后再试。"
         case .server(let code, let message):
@@ -212,6 +215,10 @@ public struct WebDAVSyncSnapshot: Codable, Equatable, Sendable {
         public let locatorJSON: Data?
         public let bookmarkData: Data?
         public let readingPreferences: Data?
+        /// 阅读进度最后真实变化的时间；旧快照缺省时回退 `openedAt`。
+        public let progressUpdatedAt: Date?
+        /// 已删除书签的墓碑（稳定键 → 删除时间），用于跨设备合并删除。
+        public let bookmarkTombstones: [String: Date]?
 
     public init(
         key: String,
@@ -225,7 +232,9 @@ public struct WebDAVSyncSnapshot: Codable, Equatable, Sendable {
         finishedAt: Date? = nil,
         locatorJSON: Data? = nil,
         bookmarkData: Data? = nil,
-        readingPreferences: Data? = nil
+        readingPreferences: Data? = nil,
+        progressUpdatedAt: Date? = nil,
+        bookmarkTombstones: [String: Date]? = nil
     ) {
         self.key = key
         self.kind = kind
@@ -239,6 +248,8 @@ public struct WebDAVSyncSnapshot: Codable, Equatable, Sendable {
         self.locatorJSON = locatorJSON
         self.bookmarkData = bookmarkData
         self.readingPreferences = readingPreferences
+        self.progressUpdatedAt = progressUpdatedAt
+        self.bookmarkTombstones = bookmarkTombstones
     }
     }
 
@@ -293,6 +304,7 @@ public struct WebDAVSyncSnapshot: Codable, Equatable, Sendable {
 
 extension WebDAVSyncSnapshot.BookProgress {
     @MainActor public init(_ book: Book) {
+        let tombstones = BookmarkSync.decodeTombstones(book.bookmarkTombstones)
         self.init(
             key: "\(book.contentKind):\(book.fileHash)",
             kind: book.contentKind,
@@ -305,7 +317,9 @@ extension WebDAVSyncSnapshot.BookProgress {
             finishedAt: book.finishedAt,
             locatorJSON: book.locatorJSON,
             bookmarkData: book.bookmarkData,
-            readingPreferences: book.readingPreferences
+            readingPreferences: book.readingPreferences,
+            progressUpdatedAt: book.progressUpdatedAt,
+            bookmarkTombstones: tombstones.isEmpty ? nil : tombstones
         )
     }
 }
@@ -374,7 +388,13 @@ public enum WebDAVSyncMerger {
                 // 远端有但本机尚未导入的书：保留在云端清单里，绝不删掉其他设备的进度。
                 mergedBooks.append(r)
             case let (l?, r?):
-                let winner = resolveBookProgress(local: l, remote: r)
+                let winner = resolveBookProgress(
+                    local: l,
+                    remote: r,
+                    localUpdatedAt: local.updatedAt,
+                    remoteUpdatedAt: remote.updatedAt,
+                    now: now
+                )
                 mergedBooks.append(winner)
                 if winner != l {
                     localBookUpdates.append(winner)
@@ -471,7 +491,7 @@ public enum WebDAVSyncMerger {
         }
 
         let snapshot = WebDAVSyncSnapshot(
-            version: 1,
+            version: 2,
             updatedAt: shouldUpload ? now : remote.updatedAt,
             books: mergedBooks,
             records: mergedRecords,
@@ -488,10 +508,13 @@ public enum WebDAVSyncMerger {
 
     private static func resolveBookProgress(
         local: WebDAVSyncSnapshot.BookProgress,
-        remote: WebDAVSyncSnapshot.BookProgress
+        remote: WebDAVSyncSnapshot.BookProgress,
+        localUpdatedAt: Date,
+        remoteUpdatedAt: Date,
+        now: Date
     ) -> WebDAVSyncSnapshot.BookProgress {
-        let localDate = local.openedAt ?? .distantPast
-        let remoteDate = remote.openedAt ?? .distantPast
+        let localDate = local.progressUpdatedAt ?? local.openedAt ?? .distantPast
+        let remoteDate = remote.progressUpdatedAt ?? remote.openedAt ?? .distantPast
         let remoteWins: Bool
         if abs(remoteDate.timeIntervalSince(localDate)) > 1.0 {
             remoteWins = remoteDate > localDate
@@ -502,19 +525,38 @@ public enum WebDAVSyncMerger {
         }
         let primary = remoteWins ? remote : local
         let secondary = remoteWins ? local : remote
+        // 无重读动作的大幅回退保护：胜者几乎回到开头、败者有实质进度时保留败者进度（时间戳仍取胜者）。
+        let progressSource: WebDAVSyncSnapshot.BookProgress
+        if primary.progress < 0.01, secondary.progress > 0.3, primary.page == 0 {
+            progressSource = secondary
+        } else {
+            progressSource = primary
+        }
+        let tombstones = BookmarkSync.merge(
+            kind: primary.kind,
+            localData: local.bookmarkData,
+            remoteData: remote.bookmarkData,
+            localTombstones: local.bookmarkTombstones ?? [:],
+            remoteTombstones: remote.bookmarkTombstones ?? [:],
+            localUpdatedAt: localUpdatedAt,
+            remoteUpdatedAt: remoteUpdatedAt,
+            now: now
+        )
         return WebDAVSyncSnapshot.BookProgress(
             key: primary.key,
             kind: primary.kind,
             hash: primary.hash,
             title: primary.title,
-            progress: primary.progress,
-            page: primary.page,
+            progress: progressSource.progress,
+            page: progressSource.page,
             count: max(primary.count, secondary.count),
             openedAt: maxDate(primary.openedAt, secondary.openedAt),
             finishedAt: primary.finishedAt ?? secondary.finishedAt,
             locatorJSON: primary.locatorJSON ?? secondary.locatorJSON,
-            bookmarkData: primary.bookmarkData ?? secondary.bookmarkData,
-            readingPreferences: primary.readingPreferences ?? secondary.readingPreferences
+            bookmarkData: tombstones.bookmarkData,
+            readingPreferences: primary.readingPreferences ?? secondary.readingPreferences,
+            progressUpdatedAt: primary.progressUpdatedAt,
+            bookmarkTombstones: tombstones.tombstones.isEmpty ? nil : tombstones.tombstones
         )
     }
 

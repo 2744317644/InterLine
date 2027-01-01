@@ -40,6 +40,7 @@ extension ReaderViewModel {
         // 安装阶段处于 SwiftUI makeUIViewController 期间、视图尚未上窗，不能用强制提交截图
         // （会走临时窗口路径触发 UIKit 控制器层级检查异常导致闪退）；初始快照稍后由刷新任务重截。
         pager.setCurrent(view: nil)
+        pager.bindHighRefresh(highRefresh)
         pager.onWillCommitTurn = { [weak self] forward in
             guard let self else { return }
             self.hideChrome()

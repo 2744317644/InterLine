@@ -366,14 +366,14 @@ final class ShelfModel: ObservableObject {
         }
         progress?.detail = "正在下载"
         progress?.speedText = nil
-        let request = try await client.downloadRequest(for: download.entry)
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("InterLineCloud-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let destination = directory.appendingPathComponent(CloudFileNaming.safeFilename(download.entry.name))
         downloadSpeedTracker = DownloadSpeedTracker()
         do {
-            try await CloudFileDownloader.download(request, to: destination) { [weak self] written, total in
+            // 带大小校验、直链过期刷新、Range 续传与磁盘满提示的统一下载入口。
+            try await CloudDownloadService.download(client, entry: download.entry, to: destination) { [weak self] written, total in
                 let timestamp = CFAbsoluteTimeGetCurrent()
                 let fraction: Double? = (total ?? 0) > 0
                     ? min(0.85, Double(written) / Double(total!) * 0.85)

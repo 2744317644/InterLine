@@ -52,7 +52,7 @@ public struct ComicReaderScreen: View {
                     format: book.fileFormat,
                     pageCount: book.pageCount
                 )
-                bookSettings = ComicSettingsStore(book: book, shared: sharedSettings)
+                bookSettings = ComicSettingsStore(book: book, shared: sharedSettings, context: context)
                 viewModel = ComicReaderViewModel(book: book, source: source, context: context)
             } catch {
                 errorMessage = error.localizedDescription
@@ -60,6 +60,12 @@ public struct ComicReaderScreen: View {
         }
         .readingBrightness()
         .readingOrientationLock()
+        .onAppear {
+            sync.beginReading(book: book)
+        }
+        .onDisappear {
+            sync.endReading(book: book)
+        }
     }
 
     private func closeReader() {
@@ -142,6 +148,11 @@ private struct ComicReaderContent: View {
     private var volumeKeys: Bool {
         MainActor.assumeIsolated { config[AppConfigKeys.readingVolumeKeys] }
     }
+    private var isVolumeKeysEnabled: Bool {
+        volumeKeys && scenePhase == .active
+            && !isBookmarksPresented && !isSettingsPresented
+            && !jumpInputPresented && !isSidebarVisible
+    }
 
     private var settings: ComicReaderSettings { settingsStore.settings }
     private var isSidebarVisible: Bool { settings.layout == .vertical && isVerticalSidebarOpen }
@@ -217,6 +228,7 @@ private struct ComicReaderContent: View {
             scrollHighRefreshLease?.release()
             scrollHighRefreshLease = nil
             _ = viewModel.flush()
+            sync.endReading(book: viewModel.book)
             sync.triggerAutoSyncOnExit(container: context.container)
         }
         .sheet(isPresented: $isSettingsPresented) {
@@ -546,7 +558,8 @@ private struct ComicReaderContent: View {
             }
 
             if volumeKeys {
-                VolumeKeyControl(enabled: scenePhase == .active && !isBookmarksPresented) { forward in
+                VolumeKeyControl(enabled: isVolumeKeysEnabled) { forward in
+                    guard isVolumeKeysEnabled else { return }
                     Task { @MainActor in
                         hideChrome()
                         _ = viewModel.turnPage(forward: forward)
@@ -630,7 +643,9 @@ private struct ComicReaderContent: View {
     private func handleScrollActivity(_ active: Bool) {
         isScrolling = active
         if active {
-            if scrollHighRefreshLease == nil {
+            if let lease = scrollHighRefreshLease {
+                lease.renew()
+            } else {
                 scrollHighRefreshLease = highRefresh.acquire(reason: .comicScroll)
             }
             progressPillHideTask?.cancel()
@@ -696,6 +711,7 @@ private struct ComicReaderContent: View {
             ComicPagedView(
                 viewModel: viewModel,
                 settings: settings,
+                settingsStore: settingsStore,
                 size: size,
                 snapshotter: canvasSnapshotter,
                 onToggleChrome: toggleChrome,
@@ -705,6 +721,7 @@ private struct ComicReaderContent: View {
             ComicVerticalView(
                 viewModel: viewModel,
                 settings: settings,
+                settingsStore: settingsStore,
                 size: size,
                 snapshotter: canvasSnapshotter,
                 onScrollActivity: handleScrollActivity,
@@ -1005,6 +1022,7 @@ private struct ComicReadingBar: View {
 private struct ComicPagedView: View {
     let viewModel: ComicReaderViewModel
     let settings: ComicReaderSettings
+    @ObservedObject var settingsStore: ComicSettingsStore
     let size: CGSize
     let snapshotter: ComicCanvasSnapshotter
     let onToggleChrome: () -> Void
@@ -1014,17 +1032,25 @@ private struct ComicPagedView: View {
     @EnvironmentObject private var interaction: ReaderInteractionStore
     @EnvironmentObject private var highRefresh: HighRefreshManager
     @Environment(AppConfigStore.self) private var config
+    private var globalPreferences: ComicExternalPreferences {
+        ComicExternalPreferences(
+            fit: MainActor.assumeIsolated { config[AppConfigKeys.comicFit] },
+            doubleTapZoomEnabled: MainActor.assumeIsolated { config[AppConfigKeys.comicDoubleTapZoom] },
+            doubleZoom: MainActor.assumeIsolated { config[AppConfigKeys.comicZoom] },
+            autoDoublePage: MainActor.assumeIsolated { config[AppConfigKeys.comicAutoDouble] }
+        )
+    }
     private var autoDouble: Bool {
-        MainActor.assumeIsolated { config[AppConfigKeys.comicAutoDouble] }
+        MainActor.assumeIsolated { settingsStore.resolvedAutoDoublePage(using: globalPreferences) }
     }
     private var doubleTapZoom: Bool {
-        MainActor.assumeIsolated { config[AppConfigKeys.comicDoubleTapZoom] }
+        MainActor.assumeIsolated { settingsStore.resolvedDoubleTapZoomEnabled(using: globalPreferences) }
     }
     private var doubleZoom: Double {
-        MainActor.assumeIsolated { config[AppConfigKeys.comicZoom] }
+        MainActor.assumeIsolated { settingsStore.resolvedDoubleZoom(using: globalPreferences) }
     }
     private var fit: String {
-        MainActor.assumeIsolated { config[AppConfigKeys.comicFit] }
+        MainActor.assumeIsolated { settingsStore.resolvedFit(using: globalPreferences) }
     }
     private var edge: Double {
         MainActor.assumeIsolated { config[AppConfigKeys.readingEdge] }
@@ -1088,6 +1114,7 @@ private struct ComicPagedView: View {
 private struct ComicVerticalView: View {
     let viewModel: ComicReaderViewModel
     let settings: ComicReaderSettings
+    @ObservedObject var settingsStore: ComicSettingsStore
     let size: CGSize
     let snapshotter: ComicCanvasSnapshotter
     let onScrollActivity: (Bool) -> Void
@@ -1096,11 +1123,19 @@ private struct ComicVerticalView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(AppConfigStore.self) private var config
+    private var globalPreferences: ComicExternalPreferences {
+        ComicExternalPreferences(
+            fit: MainActor.assumeIsolated { config[AppConfigKeys.comicFit] },
+            doubleTapZoomEnabled: MainActor.assumeIsolated { config[AppConfigKeys.comicDoubleTapZoom] },
+            doubleZoom: MainActor.assumeIsolated { config[AppConfigKeys.comicZoom] },
+            autoDoublePage: MainActor.assumeIsolated { config[AppConfigKeys.comicAutoDouble] }
+        )
+    }
     private var doubleTapZoom: Bool {
-        MainActor.assumeIsolated { config[AppConfigKeys.comicDoubleTapZoom] }
+        MainActor.assumeIsolated { settingsStore.resolvedDoubleTapZoomEnabled(using: globalPreferences) }
     }
     private var doubleZoom: Double {
-        MainActor.assumeIsolated { config[AppConfigKeys.comicZoom] }
+        MainActor.assumeIsolated { settingsStore.resolvedDoubleZoom(using: globalPreferences) }
     }
 
     private var verticalConfig: ComicVerticalConfig {

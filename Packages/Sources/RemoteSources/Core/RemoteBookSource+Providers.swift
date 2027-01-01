@@ -100,8 +100,14 @@ public struct CloudRemoteBookSource: RemoteBookSource {
         to destination: URL,
         progress: @escaping @Sendable (Int64, Int64?) -> Void
     ) async throws {
-        let request = try await client.downloadRequest(for: item.toCloudEntry())
-        try await downloader(request, destination, progress)
+        do {
+            let request = try await client.downloadRequest(for: item.toCloudEntry())
+            try await downloader(request, destination, progress)
+        } catch let error as CloudDriveError where error.isDownloadLinkFailure {
+            // 下载直链过期或 401/403：重新拉取一次直链后重试，覆盖自定义 downloader 的调用方。
+            let refreshed = try await client.downloadRequest(for: item.toCloudEntry())
+            try await downloader(refreshed, destination, progress)
+        }
     }
 }
 
@@ -138,7 +144,7 @@ public struct WebDAVRemoteBookSource: RemoteBookSource {
 extension CloudDriveStore {
     public func makeRemoteSource(
         for provider: CloudProvider,
-        transport: CloudHTTPTransport = URLSessionCloudTransport()
+        transport: CloudHTTPTransport = CloudRetryTransport()
     ) -> CloudRemoteBookSource? {
         guard let client = makeClient(for: provider, transport: transport) else { return nil }
         return CloudRemoteBookSource(client: client)

@@ -595,6 +595,54 @@ final class ComicReaderTests: XCTestCase {
         XCTAssertEqual(legacy.resolvedPageTurnStyle, .none)
         XCTAssertFalse(legacy.isPageTurnAnimated)
     }
+
+    func testComicSettingsStoreFollowsSharedAndResolvesExternalPreferences() throws {
+        let key = "comic.settings.v1"
+        let backup = UserDefaults.standard.data(forKey: key)
+        defer { UserDefaults.standard.set(backup, forKey: key) }
+
+        let shared = ComicSettingsStore()
+        shared.settings.layout = .single
+        let comic = Book(fileHash: "comic-follow", title: "Follow", fileFormat: "pdf", contentKind: "comic")
+        let local = ComicSettingsStore(book: comic, shared: shared)
+        XCTAssertFalse(local.isIndependent)
+
+        var updated = shared.settings
+        updated.layout = .vertical
+        UserDefaults.standard.set(try JSONEncoder().encode(updated), forKey: key)
+        shared.reloadFromDefaults()
+        XCTAssertEqual(local.settings.layout, .vertical, "非独立漫画书应跟随全局设置刷新")
+
+        let global = ComicExternalPreferences()
+        XCTAssertFalse(local.resolvedDoubleTapZoomEnabled(using: global))
+        XCTAssertEqual(local.resolvedFit(using: global), "完整显示")
+
+        local.setIndependent(
+            true,
+            seedingFrom: ComicExternalPreferences(
+                fit: "适应宽度",
+                doubleTapZoomEnabled: true,
+                doubleZoom: 3.0,
+                autoDoublePage: true
+            )
+        )
+        XCTAssertTrue(local.isIndependent)
+        XCTAssertEqual(local.settings.fit, "适应宽度", "开启独立时以当前生效值作为初值")
+        XCTAssertTrue(local.resolvedDoubleTapZoomEnabled(using: global))
+        XCTAssertEqual(local.resolvedDoubleZoom(using: global), 3.0, accuracy: 0.0001)
+        XCTAssertTrue(local.resolvedAutoDoublePage(using: global))
+
+        local.beginDraft()
+        local.settings.fit = "完整显示"
+        local.discardDraft()
+        XCTAssertEqual(local.settings.fit, "适应宽度")
+
+        local.beginDraft()
+        local.settings.fit = "完整显示"
+        local.commitDraft()
+        XCTAssertEqual(local.settings.fit, "完整显示", "提交草稿后独立覆盖生效")
+        XCTAssertEqual(shared.settings.layout, .vertical, "独立书的改动不影响全局")
+    }
 }
 
 private extension Data {

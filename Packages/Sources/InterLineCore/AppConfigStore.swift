@@ -140,6 +140,47 @@ public final class AppConfigStore {
     /// 单调递增的变更令牌：任何写入、重置或外部写回后的刷新都会递增，驱动观察者重建。
     private var revision = 0
 
+    private struct DraftEntry {
+        let value: Any
+        let removesKey: Bool
+        let commit: (UserDefaults) -> Void
+    }
+
+    /// 设置面板草稿：非 nil 时读写在草稿层进行，不落盘；`commitDraft()` 一次性写回。
+    @ObservationIgnored private var draftValues: [String: DraftEntry]?
+
+    public var isDrafting: Bool {
+        _ = revision
+        return draftValues != nil
+    }
+
+    public func beginDraft() {
+        if draftValues == nil {
+            draftValues = [:]
+            revision &+= 1
+        }
+    }
+
+    public func commitDraft() {
+        guard let draft = draftValues else { return }
+        draftValues = nil
+        guard !draft.isEmpty else { return }
+        for (rawKey, entry) in draft {
+            if entry.removesKey {
+                defaults.removeObject(forKey: rawKey)
+            } else {
+                entry.commit(defaults)
+            }
+        }
+        revision &+= 1
+    }
+
+    public func discardDraft() {
+        guard draftValues != nil else { return }
+        draftValues = nil
+        revision &+= 1
+    }
+
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
     }
@@ -147,9 +188,23 @@ public final class AppConfigStore {
     public subscript<Value: AppConfigStorable>(_ key: AppConfigKey<Value>) -> Value {
         get {
             _ = revision
+            if let entry = draftValues?[key.rawKey], let value = entry.value as? Value {
+                return value
+            }
             return Value.read(from: defaults, forKey: key.rawKey) ?? key.defaultValue
         }
         set {
+            if draftValues != nil {
+                let current = self[key]
+                guard current != newValue else { return }
+                draftValues?[key.rawKey] = DraftEntry(
+                    value: newValue,
+                    removesKey: false,
+                    commit: { newValue.write(to: $0, forKey: key.rawKey) }
+                )
+                revision &+= 1
+                return
+            }
             let current = Value.read(from: defaults, forKey: key.rawKey) ?? key.defaultValue
             guard current != newValue else { return }
             newValue.write(to: defaults, forKey: key.rawKey)
@@ -159,10 +214,25 @@ public final class AppConfigStore {
 
     public func contains<Value: AppConfigStorable>(_ key: AppConfigKey<Value>) -> Bool {
         _ = revision
+        if let entry = draftValues?[key.rawKey] {
+            return !entry.removesKey
+        }
         return defaults.object(forKey: key.rawKey) != nil
     }
 
     public func reset<Value: AppConfigStorable>(_ key: AppConfigKey<Value>) {
+        if draftValues != nil {
+            let hasEntry = draftValues?[key.rawKey] != nil
+            let stored = Value.read(from: defaults, forKey: key.rawKey) ?? key.defaultValue
+            guard hasEntry || stored != key.defaultValue || defaults.object(forKey: key.rawKey) != nil else { return }
+            draftValues?[key.rawKey] = DraftEntry(
+                value: key.defaultValue,
+                removesKey: true,
+                commit: { _ in }
+            )
+            revision &+= 1
+            return
+        }
         guard defaults.object(forKey: key.rawKey) != nil else { return }
         defaults.removeObject(forKey: key.rawKey)
         revision &+= 1
@@ -181,4 +251,3 @@ public final class AppConfigStore {
         )
     }
 }
-

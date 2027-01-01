@@ -256,8 +256,8 @@ public final class ComicPagerHostController: UIViewController,
         singleTapGesture = UITapGestureRecognizer(target: self, action: #selector(handleSingleTap(_:)))
         singleTapGesture.numberOfTapsRequired = 1
         singleTapGesture.delegate = self
-        // 仅在启用双击放大且命中中央区域或已放大状态时等待双击；关闭双击放大或翻页热区均 0ms 响应。
-        singleTapGesture.require(toFail: doubleTapGesture)
+        // 不再用 require(toFail:) 硬性等待双击；是否延迟由 shouldBeRequiredToFailBy 按是否放大动态决定，
+        // 保证双击放大开启时未放大态的单击翻页/菜单 0ms 响应（CR-224）。
         view.addGestureRecognizer(singleTapGesture)
 
         if config.layout.count > 0 {
@@ -834,6 +834,17 @@ public final class ComicPagerHostController: UIViewController,
         return true
     }
 
+    /// 仅当页面处于放大态时才让单指单击等待双击（双击用于缩回）；未放大态单击立即响应翻页或菜单。
+    public func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        guard gestureRecognizer === singleTapGesture, otherGestureRecognizer === doubleTapGesture else {
+            return false
+        }
+        return currentSpreadController?.isZoomed == true
+    }
+
     // MARK: - 预取
 
     private func prefetchNeighbors(around anchor: Int) {
@@ -1273,6 +1284,8 @@ public final class ComicSpreadPageViewController: UIViewController, UIScrollView
 
     public func scrollViewDidZoom(_ scrollView: UIScrollView) {
         centerScrollContent()
+        panHighRefreshLease?.renew()
+        zoomHighRefreshLease?.renew()
     }
 
     // MARK: - 同步缓存命中 + 异步解码

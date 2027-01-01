@@ -2,6 +2,8 @@ import UIKit
 import Metal
 import QuartzCore
 import simd
+import Combine
+import InterLineCore
 
 /// 自研 Metal 交互式翻页控制器：支持两种物理渲染模式——
 /// - `.curl`：实体书脊锥形卷曲（前翻从自由边掀走当前页，后翻从书脊边把上一页盖回）；
@@ -149,6 +151,8 @@ public final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
     private var animation: Animation?
     private var lastFrameTime: CFTimeInterval = 0
     private var displayLink: CADisplayLink?
+    private var highRefreshEnabledProvider: (() -> Bool)?
+    private var highRefreshCancellable: AnyCancellable?
     private var programmaticTurnID = 0
     private var activeProgrammaticID: Int?
     private var suppressCommit = false
@@ -255,10 +259,30 @@ public final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
         }
     }
 
+    /// 订阅全局高刷开关状态（CR-223）：开关切换时立即重算画质档位并与 CADisplayLink 帧率同步。
+    public func bindHighRefresh(_ manager: HighRefreshManager?) {
+        highRefreshCancellable = nil
+        guard let manager else {
+            highRefreshEnabledProvider = nil
+            updateQualityProfile()
+            return
+        }
+        highRefreshEnabledProvider = { [weak manager] in
+            manager?.isEnabled ?? CurlQualityProfile.isHighRefreshEnabledInDefaults
+        }
+        highRefreshCancellable = manager.$isEnabled
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                self?.updateQualityProfile()
+            }
+        updateQualityProfile()
+    }
+
     private func updateQualityProfile() {
         let profile = CurlQualityProfile.resolve(
             thermalState: ProcessInfo.processInfo.thermalState,
             isLowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled,
+            highRefreshEnabled: highRefreshEnabledProvider?() ?? CurlQualityProfile.isHighRefreshEnabledInDefaults,
             supportsSampleCount: { [weak self] in self?.renderer.supportsSampleCount($0) ?? ($0 == 1) }
         )
         guard renderer.qualityProfile != profile else { return }

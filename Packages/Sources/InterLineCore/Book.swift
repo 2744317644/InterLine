@@ -29,6 +29,10 @@ public final class Book {
     public var locatorJSON: Data?
     /// 各书签的 Readium Locator，与退出时保存的阅读进度分开存储。
     public var bookmarkData: Data?
+    /// 阅读进度最后真正发生变化的时间（WebDAV 冲突裁决用；仅打开书不刷新）。
+    public var progressUpdatedAt: Date?
+    /// 书签删除墓碑（稳定键 → 删除时间），用于跨设备合并删除，不参与本地展示。
+    public var bookmarkTombstones: Data?
     public var readingPreferences: Data?
     public var totalProgression: Double
     public var hasCover: Bool
@@ -58,6 +62,8 @@ public final class Book {
         addedAt: Date = .now,
         lastOpenedAt: Date? = nil,
         locatorJSON: Data? = nil,
+        progressUpdatedAt: Date? = nil,
+        bookmarkTombstones: Data? = nil,
         totalProgression: Double = 0,
         hasCover: Bool = false,
         finishedAt: Date? = nil,
@@ -95,6 +101,8 @@ public final class Book {
         self.addedAt = addedAt
         self.lastOpenedAt = lastOpenedAt
         self.locatorJSON = locatorJSON
+        self.progressUpdatedAt = progressUpdatedAt
+        self.bookmarkTombstones = bookmarkTombstones
         self.totalProgression = totalProgression
         self.hasCover = hasCover
         self.finishedAt = finishedAt

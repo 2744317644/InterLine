@@ -804,4 +804,78 @@ final class WebDAVTests: XCTestCase {
             XCTAssertEqual(transport.requests.first?.httpMethod, "GET")
         }
     }
+
+    func testBookmarkSyncMergesUnionAndHonorsTombstones() throws {
+        let earlier = Date(timeIntervalSince1970: 1_000)
+        let later = Date(timeIntervalSince1970: 2_000)
+        let now = Date(timeIntervalSince1970: 3_000)
+
+        let union = BookmarkSync.merge(
+            kind: "comic",
+            localData: Data("[1,2]".utf8),
+            remoteData: Data("[2,3]".utf8),
+            localTombstones: [:],
+            remoteTombstones: [:],
+            localUpdatedAt: earlier,
+            remoteUpdatedAt: later,
+            now: now
+        )
+        let unionPages = try JSONDecoder().decode([Int].self, from: try XCTUnwrap(union.bookmarkData))
+        XCTAssertEqual(unionPages, [1, 2, 3])
+        XCTAssertTrue(union.changedFromLocal)
+        XCTAssertTrue(union.tombstones.isEmpty)
+
+        // 本地删除第 1 页（墓碑较新），远端仍保留：[1,2] → [2]
+        let deleted = BookmarkSync.merge(
+            kind: "comic",
+            localData: Data("[2]".utf8),
+            remoteData: Data("[1,2]".utf8),
+            localTombstones: ["comic|1": now],
+            remoteTombstones: [:],
+            localUpdatedAt: now,
+            remoteUpdatedAt: earlier,
+            now: now
+        )
+        let deletedPages = try JSONDecoder().decode([Int].self, from: try XCTUnwrap(deleted.bookmarkData))
+        XCTAssertEqual(deletedPages, [2])
+        XCTAssertNotNil(deleted.tombstones["comic|1"], "被墓碑删除的键应保留墓碑")
+
+        let resurrected = BookmarkSync.merge(
+            kind: "comic",
+            localData: Data("[2]".utf8),
+            remoteData: Data("[1,2]".utf8),
+            localTombstones: ["comic|1": now],
+            remoteTombstones: [:],
+            localUpdatedAt: now,
+            remoteUpdatedAt: later.addingTimeInterval(1_500),
+            now: now.addingTimeInterval(3_000)
+        )
+        let resurrectedPages = try JSONDecoder().decode([Int].self, from: try XCTUnwrap(resurrected.bookmarkData))
+        XCTAssertEqual(resurrectedPages, [1, 2], "远端在墓碑之后的新增应重新生效")
+    }
+
+    func testHighRefreshLeaseTTLAndReleaseAll() async throws {
+        let suite = "high-refresh-ttl-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let manager = HighRefreshManager(defaults: defaults)
+        manager.cooldownDuration = 0
+        manager.leaseTTL = 0.25
+        manager.isEnabled = true
+
+        let lease = manager.acquire(reason: .comicScroll)
+        XCTAssertEqual(manager.activeLeaseCount, 1)
+        try await Task.sleep(nanoseconds: 120_000_000)
+        lease.renew()
+        try await Task.sleep(nanoseconds: 180_000_000)
+        XCTAssertEqual(manager.activeLeaseCount, 1, "续期后租约仍应有效")
+        try await Task.sleep(nanoseconds: 350_000_000)
+        XCTAssertEqual(manager.activeLeaseCount, 0, "TTL 到期后应自动回收租约")
+
+        _ = manager.acquire(reason: .comicScroll)
+        _ = manager.acquire(reason: .comicZoom)
+        XCTAssertEqual(manager.activeLeaseCount, 2)
+        manager.releaseAllLeases()
+        XCTAssertEqual(manager.activeLeaseCount, 0, "失活/退场应释放全部租约")
+    }
 }

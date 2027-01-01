@@ -1587,6 +1587,26 @@ final class CurlEngineTests: XCTestCase {
         func viewForZooming(in scrollView: UIScrollView) -> UIView? { target }
     }
 
+    func testVolumeKeyStepTrackerDistinguishesSelfWritesAndRapidTaps() {
+        var tracker = VolumeKeyControl.VolumeKeyStepTracker(currentVolume: 0.5)
+        XCTAssertEqual(tracker.anchorVolume, 0.5, accuracy: 0.0001)
+
+        // 一次向下步进：系统回写 0.45 应被识别为自写，再次到达同一值不应重复翻页
+        tracker.programmaticTarget(0.45)
+        XCTAssertNil(tracker.consumeChange(to: 0.45), "自写回写不得触发翻页")
+        XCTAssertEqual(tracker.consumeChange(to: 0.40), true)
+        XCTAssertEqual(tracker.consumeChange(to: 0.35), true, "连续快速步进不得被自写过滤吞掉")
+        XCTAssertNil(tracker.consumeChange(to: 0.351), "微小抖动不得误触发翻页")
+        XCTAssertEqual(tracker.anchorVolume, 0.5, accuracy: 0.0001, "锚点保持初始值")
+
+        // 连续快速步进：连续两次有效减量都应触发翻页，不被自写过滤吞掉
+        var rapid = VolumeKeyControl.VolumeKeyStepTracker(currentVolume: 0.5)
+        rapid.programmaticTarget(0.375)
+        XCTAssertNil(rapid.consumeChange(to: 0.375))
+        XCTAssertEqual(rapid.consumeChange(to: 0.25), true)
+        XCTAssertEqual(rapid.consumeChange(to: 0.125), true)
+    }
+
     // MARK: -  helpers
 
     private func solidView(_ color: UIColor) -> UIImageView {

@@ -18,11 +18,11 @@
 | --- | --- | --- | --- |
 | 前置决策项 | D1–D5 | 5 | 5（全部已定） |
 | 第一批：数据安全与核心可用性（P0） | CR-101 ~ CR-109 | 9 | 9（CI 单测通过，待真机冒烟） |
-| 第二批：设置、账户与同步一致性（P1） | CR-201 ~ CR-224 | 24 | 0 |
+| 第二批：设置、账户与同步一致性（P1） | CR-201 ~ CR-224 | 24 | 24（本地构建通过，待 CI 单测复核） |
 | 第三批：解析预算与交互状态机（P1/P2） | CR-301 ~ CR-352 | 52 | 0 |
 | 第四批：壳层体验、规范与性能（P2） | CR-401 ~ CR-420 | 20 | 0 |
 | 第五批：清理与测试补强（P3） | CR-501 ~ CR-507 | 7 | 0 |
-| **合计** | — | **112 项 + 5 决策** | **9 / 112 项 + 5 决策** |
+| **合计** | — | **112 项 + 5 决策** | **33 / 112 项 + 5 决策** |
 
 ---
 
@@ -115,25 +115,25 @@
 
 ### 2A 设置 Store 与全局设置
 
-- [ ] **CR-201 [高·M] 非独立单书设置 Store 订阅 `shared.settings` 且不回写过期快照**（来源：S3）
+- [x] **CR-201 [高·M] 非独立单书设置 Store 订阅 `shared.settings` 且不回写过期快照**（来源：S3）
   - 问题：非独立模式下子 Store 只在 `init` 拷一次 `shared.settings`，`reloadFromDefaults()` 对子 Store `guard book == nil` 直接返回；备份恢复/WebDAV 偏好同步后阅读页不热更新，随后面板改任意设置，`persist()` 执行 `shared.settings = settings` 把整份过期快照写回冲掉新全局设置；WebDAV 回写 `book.readingPreferences` 时已打开独立 Store 也不刷新。
   - 修：非独立 Store 订阅/转发 `shared.$settings`，抑制非独立态的整包回写（或基于当前 `shared.settings` 做字段级合并）；已打开独立 Store 监听本书偏好变更刷新。
   - 位置：`Packages/Sources/EpubFeature/Reader/Controls/ReaderSettings.swift:716-722,751-765`、`Packages/Sources/ComicFeature/ComicReaderSettings.swift:220-226,251-268`。
   - 验收：单测：非独立子 Store 在 `shared` 外部 `reloadFromDefaults` 后立即跟随；随后子 Store `persist` 不回写旧全局值；独立 Store 在 `book.readingPreferences` 变更后刷新。
 
-- [ ] **CR-202 [中·S] 单书 `persist()` 后触发防抖 `context.save()`**（来源：S3）
+- [x] **CR-202 [中·S] 单书 `persist()` 后触发防抖 `context.save()`**（来源：S3）
   - 问题：单书 `persist()` 只写 `book.readingPreferences`，不显式触发防抖保存，改完不翻页直接杀进程有丢失风险。
   - 修：`persist` 走统一的防抖保存入口（与翻页进度一致的 `context.save()` 调度）。
   - 位置：`ReaderSettings.swift`（单书 persist 路径）、`ComicReaderSettings.swift`。
   - 验收：单测/手测：改单书设置后不翻页等待防抖窗口 → 重启后值保留。
 
-- [ ] **CR-203 [中·L] 设置面板草稿化 + ×/下滑统一取消语义 + Comic 4 项外置偏好归属**（来源：S3、§3.3 #18、§3.4 #24；D2-A、D4-A 已定）
+- [x] **CR-203 [中·L] 设置面板草稿化 + ×/下滑统一取消语义 + Comic 4 项外置偏好归属**（来源：S3、§3.3 #18、§3.4 #24；D2-A、D4-A 已定）
   - 问题：`cancelAndClose()`（`ReaderCustomizeSheet.swift:733-741`、`ComicSettingsFlow.swift:151-158,745-757`）只恢复本书快照；面板中途关掉「本书独立样式」后后续编辑写入 `shared.settings`，点 × 不回滚被改脏的全局值；点 × 回滚与下滑关闭保留修改结果相反，且两面板均未禁交互下滑；漫画 `comicFit`/双击放大/倍数/`comicAutoDouble` 4 项直读写全局 `AppConfigKeys`，开启本书独立也会改到其它漫画；独立模式「恢复默认」与面板显示状态不一致。
   - 修：面板会话内维护本地草稿（`settings` + `isIndependent` + HUD 子页修改的全局 AppConfig 键 `hudShow*`/`hudProgressStyle`/`hudBatteryStyle`/`readerStatusBarMode`），子页也绑定草稿，仅点「完成」一次性提交写回并触发防抖保存；× 与下滑关闭统一丢弃草稿。按 D4-A 把漫画 4 项迁入 `ComicReaderSettings` 可选覆盖字段（见 D4 记录）。
   - 位置：`ReaderCustomizeSheet.swift:38,92-105,152,733-741`、`ReaderSettingsFlow.swift:173-181`、`ComicSettingsFlow.swift:5-14,126-129,151-158,549-559,578-598,614-619,728-772,745-757`、`ComicReaderSettings.swift:209-268`。
   - 验收：状态机单测：初始独立→切非独立改全局→取消 → 全局回滚；× 与下滑结果一致（都丢弃）；草稿期间 HUD/字体等子页修改不落盘；独立模式改 4 项漫画偏好不影响其它书，非独立模式写全局；恢复默认与面板显示一致。
 
-- [ ] **CR-204 [中·M] 全局「设置 → 电子书」主题/跟随系统与翻页方式双轨合一**（来源：§3.3 #16、#17）
+- [x] **CR-204 [中·M] 全局「设置 → 电子书」主题/跟随系统与翻页方式双轨合一**（来源：§3.3 #16、#17）
   - 问题：①阅读器写 `themePreset`/`colorMode`，渲染优先读它们；全局页 `themeBinding`/`followSystemBinding` 只改 `theme`/`customColorsEnabled` 不清 `themePreset`/`colorMode`，点色卡不生效，高亮态只看 `theme`。②阅读器菜单写 `resolvedPageTurnStyle`，全局页却直接绑 `scroll` 与 `animatePageTurn`：从滚动切回分页保留旧 `pageTurnStyle`（如 `.fastFade`）；关闭动画也不清 `pageTurnStyle`，两界面状态矛盾。
   - 修：全局主题/跟随系统写入时同时清空 `themePreset` 与 `colorMode`，高亮态按 resolved 外观计算；全局改绑统一四态 `resolvedPageTurnStyle`，动画开关与其做一致映射。
   - 位置：`InterLine/Settings/GlobalReadingSettings.swift:45,130,154,228-248,273`、`Packages/Sources/EpubFeature/Reader/Controls/ReaderSettings.swift:316-330,335,359-365,551-558,571-600`。
@@ -141,42 +141,42 @@
 
 ### 2B 云盘（Cloud）
 
-- [ ] **CR-205 [高·L] 网盘 OAuth 令牌轮换竞态误删有效会话**（来源：S5、§3.5 Cloud 1）
+- [x] **CR-205 [高·L] 网盘 OAuth 令牌轮换竞态误删有效会话**（来源：S5、§3.5 Cloud 1）
   - 问题：每次请求新建 client actor，`refreshTask` 去重只在单实例内有效；401 后 `forceRefresh: true` 不比对 Keychain 是否已被并发流程刷新，两边用单次有效 refresh token 重复刷新，后到者 `invalid_grant`/`RefreshTokenInvalid` 后 `clearSession` 把新 token 一并删掉强制登出；`ShelfView.CloudClientCache` 批量导入期间缓存旧 client，中途改凭证/换应用后旧 client 拿旧 AppKey 刷新新账号 refreshToken 并清会话。
   - 修：按 `(provider, clientId)` 共享单一 client/TokenManager 实例；401 重试前比较 Keychain 当前 `accessToken` 与失败请求所用 token，不同则直接重试；`clearSession` 前复核 Keychain refresh token 是否仍是本次拿去刷新的那一个；凭证变化时失效旧 client 缓存。
   - 位置：`AliyunPanClient.swift:594-677`、`BaiduPanClient.swift:546-576`、`CloudDriveStore.swift:112,162,186`、`CloudBrowserView.swift:470`、`CloudClientCache`（`ShelfView`）。
   - 验收：扩展 `MockCloudTransport` 支持并发/交错响应（`Tests/CloudDriveTests.swift`），测两实例并发 401 只刷新一次、不误删新 token、凭证切换后旧 client 不再被使用。
 
-- [ ] **CR-206 [高·M] CloudDriveStore 统一写入口、内存镜像同步与 Keychain 错误处理**（来源：§3.5 Cloud 1、3；S5）
+- [x] **CR-206 [高·M] CloudDriveStore 统一写入口、内存镜像同步与 Keychain 错误处理**（来源：§3.5 Cloud 1、3；S5）
   - 问题：client 刷新成功直接 `CloudCredentialStore.saveSession` 落盘不更新 `@MainActor CloudDriveStore.sessions`，`selectDrive` 用内存旧 session 写回把新 refresh token 覆盖作废；刷新失败 `clearSession` 只清 Keychain 不清内存 `isSignedIn` 仍显示已登录；`performRefresh` 基于旧快照整体 `saveSession`，在途期间 `selectDrive`/`refreshAccountName` 更新被回滚；`KeychainSecretStore`（`CloudDriveTransport.swift:70,81,85`）`set` 返回 `Void` 丢弃全部 OSStatus，设备锁定或 Duplicate 时新 token 未落盘/删除失败被吞。
   - 修：会话写入/清除统一走 `CloudDriveStore` 入口（或回调同步内存）；`selectDrive`/`performRefresh` 写回前重读 Keychain 最新 session 仅合并修改字段；`isSignedIn` 以同步后状态或 Keychain 为准；Keychain 接口改 `throws`/返回状态，处理 NotFound/Duplicate，删除失败至少记诊断并标记内存不一致。
   - 位置：`BaiduPanClient.swift:470,602`、`AliyunPanClient.swift:606-636,676`、`CloudDriveStore.swift:75,112,162,186`、`CloudDriveTransport.swift:70,81,85`。
   - 验收：单测：刷新成功后内存与 Keychain 一致；`performRefresh` 在途切盘不丢最新 `driveId`/`accountName`；Keychain 返回失败错误可传播/记录。
 
-- [ ] **CR-207 [高·L] 云盘下载器完整性校验与失败恢复**（来源：§3.5 Cloud 2）
+- [x] **CR-207 [高·L] 云盘下载器完整性校验与失败恢复**（来源：§3.5 Cloud 2）
   - 问题：`CloudFileDownloader.swift:107,125,137-144` 只认 2xx 就移动到目标并 `finish(.success)`，不校验 body 是否 JSON/XML 错误包、不核对 `Content-Length`/`CloudEntry.size`/网盘哈希，HTTP 200 错误体可保存为 `.epub` 送导入器；无 `resumeData`/`Range` 续传；阿里直链 `expire_sec: 900` 过期后不重新调用 `downloadRequest` 只报错一次；`AliyunPanClient.swift:579` 未强制升级 https；磁盘满/写盘失败被映射成网络超时文案。
   - 修：下载器接收 `expectedSize`/可选哈希，落盘前核对字节数与哈希，识别错误体具体 errno/code；链接过期/401/403 重新获取下载链接重试一次；支持 `Range`（校验 206，返回 200 则覆盖重下）；阿里下载 URL 强制 https；`NSFileWriteOutOfSpaceError` 单独映射磁盘空间不足。
   - 位置：`Packages/Sources/RemoteSources/Cloud/CloudFileDownloader.swift:107-144`、`AliyunPanClient.swift:571-579`、`BaiduPanClient.swift:264-266`。
   - 验收：新增 `CloudFileDownloader` 单测（原报告 §5.1 指出零单测）：HTTP 200 错误体、大小/哈希不符、Range 206/200、直链过期重取、磁盘满错误映射、取消清理临时文件。
 
-- [ ] **CR-208 [中·M] 云盘限流退避、超时与独立会话**（来源：§3.5 Cloud 4）
+- [x] **CR-208 [中·M] 云盘限流退避、超时与独立会话**（来源：§3.5 Cloud 4）
   - 问题：百度只把 `errno == 20012` 映射 `rateLimited`（漏 31034 等），HTTP 429 无 `error` 字段返回 `.server(code:"429")`；两端没有捕获 `rateLimited` 做退避或读 `Retry-After`；请求未设 `timeoutInterval`，用 `URLSession.shared` 默认 60s/7 天共享 cookie/cache。
   - 修：传输层统一识别 HTTP 429 + body 限流码并读 `Retry-After` 做有上限指数退避；API 请求设 15–30s 超时并用 `URLSessionConfiguration.ephemeral`。
   - 位置：`BaiduPanClient.swift:187,300,608`、`AliyunPanClient.swift:293,363`、`CloudDriveTransport.swift:12`。
   - 验收：Mock 返回 429/限流码断言重试次数与退避间隔；请求超时配置断言。
 
-- [ ] **CR-209 [中·S] 云盘授权轮询容错与状态码检查顺序**（来源：§3.5 Cloud 5）
+- [x] **CR-209 [中·S] 云盘授权轮询容错与状态码检查顺序**（来源：§3.5 Cloud 5）
   - 问题：`CloudAuthSheet.swift:272,294,301` 对轮询无容错，一次瞬时网络错误即整体失败；阿里固定 2s 轮询遇限流不拉长；`pollDeviceToken` 先 `parseTokenPoll(data)` 后查 HTTP 状态，非 2xx 非 JSON 误报 `invalidResponse`。
   - 修：轮询内对 `.network`/5xx/`.rateLimited` 容错 3–5 次并退避，仅拒绝/过期立即终止；百度先查 HTTP 状态（尽量提取 body 错误码）再解析 token。
   - 验收：Mock 轮询序列（网络错误→成功、502×2→成功、429→退避）单测。
 
-- [ ] **CR-210 [中·M] 云盘账号/存储盘切换后旧勾选与旧列表隔离**（来源：§3.5 Cloud 6）
+- [x] **CR-210 [中·M] 云盘账号/存储盘切换后旧勾选与旧列表隔离**（来源：§3.5 Cloud 6）
   - 问题：`CloudBrowserView.swift:108,112,137,251,465` `onChange(of: cloud.sessions)` 只按 `sessions[provider] != nil` 过滤 `selection`，同平台换账号保留旧 `entry.id`；`onChange(of: cloud.credentials)` 不清 `selection`；`CloudSelectionKey` 不含账号/`driveId`；阿里切盘根视图 `.id` 只含 `provider + root.id`（固定 `"root"`）不含 `driveId`，`load()` 前不清旧 `entries`，切换瞬间旧文件仍可点选。
   - 修：`selection` 绑定 `clientId + driveId`（账号/盘变化清空或隔离），凭证变化清空；根列表 `.id` 纳入 `driveId` 与 `rootPath`；加载期间禁用旧条目或显示 loading。
   - 位置：`CloudBrowserView.swift:108,112,137,251,465`、`CloudDriveModels.swift:256`。
   - 验收：单测/手动：切账号、切存储盘后勾选清空、旧条目不可点选。
 
-- [ ] **CR-211 [中·M] 云盘 URL/参数编码与分页游标缺陷**（来源：§3.5 Cloud 7）
+- [x] **CR-211 [中·M] 云盘 URL/参数编码与分页游标缺陷**（来源：§3.5 Cloud 7）
   - 问题：百度 `dir` 用 `URLComponents.queryItems`，`+` 不编码成 `%2B`（`+` 目录名被按 form 解码成空格）；`fileMetaRequest` 手拼 `"fsids": "[\(fsId)]"` 未 JSON 转义，`fs_id` 缺失 fallback 成 `item.path`/文件名（含 `/`、引号可拼非法 JSON）；阿里 `pollQRCodeStatus` 把 `sid` 直接插值进 URL path 且双重强解包 `URLComponents(...)!`/`components.url!` 可崩；`loadMore` 用 `fresh.isEmpty` 提前置 nil `nextMarker`，游标循环只比相邻两次无法检测 A→B→A 环路。
   - 修：目录后把 `+` 替换为 `%2B`；`fileMetaRequest` 用 `JSONSerialization` 序列化，`fs_id` 缺失条目跳过/标不可下载；`sid` path segment 编码并去掉强解包改抛 `invalidResponse`；`nextMarker` 只看服务端是否为空并维护已见 marker 集合。
   - 位置：`BaiduPanClient.swift:238,255,373,384`、`AliyunPanClient.swift:286,462`、`CloudBrowserView.swift:497`。
@@ -184,55 +184,55 @@
 
 ### 2C WebDAV 同步
 
-- [ ] **CR-212 [高·L] 进度冲突改按真正更新时间裁决 + 书签并集合并（含墓碑）**（来源：§3.5 WebDAV 9；D5-A 已定）
+- [x] **CR-212 [高·L] 进度冲突改按真正更新时间裁决 + 书签并集合并（含墓碑）**（来源：§3.5 WebDAV 9；D5-A 已定）
   - 问题：`resolveBookProgress`（`WebDAVModels.swift:487-511`）用 `openedAt`（`Book.lastOpenedAt`）比新旧，而 `ReadingSession.save` 在翻页防抖、60s checkpoint、退后台 `flushProgress`（即使 locator 未变）都刷新 `lastOpenedAt`（`:79`）；B 设备停在 30% 切后台即胜出覆盖云端 80% 进度。书签 `primary.bookmarkData ?? secondary.bookmarkData` 整组二选一，另一端新增/删除整组丢失；设备时钟偏快长期霸榜；只比 `abs(remoteDate-localDate)>1.0` 再退化比 `progress` 可能页码回退但进度略高的一方胜出。
   - 修：按 D5-A：`BookProgress` 增加可选 `progressUpdatedAt`，仅在 locator/页码真实变化时更新（远端回写本机保留远端时间不刷 now）；新写 `version = 2` 仅作标记，行为按字段存在性裁决，旧快照缺字段回退 `openedAt`；书签改稳定键并集合并 + `removedBookmarks` 墓碑（key → deletedAt，含 TTL 保留窗口）；对无重读动作的大幅进度回退增加保护。
   - 位置：`Packages/Sources/RemoteSources/WebDAV/WebDAVModels.swift:487-511`、`Packages/Sources/InterLineCore/ReadingSession.swift:79`、`ReaderViewModel.swift:470-473`、`WebDAVStore.swift:326-337`、`ReaderViewModel+Navigation.swift:846`。
   - 验收：单测：B 设备仅切后台（locator 未变）不覆盖 A 的高进度；书签两端各自新增合并保留、删除有墓碑；时钟偏移场景可预期。
 
-- [ ] **CR-213 [高·M] `InterLine-sync.json` 并发写控制与损坏自愈**（来源：§3.5 WebDAV 10）
+- [x] **CR-213 [高·M] `InterLine-sync.json` 并发写控制与损坏自愈**（来源：§3.5 WebDAV 10）
   - 问题：`WebDAVStore.swift:276-283,388-391` 与 `WebDAVClient.swift:480-488` 无 ETag 条件写，两设备并发 GET-改-PUT 后上传者抹掉先上传者独有进度/时长；PUT 被 `autoSyncTask?.cancel()` 或杀进程截断后后续 `syncProgressNow` 每次 decode 抛 `invalidBackup`，无自愈路径只能手动删服务器文件。
   - 修：GET 记录 `ETag`，PUT 带 `If-Match`（首次创建 `If-None-Match: *`），412 重新拉取合并（限重试次数），服务器不支持 ETag 时回退现有行为；或先 PUT 临时文件再 WebDAV `MOVE` 覆盖；decode 失败时将坏文件改名备份并用本机合并结果重建（自愈路径）。
   - 位置：`WebDAVStore.swift:276-283,388-391`、`WebDAVClient.swift:480-488`。
   - 验收：单测/Mock：条件写 412 触发重拉合并；截断 JSON 能自动备份重建后续同步成功。
 
-- [ ] **CR-214 [高·M] 增量备份上传校验与恢复单本容错**（来源：§3.5 WebDAV 11）
+- [x] **CR-214 [高·M] 增量备份上传校验与恢复单本容错**（来源：§3.5 WebDAV 11）
   - 问题：`WebDAVStore.swift:431-463` 已有文件名仅凭 `listDirectory` 的 `\.name`（`displayname` 优先）跳过上传，不比大小/ETag/哈希；PUT 中断留下的截断远端文件后续永远被跳过，清单正常引用它；恢复时 `LibraryBackup.read`（`:351-361`）任一书籍 SHA-256 不符直接抛 `fileReadCorruptFile` 中止整个恢复，封面只检查普通文件静默写入。
   - 修：跳过前比对远端 `size` 与本地字节数一致（文件名用 `href` 末段非 `displayname`）；上传先写 `.part` 成功后 `MOVE` 改名覆盖；恢复下载后先算 SHA-256，单本损坏重试或单独报错跳过继续其余恢复，摘要报告失败明细，不一本坏书否决全库。
   - 位置：`WebDAVStore.swift:431-463`、`LibraryBackup.swift:351-361`。
   - 验收：单测：半截远端文件能重传；恢复含 1 本损坏时其余恢复成功且摘要列失败项；`displayname` 与文件名不一致仍判断正确。
 
-- [ ] **CR-215 [中·M] WebDAV XML 解析去重条件写反、误收 404 propstat、href 重复解码**（来源：§3.5 WebDAV 12）
+- [x] **CR-215 [中·M] WebDAV XML 解析去重条件写反、误收 404 propstat、href 重复解码**（来源：§3.5 WebDAV 12）
   - 问题：`WebDAVXMLParser.swift:249` `if hasValidPropStat || !entries.contains(where: { $0.path == entry.path })`：带 200 propstat 条目恒真永不去重（重复 `<response>` 导致 `id==path` 冲突/勾选错乱），只有 404 propstat 条目未重复反被 append 成正常文件；`contains` O(n²)。href 对无 scheme 相对 href 连续 2 次 `removingPercentEncoding`（绝对 URL 经 `URL.path` 已解码一次再叠 2 次最多 3 次），真实文件名含字面 `%`（如 `a%20b.epub`）被错误解码成 `a b.epub`；`%2F` 解码成 `/` 被 `normalizePath` 拆目录；无 scheme 分支未剥 `#fragment`；href 不在 `baseURL.path` 前缀下被拼成重复前缀。
   - 修：改为 `guard hasValidPropStat else { return }` + `Set` O(1) 去重；基于 `percentEncodedPath`/原始编码态先剥 `?query`/`#fragment` 后只做一次百分号解码并按分段处理；按 `(scheme, host, port)` 与前缀正确归一化相对 href。
   - 位置：`Packages/Sources/RemoteSources/WebDAV/WebDAVXMLParser.swift:28-64,222-252`。
   - 验收：单测：重复 `<response>` 去重、仅 404 propstat 剔除；文件名含字面 `%`、`%2F`、`#`、`?` 路径正确；非 base 前缀 href 归一化正确。
 
-- [ ] **CR-216 [中·M] WebDAV 重定向剥离凭据与自签名证书豁免限定主机**（来源：§3.5 WebDAV 13）
+- [x] **CR-216 [中·M] WebDAV 重定向剥离凭据与自签名证书豁免限定主机**（来源：§3.5 WebDAV 13）
   - 问题：`redirectedRequest` 只判 `targetHost != originalHost` 不判端口与 scheme；`https://192.168.1.10:5006` 302 到 `http://192.168.1.10:5244` 或跨端口时 `Authorization: Basic ...` 原样发出。开启 `allowUntrustedCertificate` 后 `SessionDelegate` 与 `StreamingDownloader` 对任何 `protectionSpace` 的 ServerTrust 都直接 `useCredential` 放行，AList 跳外部对象存储 CDN 时重定向目标被劫持也信任自签名证书。
   - 修：重定向比较规范化 `(scheme, host, port)`（含默认 80/443），不一致剥离 `Authorization`（禁止 HTTPS→HTTP 携带凭证）；ServerTrust 放行前校验 `protectionSpace.host` 与端口匹配原服务器。
   - 位置：`Packages/Sources/RemoteSources/WebDAV/WebDAVClient.swift:116-128,164-169,282-287`。
   - 验收：单测：跨端口/HTTPS→HTTP 301/302 后无 `Authorization`；自签名重定向到其他 host 不放行。
 
-- [ ] **CR-217 [中·M] WebDAV `Retry-After` 溢出、上传/下载退避与 URLSession 复用**（来源：§3.5 WebDAV 14）
+- [x] **CR-217 [中·M] WebDAV `Retry-After` 溢出、上传/下载退避与 URLSession 复用**（来源：§3.5 WebDAV 14）
   - 问题：`WebDAVClient.swift:518` `Int($0 * 1000)` 之后才 `min(..., 3000)`，`Retry-After: 1e20` 转 Int 溢出 fatal trap；不支持 HTTP 日期格式；`uploadFile`/`downloadFile` 绕过 `sendWithRateLimitRetry`（429 立即中断整库备份）；每次请求新建 `ephemeral URLSession` 并在完成销毁，连接/Digest 认证缓存不保留。
   - 修：先夹到 `0...60` 有限范围再乘 1000 转 Int；支持 RFC 7231 HTTP 日期；上传/下载纳入 429 退避重试（下载写 `.part`）；每 client/transport 复用单个 `URLSession`，统一认证挑战。
   - 位置：`WebDAVClient.swift:37-76,223-230,491-508,517-520`。
   - 验收：单测：`Retry-After: 1e20` 不崩并按上限等待；HTTP 日期解析；上传/下载 429 重试；会话复用断言。
 
-- [ ] **CR-218 [中·M] WebDAV 进度同步覆盖在读阅读器、前后台频繁取消网络、手动同步伪结果**（来源：§3.5 WebDAV 15）
+- [x] **CR-218 [中·M] WebDAV 进度同步覆盖在读阅读器、前后台频繁取消网络、手动同步伪结果**（来源：§3.5 WebDAV 15）
   - 问题：`syncProgressNow`（`WebDAVStore.swift:176-178,202-208,233-234,263-380`）用新 `ModelContext` 在主线程无过滤拉全表 `Book` 与全部 `ReadingRecord`，再覆盖 `locatorJSON/totalProgression/bookmarkData`；阅读器若在导航栈下未销毁（回前台超 60s 触发同步）内存 `currentLocator` 不更新，下次翻页又把旧进度写回并刷新 `lastOpenedAt` 形成拉锯；`triggerAutoSyncOnExit/Foreground`（`RootTabView.swift:40-45`）上来就 `autoSyncTask?.cancel()` + `endActiveBackgroundTask()`，回前台取消在飞后台 PUT；手动 `syncProgressNow` 遇 `isSyncing == true`（`:264`）直接返回字符串「同步进行中…」被调用方当结果展示。
   - 修：活动阅读会话中的书跳过远端回写（或通知阅读器确认后跳转）；改用 `pendingAutoSync` 串行接续而非反复取消飞行请求；手动同步已有任务时 `await` 现有任务或排队补跑；全表拉取放后台 `ModelActor` 并按需过滤。
   - 位置：`WebDAVStore.swift:176-178,202-208,233-234,263-380`、`RootTabView.swift:40-45`。
   - 验收：单测/手动：打开阅读页时远端进度变更不覆盖正在读的 `currentLocator`；回前台不取消在飞 PUT；手动同步返回真实结果或排队状态。
 
-- [ ] **CR-219 [中·S] WebDAV ATS 拦截英文提示与 Keychain 保存失败无提示**（来源：§3.5 WebDAV 16）
+- [x] **CR-219 [中·S] WebDAV ATS 拦截英文提示与 Keychain 保存失败无提示**（来源：§3.5 WebDAV 16）
   - 问题：项目只开 `NSAllowsLocalNetworking` 正确，但设置页 footer/示例未明确公网须 HTTPS，公网 `http://` 报 `-1022` 显示英文系统错误；`saveServer` 忽略 `KeychainSecretStore.set` 结果，写入失败仍提示已保存，重启丢密码。
   - 修：`-1022` 映射中文「iOS 安全策略禁止非局域网明文 HTTP，公网请改用 HTTPS」；footer 提示；`saveServer` 检查 Keychain 结果并报错。
   - 位置：`project.yml:54-55`、`WebDAVModels.swift:171-173`、`WebDAVSettingsView.swift:250,277`、`WebDAVClient.swift:68`、`WebDAVStore.swift:119`。
   - 验收：手动：公网 http URL 提示中文原因；模拟 Keychain 失败时保存提示失败。
 
-- [ ] **CR-220 [低·S] WebDAV XML 命名空间、嵌套文本与内存优化**（来源：§3.5 WebDAV 17）
+- [x] **CR-220 [低·S] WebDAV XML 命名空间、嵌套文本与内存优化**（来源：§3.5 WebDAV 17）
   - 问题：`shouldProcessNamespaces` 后忽略 `namespaceURI`，非 `DAV:` 扩展命名空间同名标签污染状态；`textBuffer` 非栈式共享，嵌套子标签 `didStart/didEnd` 清空缓冲拼错外层文本；`inResourceType` 遇结束标签直接置 false 非栈式；PROPFIND 先整包 `data(for:)` 再同步建全部 entries，大目录内存叠加；`currentElement` 未读取。
   - 修：显式 `shouldResolveExternalEntities = false`；限定 `DAV:` 命名空间处理；文本栈；解析排序移非主 actor；删未读 `currentElement`。
   - 位置：`WebDAVXMLParser.swift:12-14,66-76,118-156,218-219`、`WebDAVClient.swift:52-60`。
@@ -240,29 +240,37 @@
 
 ### 2D 音量键、高刷与点击延迟
 
-- [ ] **CR-221 [中·M] VolumeKeyControl 失活恢复顺序、自写过滤与 AVAudioSession 归属**（来源：§3.1 Core 1、7）
+- [x] **CR-221 [中·M] VolumeKeyControl 失活恢复顺序、自写过滤与 AVAudioSession 归属**（来源：§3.1 Core 1、7）
   - 问题：`handleWillResignActive`（`:75-79`）先 `restoreSavedVolume()`（内部先清 `savedVolume`）再 `observation?.invalidate()`，KVO 回调走 `DispatchQueue.main.async`，`invalidate()` 撤回不了已投递闭包，且期间 `enabled` 仍为 true，下拉通知中心/切后台瞬间可能误翻页并把刚恢复的系统音量拉回锚点，此后 `stop()` 因 `savedVolume == nil` 恢复不了原音量。翻页后 `suppressUntil = now + 0.25` 盲屏蔽既吞 250ms 内连按又防不住超 250ms 回显自循环；`stop()` 无条件 `AVAudioSession.setActive(false)` 并把共享 session category 改 `.ambient`，干扰屏幕朗读/外部音频；`:254` 无大小上限读旧 `curl-diag.log`（属 DiagnosticsLog，见 CR-349）。
   - 修：失活顺序对齐 `stop()`：先 invalidate 并置 `enabled = false`/递增 generation 丢弃排队闭包，最后恢复音量置 nil；自写过滤改按 `pendingAnchorTarget` 目标值匹配，连按不长盲屏蔽；仅在本模块独占激活过会话时才恢复/去激活、不改共享 category。
   - 位置：`Packages/Sources/InterLineCore/VolumeKeyControl.swift:75-84,115-145,165-183`。
   - 验收：把自写过滤/恢复顺序抽成纯逻辑层补单测（原报告 §5.1 指出全工程零测试）：连按两下翻两页、通知中心下拉不误翻、`stop()` 恢复用户原音量、不误改外部音频会话。
 
-- [ ] **CR-222 [中·S] 弹窗打开时硬件音量键仍在底层翻页**（来源：§3.1 Core 8）
+- [x] **CR-222 [中·S] 弹窗打开时硬件音量键仍在底层翻页**（来源：§3.1 Core 8）
   - 问题：`ReaderScreen.swift:164-170` 仅判 `scenePhase == .active`；`ComicReaderScreen.swift:549` 漏 `isSettingsPresented` 与侧栏；目录/设置/脚注 sheet 打开时按音量键在弹窗背后翻页并触发 `hideChrome()`，与同文件自动翻页屏蔽条件（`ReaderScreen.swift:325,334-335`）不一致。
   - 修：补齐与自动翻页一致的 `enabled` 条件（目录/设置/脚注/侧栏等所有模态）。
   - 位置：`Packages/Sources/EpubFeature/Reader/ReaderScreen.swift:164-170`、`Packages/Sources/ComicFeature/ComicReaderScreen.swift:549`。
   - 验收：手动：打开各弹窗按音量键不翻页、不隐藏 chrome。
 
-- [ ] **CR-223 [中·M] HighRefreshManager 租约 TTL 与 Metal 卷页同步开关**（来源：§3.1 Core 9）
+- [x] **CR-223 [中·M] HighRefreshManager 租约 TTL 与 Metal 卷页同步开关**（来源：§3.1 Core 9）
   - 问题：`HighRefreshManager.swift:120-125,158-165` 租约只靠正常结束回调释放，减速中切后台/手势取消永久悬挂锁 120Hz；开关变更只刷自己的空转 link 不触发 `MetalCurlPager.updateQualityProfile()`，阅读内改开关需切后台再回来才生效；`CurlQualityProfile` 硬编码读 `UserDefaults.standard`。
   - 修：租约加 TTL 兜底并在 `scenePhase != .active`/`viewWillDisappear`/手势 cancelled 显式释放；Metal 侧订阅 `HighRefreshManager` 状态；quality profile 走注入 defaults/AppConfigKeys。
   - 位置：`HighRefreshManager.swift:120-125,158-165`、`ComicPagedViewController.swift:1243-1272`、`MetalCurlPager.swift:238,258-269,1107-1112`、`CurlMetalRenderer.swift:109`。
   - 验收：单测/手动：手势取消/切后台后高刷释放；阅读内切换开关立即生效。
 
-- [ ] **CR-224 [中·M] 漫画双击放大致单击翻页热区约 350ms 延迟**（来源：§3.4 Comic 9）
+- [x] **CR-224 [中·M] 漫画双击放大致单击翻页热区约 350ms 延迟**（来源：§3.4 Comic 9）
   - 问题：`ComicPagedViewController.swift:259-260` 注释写「翻页热区均 0ms」但下一行无条件 `singleTapGesture.require(toFail: doubleTapGesture)`；`shouldReceive` 返回 false 只让双击忽略触点，不解除 `require(toFail:)` 等待；条漫 `ComicVerticalViewController.swift:286-295` 未设 `doubleTap.delegate`，开启双击放大后全屏单击菜单延迟 300–350ms。
   - 修：去掉硬 `require`，改用 `gestureRecognizer(_:shouldBeRequiredToFailBy:)` 按落点动作（`.toggleMenu` 或已放大）返回，并给条漫补同样代理。
   - 位置：`ComicPagedViewController.swift:259-260,827-833`、`ComicVerticalViewController.swift:286-295`。
   - 验收：手动/可测逻辑：开启双击放大后单击翻页/菜单无等待；双击菜单仍正常。
+
+### P1 实施记录（2027-01-01）
+
+- **2A 设置（CR-201~204）**：`ReaderSettingsStore`/`ComicSettingsStore` 订阅 `shared.$settings`、观察独立书 `readingPreferences`、支持草稿模式并在 `persist` 后防抖 `context.save()`；`AppConfigStore` 增加草稿层；电子书/漫画设置面板容器改为草稿会话（×、下滑都丢弃，仅「完成」提交）；漫画 4 项外置偏好迁入 `ComicReaderSettings` 可选覆盖字段并回退全局；全局「设置 → 电子书」主题/跟随系统/翻页动画与阅读器状态统一。单测：`Tests/ReaderControlsTests.swift`（跟随/草稿、AppConfig 草稿）、`Tests/ComicReaderTests.swift`（跟随/独立初值/四项解析）。
+- **2B 云盘（CR-205~211）**：令牌刷新集中 `CloudTokenRefreshHub`，401 前后比对 Keychain token、仅匹配时清理；`CloudDriveStore` 统一会话写入口并上报 Keychain 错误；`CloudRetryTransport`/ephemeral 会话/超时/Retry-After 退避；`CloudFileDownloader` 流式 `.part` 下载 + 大小/哈希校验 + 错误体识别 + 链接过期重取 + 磁盘满映射；授权轮询瞬时容错；列表/勾选按 `clientId|driveId|rootPath` 作用域隔离；URL/参数编码与分页游标修复。单测：`Tests/CloudDriveTests.swift` 新增编码/分页/限流重试/链接过期/下载辅助/Keychain 失败用例。
+- **2C WebDAV（CR-212~220）**：进度真实更新时间 `progressUpdatedAt` + 书签并集/墓碑（`BookmarkSync`）；`InterLine-sync.json` ETag 条件写/412 重拉合并/损坏备份重建；备份按大小校验并 `.part`+`MOVE` 原子上传、恢复逐本校验与跳过失败项；XML 解析去重/命名空间/单次解码；重定向去凭据与证书 host/port 限定；Retry-After 夹取/HTTP 日期/上传下载退避/会话复用；自动同步串行接续与手动同步排队、在读保护；ATS 中文提示与 Keychain 保存失败提示。单测：`Tests/WebDAVTests.swift` 新增书签并集/墓碑等用例。
+- **2D 音量键/高刷/点击（CR-221~224）**：`VolumeKeyControl` 重写（失活先失效再恢复、自写目标队列、仅独占时激活/去激活、`VolumeKeyStepTracker` 纯逻辑），弹窗时屏蔽音量键翻页；`HighRefreshManager` 租约 TTL/续期/释放全部；Metal 卷页订阅高刷开关（注入 provider）；漫画分页/条漫双击放大去掉硬 `require(toFail:)`（仅在已放大时让单击等待），拖拽/缩放续租。单测：`Tests/CurlEngineTests.swift` 新增租约 TTL 与音量步进逻辑用例。
+- **本地验证**：`xtool dev build` 成功；`swiftc -parse -swift-version 5` 全量 145 个文件 0 错。CI 结果由 V-3/V-5 记录。
 
 ---
 
