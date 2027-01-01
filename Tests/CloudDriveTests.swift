@@ -975,6 +975,42 @@ final class CloudDriveTests: XCTestCase {
         XCTAssertEqual(baiduClient?.rootFolder.id, "/apps/demo")
     }
 
+    func testSelectDriveMergesSelectionIntoNewerKeychainSessionWithoutRollingBackTokens() {
+        let credentialStore = CloudCredentialStore(store: makeSecretStore())
+        let store = CloudDriveStore(credentialStore: credentialStore)
+        store.saveCredentials(CloudCredentials(clientId: "cid"), for: .aliyun)
+        let options = [
+            CloudDriveOption(key: "default", name: "默认空间", driveId: "d1"),
+            CloudDriveOption(key: "backup", name: "备份盘", driveId: "d3")
+        ]
+        let initial = CloudSession(
+            accessToken: "old-at",
+            refreshToken: "old-rt",
+            expiresAt: fixedNow.addingTimeInterval(3600),
+            driveId: "d1",
+            driveKey: "default",
+            driveOptions: options
+        )
+        XCTAssertTrue(store.saveSession(initial, for: .aliyun))
+
+        // 模拟刷新在途：轮换后的新令牌已写入钥匙串；onSessionChange 的内存镜像回调尚未在主线程执行，
+        // 此时用户切换存储盘，selectDrive 必须基于钥匙串最新会话合并，而不是用内存旧快照回滚令牌。
+        var refreshed = initial
+        refreshed.accessToken = "new-at"
+        refreshed.refreshToken = "new-rt"
+        refreshed.expiresAt = fixedNow.addingTimeInterval(7200)
+        credentialStore.saveSession(refreshed, for: .aliyun)
+
+        store.selectDrive(options[1], for: .aliyun)
+
+        let stored = credentialStore.session(for: .aliyun)
+        XCTAssertEqual(stored?.driveId, "d3")
+        XCTAssertEqual(stored?.driveKey, "backup")
+        XCTAssertEqual(stored?.accessToken, "new-at", "切换存储盘不得回滚并发刷新写回的新访问令牌")
+        XCTAssertEqual(stored?.refreshToken, "new-rt", "切换存储盘不得回滚并发刷新写回的新刷新令牌")
+        XCTAssertEqual(stored?.expiresAt, refreshed.expiresAt)
+    }
+
     // MARK: - 内置应用与会话绑定
 
     func testBuiltInAppsResolvePrefersStoredCredentialsAndKeepsRootPath() {
