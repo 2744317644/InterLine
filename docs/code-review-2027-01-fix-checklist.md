@@ -817,7 +817,7 @@
     - 第 3 类：`CloudDriveTests.testAliyunListRefreshesRotatedTokenOnAccessTokenExpired`、`testSelectDrivePersistsSelectionAndReReadsSession` 及刷新合并用例已覆盖核心；多实例交错刷新待补。
     - 第 4 类：新增 `WebDAVTests.testXMLParserPreservesPercentLiteralHrefsDedupesResponsesAndIgnoresForeignNamespaces`（`4734fa3`）；真实 `URLSessionWebDAVTransport`/Digest/Retry-After 超大值待补。
     - 第 5 类：新增 `SettingsAndStatsTests.testDiagnosticsLogFileRotationAndConcurrentRead`（`8ba5137`）；跨时区 `day` 拆分已有 `testSessionSplitsAtMidnightAndRetryDoesNotDoubleCount`。
-    - 第 6 类：新增 `ComicReaderTests.testMOBINonMonotonicRecordOffsetRejectedWithoutCacheArtifacts`（`bce36a1`）；ZIP 累计预算/坏魔数/本地头不一致、控制器 `finished == false` 对账、双击延迟待补。
+    - 第 6 类：新增 `ComicReaderTests.testMOBINonMonotonicRecordOffsetRejectedWithoutCacheArtifacts`（`bce36a1`）、`testLocalHeaderEncryptionNameMismatchAndBadSignatureAreReported`（本地头加密位/文件名不一致/魔数损坏）、`CurlEngineTests.testSingleTapIsNotDelayedByDoubleTapWhenNotZoomed`、`testPagerDidFinishAnimatingReconcilesVisibleControllerAnchor`（`621ad2a`）；ZIP 累计预算待补。
     - 第 7 类：新增 `ReaderControlsTests.testReaderSettingsDraftCancelRevertsIndependentSwitchAndGlobalPreferenceChanges`（`d6e6c22`），加上原有 `testReaderSettingsStoreFollowsSharedChangesAndDrafts`/`testAppConfigStoreDraftsDoNotWriteUntilCommit`；下滑与点 × 的 UI 一致性待真机/模拟器验证。
     - 备注：以上新增用例均已通过本地 `swiftc -parse`；因 GitHub Actions 队列拥堵，CI 全量实测结果待跑出后补记。
 
