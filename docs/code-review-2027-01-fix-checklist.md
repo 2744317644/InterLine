@@ -20,9 +20,9 @@
 | 第一批：数据安全与核心可用性（P0） | CR-101 ~ CR-109 | 9 | 9（CI 单测通过，待真机冒烟） |
 | 第二批：设置、账户与同步一致性（P1） | CR-201 ~ CR-224 | 24 | 24（CI 单测通过 run 53169623712，待真机冒烟） |
 | 第三批：解析预算与交互状态机（P1/P2） | CR-301 ~ CR-352 | 52 | 52（已推送 6720713，CI run 53180489181 复核中） |
-| 第四批：壳层体验、规范与性能（P2） | CR-401 ~ CR-420 | 20 | 19（401~403、405~417、419、420；404 待做） |
+| 第四批：壳层体验、规范与性能（P2） | CR-401 ~ CR-420 | 20 | 20 |
 | 第五批：清理与测试补强（P3） | CR-501 ~ CR-507 | 7 | 4（501/502/503/507；504~506 待补测） |
-| **合计** | — | **112 项 + 5 决策** | **108 / 112 项 + 5 决策** |
+| **合计** | — | **112 项 + 5 决策** | **109 / 112 项 + 5 决策** |
 
 ---
 
@@ -633,6 +633,7 @@
 > - 2027-01-02 CR-417 收尾：新增 `testCR417BackupKeepsWordCountSupportsClearingAssociationAndLegacyDecoding`（备份保留 `wordCount` 并兼容旧清单缺省字段；`clearBangumiAssociation` 同时清空 `bangumiSubjectID`/`bangumiMatchConfirmed`/`bangumiMatchSource` 且保留字数）；`docs/shelf-and-library.md` 补充 V1 未固化副本的既有说明、`currentPageOffsetFraction` 字段与 `resolvedContentKind`/`resolvedFileFormat` 强类型视图的写入/回退语义（原始字符串仍作为 SwiftData 谓词与兼容存储）；去重合并（`uniquingKeysWith`）与手册清关联入口（`clearBangumiAssociation`）此前已落盘。
 > - 2027-01-02 CR-409 收尾：`ImportedFont.removeReferences(to:in:)` 删除前清洗全库 `Book.readingPreferences` 中指向已删字体文件的 `importedFont` 字段（保留其余样式）；`ImportedFontsView` 与 `ReaderFontPickerView` 删除时先清洗全库再反注册/删文件并改用 `importedFont?.url != nil` 判定勾选；新增 `testRemovingImportedFontCleansAllBookPreferencesAndKeepsOtherFields`；`xtool dev build` 通过（26.87 secs）。
 > - 2027-01-02 CR-418 收尾：`ScrubPopover` 复用同一 `UIHostingController`，收起动画未结束时按令牌重试等 UIKit 空闲再 present（`Coordinator.attemptPresent(token:retriesLeft:)`），不再同 runloop dismiss 后立即 present；`ReadingOrientationLock` 通过 `WindowSceneReader` 取所在 `UIWindowScene`，`AppOrientation` 改为按场景令牌集合裁决（`setPortraitLock(token:on:)`/`removePortraitLock(token:)`/`effectiveMask(for:)`），多窗口方向锁互不影响并刷新场景全部窗口；`TapZoneRatioSlider` 增加 8pt 方向容差窗与抓握偏移相对位移；新增 `testOrientationPortraitLocksAreScopedByToken`；`xtool dev build` 通过（28.06 secs）。
+> - 2027-01-02 CR-404 收尾：`LibraryView` 将全量 `Book` 查询拆为按 `contentKind` 谓词查询的 `bookShelf`/`comicShelf`，`bookItems` 与状态栏总数在 body 内一次算好，`folderNames` 字典替代每书线性 `allFolders.first`；`FolderBooksView` 自定义 `init` 用 `#Predicate` 固定 `folderID`+`contentKind` 查询；`LibrarySearchView` 改为 `makeResults()` 单遍计算 `SearchResults`（最近阅读、匹配书/漫画/系列、`folderNames`、`folderCounts`），搜索用折叠大小写/变音符/宽度的规范化字符串单遍匹配，`folderRow` 不再每行过滤；`swiftc -parse` 3 文件 0 错，`xtool dev build` 通过（12.07 secs）。验收中 Instruments 实测仍需真机/模拟器手工确认（V-4）。
 > - 验证：`swiftc -parse -swift-version 5` 全量 0 错；WSL `xtool dev build` 通过（16.58 secs；CR-419 后增量编译 0 error）。
 > - 2027-01-02 第二批（CR-401/402）：`BookStorage.beginStaging` 在回调线程同步开启安全作用域并在后台任务中持有到拷贝结束、支持取消清理；`LibraryChanges` 增加 `waitUntilIdle/beginWaiting` 挂起排队（取消安全），`FolderChanges`/`BookMetadataChanges` 增加 `waitAnd*` 异步接口，`PendingDeletion.settle` 遇 `.busy` 挂起等待不再耗尽重试，UI 移动/新建/重命名/编辑/刮削落库统一改走 `waitAnd*`；新增 2 个回归单测（挂起移动遇锁等待、延迟删除遇锁不复活）。`xtool dev build` 通过（17.88 secs），改动文件 parse 0 错。
 
@@ -656,7 +657,7 @@
   - 位置：`InterLine/App/FolderCover.swift:36,49-62,80-90`。
   - 验收：手动：更换系列内书籍封面后立即刷新。
 
-- [ ] **CR-404 [中·M] `@Query` 全量含大 Data 列、body 多轮 O(N) 过滤与 O(F×N) 查找**（来源：§3.6 App 24）
+- [x] **CR-404 [中·M] `@Query` 全量含大 Data 列、body 多轮 O(N) 过滤与 O(F×N) 查找**（来源：§3.6 App 24）
   - 问题：`LibraryView.swift:15-16,114-141,333-343,524-527`、`FolderBooksView.swift:18,51-57`、`LibrarySearchView.swift:17-54,91-123`、`Book.swift:29-32` `@Query` 无 predicate 拉全库所有分区 `Book`（带 `locatorJSON`/`bookmarkData` Data 列）；`body` 每次求值全表 filter 多遍、`Dictionary(grouping:)`、找 max 再排序；`seriesName` 每本书线性扫 `allFolders.first`；搜索页计算属性 `matchedFolders/matchedBooks` 重复求值，`folderRow` 每系列行再跑 `visibleBooks.filter`（每击键 O(F×N) 多轮 `localizedStandardCompare`）；阅读翻页/同步更新 `lastOpenedAt` 触发全表刷新。
   - 修：`@Query` 加 `#Predicate`（`contentKind`、固定 `folderID`）按分区/文件夹查询；body 开头一次算好局部 `let` 分组字典、`folderCounts`、`id→name` 字典；搜索页缓存规范化小写字符串。
   - 位置：`LibraryView.swift:15-16,114-141,333-343,524-527`、`FolderBooksView.swift:18,51-57`、`LibrarySearchView.swift:17-54,91-123`、`Book.swift:29-32`。

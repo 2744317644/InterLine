@@ -12,7 +12,9 @@ struct FolderRoute: Hashable {
 
 struct LibraryView: View {
     @Environment(\.modelContext) private var context
-    @Query private var allBooks: [Book]
+    /// CR-404：按分区谓词查询，避免书架页为另一分区与搜索页反复拉取全库含 Data 列的 Book。
+    @Query(filter: #Predicate<Book> { $0.contentKind == "book" }) private var bookShelf: [Book]
+    @Query(filter: #Predicate<Book> { $0.contentKind == "comic" }) private var comicShelf: [Book]
     @Query(sort: \BookFolder.createdAt) private var allFolders: [BookFolder]
 
     @EnvironmentObject private var shelf: ShelfModel
@@ -111,10 +113,11 @@ struct LibraryView: View {
             }
     }
 
+    private var sectionBooks: [Book] {
+        shelf.section == .books ? bookShelf : comicShelf
+    }
     private var bookItems: [Book] {
-        allBooks.filter {
-            $0.contentKind == shelf.section.contentKind && !pendingDeletion.hiddenBookIDs.contains($0.id)
-        }
+        sectionBooks.filter { !pendingDeletion.hiddenBookIDs.contains($0.id) }
     }
     private var folders: [BookFolder] {
         allFolders.filter {
@@ -130,14 +133,6 @@ struct LibraryView: View {
             guard filter.matches(book) else { return false }
             return filter == .all ? book.folderID == nil : true
         }
-    }
-    /// 系列卡片代表其中的全部书籍，命中书名和系列名时只计一次。
-    private var resultCount: Int {
-        let ids = Set(visibleFolders.map(\.id))
-        let standalone = Set(rootBooks.map(\.id))
-        return bookItems.filter { book in
-            standalone.contains(book.id) || book.folderID.map(ids.contains) == true
-        }.count
     }
     private var selectionCount: Int { selectedBookIDs.count }
     private var hasSelection: Bool { !selectedBookIDs.isEmpty }
@@ -156,10 +151,10 @@ struct LibraryView: View {
         NavigationStack(path: $path) {
             ZStack {
                 if shelf.section == .books {
-                    shelfPage(.books)
+                    shelfPage(.books, sourceBooks: bookShelf)
                         .transition(sectionTransition(for: .books))
                 } else {
-                    shelfPage(.comics)
+                    shelfPage(.comics, sourceBooks: comicShelf)
                         .transition(sectionTransition(for: .comics))
                 }
             }
@@ -332,9 +327,9 @@ struct LibraryView: View {
     }
 
     @ViewBuilder
-    private func shelfPage(_ section: ShelfSection) -> some View {
-        let sectionBooks = allBooks.filter {
-            $0.contentKind == section.contentKind && !pendingDeletion.hiddenBookIDs.contains($0.id)
+    private func shelfPage(_ section: ShelfSection, sourceBooks: [Book]) -> some View {
+        let sectionBooks = sourceBooks.filter {
+            !pendingDeletion.hiddenBookIDs.contains($0.id)
         }
         let sectionFolders = filter == .all ? allFolders.filter {
             $0.contentKind == section.contentKind
@@ -344,6 +339,9 @@ struct LibraryView: View {
             guard filter.matches(book) else { return false }
             return filter == .all ? book.folderID == nil : true
         }
+        // 系列卡片代表其中的全部书籍，命中书名和系列名时只计一次；
+        // 无筛选时等于本分区可见书总数，有筛选时等于命中的平铺书数，均在 body 内一次算好。
+        let totalCount = filter == .all ? sectionBooks.count : items.count
         if items.isEmpty && sectionFolders.isEmpty {
             if filter != .all {
                 ContentUnavailableView {
@@ -359,19 +357,29 @@ struct LibraryView: View {
                 emptyState(section)
             }
         } else {
-            libraryScroll(items, folders: sectionFolders, all: sectionBooks, section: section)
+            libraryScroll(items, folders: sectionFolders, all: sectionBooks, section: section, totalCount: totalCount)
         }
     }
 
-    private func libraryScroll(_ items: [Book], folders: [BookFolder], all: [Book], section: ShelfSection) -> some View {
+    private func libraryScroll(
+        _ items: [Book],
+        folders: [BookFolder],
+        all: [Book],
+        section: ShelfSection,
+        totalCount: Int
+    ) -> some View {
         let grouped = Dictionary(grouping: all.filter { $0.folderID != nil }, by: \.folderID)
+        let folderNames = Dictionary(
+            allFolders.filter { $0.contentKind == section.contentKind }.map { ($0.id, $0.name) },
+            uniquingKeysWith: { first, _ in first }
+        )
         let rotating = rotateFolderCover && shelf.section == section && !isSelecting && path.isEmpty && selectedBook == nil
         let lastRead = all.filter { $0.lastOpenedAt != nil }
             .max { ($0.lastOpenedAt ?? .distantPast) < ($1.lastOpenedAt ?? .distantPast) }
         return ScrollView {
             VStack(spacing: 0) {
                 if !isSelecting {
-                    ShelfStatusBar(resultCount: resultCount)
+                    ShelfStatusBar(resultCount: totalCount)
                         .transition(headerTransition)
                 }
                 if let lastRead, showLastRead, !isSelecting, filter == .all {
@@ -386,7 +394,7 @@ struct LibraryView: View {
                         folderCell(folder, books: grouped[folder.id] ?? [], rotating: rotating)
                     }
                     ForEach(sort.ordered(items)) { book in
-                        bookCell(book)
+                        bookCell(book, folderNames: folderNames)
                     }
                 }
                 .padding()
@@ -433,14 +441,14 @@ struct LibraryView: View {
     }
 
     @ViewBuilder
-    private func bookCell(_ book: Book) -> some View {
+    private func bookCell(_ book: Book, folderNames: [UUID: String]) -> some View {
         let isList = shelfStyle == "列表"
         let previewShape = RoundedRectangle(cornerRadius: isList ? 12 : 10, style: .continuous)
         let selected = isSelecting && selectedBookIDs.contains(book.id)
         Button {
             tapBook(book)
         } label: {
-            ShelfBookCell(book: book, seriesName: filter == .all ? nil : seriesName(for: book))
+            ShelfBookCell(book: book, seriesName: filter == .all ? nil : seriesName(for: book, folderNames: folderNames))
                 .overlay {
                     if !isList {
                         ZStack {
@@ -524,9 +532,9 @@ struct LibraryView: View {
         }
     }
 
-    private func seriesName(for book: Book) -> String? {
+    private func seriesName(for book: Book, folderNames: [UUID: String]) -> String? {
         guard let folderID = book.folderID else { return nil }
-        return allFolders.first { $0.id == folderID }?.name
+        return folderNames[folderID]
     }
 
     private func emptyState(_ section: ShelfSection) -> some View {

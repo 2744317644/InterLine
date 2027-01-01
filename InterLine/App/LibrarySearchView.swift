@@ -22,35 +22,75 @@ struct LibrarySearchView: View {
         allFolders.filter { !pendingDeletion.hiddenFolderIDs.contains($0.id) }
     }
 
-    private var folderNames: [UUID: String] {
-        Dictionary(visibleFolders.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+    /// CR-404：一次 body 求值只遍历一遍可见书与系列，避免计算属性重复过滤与每行再做 O(N) 统计。
+    private struct SearchResults {
+        let recentBooks: [Book]
+        let matchedFolders: [BookFolder]
+        let matchedBooks: [Book]
+        let matchedComics: [Book]
+        let folderNames: [UUID: String]
+        let folderCounts: [UUID: Int]
     }
 
-    private var recentBooks: [Book] {
-        visibleBooks
-            .filter { $0.lastOpenedAt != nil }
-            .sorted { ($0.lastOpenedAt ?? .distantPast) > ($1.lastOpenedAt ?? .distantPast) }
-            .prefix(8)
-            .map { $0 }
+    private static func normalize(_ text: String) -> String {
+        text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: .current)
     }
 
-    private var matchedFolders: [BookFolder] {
-        guard !query.isEmpty else { return [] }
-        return visibleFolders.filter { $0.matchesShelfSearch(query) }
-    }
-
-    private var matchedBooks: [Book] {
-        guard !query.isEmpty else { return [] }
-        return visibleBooks
-            .filter { $0.contentKind == "book" && $0.matchesShelfSearch(query) }
-            .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
-    }
-
-    private var matchedComics: [Book] {
-        guard !query.isEmpty else { return [] }
-        return visibleBooks
-            .filter { $0.contentKind == "comic" && $0.matchesShelfSearch(query) }
-            .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+    private func makeResults() -> SearchResults {
+        let allBooks = self.allBooks
+        let allFolders = self.allFolders
+        let hiddenBookIDs = pendingDeletion.hiddenBookIDs
+        let hiddenFolderIDs = pendingDeletion.hiddenFolderIDs
+        let visibleBooks = allBooks.filter { !hiddenBookIDs.contains($0.id) }
+        let visibleFolders = allFolders.filter { !hiddenFolderIDs.contains($0.id) }
+        let folderNames = Dictionary(
+            visibleFolders.map { ($0.id, $0.name) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        var folderCounts: [UUID: Int] = [:]
+        folderCounts.reserveCapacity(visibleFolders.count)
+        for book in visibleBooks {
+            guard let folderID = book.folderID else { continue }
+            folderCounts[folderID, default: 0] += 1
+        }
+        let normalizedQuery = Self.normalize(query)
+        guard !normalizedQuery.isEmpty else {
+            let recent = visibleBooks
+                .filter { $0.lastOpenedAt != nil }
+                .sorted { ($0.lastOpenedAt ?? .distantPast) > ($1.lastOpenedAt ?? .distantPast) }
+                .prefix(8)
+                .map { $0 }
+            return SearchResults(
+                recentBooks: recent,
+                matchedFolders: [],
+                matchedBooks: [],
+                matchedComics: [],
+                folderNames: folderNames,
+                folderCounts: folderCounts
+            )
+        }
+        let matchedFolders = visibleFolders.filter { Self.normalize($0.name).contains(normalizedQuery) }
+        var matchedBooks: [Book] = []
+        var matchedComics: [Book] = []
+        for book in visibleBooks {
+            let haystack = Self.normalize(book.title + "\n" + book.author + "\n" + (book.series ?? ""))
+            guard haystack.contains(normalizedQuery) else { continue }
+            if book.contentKind == "comic" {
+                matchedComics.append(book)
+            } else if book.contentKind == "book" {
+                matchedBooks.append(book)
+            }
+        }
+        matchedBooks.sort { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        matchedComics.sort { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        return SearchResults(
+            recentBooks: [],
+            matchedFolders: matchedFolders,
+            matchedBooks: matchedBooks,
+            matchedComics: matchedComics,
+            folderNames: folderNames,
+            folderCounts: folderCounts
+        )
     }
 
     var body: some View {
@@ -71,8 +111,9 @@ struct LibrarySearchView: View {
 
     @ViewBuilder
     private var content: some View {
+        let results = makeResults()
         if query.isEmpty {
-            if recentBooks.isEmpty {
+            if results.recentBooks.isEmpty {
                 ContentUnavailableView(
                     "搜索书架",
                     systemImage: "magnifyingglass",
@@ -81,35 +122,35 @@ struct LibrarySearchView: View {
             } else {
                 List {
                     Section("最近阅读") {
-                        ForEach(recentBooks) { book in
-                            bookRow(book)
+                        ForEach(results.recentBooks) { book in
+                            bookRow(book, folderNames: results.folderNames)
                         }
                     }
                 }
                 .listStyle(.insetGrouped)
             }
-        } else if matchedFolders.isEmpty && matchedBooks.isEmpty && matchedComics.isEmpty {
+        } else if results.matchedFolders.isEmpty && results.matchedBooks.isEmpty && results.matchedComics.isEmpty {
             ContentUnavailableView.search(text: query)
         } else {
             List {
-                if !matchedFolders.isEmpty {
+                if !results.matchedFolders.isEmpty {
                     Section("系列") {
-                        ForEach(matchedFolders) { folder in
-                            folderRow(folder)
+                        ForEach(results.matchedFolders) { folder in
+                            folderRow(folder, bookCount: results.folderCounts[folder.id] ?? 0)
                         }
                     }
                 }
-                if !matchedBooks.isEmpty {
+                if !results.matchedBooks.isEmpty {
                     Section("书库") {
-                        ForEach(matchedBooks) { book in
-                            bookRow(book)
+                        ForEach(results.matchedBooks) { book in
+                            bookRow(book, folderNames: results.folderNames)
                         }
                     }
                 }
-                if !matchedComics.isEmpty {
+                if !results.matchedComics.isEmpty {
                     Section("漫画") {
-                        ForEach(matchedComics) { book in
-                            bookRow(book)
+                        ForEach(results.matchedComics) { book in
+                            bookRow(book, folderNames: results.folderNames)
                         }
                     }
                 }
@@ -118,9 +159,8 @@ struct LibrarySearchView: View {
         }
     }
 
-    private func folderRow(_ folder: BookFolder) -> some View {
+    private func folderRow(_ folder: BookFolder, bookCount: Int) -> some View {
         let section: ShelfSection = folder.contentKind == "comic" ? .comics : .books
-        let count = visibleBooks.filter { $0.folderID == folder.id }.count
         return NavigationLink(value: FolderRoute(id: folder.id, name: folder.name, section: section)) {
             HStack(spacing: 12) {
                 Image(systemName: section == .comics ? "photo.stack" : "books.vertical")
@@ -132,7 +172,7 @@ struct LibrarySearchView: View {
                     Text(folder.name)
                         .font(.body.weight(.medium))
                         .lineLimit(1)
-                    Text("\(section.rawValue) · \(count) 本")
+                    Text("\(section.rawValue) · \(bookCount) 本")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -140,7 +180,7 @@ struct LibrarySearchView: View {
         }
     }
 
-    private func bookRow(_ book: Book) -> some View {
+    private func bookRow(_ book: Book, folderNames: [UUID: String]) -> some View {
         let isComic = book.contentKind == "comic"
         let series = book.folderID.flatMap { folderNames[$0] }
         let subtitle = rowSubtitle(for: book, isComic: isComic, series: series)

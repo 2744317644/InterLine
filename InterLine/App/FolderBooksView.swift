@@ -8,15 +8,31 @@ import InterLineCore
 struct FolderBooksView: View {
     let folderID: UUID
     let folderName: String
-    var section: ShelfSection = .books
+    let section: ShelfSection
     private var folderLabel: String { section.folderLabel }
 
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var pendingDeletion: PendingDeletion
-    @Query(sort: \Book.addedAt, order: .reverse) private var allBooks: [Book]
+    /// CR-404：仅查询本系列、本分区的书，避免拉取全库所有含 Data 列的 Book。
+    @Query private var allBooks: [Book]
     @Query(sort: \BookFolder.createdAt) private var folders: [BookFolder]
+
+    init(folderID: UUID, folderName: String, section: ShelfSection = .books) {
+        self.folderID = folderID
+        self.folderName = folderName
+        self.section = section
+        let targetFolderID: UUID? = folderID
+        let targetKind = section.contentKind
+        _allBooks = Query(
+            filter: #Predicate<Book> { book in
+                book.folderID == targetFolderID && book.contentKind == targetKind
+            },
+            sort: \Book.addedAt,
+            order: .reverse
+        )
+    }
 
     @State private var isSelecting = false
     @State private var selectedBookIDs: Set<UUID> = []
@@ -49,11 +65,7 @@ struct FolderBooksView: View {
         MainActor.assumeIsolated { config[AppConfigKeys.shelfSort] }
     }
     private var books: [Book] {
-        allBooks.filter {
-            $0.folderID == folderID
-                && $0.contentKind == section.contentKind
-                && !pendingDeletion.hiddenBookIDs.contains($0.id)
-        }
+        allBooks.filter { !pendingDeletion.hiddenBookIDs.contains($0.id) }
     }
     private var orderedBooks: [Book] { sort.ordered(books) }
     private var fanBooks: [Book] { ShelfSort.title.ordered(books) }
