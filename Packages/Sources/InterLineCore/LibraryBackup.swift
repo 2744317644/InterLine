@@ -25,7 +25,7 @@ public struct LibraryBackup: Codable, Sendable {
         public var filename: String { "\(hash).\(format)" }
         public var key: String { "\(kind):\(hash)" }
 
-        @MainActor public init(_ book: Book) {
+        public init(_ book: Book) {
             id = book.id
             hash = book.fileHash
             format = book.fileFormat
@@ -397,7 +397,7 @@ public struct LibraryBackup: Codable, Sendable {
     public var preferences: PreferencesSnapshot? = nil
     public var fonts: [FontFile]? = nil
 
-    @MainActor public init(context: ModelContext, defaults: UserDefaults = .standard) throws {
+    public init(context: ModelContext, defaults: UserDefaults = .standard) throws {
         // CR-416：清单版本跟随当前 SwiftData Schema 主版本，不再硬编码。
         version = Self.manifestVersion
         entries = try context.fetch(FetchDescriptor<Book>()).map { Entry($0) }
@@ -421,6 +421,14 @@ public struct LibraryBackup: Codable, Sendable {
             Record(id: $0.id, book: $0.bookID, day: $0.day, updated: $0.updatedAt, seconds: $0.duration)
         }
         preferences = PreferencesSnapshot.capture(from: defaults)
+    }
+
+    /// CR-416：在后台用独立 `ModelContext` 抓取全库快照，避免主线程整表 fetch。
+    public static func snapshot(container: ModelContainer, defaults: UserDefaults = .standard) async throws -> LibraryBackup {
+        try await Task.detached(priority: .userInitiated) {
+            let context = ModelContext(container)
+            return try LibraryBackup(context: context, defaults: defaults)
+        }.value
     }
 
     public func export() async throws -> URL {

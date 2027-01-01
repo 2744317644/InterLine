@@ -97,7 +97,7 @@ struct StorageSettings: View {
             Section {
                 Button("导出书架备份") {
                     perform("正在打包书架…") {
-                        let backup = try LibraryBackup(context: context)
+                        let backup = try await LibraryBackup.snapshot(container: context.container)
                         let folder = try await backup.export()
                         exporting = BackupFolder(id: folder)
                     }
