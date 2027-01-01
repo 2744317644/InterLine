@@ -20,9 +20,9 @@
 | 第一批：数据安全与核心可用性（P0） | CR-101 ~ CR-109 | 9 | 9（CI 单测通过，待真机冒烟） |
 | 第二批：设置、账户与同步一致性（P1） | CR-201 ~ CR-224 | 24 | 24（CI 单测通过 run 53169623712，待真机冒烟） |
 | 第三批：解析预算与交互状态机（P1/P2） | CR-301 ~ CR-352 | 52 | 52（已推送 6720713，CI run 53180489181 复核中） |
-| 第四批：壳层体验、规范与性能（P2） | CR-401 ~ CR-420 | 20 | 16（401/402/403/405/406/407/408/410/411/412/413/414/415/416/419/420；409/417/418 部分完成待收尾） |
+| 第四批：壳层体验、规范与性能（P2） | CR-401 ~ CR-420 | 20 | 17（401/402/403/405/406/407/408/410/411/412/413/414/415/416/417/419/420；409/418 部分完成待收尾） |
 | 第五批：清理与测试补强（P3） | CR-501 ~ CR-507 | 7 | 4（501/502/503/507；504~506 待补测） |
-| **合计** | — | **112 项 + 5 决策** | **105 / 112 项 + 5 决策** |
+| **合计** | — | **112 项 + 5 决策** | **106 / 112 项 + 5 决策** |
 
 ---
 
@@ -630,6 +630,7 @@
 > - 2027-01-02 CR-415：`StatsView` 的全局 `@Query` 改为后台 `ModelContext` 一次取全表并聚合为 `StatsAggregates` 纯值快照（`ReadingActivityAggregator`：累计/日均/活跃天数/今日/连续天数/本周/上周），主线程只发布快照；月历与图表拆到 `MonthStatsSection`，按月谓词 `day >= start && day < end` 查询并随切月重建，图表/日历不再扫描历史全表；`ReadingSession.save` 成功后发 `ReadingActivityNotifications.didChange`，统计页结合 `LibraryChanges.didChange` 与 `onAppear` 刷新；新增 `testReadingActivityAggregatorMatchesLegacyTotalsAndStreaks`；`xtool dev build` 通过（24.98 secs），改动文件 parse 0 错。
 > - 2027-01-02 CR-507：`AppConfigKeys` 新增 `allRawKeys`（全部 31 个注册键）与 `excludedFromBackupRawKeys`（显式排除 `reading.brightness`/`library.detailOnOpen`/`shelf.sort`/`shelf.filter`/`reading.curl.log.enabled` 并注释原因）；`PreferencesSnapshot.containsValue(forRawKey:)` 供覆盖测试逐键校验；`testAppConfigKeysRawKeysAreUnique` 改为遍历 `allRawKeys`，`testBackupSnapshotCapturesEveryRegisteredScalarKey` 遍历全集减排除集合断言全部进入快照且排除键不出现（并写入两份 Data 偏好）；`xtool dev build` 通过（24.88 secs），改动文件 parse 0 错。
 > - 2027-01-02 CR-416 收尾：`LibraryBackup.init(context:defaults:)` 去掉 `@MainActor`、`Entry.init(_:)` 放开隔离，新增 `LibraryBackup.snapshot(container:defaults:)` 在 `Task.detached` 中用独立 `ModelContext` 后台抓取全库快照（清单版本绑 Schema、同卷硬链接优先/失败回退复制、`cleanupStaleExports` 启动清理此前已完成）；存储页「导出书架备份」改调 `LibraryBackup.snapshot(container:)` 不再在主线程整表 fetch；`xtool dev build` 通过（16.37 secs）。
+> - 2027-01-02 CR-417 收尾：新增 `testCR417BackupKeepsWordCountSupportsClearingAssociationAndLegacyDecoding`（备份保留 `wordCount` 并兼容旧清单缺省字段；`clearBangumiAssociation` 同时清空 `bangumiSubjectID`/`bangumiMatchConfirmed`/`bangumiMatchSource` 且保留字数）；`docs/shelf-and-library.md` 补充 V1 未固化副本的既有说明、`currentPageOffsetFraction` 字段与 `resolvedContentKind`/`resolvedFileFormat` 强类型视图的写入/回退语义（原始字符串仍作为 SwiftData 谓词与兼容存储）；去重合并（`uniquingKeysWith`）与手册清关联入口（`clearBangumiAssociation`）此前已落盘。
 > - 验证：`swiftc -parse -swift-version 5` 全量 0 错；WSL `xtool dev build` 通过（16.58 secs；CR-419 后增量编译 0 error）。
 > - 2027-01-02 第二批（CR-401/402）：`BookStorage.beginStaging` 在回调线程同步开启安全作用域并在后台任务中持有到拷贝结束、支持取消清理；`LibraryChanges` 增加 `waitUntilIdle/beginWaiting` 挂起排队（取消安全），`FolderChanges`/`BookMetadataChanges` 增加 `waitAnd*` 异步接口，`PendingDeletion.settle` 遇 `.busy` 挂起等待不再耗尽重试，UI 移动/新建/重命名/编辑/刮削落库统一改走 `waitAnd*`；新增 2 个回归单测（挂起移动遇锁等待、延迟删除遇锁不复活）。`xtool dev build` 通过（17.88 secs），改动文件 parse 0 错。
 
@@ -737,7 +738,7 @@
 
 ### 4D Core / Curl / Cloud 低危项
 
-- [ ] **CR-417 [低·S] Core 数据低危项**（来源：§3.1 Core 11）
+- [x] **CR-417 [低·S] Core 数据低危项**（来源：§3.1 Core 11）
   - 问题：`LibraryBackup.Entry` 未含 `Book.wordCount`，恢复后字数 0；`BookMetadataChanges.save` 仅非 nil 写 `bangumiSubjectID` 但 `matches` 认为 `nil` 是差异，无法解除错误刮削关联（`BookMetadata.swift:68,154-156`）；`BookFolder.id` 无 `@Attribute(.unique)`，`LibraryBackup.swift:422` 与 `BangumiBatchScraper.swift:474` 用 `Dictionary(uniqueKeysWithValues:)`，重复 ID 脏数据 fatal（改 `uniquingKeysWith`）；`InterLineSchemaV1`（`InterLineSchema.swift:8-13`）直接引用 live `Book`/`ReadingRecord`/`BookFolder` 未固化副本，与 `docs/shelf-and-library.md:12` 宣称「V1 冻结」不符；强类型视图 `resolvedContentKind`/`resolvedFileFormat` 生产未用（业务比字符串，未知值静默回退 `.book`/`.epub`）。
   - 修：备份增加可选 `wordCount` 兼容解码；`save` 支持显式置 nil 解除关联；unique 键合并去重；视产品需求冻结 Schema V1 副本或更新文档；统一使用强类型视图或清理。
   - 位置：`LibraryBackup.swift:8-19,422,441-450`、`BookMetadata.swift:68,154-156`、`BangumiBatchScraper.swift:474`、`InterLineSchema.swift:8-13`、`InterLineCore/Book.swift`。

@@ -1160,4 +1160,53 @@ final class LibraryAndShelfTests: XCTestCase {
             XCTAssertTrue(FileManager.default.fileExists(atPath: epubURL.path))
         }
     }
+
+    // MARK: - CR-417 字数备份、解除刮削关联与旧备份兼容
+
+    @MainActor
+    func testCR417BackupKeepsWordCountSupportsClearingAssociationAndLegacyDecoding() throws {
+        let container = try InterLineModelContainer.make(inMemory: true)
+        let context = ModelContext(container)
+        let book = Book(
+            fileHash: String(repeating: "cd", count: 32),
+            title: "字数书",
+            author: "作者",
+            fileFormat: "epub",
+            contentKind: "book",
+            wordCount: 12345,
+            bangumiSubjectID: 42,
+            bangumiMatchConfirmed: true,
+            bangumiMatchSource: "manual"
+        )
+        context.insert(book)
+        try context.save()
+
+        let backup = try LibraryBackup(context: context)
+        XCTAssertEqual(backup.entries.first?.wordCount, 12345)
+        XCTAssertEqual(backup.entries.first?.bangumiSubjectID, 42)
+
+        // 旧备份缺少 wordCount 字段时应解码为 nil，而不是失败。
+        let encoded = try JSONEncoder().encode(backup)
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        var entries = try XCTUnwrap(object["entries"] as? [[String: Any]])
+        entries[0].removeValue(forKey: "wordCount")
+        object["entries"] = entries
+        let legacy = try JSONDecoder().decode(LibraryBackup.self, from: try JSONSerialization.data(withJSONObject: object))
+        XCTAssertNil(legacy.entries.first?.wordCount)
+        try legacy.validateManifest()
+
+        // 显式解除错误刮削关联：三个关联字段一并清空。
+        try BookMetadataChanges.save(
+            bookID: book.id,
+            draft: BookMetadataDraft(book: book),
+            in: container,
+            clearBangumiAssociation: true
+        )
+        let verify = ModelContext(container)
+        let loaded = try XCTUnwrap(try verify.fetch(FetchDescriptor<Book>()).first { $0.id == book.id })
+        XCTAssertNil(loaded.bangumiSubjectID)
+        XCTAssertNil(loaded.bangumiMatchConfirmed)
+        XCTAssertNil(loaded.bangumiMatchSource)
+        XCTAssertEqual(loaded.wordCount, 12345)
+    }
 }
