@@ -194,6 +194,41 @@ final class ComicReaderTests: XCTestCase {
         XCTAssertTrue(ImportDiagnostics.reason(for: badSignatureError).contains("全部无法解码"))
         XCTAssertTrue(ImportDiagnostics.detail(for: badSignatureError)?.contains("不是本地文件头") == true)
     }
+    /// CR-506：中央目录声明单页解压大小超过 32MB 上限时拒绝该条目并给出声明大小。
+    func testDeclaredEntrySizeOverSinglePageLimitIsRejected() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let clean = root.appendingPathComponent("clean.epub")
+        try EPUBFixture.writeArchive([
+            ("OPS/book.opf", Data(#"<package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata/><manifest><item id="p" href="page.xhtml" media-type="application/xhtml+xml"/><item id="a" href="A.png" media-type="image/png"/></manifest><spine><itemref idref="p"/></spine></package>"#.utf8)),
+            ("OPS/page.xhtml", Data(#"<html xmlns="http://www.w3.org/1999/xhtml"><body><img src="A.png"/></body></html>"#.utf8)),
+            ("OPS/A.png", EPUBFixture.png)
+        ], at: clean, deflate: false)
+        var data = try Data(contentsOf: clean)
+        let centralMagic = Data([0x50, 0x4B, 0x01, 0x02])
+        let nameData = Data("OPS/A.png".utf8)
+        var searchStart = 0
+        var centralOffset: Int?
+        while let range = data.range(of: centralMagic, options: [], in: searchStart..<data.count) {
+            let nameStart = range.lowerBound + 46
+            if nameStart + nameData.count <= data.count, data[nameStart..<nameStart + nameData.count] == nameData {
+                centralOffset = range.lowerBound
+                break
+            }
+            searchStart = range.upperBound
+        }
+        let offset = try XCTUnwrap(centralOffset)
+        let oversized: UInt32 = 64 * 1024 * 1024
+        data[offset + 24] = UInt8(oversized & 0xFF)
+        data[offset + 25] = UInt8((oversized >> 8) & 0xFF)
+        data[offset + 26] = UInt8((oversized >> 16) & 0xFF)
+        data[offset + 27] = UInt8((oversized >> 24) & 0xFF)
+        let file = root.appendingPathComponent("oversized.epub")
+        try data.write(to: file)
+        let error = extractError(from: file, cache: root.appendingPathComponent("cache", isDirectory: true))
+        XCTAssertTrue(ImportDiagnostics.reason(for: error).contains("全部无法解码"))
+        XCTAssertTrue(ImportDiagnostics.detail(for: error)?.contains("超过单页上限") == true)
+    }
     func testValidFixtureStillExtractsEveryPage() throws {
         let root = try makeRoot()
         defer { try? FileManager.default.removeItem(at: root) }
