@@ -27,6 +27,46 @@ private final class FailingSecretStore: CloudSecretStore, @unchecked Sendable {
     func error(forKey key: String) -> Error? { CloudKeychainError.storageFailed(-34018) }
 }
 
+private enum RefreshTestError: Error {
+    case boom
+}
+
+private actor RefreshCallCounter {
+    private var count = 0
+    func increment() -> Int {
+        count += 1
+        return count
+    }
+    func value() -> Int { count }
+}
+
+private actor RefreshGate {
+    private var isOpen = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+    private var arrived = false
+    private var arrivalWaiter: CheckedContinuation<Void, Never>?
+
+    func wait() async {
+        arrived = true
+        arrivalWaiter?.resume()
+        arrivalWaiter = nil
+        if isOpen { return }
+        await withCheckedContinuation { waiters.append($0) }
+    }
+
+    func waitUntilArrived() async {
+        if arrived { return }
+        await withCheckedContinuation { arrivalWaiter = $0 }
+    }
+
+    func open() {
+        isOpen = true
+        let pending = waiters
+        waiters = []
+        for waiter in pending { waiter.resume() }
+    }
+}
+
 /// 按顺序返回预设响应，并记录所有请求。
 private final class MockCloudTransport: CloudHTTPTransport, @unchecked Sendable {
     struct Stub {
@@ -1145,5 +1185,61 @@ final class CloudDriveTests: XCTestCase {
         XCTAssertNil(store.session(for: .aliyun))
         store.saveSession(session, for: .aliyun)
         XCTAssertNotNil(store.sessionError(for: .aliyun))
+    }
+
+    /// CR-506：同一 (provider, clientId) 的并发刷新经 CloudTokenRefreshHub 合并为一次；
+    /// 失败后不缓存错误可重试；不同 key 各自独立执行。
+    func testTokenRefreshHubCoalescesConcurrentRefreshesAndRetriesAfterFailure() async throws {
+        let hub = CloudTokenRefreshHub()
+        let calls = RefreshCallCounter()
+        let gate = RefreshGate()
+
+        let first = Task {
+            try await hub.refresh(key: "aliyun:app-1") {
+                _ = await calls.increment()
+                await gate.wait()
+                return "fresh-token"
+            }
+        }
+        await gate.waitUntilArrived()
+        let second = Task {
+            try await hub.refresh(key: "aliyun:app-1") {
+                _ = await calls.increment()
+                return "duplicate-refresh"
+            }
+        }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        let before = await calls.value()
+        XCTAssertEqual(before, 1, "第二个调用者应复用在途刷新而不是另起一次")
+        await gate.open()
+        let r1 = try await first.value
+        let r2 = try await second.value
+        XCTAssertEqual(r1, "fresh-token")
+        XCTAssertEqual(r2, "fresh-token", "并发等待者必须共享同一次刷新结果")
+        let after = await calls.value()
+        XCTAssertEqual(after, 1, "同一 key 的并发刷新只应真正执行一次")
+
+        do {
+            _ = try await hub.refresh(key: "baidu:app-2") {
+                _ = await calls.increment()
+                throw RefreshTestError.boom
+            }
+            XCTFail("首次刷新应抛错")
+        } catch is RefreshTestError {
+            // expected
+        }
+        let recovered = try await hub.refresh(key: "baidu:app-2") {
+            _ = await calls.increment()
+            return "recovered-token"
+        }
+        XCTAssertEqual(recovered, "recovered-token", "失败后不应缓存错误，后续刷新必须能重新执行")
+
+        let c = Task { try await hub.refresh(key: "aliyun:app-3") { _ = await calls.increment(); return "c" } }
+        let d = Task { try await hub.refresh(key: "baidu:app-4") { _ = await calls.increment(); return "d" } }
+        let rc = try await c.value
+        let rd = try await d.value
+        XCTAssertEqual([rc, rd], ["c", "d"])
+        let finalCount = await calls.value()
+        XCTAssertEqual(finalCount, 5)
     }
 }
