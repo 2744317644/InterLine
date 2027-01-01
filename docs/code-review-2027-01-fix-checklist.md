@@ -814,7 +814,7 @@
   - 进展（2027-01-02）：
     - 第 1 类：`CurlEngineTests.testCurlSyncInvalidateResumesPendingTurnContinuationAndTimeoutWaiters` 等已覆盖 continuation 配对与超时恢复（`e37b129` 等）。
     - 第 2 类：`LibraryAndShelfTests` 已有同 hash 书合并/0 记录/幂等/字体失败回滚/WebDAV 恢复端到端用例；快照 nil 键清旧值与 `.part` 重传待补。
-    - 第 3 类：`CloudDriveTests.testAliyunListRefreshesRotatedTokenOnAccessTokenExpired`、`testSelectDrivePersistsSelectionAndReReadsSession` 及刷新合并用例已覆盖核心；多实例交错刷新待补。
+    - 第 3 类：`CloudDriveTests.testAliyunListRefreshesRotatedTokenOnAccessTokenExpired`、`testSelectDrivePersistsSelectionAndReReadsSession`、`testTokenRefreshHubCoalescesConcurrentRefreshesAndRetriesAfterFailure` 与 `testTwoAliyunClientsCoalesceConcurrent401RefreshesWithoutDroppingNewSession`（`a05ef5b`，两实例交错 401 只刷新一次且保留轮换后的会话）已覆盖核心。
     - 第 4 类：新增 `WebDAVTests.testXMLParserPreservesPercentLiteralHrefsDedupesResponsesAndIgnoresForeignNamespaces`（`4734fa3`）；真实 `URLSessionWebDAVTransport`/Digest/Retry-After 超大值待补。
     - 第 5 类：新增 `SettingsAndStatsTests.testDiagnosticsLogFileRotationAndConcurrentRead`（`8ba5137`）；跨时区 `day` 拆分已有 `testSessionSplitsAtMidnightAndRetryDoesNotDoubleCount`。
     - 第 6 类：新增 `ComicReaderTests.testMOBINonMonotonicRecordOffsetRejectedWithoutCacheArtifacts`（`bce36a1`）、`testLocalHeaderEncryptionNameMismatchAndBadSignatureAreReported`（本地头加密位/文件名不一致/魔数损坏）、`CurlEngineTests.testSingleTapIsNotDelayedByDoubleTapWhenNotZoomed`、`testPagerDidFinishAnimatingReconcilesVisibleControllerAnchor`（`621ad2a`）；ZIP 累计预算待补。
