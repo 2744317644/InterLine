@@ -12,6 +12,7 @@ struct StorageSettings: View {
     @EnvironmentObject private var comics: ComicSettingsStore
     @EnvironmentObject private var interaction: ReaderInteractionStore
     @EnvironmentObject private var highRefresh: HighRefreshManager
+    @Environment(AppConfigStore.self) private var config
     @Query private var allBooks: [Book]
     @Query private var allFolders: [BookFolder]
     @State private var breakdown: StorageBreakdown?
@@ -148,7 +149,7 @@ struct StorageSettings: View {
                         comics.reloadFromDefaults()
                         interaction.reloadFromDefaults()
                         highRefresh.reloadFromDefaults()
-                        AppConfigStore.shared.reloadFromDefaults()
+                        config.reloadFromDefaults()
                     }
                 )
             }

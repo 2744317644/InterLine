@@ -50,19 +50,38 @@ public enum ReaderStatusBarMode: String, CaseIterable, Identifiable, Sendable {
 /// 阅读界面 HUD 与状态栏设置（全局生效，不随按书排版覆盖）。
 public struct ReadingHUDSettings: View {
     @Environment(\.readingPanelRow) private var panelRow
-    @AppConfig(AppConfigKeys.hudShowProgress) private var showProgress
-    @AppConfig(AppConfigKeys.hudShowBattery) private var showBattery
-    @AppConfig(AppConfigKeys.hudShowTime) private var showTime
-    @AppConfig(AppConfigKeys.hudBatteryStyle) private var batteryStyle
-    @AppConfig(AppConfigKeys.hudProgressStyle) private var progressStyle
-    @AppConfig(AppConfigKeys.readerStatusBarMode) private var statusBarMode
+    @Environment(AppConfigStore.self) private var config
+    private var showProgress: Bool {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.hudShowProgress] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.hudShowProgress] = newValue } }
+    }
+    private var showBattery: Bool {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.hudShowBattery] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.hudShowBattery] = newValue } }
+    }
+    private var showTime: Bool {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.hudShowTime] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.hudShowTime] = newValue } }
+    }
+    private var batteryStyle: HUDBatteryStyle {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.hudBatteryStyle] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.hudBatteryStyle] = newValue } }
+    }
+    private var progressStyle: HUDProgressStyle {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.hudProgressStyle] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.hudProgressStyle] = newValue } }
+    }
+    private var statusBarMode: ReaderStatusBarMode {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.readerStatusBarMode] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.readerStatusBarMode] = newValue } }
+    }
 
     public var body: some View {
         Form {
             Section {
-                Toggle("显示进度", isOn: $showProgress)
-                Toggle("显示电量", isOn: $showBattery)
-                Toggle("显示时间", isOn: $showTime)
+                Toggle("显示进度", isOn: config.binding(AppConfigKeys.hudShowProgress))
+                Toggle("显示电量", isOn: config.binding(AppConfigKeys.hudShowBattery))
+                Toggle("显示时间", isOn: config.binding(AppConfigKeys.hudShowTime))
             } header: {
                 Text("沉浸式 HUD")
             } footer: {
@@ -71,14 +90,14 @@ public struct ReadingHUDSettings: View {
             .listRowBackground(panelRow)
 
             Section("状态行") {
-                Picker("进度显示", selection: $progressStyle) {
+                Picker("进度显示", selection: config.binding(AppConfigKeys.hudProgressStyle)) {
                     ForEach(HUDProgressStyle.allCases) { style in
                         Text(style.displayName).tag(style)
                     }
                 }
                 .disabled(!showProgress)
                 .appSensoryFeedback(.selection, trigger: progressStyle)
-                Picker("电量显示", selection: $batteryStyle) {
+                Picker("电量显示", selection: config.binding(AppConfigKeys.hudBatteryStyle)) {
                     ForEach(HUDBatteryStyle.allCases) { style in
                         Text(style.displayName).tag(style)
                     }
@@ -90,7 +109,7 @@ public struct ReadingHUDSettings: View {
             .listRowBackground(panelRow)
 
             Section {
-                Picker("状态栏", selection: $statusBarMode) {
+                Picker("状态栏", selection: config.binding(AppConfigKeys.readerStatusBarMode)) {
                     ForEach(ReaderStatusBarMode.allCases) { mode in
                         Text(mode.displayName).tag(mode)
                     }

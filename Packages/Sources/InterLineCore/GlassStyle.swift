@@ -259,7 +259,11 @@ private struct ConditionalHapticModifier<T: Equatable>: ViewModifier {
     let feedback: SensoryFeedback
     let trigger: T
     let condition: (T, T) -> Bool
-    @AppConfig(AppConfigKeys.appHaptics) private var enabled
+    @Environment(AppConfigStore.self) private var config
+    private var enabled: Bool {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.appHaptics] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.appHaptics] = newValue } }
+    }
 
     func body(content: Content) -> some View {
         content.sensoryFeedback(feedback, trigger: trigger) { old, new in

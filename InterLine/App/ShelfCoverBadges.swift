@@ -5,8 +5,15 @@ import InterLineCore
 struct ShelfCoverBadges: View {
     let book: Book
     var progressAlignment: Alignment = .bottomTrailing
-    @AppConfig(AppConfigKeys.shelfShowFormatBadge) private var showFormatBadge
-    @AppConfig(AppConfigKeys.shelfShowProgressBadge) private var showProgressBadge
+    @Environment(AppConfigStore.self) private var config
+    private var showFormatBadge: Bool {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.shelfShowFormatBadge] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.shelfShowFormatBadge] = newValue } }
+    }
+    private var showProgressBadge: Bool {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.shelfShowProgressBadge] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.shelfShowProgressBadge] = newValue } }
+    }
 
     var body: some View {
         ZStack {

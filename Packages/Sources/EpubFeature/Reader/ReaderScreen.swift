@@ -98,12 +98,31 @@ private struct ReaderContent: View {
     @State private var isSettingsPresented = false
     @State private var pendingDismissAfterSaveFailure = false
     @State private var clock = Date()
-    @AppConfig(AppConfigKeys.readerStatusBarMode) private var statusBarMode
-    @AppConfig(AppConfigKeys.readingVolumeKeys) private var volumeKeys
-    @AppConfig(AppConfigKeys.readingEdge) private var edgeWidth
-    @AppConfig(AppConfigKeys.hudShowProgress) private var hudShowProgress
-    @AppConfig(AppConfigKeys.hudShowBattery) private var hudShowBattery
-    @AppConfig(AppConfigKeys.hudShowTime) private var hudShowTime
+    @Environment(AppConfigStore.self) private var config
+    private var statusBarMode: ReaderStatusBarMode {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.readerStatusBarMode] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.readerStatusBarMode] = newValue } }
+    }
+    private var volumeKeys: Bool {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.readingVolumeKeys] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.readingVolumeKeys] = newValue } }
+    }
+    private var edgeWidth: Double {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.readingEdge] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.readingEdge] = newValue } }
+    }
+    private var hudShowProgress: Bool {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.hudShowProgress] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.hudShowProgress] = newValue } }
+    }
+    private var hudShowBattery: Bool {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.hudShowBattery] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.hudShowBattery] = newValue } }
+    }
+    private var hudShowTime: Bool {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.hudShowTime] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.hudShowTime] = newValue } }
+    }
 
     private var hasBottomHUD: Bool { hudShowProgress || hudShowBattery || hudShowTime }
 

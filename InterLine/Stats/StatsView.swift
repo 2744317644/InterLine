@@ -22,7 +22,11 @@ struct StatsView: View {
     @State private var selectedBook: Book?
     /// 日明细里点书后暂存的目标：等日明细 sheet 关闭完成再交给开书呈现器。
     @State private var pendingOpenBook: Book?
-    @AppConfig(AppConfigKeys.dailyGoalMinutes) private var dailyGoalMinutes
+    @Environment(AppConfigStore.self) private var config
+    private var dailyGoalMinutes: Int {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.dailyGoalMinutes] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.dailyGoalMinutes] = newValue } }
+    }
     @State private var isGoalSheetPresented = false
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -108,7 +112,7 @@ struct StatsView: View {
                 }
             }
             .sheet(isPresented: $isGoalSheetPresented) {
-                DailyGoalEditorSheet(minutes: $dailyGoalMinutes)
+                DailyGoalEditorSheet(minutes: config.binding(AppConfigKeys.dailyGoalMinutes))
             }
             .sheet(item: $selectedDay, onDismiss: {
                 // 同一视图链上同时只能呈现一个模态：日明细还开着时写 selectedBook，

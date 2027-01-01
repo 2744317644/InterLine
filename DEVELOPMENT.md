@@ -10,7 +10,7 @@
 - **最低系统版本**：iOS 17.0+，全面适配 iOS 26/27 Liquid Glass 设计语言并在 iOS 17–25 自动平滑回退。
 - **核心技术栈**：
   - **UI 层**：SwiftUI + UIKit 混合架构（坚持**原生组件优先**，详见 [原生组件与交互规范](docs/native-ui-guidelines.md)）。
-  - **持久化**：SwiftData（`Book`、`BookFolder`、`ReadingRecord`）、`UserDefaults`（视图层经 `AppConfigStore` / `@AppConfig` 类型安全读写）、Keychain、沙盒文件系统。
+  - **持久化**：SwiftData（`Book`、`BookFolder`、`ReadingRecord`）、`UserDefaults`（视图层经环境注入的 `AppConfigStore` 类型安全读写）、Keychain、沙盒文件系统。
   - **阅读引擎**：Readium Swift Toolkit `3.11.1`（EPUB）+ 自研 Metal 卷页引擎（`Packages/Sources/CurlEngine/`，电子书与漫画分页共用，支持系统 `UIPageViewController(.pageCurl)` 回退）+ 漫画 UIKit 原生双控制器（`UIPageViewController` 分页 / `UICollectionView` 条漫）。
   - **工程与 CI**：XcodeGen（[project.yml](project.yml)）+ 本地 Swift Package（[Packages/Package.swift](Packages/Package.swift)）+ GitHub Actions（`build.yml`、`release.yml`）。
 

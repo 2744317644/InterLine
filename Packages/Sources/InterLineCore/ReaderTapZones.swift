@@ -514,7 +514,11 @@ private struct TapZoneRatioSlider: View {
 
 public struct ComicTapZoneSettings: View {
     @EnvironmentObject private var interaction: ReaderInteractionStore
-    @AppConfig(AppConfigKeys.readingEdge) private var edge
+    @Environment(AppConfigStore.self) private var config
+    private var edge: Double {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.readingEdge] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.readingEdge] = newValue } }
+    }
     @State private var confirmMerge = false
 
     public var body: some View {
@@ -536,7 +540,7 @@ public struct ComicTapZoneSettings: View {
         } else {
             VStack(alignment: .leading) {
                 Text("左右边缘各 \(Int((edge * 100).rounded()))% · 宽度与电子书共用").font(.footnote)
-                Slider(value: $edge, in: 0.15...0.4, step: 0.05)
+                Slider(value: config.binding(AppConfigKeys.readingEdge), in: 0.15...0.4, step: 0.05)
                     .accessibilityLabel("左右翻页区域")
                     .appSliderBoundaryHaptics(value: edge, in: 0.15...0.4)
             }

@@ -34,7 +34,7 @@ final class AppDependencies {
         let highRefreshStore = highRefresh ?? HighRefreshManager()
         let interactionStore = interaction ?? ReaderInteractionStore()
         let webdavStore = webdav ?? WebDAVStore()
-        let config = configStore ?? AppConfigStore.shared
+        let config = configStore ?? AppConfigStore()
         self.modelContainer = modelContainer
         self.configStore = config
         self.settingsStore = settings

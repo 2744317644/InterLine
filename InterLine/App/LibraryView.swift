@@ -36,14 +36,30 @@ struct LibraryView: View {
     @State private var isDeleteConfirmPresented = false
     @State private var deleteFeedback = 0
 
-    @AppConfig(AppConfigKeys.shelfStyle) private var shelfStyle
-    @AppConfig(AppConfigKeys.shelfLastReadCard) private var showLastRead
-    @AppConfig(AppConfigKeys.shelfRotateFolderCover) private var rotateFolderCover
+    @Environment(AppConfigStore.self) private var config
+    private var shelfStyle: String {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.shelfStyle] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.shelfStyle] = newValue } }
+    }
+    private var showLastRead: Bool {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.shelfLastReadCard] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.shelfLastReadCard] = newValue } }
+    }
+    private var rotateFolderCover: Bool {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.shelfRotateFolderCover] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.shelfRotateFolderCover] = newValue } }
+    }
     private var columns: [GridItem] { AppAppearance.columns(shelfStyle) }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @AppConfig(AppConfigKeys.shelfSort) private var sort
-    @AppConfig(AppConfigKeys.shelfFilter) private var filter
+    private var sort: ShelfSort {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.shelfSort] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.shelfSort] = newValue } }
+    }
+    private var filter: ShelfReadingFilter {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.shelfFilter] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.shelfFilter] = newValue } }
+    }
 
     private var sectionAnimation: Animation {
         reduceMotion ? .easeInOut(duration: 0.16) : .snappy(duration: 0.28, extraBounce: 0)
@@ -747,7 +763,11 @@ struct SelectionBadge: View {
 }
 
 struct FolderCell: View {
-    @AppConfig(AppConfigKeys.shelfStyle) private var style
+    @Environment(AppConfigStore.self) private var config
+    private var style: String {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.shelfStyle] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.shelfStyle] = newValue } }
+    }
     private var width: CGFloat { AppAppearance.width(style) }
     let folder: BookFolder
     let books: [Book]

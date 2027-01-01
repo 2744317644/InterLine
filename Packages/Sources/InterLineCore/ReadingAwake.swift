@@ -5,7 +5,11 @@ import UIKit
 
 /// 阅读期间按用户偏好关闭系统自动锁屏；退出阅读或切到后台时立即恢复。
 struct ReadingAwake: ViewModifier {
-    @AppConfig(AppConfigKeys.readingAwake) private var awake
+    @Environment(AppConfigStore.self) private var config
+    private var awake: Bool {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.readingAwake] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.readingAwake] = newValue } }
+    }
     @Environment(\.scenePhase) private var phase
 
     func body(content: Content) -> some View {

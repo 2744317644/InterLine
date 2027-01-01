@@ -24,7 +24,7 @@ final class LibraryAndShelfTests: XCTestCase {
         try await BookStorage.$testRoot.withValue(root) { try await work(root) }
     }
     private func size<V: View>(_ view: V, width: CGFloat) -> CGSize {
-        let controller = UIHostingController(rootView: view)
+        let controller = UIHostingController(rootView: view.environment(AppConfigStore()))
         return controller.sizeThatFits(in: CGSize(width: width, height: 2000))
     }
     private func solidImage(color: UIColor, size: CGSize = CGSize(width: 40, height: 60)) -> UIImage {

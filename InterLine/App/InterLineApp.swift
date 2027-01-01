@@ -21,6 +21,7 @@ struct InterLineApp: App {
                 .environmentObject(dependencies.interaction)
                 .environmentObject(dependencies.webdav)
                 .environmentObject(dependencies.cloud)
+                .environment(dependencies.configStore)
         }
         .modelContainer(dependencies.modelContainer)
     }

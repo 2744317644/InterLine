@@ -407,33 +407,4 @@ final class UIToolkitTests: XCTestCase {
         XCTAssertEqual(store[AppConfigKeys.readerStatusBarMode], .immersive)
         XCTAssertNil(defaults.string(forKey: "reader.statusBarMode"))
     }
-
-    @MainActor
-    func testAppConfigPropertyWrapperUsesSharedStore() {
-        struct Probe {
-            @AppConfig(AppConfigKeys.shelfFilter) var filter
-
-            init() {}
-        }
-        let shared = AppConfigStore.shared
-        let hadValue = shared.contains(AppConfigKeys.shelfFilter)
-        let original = shared[AppConfigKeys.shelfFilter]
-        defer {
-            if hadValue {
-                shared[AppConfigKeys.shelfFilter] = original
-            } else {
-                shared.reset(AppConfigKeys.shelfFilter)
-            }
-        }
-
-        let probe = Probe()
-        XCTAssertEqual(probe.filter, shared[AppConfigKeys.shelfFilter])
-
-        shared[AppConfigKeys.shelfFilter] = .unread
-        XCTAssertEqual(probe.filter, .unread)
-        XCTAssertEqual(probe.$filter.wrappedValue, .unread)
-
-        probe.$filter.wrappedValue = .finished
-        XCTAssertEqual(shared[AppConfigKeys.shelfFilter], .finished)
-    }
 }

@@ -415,10 +415,23 @@ private struct EbookAdvancedTypographyView: View {
 /// 全局「设置 → 漫画」：纯 iOS 系统设置风格分组 Form，与阅读器内半屏弹窗分离。
 struct GlobalComicSettingsView: View {
     @ObservedObject var settingsStore: ComicSettingsStore
-    @AppConfig(AppConfigKeys.comicAutoDouble) private var autoDouble
-    @AppConfig(AppConfigKeys.comicDoubleTapZoom) private var doubleTapZoom
-    @AppConfig(AppConfigKeys.comicZoom) private var zoom
-    @AppConfig(AppConfigKeys.comicFit) private var fit
+    @Environment(AppConfigStore.self) private var config
+    private var autoDouble: Bool {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.comicAutoDouble] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.comicAutoDouble] = newValue } }
+    }
+    private var doubleTapZoom: Bool {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.comicDoubleTapZoom] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.comicDoubleTapZoom] = newValue } }
+    }
+    private var zoom: Double {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.comicZoom] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.comicZoom] = newValue } }
+    }
+    private var fit: String {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.comicFit] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.comicFit] = newValue } }
+    }
     @State private var confirmReset = false
 
     private var settings: ComicReaderSettings { settingsStore.settings }
@@ -434,7 +447,7 @@ struct GlobalComicSettingsView: View {
                     Toggle("从右到左（日漫）", isOn: $settingsStore.settings.rightToLeft)
                 }
                 if settings.layout == .single {
-                    Toggle("横屏自动双页", isOn: $autoDouble)
+                    Toggle("横屏自动双页", isOn: config.binding(AppConfigKeys.comicAutoDouble))
                 }
                 if settings.layout == .doublePage || (settings.layout == .single && autoDouble) {
                     Toggle("封面单独一页", isOn: $settingsStore.settings.coverAlone)
@@ -473,14 +486,14 @@ struct GlobalComicSettingsView: View {
             if settings.layout != .doublePage {
                 Section {
                     if settings.layout == .single {
-                        Picker("单页适配", selection: $fit) {
+                        Picker("单页适配", selection: config.binding(AppConfigKeys.comicFit)) {
                             ForEach(["完整显示", "适宽", "适高"], id: \.self) { Text($0) }
                         }
                         .appSensoryFeedback(.selection, trigger: fit)
                     }
-                    Toggle("双击放大", isOn: $doubleTapZoom)
+                    Toggle("双击放大", isOn: config.binding(AppConfigKeys.comicDoubleTapZoom))
                     if doubleTapZoom {
-                        Stepper(value: $zoom, in: 1.5...4, step: 0.5) {
+                        Stepper(value: config.binding(AppConfigKeys.comicZoom), in: 1.5...4, step: 0.5) {
                             LabeledContent("放大倍数", value: "\(zoom.formatted())×")
                         }
                         .appSensoryFeedback(.selection, trigger: zoom)

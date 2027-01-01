@@ -22,11 +22,27 @@ public struct ReadingHUDContent {
 public struct ReadingHUD: View {
     public let content: ReadingHUDContent
     public var overArtwork = false
-    @AppConfig(AppConfigKeys.hudShowProgress) private var showProgress
-    @AppConfig(AppConfigKeys.hudShowBattery) private var showBattery
-    @AppConfig(AppConfigKeys.hudShowTime) private var showTime
-    @AppConfig(AppConfigKeys.hudBatteryStyle) private var batteryStyle
-    @AppConfig(AppConfigKeys.hudProgressStyle) private var progressStyle
+    @Environment(AppConfigStore.self) private var config
+    private var showProgress: Bool {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.hudShowProgress] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.hudShowProgress] = newValue } }
+    }
+    private var showBattery: Bool {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.hudShowBattery] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.hudShowBattery] = newValue } }
+    }
+    private var showTime: Bool {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.hudShowTime] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.hudShowTime] = newValue } }
+    }
+    private var batteryStyle: HUDBatteryStyle {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.hudBatteryStyle] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.hudBatteryStyle] = newValue } }
+    }
+    private var progressStyle: HUDProgressStyle {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.hudProgressStyle] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.hudProgressStyle] = newValue } }
+    }
 
     public var body: some View {
         let hasStatus = showProgress || showBattery || showTime

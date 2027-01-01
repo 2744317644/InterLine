@@ -3,7 +3,11 @@ import UIKit
 
 /// 阅读期间的屏幕亮度：独立亮度生效时套用保存值并在退出、切后台或切回跟随时恢复系统原值。
 public struct ReadingBrightness: ViewModifier {
-    @AppConfig(AppConfigKeys.readingBrightness) private var stored
+    @Environment(AppConfigStore.self) private var config
+    private var stored: Double {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.readingBrightness] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.readingBrightness] = newValue } }
+    }
     @Environment(\.scenePhase) private var scenePhase
     @State private var previous: CGFloat?
 
@@ -60,7 +64,11 @@ public struct ReadingBrightness: ViewModifier {
 
 /// 阅读期间锁定竖屏；退出阅读后恢复系统方向。
 public struct ReadingOrientationLock: ViewModifier {
-    @AppConfig(AppConfigKeys.readingLockPortrait) private var lockPortrait
+    @Environment(AppConfigStore.self) private var config
+    private var lockPortrait: Bool {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.readingLockPortrait] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.readingLockPortrait] = newValue } }
+    }
 
     public func body(content: Content) -> some View {
         content
@@ -90,7 +98,11 @@ extension View {
 /// 二级设置页中的屏幕亮度控制：支持「跟随系统亮度」开关与独立亮度滑杆联动。
 public struct ReadingBrightnessControls: View {
     public var livePreview = true
-    @AppConfig(AppConfigKeys.readingBrightness) private var stored
+    @Environment(AppConfigStore.self) private var config
+    private var stored: Double {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.readingBrightness] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.readingBrightness] = newValue } }
+    }
 
     private var followSystemBinding: Binding<Bool> {
         Binding(
@@ -122,7 +134,11 @@ public struct ReadingBrightnessControls: View {
 /// 亮度滑杆：跟随系统时显示系统当前亮度，拖动后自动切换并记住独立阅读亮度。
 public struct ReadingBrightnessRow: View {
     public var livePreview = true
-    @AppConfig(AppConfigKeys.readingBrightness) private var stored
+    @Environment(AppConfigStore.self) private var config
+    private var stored: Double {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.readingBrightness] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.readingBrightness] = newValue } }
+    }
     @State private var value: Double = 0.5
     @State private var isDragging = false
 
@@ -193,10 +209,14 @@ public struct ReadingBrightnessRow: View {
 }
 
 public struct ReadingPortraitLockToggle: View {
-    @AppConfig(AppConfigKeys.readingLockPortrait) private var lockPortrait
+    @Environment(AppConfigStore.self) private var config
+    private var lockPortrait: Bool {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.readingLockPortrait] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.readingLockPortrait] = newValue } }
+    }
 
     public var body: some View {
-        Toggle("阅读时锁定竖屏", isOn: $lockPortrait)
+        Toggle("阅读时锁定竖屏", isOn: config.binding(AppConfigKeys.readingLockPortrait))
     }
 
     public init() {

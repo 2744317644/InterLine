@@ -23,7 +23,11 @@ struct BookReaderDestination: View {
 /// 关闭时直接以 `.fullScreenCover` 进入沉浸阅读器；无论哪种方式进入，退出阅读都直接回到当前书架/文件夹。
 private struct BookOpenPresenterModifier: ViewModifier {
     @Binding var selectedBook: Book?
-    @AppConfig(AppConfigKeys.libraryDetailOnOpen) private var detailOnOpen
+    @Environment(AppConfigStore.self) private var config
+    private var detailOnOpen: Bool {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.libraryDetailOnOpen] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.libraryDetailOnOpen] = newValue } }
+    }
 
     private var sheetBook: Binding<Book?> {
         Binding(

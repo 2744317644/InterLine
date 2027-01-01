@@ -178,9 +178,4 @@ public final class AppConfigStore {
     }
 }
 
-public extension AppConfigStore {
-    /// 应用运行期共享实例：视图层 `@AppConfig` 与 `AppDependencies` 默认都指向它（`UserDefaults.standard`），
-    /// 保证「写入方」与「观察方」是同一个可观察实例。
-    static let shared = AppConfigStore()
-}
 

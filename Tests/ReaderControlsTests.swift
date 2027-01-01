@@ -29,6 +29,7 @@ final class ReaderControlsTests: XCTestCase {
                 let sample = PanelFixture(dark: dark, category: category)
                     .environmentObject(store)
                     .environmentObject(ReaderInteractionStore())
+                    .environment(AppConfigStore())
                 let host = UIHostingController(rootView: sample)
                 let window = UIWindow(windowScene: scene)
                 window.rootViewController = host

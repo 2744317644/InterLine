@@ -3,11 +3,15 @@ import InterLineCore
 
 /// 系列详情页的排序菜单。
 struct ShelfSortMenu: View {
-    @AppConfig(AppConfigKeys.shelfSort) private var sort
+    @Environment(AppConfigStore.self) private var config
+    private var sort: ShelfSort {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.shelfSort] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.shelfSort] = newValue } }
+    }
 
     var body: some View {
         Menu {
-            Picker("排序方式", selection: $sort) {
+            Picker("排序方式", selection: config.binding(AppConfigKeys.shelfSort)) {
                 ForEach(ShelfSort.allCases) { item in Text(item.rawValue).tag(item) }
             }
         } label: {
@@ -21,19 +25,29 @@ struct ShelfSortMenu: View {
 
 /// 书架导航栏「更多」菜单：收纳排序、阅读状态筛选与布局。
 struct ShelfMoreMenu: View {
-    @AppConfig(AppConfigKeys.shelfSort) private var sort
-    @AppConfig(AppConfigKeys.shelfFilter) private var filter
-    @AppConfig(AppConfigKeys.shelfStyle) private var style
+    @Environment(AppConfigStore.self) private var config
+    private var sort: ShelfSort {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.shelfSort] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.shelfSort] = newValue } }
+    }
+    private var filter: ShelfReadingFilter {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.shelfFilter] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.shelfFilter] = newValue } }
+    }
+    private var style: String {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.shelfStyle] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.shelfStyle] = newValue } }
+    }
 
     var body: some View {
         Menu {
-            Picker("排序方式", selection: $sort) {
+            Picker("排序方式", selection: config.binding(AppConfigKeys.shelfSort)) {
                 ForEach(ShelfSort.allCases) { item in Text(item.rawValue).tag(item) }
             }
-            Picker("阅读状态", selection: $filter) {
+            Picker("阅读状态", selection: config.binding(AppConfigKeys.shelfFilter)) {
                 ForEach(ShelfReadingFilter.allCases) { item in Text(item.rawValue).tag(item) }
             }
-            Picker("布局", selection: $style) {
+            Picker("布局", selection: config.binding(AppConfigKeys.shelfStyle)) {
                 ForEach(["紧凑", "标准", "大图", "列表"], id: \.self) { Text($0) }
             }
         } label: {
@@ -51,8 +65,15 @@ struct ShelfMoreMenu: View {
 struct ShelfStatusBar: View {
     let resultCount: Int
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @AppConfig(AppConfigKeys.shelfSort) private var sort
-    @AppConfig(AppConfigKeys.shelfFilter) private var filter
+    @Environment(AppConfigStore.self) private var config
+    private var sort: ShelfSort {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.shelfSort] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.shelfSort] = newValue } }
+    }
+    private var filter: ShelfReadingFilter {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.shelfFilter] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.shelfFilter] = newValue } }
+    }
 
     var body: some View {
         HStack(spacing: 8) {

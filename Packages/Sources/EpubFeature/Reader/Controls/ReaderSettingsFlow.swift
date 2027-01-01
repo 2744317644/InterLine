@@ -43,8 +43,15 @@ public enum ReaderSettingsResetKind {
 /// 阅读界面一级原生 Menu 按钮：依托系统原生 Menu（iOS 26 无箭头 Liquid Glass 原地变形展开），点击「阅读设置」立即弹出二级面板。
 public struct ReaderQuickMenu: View {
     @ObservedObject public var store: ReaderSettingsStore
-    @AppConfig(AppConfigKeys.readingLockPortrait) private var lockPortrait
-    @AppConfig(AppConfigKeys.readingAwake) private var awake
+    @Environment(AppConfigStore.self) private var config
+    private var lockPortrait: Bool {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.readingLockPortrait] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.readingLockPortrait] = newValue } }
+    }
+    private var awake: Bool {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.readingAwake] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.readingAwake] = newValue } }
+    }
     public let onOpenSettings: () -> Void
 
     public var body: some View {
@@ -63,10 +70,10 @@ public struct ReaderQuickMenu: View {
                         systemImage: "timer"
                     )
                 }
-                Toggle(isOn: $lockPortrait) {
+                Toggle(isOn: config.binding(AppConfigKeys.readingLockPortrait)) {
                     Label("锁定竖屏", systemImage: "lock.rotation")
                 }
-                Toggle(isOn: $awake) {
+                Toggle(isOn: config.binding(AppConfigKeys.readingAwake)) {
                     Label("保持常亮", systemImage: "sun.max")
                 }
             }
@@ -106,7 +113,11 @@ public struct ReaderSettingsFlow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
-    @AppConfig(AppConfigKeys.readingBrightness) private var storedBrightness
+    @Environment(AppConfigStore.self) private var config
+    private var storedBrightness: Double {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.readingBrightness] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.readingBrightness] = newValue } }
+    }
     @State private var brightnessValue: Double = 0.5
     @State private var isDraggingBrightness = false
     @State private var fontSizeTick = 0

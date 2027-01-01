@@ -16,9 +16,19 @@ struct RootTabView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var webdav: WebDAVStore
     @EnvironmentObject private var cloud: CloudDriveStore
-    @AppConfig(AppConfigKeys.appTheme) private var theme
-    @AppConfig(AppConfigKeys.appTint) private var tint
-    @AppConfig(AppConfigKeys.appHaptics) private var hapticsEnabled
+    @Environment(AppConfigStore.self) private var config
+    private var theme: String {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.appTheme] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.appTheme] = newValue } }
+    }
+    private var tint: String {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.appTint] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.appTint] = newValue } }
+    }
+    private var hapticsEnabled: Bool {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.appHaptics] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.appHaptics] = newValue } }
+    }
     @State private var selectedTab: RootTab = .library
     @StateObject private var shelf = ShelfModel()
     @StateObject private var pendingDeletion = PendingDeletion()

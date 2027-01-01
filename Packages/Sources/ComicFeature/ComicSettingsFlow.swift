@@ -18,8 +18,15 @@ public struct ComicQuickMenu: View {
     @ObservedObject public var settingsStore: ComicSettingsStore
     public var compact = false
     public var icon = "ellipsis"
-    @AppConfig(AppConfigKeys.readingLockPortrait) private var lockPortrait
-    @AppConfig(AppConfigKeys.readingAwake) private var awake
+    @Environment(AppConfigStore.self) private var config
+    private var lockPortrait: Bool {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.readingLockPortrait] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.readingLockPortrait] = newValue } }
+    }
+    private var awake: Bool {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.readingAwake] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.readingAwake] = newValue } }
+    }
     public let onOpenSettings: () -> Void
 
     private var settings: ComicReaderSettings { settingsStore.settings }
@@ -61,10 +68,10 @@ public struct ComicQuickMenu: View {
                     systemImage: "timer"
                 )
             }
-            Toggle(isOn: $lockPortrait) {
+            Toggle(isOn: config.binding(AppConfigKeys.readingLockPortrait)) {
                 Label("锁定竖屏", systemImage: "lock.rotation")
             }
-            Toggle(isOn: $awake) {
+            Toggle(isOn: config.binding(AppConfigKeys.readingAwake)) {
                 Label("保持常亮", systemImage: "sun.max")
             }
         }
@@ -109,7 +116,11 @@ public struct ComicSettingsFlow: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
-    @AppConfig(AppConfigKeys.readingBrightness) private var storedBrightness
+    @Environment(AppConfigStore.self) private var config
+    private var storedBrightness: Double {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.readingBrightness] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.readingBrightness] = newValue } }
+    }
     @State private var brightnessValue: Double = 0.5
     @State private var isDraggingBrightness = false
     @State private var backgroundTapTick = 0
@@ -512,10 +523,23 @@ private struct ComicCustomizeSettingsView: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.readingPanelRow) private var panelRow
-    @AppConfig(AppConfigKeys.comicAutoDouble) private var autoDouble
-    @AppConfig(AppConfigKeys.comicDoubleTapZoom) private var doubleTapZoom
-    @AppConfig(AppConfigKeys.comicZoom) private var zoom
-    @AppConfig(AppConfigKeys.comicFit) private var fit
+    @Environment(AppConfigStore.self) private var config
+    private var autoDouble: Bool {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.comicAutoDouble] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.comicAutoDouble] = newValue } }
+    }
+    private var doubleTapZoom: Bool {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.comicDoubleTapZoom] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.comicDoubleTapZoom] = newValue } }
+    }
+    private var zoom: Double {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.comicZoom] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.comicZoom] = newValue } }
+    }
+    private var fit: String {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.comicFit] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.comicFit] = newValue } }
+    }
 
     @State private var initialSettings: ComicReaderSettings?
     @State private var initialIndependent: Bool?
@@ -560,7 +584,7 @@ private struct ComicCustomizeSettingsView: View {
                 .tint(.green)
 
                 if settings.layout == .single {
-                    Picker(selection: $fit) {
+                    Picker(selection: config.binding(AppConfigKeys.comicFit)) {
                         ForEach(["完整显示", "适宽", "适高"], id: \.self) { Text($0) }
                     } label: {
                         Label("单页适配", systemImage: "arrow.up.left.and.arrow.down.right")
@@ -569,13 +593,13 @@ private struct ComicCustomizeSettingsView: View {
                 }
 
                 if settings.layout != .doublePage {
-                    Toggle(isOn: $doubleTapZoom) {
+                    Toggle(isOn: config.binding(AppConfigKeys.comicDoubleTapZoom)) {
                         Label("双击放大", systemImage: "plus.magnifyingglass")
                     }
                     .tint(.green)
 
                     if doubleTapZoom {
-                        Stepper(value: $zoom, in: 1.5...4, step: 0.5) {
+                        Stepper(value: config.binding(AppConfigKeys.comicZoom), in: 1.5...4, step: 0.5) {
                             Label("放大倍数 \(zoom.formatted())×", systemImage: "magnifyingglass")
                         }
                         .appSensoryFeedback(.selection, trigger: zoom)
@@ -596,7 +620,7 @@ private struct ComicCustomizeSettingsView: View {
                     .tint(.green)
 
                     if settings.layout == .single {
-                        Toggle(isOn: $autoDouble) {
+                        Toggle(isOn: config.binding(AppConfigKeys.comicAutoDouble)) {
                             Label("横屏自动双页", systemImage: "rectangle.split.2x1")
                         }
                         .tint(.green)

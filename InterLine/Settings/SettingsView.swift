@@ -166,8 +166,15 @@ private struct DisplayAppearanceSettings: View {
     @EnvironmentObject private var highRefresh: HighRefreshManager
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @AppConfig(AppConfigKeys.appTheme) private var theme
-    @AppConfig(AppConfigKeys.appTint) private var tint
+    @Environment(AppConfigStore.self) private var config
+    private var theme: String {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.appTheme] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.appTheme] = newValue } }
+    }
+    private var tint: String {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.appTint] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.appTint] = newValue } }
+    }
     @State private var appearanceTapTick = 0
 
     private var isAutomatic: Binding<Bool> {
@@ -306,17 +313,36 @@ private struct DisplayAppearanceSettings: View {
 // MARK: - 书架设置
 
 private struct ShelfSettingsView: View {
-    @AppConfig(AppConfigKeys.shelfStyle) private var style
-    @AppConfig(AppConfigKeys.shelfLastReadCard) private var lastReadCard
-    @AppConfig(AppConfigKeys.shelfShowFormatBadge) private var showFormatBadge
-    @AppConfig(AppConfigKeys.shelfShowProgressBadge) private var showProgressBadge
-    @AppConfig(AppConfigKeys.shelfRotateFolderCover) private var rotateFolderCover
-    @AppConfig(AppConfigKeys.libraryDetailOnOpen) private var detailOnOpen
+    @Environment(AppConfigStore.self) private var config
+    private var style: String {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.shelfStyle] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.shelfStyle] = newValue } }
+    }
+    private var lastReadCard: Bool {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.shelfLastReadCard] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.shelfLastReadCard] = newValue } }
+    }
+    private var showFormatBadge: Bool {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.shelfShowFormatBadge] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.shelfShowFormatBadge] = newValue } }
+    }
+    private var showProgressBadge: Bool {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.shelfShowProgressBadge] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.shelfShowProgressBadge] = newValue } }
+    }
+    private var rotateFolderCover: Bool {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.shelfRotateFolderCover] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.shelfRotateFolderCover] = newValue } }
+    }
+    private var detailOnOpen: Bool {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.libraryDetailOnOpen] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.libraryDetailOnOpen] = newValue } }
+    }
 
     var body: some View {
         Form {
             Section {
-                Picker("书架布局", selection: $style) {
+                Picker("书架布局", selection: config.binding(AppConfigKeys.shelfStyle)) {
                     ForEach(["紧凑", "标准", "大图", "列表"], id: \.self) { Text($0) }
                 }
                 .pickerStyle(.segmented)
@@ -328,11 +354,11 @@ private struct ShelfSettingsView: View {
             }
 
             Section {
-                Toggle("显示上次阅读卡片", isOn: $lastReadCard)
-                Toggle("文件夹封面自动轮换", isOn: $rotateFolderCover)
-                Toggle("封面格式角标", isOn: $showFormatBadge)
-                Toggle("封面百分比角标", isOn: $showProgressBadge)
-                Toggle("打开书籍时先显示详情页", isOn: $detailOnOpen)
+                Toggle("显示上次阅读卡片", isOn: config.binding(AppConfigKeys.shelfLastReadCard))
+                Toggle("文件夹封面自动轮换", isOn: config.binding(AppConfigKeys.shelfRotateFolderCover))
+                Toggle("封面格式角标", isOn: config.binding(AppConfigKeys.shelfShowFormatBadge))
+                Toggle("封面百分比角标", isOn: config.binding(AppConfigKeys.shelfShowProgressBadge))
+                Toggle("打开书籍时先显示详情页", isOn: config.binding(AppConfigKeys.libraryDetailOnOpen))
             } header: {
                 Text("显示内容")
             } footer: {
@@ -348,10 +374,23 @@ private struct ShelfSettingsView: View {
 
 private struct GesturesAndActionsSettings: View {
     @EnvironmentObject private var interaction: ReaderInteractionStore
-    @AppConfig(AppConfigKeys.readingAwake) private var awake
-    @AppConfig(AppConfigKeys.readingEdge) private var edge
-    @AppConfig(AppConfigKeys.readingVolumeKeys) private var volumeKeys
-    @AppConfig(AppConfigKeys.appHaptics) private var haptics
+    @Environment(AppConfigStore.self) private var config
+    private var awake: Bool {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.readingAwake] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.readingAwake] = newValue } }
+    }
+    private var edge: Double {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.readingEdge] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.readingEdge] = newValue } }
+    }
+    private var volumeKeys: Bool {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.readingVolumeKeys] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.readingVolumeKeys] = newValue } }
+    }
+    private var haptics: Bool {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.appHaptics] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.appHaptics] = newValue } }
+    }
 
     var body: some View {
         Form {
@@ -374,7 +413,7 @@ private struct GesturesAndActionsSettings: View {
                         .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 12))
                     }
                     .frame(height: 50)
-                    Slider(value: $edge, in: 0.15...0.4, step: 0.05)
+                    Slider(value: config.binding(AppConfigKeys.readingEdge), in: 0.15...0.4, step: 0.05)
                         .appSliderBoundaryHaptics(value: edge, in: 0.15...0.4)
                     Text("左右各 \(Int((edge * 100).rounded()))%，电子书与漫画分页阅读时生效。")
                         .foregroundStyle(.secondary)
@@ -399,7 +438,7 @@ private struct GesturesAndActionsSettings: View {
             }
 
             Section {
-                Toggle("音量键翻页", isOn: $volumeKeys)
+                Toggle("音量键翻页", isOn: config.binding(AppConfigKeys.readingVolumeKeys))
             } header: {
                 Text("实体按键")
             } footer: {
@@ -407,12 +446,12 @@ private struct GesturesAndActionsSettings: View {
             }
 
             Section("屏幕") {
-                Toggle("阅读时保持屏幕常亮", isOn: $awake)
+                Toggle("阅读时保持屏幕常亮", isOn: config.binding(AppConfigKeys.readingAwake))
                 ReadingPortraitLockToggle()
             }
 
             Section {
-                Toggle("触觉反馈", isOn: $haptics)
+                Toggle("触觉反馈", isOn: config.binding(AppConfigKeys.appHaptics))
             } header: {
                 Text("反馈")
             } footer: {
@@ -441,7 +480,11 @@ private struct ComicTapZoneDetailView: View {
 // MARK: - 每日阅读目标
 
 private struct ReadingGoalSettingsView: View {
-    @AppConfig(AppConfigKeys.dailyGoalMinutes) private var dailyGoalMinutes
+    @Environment(AppConfigStore.self) private var config
+    private var dailyGoalMinutes: Int {
+        get { MainActor.assumeIsolated { config[AppConfigKeys.dailyGoalMinutes] } }
+        nonmutating set { MainActor.assumeIsolated { config[AppConfigKeys.dailyGoalMinutes] = newValue } }
+    }
     private let presets = [15, 30, 45, 60]
 
     private var dailyGoalEnabled: Binding<Bool> {
@@ -458,7 +501,7 @@ private struct ReadingGoalSettingsView: View {
             Section {
                 Toggle("开启每日阅读目标", isOn: dailyGoalEnabled)
                 if dailyGoalMinutes > 0 {
-                    Stepper(value: $dailyGoalMinutes, in: 5...240, step: 5) {
+                    Stepper(value: config.binding(AppConfigKeys.dailyGoalMinutes), in: 5...240, step: 5) {
                         LabeledContent("每日目标", value: "\(dailyGoalMinutes) 分钟")
                     }
                     HStack(spacing: 8) {
