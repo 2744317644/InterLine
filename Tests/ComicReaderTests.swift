@@ -229,6 +229,50 @@ final class ComicReaderTests: XCTestCase {
         XCTAssertTrue(ImportDiagnostics.reason(for: error).contains("全部无法解码"))
         XCTAssertTrue(ImportDiagnostics.detail(for: error)?.contains("超过单页上限") == true)
     }
+    /// CR-506：累计写出总预算与页数上限超限时终止提取，并清理已写出的缓存目录。
+    func testCumulativeExtractionBudgetAndPageLimitAbortWithoutLeavingCache() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appendingPathComponent("comic.epub")
+        try EPUBFixture.write(at: file, deflate: false)
+        let singlePageBytes = max(EPUBFixture.png.count, EPUBFixture.pngA.count)
+
+        // 总量预算只够写出一页：fixture 有 3 页（B、A、B），第二页触发累计上限。
+        let cache = root.appendingPathComponent("cache-total", isDirectory: true)
+        let totalBudget = EPUBImageExtractor.Budget(
+            maxSingleEntryBytes: 32 * 1024 * 1024,
+            maxExtractedPages: 3000,
+            maxTotalWrittenBytes: singlePageBytes + 1
+        )
+        do {
+            _ = try EPUBImageExtractor.extractImages(from: file, cacheDirectory: cache, budget: totalBudget)
+            XCTFail("累计写出超限应抛出解析错误")
+        } catch let error as EPUBComicError {
+            guard case .noImages(.resourceLimitExceeded(let reason)) = error else {
+                return XCTFail("应为 resourceLimitExceeded，实际 \(error)")
+            }
+            XCTAssertTrue(reason.contains("累计写出超过上限"))
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: cache.path), "超限后应清理已写出的缓存图片")
+
+        // 页数上限：fixture 共 3 页，上限 2 应在写出任何文件前拒绝。
+        let pageCache = root.appendingPathComponent("cache-pages", isDirectory: true)
+        let pageBudget = EPUBImageExtractor.Budget(
+            maxSingleEntryBytes: 32 * 1024 * 1024,
+            maxExtractedPages: 2,
+            maxTotalWrittenBytes: 1 * 1024 * 1024 * 1024
+        )
+        do {
+            _ = try EPUBImageExtractor.extractImages(from: file, cacheDirectory: pageCache, budget: pageBudget)
+            XCTFail("页数超限应抛出解析错误")
+        } catch let error as EPUBComicError {
+            guard case .noImages(.resourceLimitExceeded(let reason)) = error else {
+                return XCTFail("应为 resourceLimitExceeded，实际 \(error)")
+            }
+            XCTAssertTrue(reason.contains("页数超过上限 2"))
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: pageCache.path))
+    }
     func testValidFixtureStillExtractsEveryPage() throws {
         let root = try makeRoot()
         defer { try? FileManager.default.removeItem(at: root) }

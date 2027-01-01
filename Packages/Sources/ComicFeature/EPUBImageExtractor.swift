@@ -122,9 +122,14 @@ public enum EPUBComicError: ImportDiagnosticError {
 /// 纯 Swift ZIP 解析（仅系统 Compression 框架），把 EPUB 内的图片按书内顺序解压到缓存目录。
 public enum EPUBImageExtractor {
     /// 解析与提取的资源上限：防止重复引用/重复落盘把几百 KB 的 EPUB 放大成 TB 级缓存。
-    private static let maxSingleEntryBytes = 32 * 1024 * 1024
-    private static let maxExtractedPages = 3000
-    private static let maxTotalWrittenBytes = 1 * 1024 * 1024 * 1024
+    /// 默认值用于生产；测试可通过 `extractImages(from:cacheDirectory:budget:)` 注入更小的上限验证累计预算分支。
+    struct Budget {
+        var maxSingleEntryBytes = 32 * 1024 * 1024
+        var maxExtractedPages = 3000
+        var maxTotalWrittenBytes = 1 * 1024 * 1024 * 1024
+        static let `default` = Budget()
+    }
+
     private static let maxDecodablePixelArea: Double = 64_000_000
 
     private struct ZipEntry {
@@ -189,6 +194,14 @@ public enum EPUBImageExtractor {
     }
 
     public static func extractImages(from fileURL: URL, cacheDirectory: URL) throws -> (pages: [URL], cover: Data?) {
+        try extractImages(from: fileURL, cacheDirectory: cacheDirectory, budget: .default)
+    }
+
+    static func extractImages(
+        from fileURL: URL,
+        cacheDirectory: URL,
+        budget: Budget
+    ) throws -> (pages: [URL], cover: Data?) {
         let data = try Data(contentsOf: fileURL, options: .mappedIfSafe)
         let entries = try readCentralDirectory(data)
         let lookup = Dictionary(
@@ -222,8 +235,8 @@ public enum EPUBImageExtractor {
                 sampleNames: Array(lookup.keys.sorted().prefix(5))
                 ))
         }
-        guard images.count <= maxExtractedPages else {
-            throw EPUBComicError.noImages(.resourceLimitExceeded(reason: "图片页数超过上限 \(maxExtractedPages)"))
+        guard images.count <= budget.maxExtractedPages else {
+            throw EPUBComicError.noImages(.resourceLimitExceeded(reason: "图片页数超过上限 \(budget.maxExtractedPages)"))
         }
         try FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
         var urls: [URL] = []
@@ -235,12 +248,12 @@ public enum EPUBImageExtractor {
                 try Task.checkCancellation()
                 try autoreleasepool {
                     guard let entry = lookup[name] else { return }
-                    switch extractEntry(entry, from: data) {
+                    switch extractEntry(entry, from: data, maxSingleEntryBytes: budget.maxSingleEntryBytes) {
                     case .success(let bytes) where isDecodableImage(bytes):
-                        guard urls.count < maxExtractedPages,
-                              writtenBytes + bytes.count <= maxTotalWrittenBytes else {
+                        guard urls.count < budget.maxExtractedPages,
+                              writtenBytes + bytes.count <= budget.maxTotalWrittenBytes else {
                             throw EPUBComicError.noImages(.resourceLimitExceeded(
-                                reason: "累计写出超过上限 \(maxTotalWrittenBytes / (1024 * 1024)) MB 或页数超过 \(maxExtractedPages)"
+                                reason: "累计写出超过上限 \(budget.maxTotalWrittenBytes / (1024 * 1024)) MB 或页数超过 \(budget.maxExtractedPages)"
                             ))
                         }
                         pageNumber += 1
@@ -271,8 +284,8 @@ public enum EPUBImageExtractor {
             .flatMap { lookup[$0] }
             .flatMap { entry -> Data? in
                 autoreleasepool {
-                    guard entry.uncompressedSize <= maxSingleEntryBytes,
-                          let bytes = extract(entry: entry, from: data),
+                    guard entry.uncompressedSize <= budget.maxSingleEntryBytes,
+                          let bytes = extract(entry: entry, from: data, maxSingleEntryBytes: budget.maxSingleEntryBytes),
                           isDecodableImage(bytes) else { return nil }
                     return bytes
                 }
@@ -442,12 +455,20 @@ public enum EPUBImageExtractor {
         data.map { String(format: "%02X", Int($0)) }.joined(separator: " ")
     }
 
-    private static func extract(entry: ZipEntry, from data: Data) -> Data? {
-        if case .success(let bytes) = extractEntry(entry, from: data) { return bytes }
+    private static func extract(
+        entry: ZipEntry,
+        from data: Data,
+        maxSingleEntryBytes: Int = Budget.default.maxSingleEntryBytes
+    ) -> Data? {
+        if case .success(let bytes) = extractEntry(entry, from: data, maxSingleEntryBytes: maxSingleEntryBytes) { return bytes }
         return nil
     }
 
-    private static func extractEntry(_ entry: ZipEntry, from data: Data) -> Result<Data, EntryFailure> {
+    private static func extractEntry(
+        _ entry: ZipEntry,
+        from data: Data,
+        maxSingleEntryBytes: Int
+    ) -> Result<Data, EntryFailure> {
         guard entry.uncompressedSize <= maxSingleEntryBytes else {
             return .failure(.tooLarge(declaredSize: entry.uncompressedSize))
         }
