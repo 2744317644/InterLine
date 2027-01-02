@@ -635,8 +635,7 @@ public actor AliyunPanClient: CloudDriveClient {
         if let refreshTask {
             return try await refreshTask.value
         }
-        guard let session = store.session(for: .aliyun),
-              let refreshToken = session.refreshToken, !refreshToken.isEmpty else {
+        guard let refreshToken = store.session(for: .aliyun)?.refreshToken, !refreshToken.isEmpty else {
             if let current = store.session(for: .aliyun) {
                 store.clearSession(for: .aliyun, ifMatchingAccessToken: current.accessToken)
             }
@@ -646,7 +645,7 @@ public actor AliyunPanClient: CloudDriveClient {
         let task = Task<String, Error> { [weak self] in
             try await CloudTokenRefreshHub.shared.refresh(key: key) { [weak self] in
                 guard let self else { throw CloudDriveError.authorizationRequired }
-                return try await self.performRefresh(session: session, refreshToken: refreshToken)
+                return try await self.performRefresh(forceRefresh: forceRefresh, failedToken: failedToken)
             }
         }
         refreshTask = task
@@ -654,7 +653,18 @@ public actor AliyunPanClient: CloudDriveClient {
         return try await task.value
     }
 
-    private func performRefresh(session: CloudSession, refreshToken: String) async throws -> String {
+    private func performRefresh(forceRefresh: Bool, failedToken: String?) async throws -> String {
+        if let current = store.session(for: .aliyun), !current.accessToken.isEmpty, !current.isExpired(at: now()) {
+            if !forceRefresh || failedToken == nil || current.accessToken != failedToken {
+                return current.accessToken
+            }
+        }
+        guard let refreshToken = store.session(for: .aliyun)?.refreshToken, !refreshToken.isEmpty else {
+            if let current = store.session(for: .aliyun) {
+                store.clearSession(for: .aliyun, ifMatchingAccessToken: current.accessToken)
+            }
+            throw CloudDriveError.authorizationRequired
+        }
         let trimmed = credentials.trimmed
         guard !trimmed.clientId.isEmpty else { throw CloudDriveError.notConfigured }
         do {

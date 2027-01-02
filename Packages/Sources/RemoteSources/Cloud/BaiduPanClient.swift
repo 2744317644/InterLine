@@ -578,7 +578,7 @@ public actor BaiduPanClient: CloudDriveClient {
         let task = Task<String, Error> { [weak self] in
             try await CloudTokenRefreshHub.shared.refresh(key: key) { [weak self] in
                 guard let self else { throw CloudDriveError.authorizationRequired }
-                return try await self.performRefresh(session: session)
+                return try await self.performRefresh(forceRefresh: forceRefresh, failedToken: failedToken)
             }
         }
         refreshTask = task
@@ -586,9 +586,17 @@ public actor BaiduPanClient: CloudDriveClient {
         return try await task.value
     }
 
-    private func performRefresh(session: CloudSession) async throws -> String {
-        guard let refreshToken = session.refreshToken, !refreshToken.isEmpty else {
-            store.clearSession(for: .baidu, ifMatchingRefreshToken: session.refreshToken)
+    private func performRefresh(forceRefresh: Bool, failedToken: String?) async throws -> String {
+        if let current = store.session(for: .baidu), !current.accessToken.isEmpty, !current.isExpired(at: now()) {
+            if !forceRefresh || failedToken == nil || current.accessToken != failedToken {
+                return current.accessToken
+            }
+        }
+        guard let session = store.session(for: .baidu),
+              let refreshToken = session.refreshToken, !refreshToken.isEmpty else {
+            if let current = store.session(for: .baidu) {
+                store.clearSession(for: .baidu, ifMatchingAccessToken: current.accessToken)
+            }
             throw CloudDriveError.authorizationRequired
         }
         let request = try Self.refreshRequest(credentials: credentials, refreshToken: refreshToken)
