@@ -149,7 +149,7 @@ public final class ImageDirectoryComicPageSource: ComicPageSource, @unchecked Se
         guard index >= 0, index < fileURLs.count else { return nil }
         let limit = Self.thumbnailBucket(for: maxPixelSize)
         if let cached = cachedThumbnail(at: index, minPixelSize: limit) { return cached }
-        let key = thumbnailKey(index: index, bucket: limit)
+        let keyString = thumbnailKey(index: index, bucket: limit) as String
         let url = fileURLs[index]
         let operation = BlockOperation()
         // 大尺寸预览走独立高优先级，胶片条小图保持低优先级，互不阻塞。
@@ -168,7 +168,7 @@ public final class ImageDirectoryComicPageSource: ComicPageSource, @unchecked Se
                     }
                     let image = Self.downsample(url: url, maxPixelSize: limit)
                     if let image {
-                        self.thumbCache.setObject(image, forKey: key, cost: Self.cacheCost(of: image))
+                        self.thumbCache.setObject(image, forKey: keyString as NSString, cost: Self.cacheCost(of: image))
                     }
                     box.resume(returning: image)
                 }

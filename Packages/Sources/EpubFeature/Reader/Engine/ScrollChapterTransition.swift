@@ -84,10 +84,6 @@ public struct ScrollBoundaryMetrics: Equatable {
 // MARK: - 下滑阅读章尾上拉 / 章首下拉垂直切章
 
 extension ReaderViewModel {
-    private static var isScrollChapterHapticsEnabled: Bool {
-        UserDefaults.standard.object(forKey: AppConfigKeys.appHaptics.rawKey) as? Bool ?? AppConfigKeys.appHaptics.defaultValue
-    }
-
     /// 滚动模式下确保可见 WKWebView 始终允许纵向橡皮筋回弹（即便是不足一屏的扉页/插图章也能顺手拉动切章）。
     public func syncVerticalScrollBounceIfNeeded() {
         guard settingsStore.settings.scroll,
@@ -116,7 +112,7 @@ extension ReaderViewModel {
             syncVerticalScrollBounceIfNeeded()
             scrollPullBoundaryOriginY = nil
             if scrollChapterPull != nil { scrollChapterPull = nil }
-            if Self.isScrollChapterHapticsEnabled {
+            if hapticsEnabled {
                 scrollChapterHaptic.prepare()
             }
 
@@ -189,7 +185,7 @@ extension ReaderViewModel {
             if scrollChapterPull != nextState {
                 scrollChapterPull = nextState
             }
-            if !wasArmed, nextState?.armed == true, Self.isScrollChapterHapticsEnabled {
+            if !wasArmed, nextState?.armed == true, hapticsEnabled {
                 scrollChapterHaptic.impactOccurred(intensity: 0.7)
             }
 
@@ -359,7 +355,7 @@ extension ReaderViewModel {
             overlay.transform = CGAffineTransform(translationX: 0, y: shiftY)
         }
         scrollChapterTransitionAnimator = animator
-        await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+        _ = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
             scrollChapterTransitionContinuation = continuation
             animator.addCompletion { [weak self, weak overlay] _ in
                 MainActor.assumeIsolated {

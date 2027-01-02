@@ -1075,7 +1075,9 @@ private struct ComicPagedView: View {
             background: settings.resolvedBackground,
             pageTurnStyle: reduceMotion ? .none : settings.resolvedPageTurnStyle,
             edgeRatio: edge,
-            tapZones: interaction.comicLayout
+            tapZones: interaction.comicLayout,
+            hapticsEnabled: config[AppConfigKeys.appHaptics],
+            highRefreshEnabled: highRefresh.isEnabled
         )
     }
 

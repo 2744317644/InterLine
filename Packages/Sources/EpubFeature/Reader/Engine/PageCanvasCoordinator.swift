@@ -9,7 +9,7 @@ import InterLineCore
 /// 从 `ReaderViewModel` 抽离，独占管理全书章节路径规范化缓存、出版商彩底/黑底映射、
 /// 120Hz 翻页动画期间的底色推迟同步、视图树画布着色以及异步 JS 章节分页测量。
 @MainActor
-public final class PageCanvasCoordinator {
+final class PageCanvasCoordinator {
     /// 当前页面声明的整页装帧底色（如简介红底、扉页黑底），nil 表示使用主题默认画布色。
     public private(set) var currentBackground: PageCanvasBackground?
     private var pageBackgrounds: [String: PageCanvasBackground] = [:]

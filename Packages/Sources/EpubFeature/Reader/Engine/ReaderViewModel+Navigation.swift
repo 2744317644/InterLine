@@ -250,7 +250,6 @@ extension ReaderViewModel {
             return await turnPageWithSnapshotTransition(forward: forward, style: style, pace: pace)
         }
 
-        let options = NavigatorGoOptions(animated: shouldAnimate)
         if shouldAnimate {
             highRefresh?.pulse(reason: .pageTurnTransition, duration: 0.35)
         }

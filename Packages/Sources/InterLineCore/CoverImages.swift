@@ -54,12 +54,12 @@ public enum CoverImages {
             return (generations[hash] ?? 0, globalGeneration, id, task)
         }
         let image = await request.task.value
-        keyLock.lock()
-        if let entry = inFlight[key], entry.id == request.id {
-            inFlight.removeValue(forKey: key)
+        let stillValid: Bool = keyLock.withLock {
+            if let entry = inFlight[key], entry.id == request.id {
+                inFlight.removeValue(forKey: key)
+            }
+            return (generations[hash] ?? 0) == request.generation && globalGeneration == request.global
         }
-        let stillValid = (generations[hash] ?? 0) == request.generation && globalGeneration == request.global
-        keyLock.unlock()
         guard let image, !Task.isCancelled, stillValid else { return nil }
         // CR-352：cost 按实际解码像素（含封面真实高宽比）计费，而不是按请求的方形像素估算。
         let cost = image.cgImage.map { $0.width * $0.height * 4 } ?? (pixels * pixels * 4)

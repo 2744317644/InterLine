@@ -5,7 +5,7 @@ import InterLineCore
 /// 管理单槽覆盖待播队列、`PageTurnPaceTracker` 无级节奏跟踪、在途 `turnTask`
 /// 以及连点期间被合并的非关键 UI 状态刷新标记，确保「最后按下的那一刻就是最后一次翻页」。
 @MainActor
-public final class TurnQueueCoordinator {
+final class TurnQueueCoordinator {
     /// 连续点击翻页保留的最大待执行槽位数（单槽最新覆盖，杜绝停手拖尾积压）。
     public static let maxPendingTurns = 1
 

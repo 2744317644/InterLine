@@ -262,6 +262,16 @@ public final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
     }
 
     /// 订阅全局高刷开关状态（CR-223）：开关切换时立即重算画质档位并与 CADisplayLink 帧率同步。
+    public var highRefreshEnabled: Bool = true {
+        didSet {
+            guard highRefreshEnabled != oldValue else { return }
+            renderer.highRefreshEnabled = highRefreshEnabled
+            updateQualityProfile()
+        }
+    }
+    /// 触觉反馈开关由宿主注入（默认开启），避免引擎直读 `UserDefaults.standard`。
+    public var hapticsEnabled: Bool = AppConfigKeys.appHaptics.defaultValue
+
     public func bindHighRefresh(_ manager: HighRefreshManager?) {
         highRefreshCancellable = nil
         guard let manager else {
@@ -269,12 +279,14 @@ public final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
             updateQualityProfile()
             return
         }
-        highRefreshEnabledProvider = { [weak manager] in
-            manager?.isEnabled ?? CurlQualityProfile.isHighRefreshEnabledInDefaults
+        highRefreshEnabled = manager.isEnabled
+        highRefreshEnabledProvider = { [weak manager, weak self] in
+            manager?.isEnabled ?? self?.highRefreshEnabled ?? true
         }
         highRefreshCancellable = manager.$isEnabled
             .receive(on: RunLoop.main)
-            .sink { [weak self] _ in
+            .sink { [weak self] enabled in
+                self?.highRefreshEnabled = enabled
                 self?.updateQualityProfile()
             }
         updateQualityProfile()
@@ -284,7 +296,7 @@ public final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
         let profile = CurlQualityProfile.resolve(
             thermalState: ProcessInfo.processInfo.thermalState,
             isLowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled,
-            highRefreshEnabled: highRefreshEnabledProvider?() ?? CurlQualityProfile.isHighRefreshEnabledInDefaults,
+            highRefreshEnabled: highRefreshEnabledProvider?() ?? highRefreshEnabled,
             supportsSampleCount: { [weak self] in self?.renderer.supportsSampleCount($0) ?? ($0 == 1) }
         )
         guard renderer.qualityProfile != profile else { return }
@@ -839,10 +851,6 @@ public final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
         render()
     }
 
-    private static var isHapticsEnabled: Bool {
-        UserDefaults.standard.object(forKey: AppConfigKeys.appHaptics.rawKey) as? Bool ?? AppConfigKeys.appHaptics.defaultValue
-    }
-
     private func targetTexture(forward: Bool) -> MTLTexture? {
         forward ? nextTexture : previousTexture
     }
@@ -937,7 +945,7 @@ public final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
                     // 不做 6% 橡皮筋微掀，避免松手走兜底翻页前把页面从 6% 硬拉回 0 产生「被拉回一下」的卡顿感。
                     isBoundaryTug = !isMaskingLiveView
                     tugForward = forward
-                    if isBoundaryTug && Self.isHapticsEnabled { boundaryHaptic.prepare() }
+                    if isBoundaryTug && hapticsEnabled { boundaryHaptic.prepare() }
                 }
                 syncVisibility(renderIfRevealed: false)
             }
@@ -1031,7 +1039,7 @@ public final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
                     onFallbackSwipe?(logicalForward)
                 } else if progress > 0.005 {
                     // 边界橡皮筋轻拉松手：软弹簧回弹 + 轻触觉反馈（遵循全局 app.haptics 开关），不再硬切归零。
-                    if Self.isHapticsEnabled { boundaryHaptic.impactOccurred(intensity: 0.55) }
+                    if hapticsEnabled { boundaryHaptic.impactOccurred(intensity: 0.55) }
                     animation = .spring(target: 0, velocity: 0, stiffness: 320, commit: nil)
                     lastFrameTime = 0
                     resetAnimationStats()
@@ -1792,9 +1800,9 @@ public final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
     // MARK: - 测试钩子
 
     #if DEBUG
-    public var debugSlideCornerRadiusOverride: Float?
+    var debugSlideCornerRadiusOverride: Float?
     /// 离屏渲染单帧卷页画面（固定 400×800），供 CI 单测断言与截图导出。
-    public func debugRenderFrame(
+    func debugRenderFrame(
         progress: Float,
         forward: Bool = true,
         anchorYRatio: Float = 0.5,
@@ -1836,7 +1844,7 @@ public final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
     }
 
     /// 离屏渲染当前实时状态（包含双页退场叠层），用于 CI 单测验证叠页合成。
-    public func debugRenderCurrentFrame() -> UIImage? {
+    func debugRenderCurrentFrame() -> UIImage? {
         let width = 400, height = 800
         let size = SIMD2(Float(width), Float(height))
         guard let draws = resolveFrameDraws(size: size) else { return nil }
@@ -1849,7 +1857,7 @@ public final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
         )
     }
 
-    public func debugSimulateDragStart(forward: Bool) {
+    func debugSimulateDragStart(forward: Bool) {
         dragLocked = true
         curlForward = forward
         renderForward = forward
@@ -1857,13 +1865,13 @@ public final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
         syncVisibility(renderIfRevealed: false)
     }
 
-    public func debugSimulateDragCancel() {
+    func debugSimulateDragCancel() {
         dragLocked = false
         animation = .spring(target: 0, velocity: 0, stiffness: 220, commit: nil)
         syncVisibility(renderIfRevealed: false)
     }
 
-    public func debugSimulateCommittingSpring(forward: Bool, progress: Float = 0.6, vx: Float = 1.2) {
+    func debugSimulateCommittingSpring(forward: Bool, progress: Float = 0.6, vx: Float = 1.2) {
         dragLocked = false
         curlForward = forward
         renderForward = forward
@@ -1876,7 +1884,7 @@ public final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
 
     /// 按固定步长推进当前弹簧动画，返回是否在本次步进中落定（供单测验证收敛耗时与零超调）。
     @discardableResult
-    public func debugStepSpring(dt: Float = 1.0 / 120.0) -> Bool {
+    func debugStepSpring(dt: Float = 1.0 / 120.0) -> Bool {
         if !retiringSheets.isEmpty {
             advanceRetiringSheets(dt: dt)
         }
@@ -1886,7 +1894,7 @@ public final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
 
     /// 按固定步长推进当前定时翻页动画，返回是否在本次步进中交接或落定。
     @discardableResult
-    public func debugStepTimed(dt: Float = 1.0 / 120.0) -> Bool {
+    func debugStepTimed(dt: Float = 1.0 / 120.0) -> Bool {
         if !retiringSheets.isEmpty {
             advanceRetiringSheets(dt: dt)
         }
@@ -1903,7 +1911,7 @@ public final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
         )
     }
 
-    public func debugStepRetiring(dt: Float = 1.0 / 120.0) {
+    func debugStepRetiring(dt: Float = 1.0 / 120.0) {
         advanceRetiringSheets(dt: dt)
         if animation == nil && retiringSheets.isEmpty {
             stopDisplayLinkIfIdle()
@@ -1911,42 +1919,42 @@ public final class MetalCurlPager: NSObject, UIGestureRecognizerDelegate {
         }
     }
 
-    public func debugInterruptSpringWithNewDrag() {
+    func debugInterruptSpringWithNewDrag() {
         settleInFlightSpringForNewGesture()
     }
 
-    public var debugCurlForward: Bool? { curlForward }
-    public var debugProgress: Float { progress }
-    public var debugCurlTilt: Float { curlTilt }
-    public var debugIsBoundaryTug: Bool { isBoundaryTug }
-    public var debugHasRetiringSheet: Bool { !retiringSheets.isEmpty }
-    public var debugRetiringSheetCount: Int { retiringSheets.count }
-    public var debugRetiringProgress: Float? { retiringSheets.last?.progress }
-    public var debugRetiringTilt: Float? { retiringSheets.last?.tilt }
-    public var debugActiveBackBleed: Float { activeBackBleed }
-    public var debugActiveFrontBlank: Float { activeFrontBlank }
-    public var debugTargetFrontBlank: Float { targetFrontBlank }
-    public var debugRetiringBackBleed: Float? { retiringSheets.last?.backBleed }
-    public var debugRetiringFrontBlank: Float? { retiringSheets.last?.frontBlank }
-    public var debugHasPendingCurrent: Bool { hasPendingCurrent }
-    public var debugAnchorY: Float { curlAnchorY }
-    public var debugIsMetalHidden: Bool { metalView.isHidden }
-    public var debugPanGesture: UIPanGestureRecognizer { panGesture }
-    public var debugTimedRemainingDuration: Double? {
+    var debugCurlForward: Bool? { curlForward }
+    var debugProgress: Float { progress }
+    var debugCurlTilt: Float { curlTilt }
+    var debugIsBoundaryTug: Bool { isBoundaryTug }
+    var debugHasRetiringSheet: Bool { !retiringSheets.isEmpty }
+    var debugRetiringSheetCount: Int { retiringSheets.count }
+    var debugRetiringProgress: Float? { retiringSheets.last?.progress }
+    var debugRetiringTilt: Float? { retiringSheets.last?.tilt }
+    var debugActiveBackBleed: Float { activeBackBleed }
+    var debugActiveFrontBlank: Float { activeFrontBlank }
+    var debugTargetFrontBlank: Float { targetFrontBlank }
+    var debugRetiringBackBleed: Float? { retiringSheets.last?.backBleed }
+    var debugRetiringFrontBlank: Float? { retiringSheets.last?.frontBlank }
+    var debugHasPendingCurrent: Bool { hasPendingCurrent }
+    var debugAnchorY: Float { curlAnchorY }
+    var debugIsMetalHidden: Bool { metalView.isHidden }
+    var debugPanGesture: UIPanGestureRecognizer { panGesture }
+    var debugTimedRemainingDuration: Double? {
         guard case .timed(let elapsed, let duration, _, _, _) = animation else { return nil }
         return max(0, duration - elapsed)
     }
-    public var debugQualityProfile: CurlQualityProfile { renderer.qualityProfile }
-    public var debugIsBackgrounded: Bool { renderer.executionGuard.isBackgrounded }
-    public var debugPendingMipmapCount: Int { renderer.executionGuard.pendingMipmapCount }
-    public func debugSimulateBackground(_ backgrounded: Bool) {
+    var debugQualityProfile: CurlQualityProfile { renderer.qualityProfile }
+    var debugIsBackgrounded: Bool { renderer.executionGuard.isBackgrounded }
+    var debugPendingMipmapCount: Int { renderer.executionGuard.pendingMipmapCount }
+    func debugSimulateBackground(_ backgrounded: Bool) {
         if backgrounded {
             handleWillResignActive()
         } else {
             handleDidBecomeActive()
         }
     }
-    public func debugTryRenderInCurrentState() -> String? {
+    func debugTryRenderInCurrentState() -> String? {
         guard let draws = resolveFrameDraws(size: SIMD2(400, 800)) else { return "no render layers" }
         return renderer.render(
             to: metalView,

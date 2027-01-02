@@ -25,6 +25,8 @@ extension ReaderViewModel {
             pager.isRTL = navigator.presentation.readingProgression == .rtl
             pager.themePaperColor = themeCanvasUIColor
             pager.canvasColor = effectiveCanvasUIColor
+            pager.hapticsEnabled = hapticsEnabled
+            pager.highRefreshEnabled = highRefresh?.isEnabled ?? true
             if navigator.parent != nil, pager.hostController.parent === navigator.parent { return }
             removeCurlPager()
         }
@@ -37,6 +39,8 @@ extension ReaderViewModel {
         pager.isRTL = navigator.presentation.readingProgression == .rtl
         pager.themePaperColor = themeCanvasUIColor
         pager.canvasColor = effectiveCanvasUIColor
+        pager.hapticsEnabled = hapticsEnabled
+        pager.highRefreshEnabled = highRefresh?.isEnabled ?? true
         // 安装阶段处于 SwiftUI makeUIViewController 期间、视图尚未上窗，不能用强制提交截图
         // （会走临时窗口路径触发 UIKit 控制器层级检查异常导致闪退）；初始快照稍后由刷新任务重截。
         pager.setCurrent(view: nil)
@@ -432,7 +436,7 @@ extension ReaderViewModel {
     /// 动画结束（onCommitTurn 已触发并轮转）后应用预取结果：补位置状态并挂上下一侧邻居快照，
     /// 完成后才释放翻页串行化 continuation 与 Metal 遮罩，保证底层 WebView 已稳稳停在目标页，
     /// 且紧随其后的点击能直接开始下一次卷页。
-    public func finishCurlPrefetch(_ prefetch: CurlSyncCoordinator.Prefetch, pager: MetalCurlPager, generation: Int) {
+    func finishCurlPrefetch(_ prefetch: CurlSyncCoordinator.Prefetch, pager: MetalCurlPager, generation: Int) {
         Task { @MainActor [weak self] in
             let prefetchFinished = await CurlSyncCoordinator.waitForCompletion(of: prefetch.task, timeout: 3.0)
             guard let self else { return }

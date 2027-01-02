@@ -8,7 +8,7 @@ import CurlEngine
 /// 独占管理 20+ 个卷页并发字段（取消令牌 `captureToken`、翻页代次 `turnGeneration`、
 /// 程序化翻页票据 `turnTicket`、预取任务、遮罩守卫与退避自愈计数），消除 `ReaderViewModel` 超级对象内的隐式竞态状态。
 @MainActor
-public final class CurlSyncCoordinator {
+final class CurlSyncCoordinator {
     public final class Prefetch {
         public let forward: Bool
         public let token: Int

@@ -74,7 +74,7 @@ public enum ComicBackground: String, Codable, CaseIterable, Identifiable {
     }
 }
 
-public enum ComicImageQuality: String, Codable, CaseIterable, Identifiable {
+public enum ComicImageQuality: String, Codable, CaseIterable, Identifiable, Sendable {
     case standard, high
 
     public var id: String { rawValue }

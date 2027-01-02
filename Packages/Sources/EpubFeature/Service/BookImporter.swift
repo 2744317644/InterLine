@@ -48,7 +48,7 @@ public struct BookImporter {
             predicate: #Predicate { $0.fileHash == hash && $0.contentKind == "book" }
         )
         if let existing = try context.fetch(descriptor).first {
-            let format = existing.fileFormat ?? "epub"
+            let format = existing.fileFormat.isEmpty ? "epub" : existing.fileFormat
             try LibraryChanges.begin()
             defer { LibraryChanges.end() }
             let changed = try await files.installBook(stagedURL, hash: hash, format: format)

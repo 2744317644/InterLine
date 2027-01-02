@@ -406,62 +406,72 @@ public final class WebDAVStore: ObservableObject, ReadingSyncTriggering {
             )
 
             // 4. 将远端更新写回本机数据库；正在阅读的书跳过远端回写，避免覆盖阅读器当前定位。
-            for item in merged.localBookUpdates {
-                guard let book = bookByKey[item.key],
-                      !activeReadingBookIDs.contains(book.id) else { continue }
-                book.totalProgression = item.progress
-                book.currentPageIndex = item.page
-                book.pageCount = max(book.pageCount, item.count)
-                book.lastOpenedAt = item.openedAt
-                book.finishedAt = item.finishedAt
-                book.locatorJSON = item.locatorJSON
-                book.bookmarkData = item.bookmarkData
-                book.bookmarkTombstones = BookmarkSync.encodeTombstones(item.bookmarkTombstones ?? [:])
-                book.readingPreferences = item.readingPreferences
-                // 远端回写本机时保留远端进度时间，不刷新为当前时间。
-                book.progressUpdatedAt = item.progressUpdatedAt
-                updatedBooksCount += 1
+            // 若书架正在删除/导入/恢复备份，先礼貌等待锁释放，再用 LibraryChanges 互斥写库。
+            var waited = 0
+            while LibraryChanges.isBusy && waited < 60 {
+                try? await Task.sleep(for: .milliseconds(50))
+                waited += 1
             }
-
-            var localRecordBySlot: [String: ReadingRecord] = [:]
-            for record in localRecords {
-                guard let book = bookByID[record.bookID] else { continue }
-                let dayStamp = Int64(gregorian.startOfDay(for: record.day).timeIntervalSince1970)
-                let slot = "\(book.contentKind):\(book.fileHash)|\(dayStamp)"
-                if let existing = localRecordBySlot[slot] {
-                    if record.duration > existing.duration { localRecordBySlot[slot] = record }
-                } else {
-                    localRecordBySlot[slot] = record
+            if !merged.localBookUpdates.isEmpty || !merged.localRecordUpdates.isEmpty {
+                try LibraryChanges.begin()
+                defer { LibraryChanges.end() }
+                for item in merged.localBookUpdates {
+                    guard let book = bookByKey[item.key],
+                          !activeReadingBookIDs.contains(book.id) else { continue }
+                    book.totalProgression = item.progress
+                    book.currentPageIndex = item.page
+                    book.pageCount = max(book.pageCount, item.count)
+                    book.lastOpenedAt = item.openedAt
+                    book.finishedAt = item.finishedAt
+                    book.locatorJSON = item.locatorJSON
+                    book.bookmarkData = item.bookmarkData
+                    book.bookmarkTombstones = BookmarkSync.encodeTombstones(item.bookmarkTombstones ?? [:])
+                    book.readingPreferences = item.readingPreferences
+                    // 远端回写本机时保留远端进度时间，不刷新为当前时间。
+                    book.progressUpdatedAt = item.progressUpdatedAt
+                    updatedBooksCount += 1
                 }
-            }
-            for item in merged.localRecordUpdates {
-                guard let book = bookByKey[item.bookKey] else { continue }
-                let dayStamp = Int64(gregorian.startOfDay(for: item.day).timeIntervalSince1970)
-                let slot = "\(item.bookKey)|\(dayStamp)"
-                if let existing = localRecordBySlot[slot] {
-                    if item.duration > existing.duration + 0.5 {
-                        existing.duration = item.duration
-                        existing.updatedAt = max(existing.updatedAt, item.updatedAt)
+
+                var localRecordBySlot: [String: ReadingRecord] = [:]
+                for record in localRecords {
+                    guard let book = bookByID[record.bookID] else { continue }
+                    let dayStamp = Int64(gregorian.startOfDay(for: record.day).timeIntervalSince1970)
+                    let slot = "\(book.contentKind):\(book.fileHash)|\(dayStamp)"
+                    if let existing = localRecordBySlot[slot] {
+                        if record.duration > existing.duration { localRecordBySlot[slot] = record }
+                    } else {
+                        localRecordBySlot[slot] = record
+                    }
+                }
+                for item in merged.localRecordUpdates {
+                    guard let book = bookByKey[item.bookKey] else { continue }
+                    let dayStamp = Int64(gregorian.startOfDay(for: item.day).timeIntervalSince1970)
+                    let slot = "\(item.bookKey)|\(dayStamp)"
+                    if let existing = localRecordBySlot[slot] {
+                        if item.duration > existing.duration + 0.5 {
+                            existing.duration = item.duration
+                            existing.updatedAt = max(existing.updatedAt, item.updatedAt)
+                            updatedRecordsCount += 1
+                        }
+                    } else {
+                        let inserted = ReadingRecord(
+                            id: item.id,
+                            bookID: book.id,
+                            bookTitle: book.title,
+                            bookAuthor: book.author,
+                            day: item.day,
+                            duration: item.duration,
+                            updatedAt: item.updatedAt
+                        )
+                        context.insert(inserted)
+                        localRecordBySlot[slot] = inserted
                         updatedRecordsCount += 1
                     }
-                } else {
-                    let inserted = ReadingRecord(
-                        id: item.id,
-                        bookID: book.id,
-                        bookTitle: book.title,
-                        bookAuthor: book.author,
-                        day: item.day,
-                        duration: item.duration,
-                        updatedAt: item.updatedAt
-                    )
-                    context.insert(inserted)
-                    localRecordBySlot[slot] = inserted
-                    updatedRecordsCount += 1
                 }
-            }
 
-            if updatedBooksCount > 0 || updatedRecordsCount > 0 {
-                try context.save()
+                if updatedBooksCount > 0 || updatedRecordsCount > 0 {
+                    try context.save()
+                }
             }
 
             if merged.applyRemotePreferences, let mergedPrefs = merged.mergedSnapshot.preferences {

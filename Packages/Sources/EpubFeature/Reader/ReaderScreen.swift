@@ -67,7 +67,9 @@ public struct ReaderScreen: View {
             sync.beginReading(book: book)
         }
         .onDisappear {
-            sync.endReading(book: book)
+            if viewModel == nil {
+                sync.endReading(book: book)
+            }
         }
     }
 
@@ -126,6 +128,10 @@ private struct ReaderContent: View {
     }
     private var hudShowTime: Bool {
         MainActor.assumeIsolated { config[AppConfigKeys.hudShowTime] }
+    }
+
+    private var hapticsEnabled: Bool {
+        MainActor.assumeIsolated { config[AppConfigKeys.appHaptics] }
     }
 
     private var hasBottomHUD: Bool { hudShowProgress || hudShowBattery || hudShowTime }
@@ -227,6 +233,13 @@ private struct ReaderContent: View {
         .onChange(of: colorScheme) { _, scheme in
             viewModel.updateSystemAppearance(isDark: scheme == .dark)
         }
+        .onChange(of: hapticsEnabled, initial: true) { _, enabled in
+            viewModel.hapticsEnabled = enabled
+            viewModel.curlPager?.hapticsEnabled = enabled
+        }
+        .onChange(of: highRefresh.isEnabled, initial: true) { _, enabled in
+            viewModel.curlPager?.highRefreshEnabled = enabled
+        }
         .onReceive(NotificationCenter.default.publisher(for: UIScreen.brightnessDidChangeNotification)) { _ in
             viewModel.updateAmbientBrightness()
         }
@@ -256,8 +269,8 @@ private struct ReaderContent: View {
     }
 
     private func saveOnDisappear() {
-        sync.endReading(book: viewModel.book)
         _ = viewModel.flushProgress()
+        sync.endReading(book: viewModel.book)
         sync.triggerAutoSyncOnExit(container: viewModel.context.container)
     }
 

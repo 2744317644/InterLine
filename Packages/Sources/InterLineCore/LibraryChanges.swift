@@ -80,6 +80,9 @@ public enum LibraryChanges {
     /// 书库文件/模型提交完成通知（数据与存储页据此刷新占用统计）。
     public static let didChange = Notification.Name("LibraryChanges.didChange")
 
+    /// 书库写锁当前是否被占用（供后台静默同步在写入 SwiftData 前礼貌退避等待）。
+    public static var isBusy: Bool { writing }
+
     public static func begin() throws {
         guard !writing else { throw LibraryError.busy }
         writing = true
@@ -256,14 +259,15 @@ public enum LibraryChanges {
             for url in orphanCoverURLs where FileManager.default.fileExists(atPath: url.path) {
                 try? FileManager.default.removeItem(at: url)
             }
-            guard !removed.isEmpty else { return }
+            let removedSnapshot = removed
+            guard !removedSnapshot.isEmpty else { return }
             await MainActor.run {
                 var current = assets
                 if let bytes = defaults.data(forKey: key),
                    let saved = try? JSONDecoder().decode(Set<Asset>.self, from: bytes) {
                     current.formUnion(saved)
                 }
-                current.subtract(removed)
+                current.subtract(removedSnapshot)
                 if current.isEmpty {
                     defaults.removeObject(forKey: key)
                 } else {

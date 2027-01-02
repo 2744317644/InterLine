@@ -56,6 +56,8 @@ public struct ComicPagerConfig: Equatable {
     public let pageTurnStyle: ComicPageTurnStyle
     public let edgeRatio: Double
     public let tapZones: ReaderTapZoneLayout
+    public var hapticsEnabled: Bool = true
+    public var highRefreshEnabled: Bool = true
 
     public var animatePageTurn: Bool { pageTurnStyle != .none }
     public var usesCurl: Bool { pageTurnStyle == .curl }
@@ -72,7 +74,9 @@ public struct ComicPagerConfig: Equatable {
         background: ComicBackground,
         pageTurnStyle: ComicPageTurnStyle,
         edgeRatio: Double,
-        tapZones: ReaderTapZoneLayout
+        tapZones: ReaderTapZoneLayout,
+        hapticsEnabled: Bool = true,
+        highRefreshEnabled: Bool = true
     ) {
         self.layout = layout
         self.rtl = rtl
@@ -84,6 +88,8 @@ public struct ComicPagerConfig: Equatable {
         self.pageTurnStyle = pageTurnStyle
         self.edgeRatio = edgeRatio
         self.tapZones = tapZones
+        self.hapticsEnabled = hapticsEnabled
+        self.highRefreshEnabled = highRefreshEnabled
     }
 }
 

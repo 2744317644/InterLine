@@ -3,7 +3,9 @@ import CryptoKit
 
 /// 书签的跨设备并集合并（含删除墓碑）。
 ///
-/// - 文字书书签是 Readium Locator 的 JSON 对象数组；漫画书签是页码整数数组。
+/// - 文字书书签在 `EpubFeature` 中以 `JSONEncoder().encode([Data])`（Base64 编码的 Readium Locator JSON 数据数组）落盘；
+///   同时兼容旧版或测试传入的 `[[String: Any]]` 对象数组，合并重编码时统一输出 `[Data]`。
+/// - 漫画书签是页码整数数组 `[Int]`。
 /// - 稳定键：文字书取 `href + progression/position`（缺失时取内容摘要），漫画取页码。
 /// - 墓碑（稳定键 → 删除时间）保留 30 天；在本地增删书签时由 `recordEdits` 维护。
 public enum BookmarkSync {
@@ -14,9 +16,9 @@ public enum BookmarkSync {
     /// 按稳定键解析书签；空数据视为空集合；数据无法解析返回 nil（调用方不得覆盖原文）。
     public static func bookmarkMap(kind: String, data: Data?) -> [String: Any]? {
         guard let data, !data.isEmpty else { return [:] }
-        guard let json = try? JSONSerialization.jsonObject(with: data) else { return nil }
         if kind == "comic" {
-            guard let pages = json as? [Any] else { return nil }
+            guard let json = try? JSONSerialization.jsonObject(with: data),
+                  let pages = json as? [Any] else { return nil }
             var map: [String: Any] = [:]
             for element in pages {
                 guard let number = element as? NSNumber else { continue }
@@ -25,11 +27,31 @@ public enum BookmarkSync {
             }
             return map
         }
-        guard let array = json as? [Any] else { return nil }
+        // 优先按 EpubFeature 真实落盘格式 `[Data]`（JSON 数组内嵌 Base64 字符串）解码。
+        if let rawRecords = try? JSONDecoder().decode([Data].self, from: data) {
+            if rawRecords.isEmpty { return [:] }
+            var map: [String: Any] = [:]
+            for locatorData in rawRecords {
+                guard let obj = (try? JSONSerialization.jsonObject(with: locatorData)) as? [String: Any],
+                      let key = stableKey(kind: kind, for: obj) else {
+                    return nil
+                }
+                if map[key] == nil { map[key] = locatorData }
+            }
+            return map
+        }
+        // 兼容历史或测试格式 `[[String: Any]]`，统一规范为 `Data` 载荷以便安全重编码为 `[Data]`。
+        guard let json = try? JSONSerialization.jsonObject(with: data),
+              let array = json as? [Any] else { return nil }
+        if array.isEmpty { return [:] }
         var map: [String: Any] = [:]
         for element in array {
-            guard let key = stableKey(kind: kind, for: element) else { continue }
-            if map[key] == nil { map[key] = element }
+            guard let obj = element as? [String: Any],
+                  let key = stableKey(kind: kind, for: obj),
+                  let locatorData = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]) else {
+                return nil
+            }
+            if map[key] == nil { map[key] = locatorData }
         }
         return map
     }
@@ -65,8 +87,8 @@ public enum BookmarkSync {
             let pages = map.values.compactMap { ($0 as? NSNumber)?.intValue }.sorted()
             return try? JSONEncoder().encode(pages)
         }
-        let array = map.keys.sorted().compactMap { map[$0] }
-        return try? JSONSerialization.data(withJSONObject: array, options: [.sortedKeys])
+        let records = map.keys.sorted().compactMap { map[$0] as? Data }
+        return try? JSONEncoder().encode(records)
     }
 
     // MARK: - 墓碑

@@ -88,17 +88,18 @@ public final class ReaderViewModel {
     @ObservationIgnored public var isScrollChapterTransitioning = false
     @ObservationIgnored public var scrollPullBoundaryOriginY: CGFloat?
     @ObservationIgnored public let scrollChapterHaptic = UIImpactFeedbackGenerator(style: .light)
+    @ObservationIgnored public var hapticsEnabled: Bool = AppConfigKeys.appHaptics.defaultValue
     /// 当前页面若声明了整页底色（如简介红底、扉页黑底），用于让 HUD 与工具栏自适应明暗对比度。
     public private(set) var pageBackground: PageCanvasBackground?
     /// 整页装帧底色缓存与章节分页查询协调器（已从 ReaderViewModel 职责剥离）。
-    @ObservationIgnored public let canvasCoordinator: PageCanvasCoordinator
+    @ObservationIgnored let canvasCoordinator: PageCanvasCoordinator
     @ObservationIgnored public var advancing = false
     /// 卷页 / 快速淡入淡出翻页时盖在阅读视图上的旧页快照，用于在翻页完成后做真实过渡。
     @ObservationIgnored public weak var pageTurnOverlay: UIView?
 
     // MARK: - 卷页协同状态（由 CurlSyncCoordinator 独占维护）
 
-    @ObservationIgnored public let curlSync = CurlSyncCoordinator()
+    @ObservationIgnored let curlSync = CurlSyncCoordinator()
 
     public var curlPager: MetalCurlPager? {
         get { curlSync.pager }
@@ -119,7 +120,7 @@ public final class ReaderViewModel {
 
     // MARK: - 翻页队列与书签索引状态（连点队列由 TurnQueueCoordinator 独占维护）
 
-    @ObservationIgnored public let turnQueue = TurnQueueCoordinator()
+    @ObservationIgnored let turnQueue = TurnQueueCoordinator()
 
     public var turnTask: Task<Bool, Never>? {
         get { turnQueue.activeTask }
@@ -249,8 +250,19 @@ public final class ReaderViewModel {
                 canSaveBookmarks = saved.count == records.count
                 if !canSaveBookmarks { bookmarkError = "部分书签无法读取，已暂停写入以保护原有书签。" }
             } catch {
-                canSaveBookmarks = false
-                bookmarkError = "无法读取这本书的书签。"
+                // 兼容历史或旧版同步可能写入的 `[[String: Any]]` JSON 对象数组格式。
+                if let objects = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] {
+                    let recovered = objects.compactMap { obj -> Locator? in
+                        guard let objData = try? JSONSerialization.data(withJSONObject: obj) else { return nil }
+                        return try? Locator(jsonData: objData)
+                    }
+                    bookmarks = recovered
+                    canSaveBookmarks = recovered.count == objects.count
+                    if !canSaveBookmarks { bookmarkError = "部分书签无法读取，已暂停写入以保护原有书签。" }
+                } else {
+                    canSaveBookmarks = false
+                    bookmarkError = "无法读取这本书的书签。"
+                }
             }
         }
 
@@ -264,7 +276,13 @@ public final class ReaderViewModel {
         scrollNavigationTask?.cancel()
         scrollChapterTransitionTask?.cancel()
         scrollChapterTransitionFallbackTask?.cancel()
-        scrollChapterTransitionAnimator?.stopAnimation(true)
+        if let animator = scrollChapterTransitionAnimator {
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { animator.stopAnimation(true) }
+            } else {
+                DispatchQueue.main.async { animator.stopAnimation(true) }
+            }
+        }
         scrollChapterTransitionContinuation?.resume(returning: false)
         jumpBackTask?.cancel()
         slideTransitionContinuation?.resume()

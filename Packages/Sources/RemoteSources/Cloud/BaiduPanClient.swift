@@ -575,7 +575,7 @@ public actor BaiduPanClient: CloudDriveClient {
             throw CloudDriveError.authorizationRequired
         }
         let key = "baidu|\(credentials.trimmed.clientId)"
-        let task = Task<String, Error> {
+        let task = Task<String, Error> { [weak self] in
             try await CloudTokenRefreshHub.shared.refresh(key: key) { [weak self] in
                 guard let self else { throw CloudDriveError.authorizationRequired }
                 return try await self.performRefresh(session: session)

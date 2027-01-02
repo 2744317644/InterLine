@@ -1,7 +1,7 @@
 import UIKit
 
 /// 单页解码选项：清晰度与白边裁剪。
-public struct ComicPageRenderOptions: Equatable, Hashable {
+public struct ComicPageRenderOptions: Equatable, Hashable, Sendable {
     public var quality: ComicImageQuality = .standard
     public var trimWhiteBorders: Bool = false
 

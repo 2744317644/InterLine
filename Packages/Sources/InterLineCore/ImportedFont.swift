@@ -99,9 +99,9 @@ public struct ImportedFont: Codable, Equatable {
         for book in books {
             guard let data = book.readingPreferences,
                   var object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-                  let reference = object["importedFont"] as? [String: Any],
-                  (reference["file"] as? String) == font.file else { continue }
-            object.removeValue(forKey: "importedFont")
+                  let reference = object[ReadingPreferencesContract.importedFontKey] as? [String: Any],
+                  (reference[ReadingPreferencesContract.importedFontFileKey] as? String) == font.file else { continue }
+            object.removeValue(forKey: ReadingPreferencesContract.importedFontKey)
             if let updated = try? JSONSerialization.data(withJSONObject: object) {
                 book.readingPreferences = updated
                 changed = true
@@ -122,4 +122,11 @@ public struct ImportedFont: Codable, Equatable {
         self.file = file
         self.name = name
     }
+}
+
+/// 跨模块共享的 `Book.readingPreferences` JSON 字段契约：
+/// `EpubFeature.ReaderSettings` 的 `Codable` 编码必须与以下键名保持一致，避免跨模块清理引用时静默失效。
+public enum ReadingPreferencesContract {
+    public static let importedFontKey = "importedFont"
+    public static let importedFontFileKey = "file"
 }

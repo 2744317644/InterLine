@@ -155,17 +155,10 @@ public struct CurlQualityProfile: Equatable {
     public let sampleCount: Int
     public let maxRetiringSheets: Int
 
-    public static var isHighRefreshEnabledInDefaults: Bool {
-        if UserDefaults.standard.object(forKey: HighRefreshManager.defaultsKey) == nil {
-            return true
-        }
-        return UserDefaults.standard.bool(forKey: HighRefreshManager.defaultsKey)
-    }
-
     public static func resolve(
         thermalState: ProcessInfo.ThermalState,
         isLowPowerMode: Bool,
-        highRefreshEnabled: Bool = isHighRefreshEnabledInDefaults,
+        highRefreshEnabled: Bool = true,
         supportsSampleCount: (Int) -> Bool
     ) -> CurlQualityProfile {
         switch thermalState {
@@ -237,6 +230,8 @@ public final class CurlMetalRenderer {
     public private(set) var skippedInFlightFrames: Int = 0
 
     public var qualityProfile: CurlQualityProfile
+    /// 由宿主注入的高刷开关状态，避免渲染层直读 `UserDefaults.standard`。
+    public var highRefreshEnabled: Bool = true
 
     private init(
         device: MTLDevice,

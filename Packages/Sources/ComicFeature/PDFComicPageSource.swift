@@ -215,7 +215,7 @@ public final class PDFComicPageSource: ComicPageSource, @unchecked Sendable {
         guard index >= 0, index < pageCount else { return nil }
         let bucket = Self.thumbnailBucket(for: maxPixelSize)
         if let cached = cachedThumbnail(at: index, minPixelSize: bucket) { return cached }
-        let key = thumbnailKey(index: index, bucket: bucket)
+        let keyString = thumbnailKey(index: index, bucket: bucket) as String
         let limit = CGFloat(bucket)
         let operation = BlockOperation()
         operation.queuePriority = bucket >= 512 ? .high : .low
@@ -234,7 +234,7 @@ public final class PDFComicPageSource: ComicPageSource, @unchecked Sendable {
                     let image = self.renderThumbnail(index: index, maxPixelSize: limit)
                     if let image {
                         let cost = Int(image.size.width * image.size.height * 4)
-                        self.thumbCache.setObject(image, forKey: key, cost: cost)
+                        self.thumbCache.setObject(image, forKey: keyString as NSString, cost: cost)
                     }
                     box.resume(returning: image)
                 }
