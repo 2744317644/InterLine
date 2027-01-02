@@ -333,7 +333,7 @@ final class UIToolkitTests: XCTestCase {
     /// `AppConfigKeys` 的 rawKey 必须互不重复，避免复制粘贴造成键名漂移。
     func testAppConfigKeysRawKeysAreUnique() {
         let keys = AppConfigKeys.allRawKeys
-        XCTAssertEqual(keys.count, 31)
+        XCTAssertEqual(keys.count, 32)
         XCTAssertEqual(Set(keys).count, keys.count, "AppConfigKeys 出现重复 rawKey")
         XCTAssertEqual(keys, [
             "app.theme",
@@ -363,6 +363,7 @@ final class UIToolkitTests: XCTestCase {
             "reader.statusBarMode",
             "shelf.sort",
             "shelf.filter",
+            "shelf.lastSection",
             "stats.dailyGoalMinutes",
             "reader.settings.v2",
             "comic.settings.v1",
@@ -412,7 +413,7 @@ final class UIToolkitTests: XCTestCase {
         let excluded = AppConfigKeys.excludedFromBackupRawKeys
         XCTAssertEqual(excluded, [
             "reading.brightness", "library.detailOnOpen", "shelf.sort", "shelf.filter",
-            "reading.curl.log.enabled",
+            "shelf.lastSection", "reading.curl.log.enabled",
         ])
         for rawKey in AppConfigKeys.allRawKeys {
             if excluded.contains(rawKey) {

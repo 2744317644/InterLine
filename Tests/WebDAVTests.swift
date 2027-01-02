@@ -1158,6 +1158,62 @@ final class WebDAVTests: XCTestCase {
         XCTAssertEqual(resurrectedPages, [1, 2], "远端在墓碑之后的新增应重新生效")
     }
 
+    /// 跨模块回归：验证 `BookmarkSync` 能正确解码、并集合并、墓碑删除并回编码
+    /// `EpubFeature` 真实使用的 `JSONEncoder().encode([Data])`（Base64 Readium Locator JSON 数据数组）格式。
+    func testBookmarkSyncPreservesAndMergesBase64EncodedReadiumLocatorBookmarks() throws {
+        let loc1 = Data(#"{"href":"chapter1.xhtml","type":"application/xhtml+xml","locations":{"progression":0.25}}"#.utf8)
+        let loc2 = Data(#"{"href":"chapter2.xhtml","type":"application/xhtml+xml","locations":{"progression":0.50}}"#.utf8)
+        let loc3 = Data(#"{"href":"chapter3.xhtml","type":"application/xhtml+xml","locations":{"progression":0.75}}"#.utf8)
+
+        let localData = try JSONEncoder().encode([loc1, loc2])
+        let remoteData = try JSONEncoder().encode([loc2, loc3])
+        let earlier = Date(timeIntervalSince1970: 1_000)
+        let later = Date(timeIntervalSince1970: 2_000)
+        let now = Date(timeIntervalSince1970: 3_000)
+
+        let union = BookmarkSync.merge(
+            kind: "book",
+            localData: localData,
+            remoteData: remoteData,
+            localTombstones: [:],
+            remoteTombstones: [:],
+            localUpdatedAt: earlier,
+            remoteUpdatedAt: later,
+            now: now
+        )
+        let mergedRecords = try JSONDecoder().decode([Data].self, from: try XCTUnwrap(union.bookmarkData))
+        let mergedHrefs = try mergedRecords.compactMap {
+            ((try JSONSerialization.jsonObject(with: $0)) as? [String: Any])?["href"] as? String
+        }
+        XCTAssertEqual(Set(mergedHrefs), ["chapter1.xhtml", "chapter2.xhtml", "chapter3.xhtml"])
+        XCTAssertTrue(union.changedFromLocal)
+
+        // 本地删除第 1 章书签后，通过 recordEdits 生成墓碑并与远端仍保留第 1 章的数据合并。
+        let afterLocalDelete = try JSONEncoder().encode([loc2])
+        let tombstonesData = BookmarkSync.recordEdits(
+            kind: "book",
+            previous: localData,
+            updated: afterLocalDelete,
+            existingTombstones: nil,
+            now: now
+        )
+        let deleted = BookmarkSync.merge(
+            kind: "book",
+            localData: afterLocalDelete,
+            remoteData: try JSONEncoder().encode([loc1, loc2]),
+            localTombstones: BookmarkSync.decodeTombstones(tombstonesData),
+            remoteTombstones: [:],
+            localUpdatedAt: now,
+            remoteUpdatedAt: earlier,
+            now: now.addingTimeInterval(10)
+        )
+        let afterMergeRecords = try JSONDecoder().decode([Data].self, from: try XCTUnwrap(deleted.bookmarkData))
+        let afterMergeHrefs = try afterMergeRecords.compactMap {
+            ((try JSONSerialization.jsonObject(with: $0)) as? [String: Any])?["href"] as? String
+        }
+        XCTAssertEqual(afterMergeHrefs, ["chapter2.xhtml"])
+    }
+
     func testHighRefreshLeaseTTLAndReleaseAll() async throws {
         let suite = "high-refresh-ttl-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

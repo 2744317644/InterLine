@@ -307,6 +307,28 @@ final class ReaderControlsTests: XCTestCase {
         XCTAssertNil(restored.progressUnit)
         XCTAssertEqual(restored.resolvedProgressUnit, .position)
     }
+
+    /// 跨模块契约测试：验证 `ImportedFont.removeReferences` 使用的 `ReadingPreferencesContract`
+    /// 与 `EpubFeature.ReaderSettings` 的真实 JSON 编码格式完全对齐。
+    func testImportedFontRemoveReferencesMatchesReaderSettingsEncodingContract() throws {
+        let modelContainer = try container()
+        let context = ModelContext(modelContainer)
+        var settings = ReaderSettings()
+        settings.fontSize = 1.35
+        settings.importedFont = ImportedFont(file: "TestSerif.ttf", name: "TestSerif")
+
+        let book = Book(fileHash: "font-contract-hash", title: "字体契约测试书")
+        book.readingPreferences = try JSONEncoder().encode(settings)
+        context.insert(book)
+        try context.save()
+
+        ImportedFont.removeReferences(to: ImportedFont(file: "TestSerif.ttf", name: "TestSerif"), in: context)
+
+        let updatedData = try XCTUnwrap(book.readingPreferences)
+        let decoded = try JSONDecoder().decode(ReaderSettings.self, from: updatedData)
+        XCTAssertNil(decoded.importedFont, "删除字体后应精准清除 ReaderSettings.importedFont")
+        XCTAssertEqual(decoded.fontSize, 1.35, accuracy: 0.001, "其余排版设置不得被破坏")
+    }
     func testResetTypographyKeepsProgressUnit() {
         var settings = ReaderSettings()
         settings.progressUnit = .percent

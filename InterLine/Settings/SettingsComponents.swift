@@ -300,7 +300,7 @@ enum SettingsSearchIndex {
         let terms = trimmed.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
         guard !terms.isEmpty else { return [] }
 
-        let scored: [(item: SettingsSearchItem, score: Int)] = allItems.compactMap { item in
+        let scored: [(index: Int, item: SettingsSearchItem, score: Int)] = allItems.enumerated().compactMap { index, item in
             let title = item.title.lowercased()
             let path = item.path.lowercased()
             let keywords = item.keywords.map { $0.lowercased() }
@@ -319,12 +319,12 @@ enum SettingsSearchIndex {
                     return nil
                 }
             }
-            return (item, score)
+            return (index, item, score)
         }
         return scored
             .sorted { lhs, rhs in
                 if lhs.score != rhs.score { return lhs.score > rhs.score }
-                return lhs.item.title < rhs.item.title
+                return lhs.index < rhs.index
             }
             .map(\.item)
     }

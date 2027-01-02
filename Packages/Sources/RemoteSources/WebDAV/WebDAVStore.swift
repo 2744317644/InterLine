@@ -4,20 +4,6 @@ import SwiftUI
 import UIKit
 import InterLineCore
 
-/// WebDAV 下载队列条目（供 ShelfModel 统一排队流式下载入库）。
-public struct WebDAVDownloadItem: Hashable, Sendable {
-    public let serverID: UUID
-    public let entry: WebDAVEntry
-
-    public init(
-        serverID: UUID,
-        entry: WebDAVEntry
-    ) {
-        self.serverID = serverID
-        self.entry = entry
-    }
-}
-
 /// WebDAV 全局状态与同步引擎：
 /// - 管理多台 WebDAV 服务器配置（密码严格存入 iOS Keychain，绝不进 UserDefaults / 备份 / 日志）；
 /// - 提供轻量阅读进度/书签/阅读时长双向同步（支持退出阅读时后台静默自动同步）；

@@ -34,9 +34,9 @@
 
 | 文件 | 职责说明 |
 | --- | --- |
-| `InterLineApp.swift` & `AppDependencies.swift` | 应用入口与根级依赖装配容器（`AppDependencies` 统一管理版本化 `ModelContainer`、`AppConfigStore`、`ReaderSettingsStore`、`ComicSettingsStore`、`ReaderInteractionStore`、`WebDAVStore`、`CloudDriveStore` 与 `HighRefreshManager`，支持内存容器单测装配）。 |
+| `InterLineApp.swift` & `AppDependencies.swift` | 应用入口与根级依赖装配容器（`AppDependencies` 统一管理版本化 `ModelContainer`、`AppConfigStore`、`ReaderSettingsStore`、`ComicSettingsStore`、`ReaderInteractionStore`、`WebDAVStore`、`SMBStore`、`CloudDriveStore` 与 `HighRefreshManager`，支持内存容器单测装配）。 |
 | `RootTabView.swift` | 根标签栏（书架 / 统计 / 设置 + iOS 18+ 原生底部 `.search` 搜索页签）、全局导入进度浮层与完成弹窗、`onOpenURL` 外部文件接收。 |
-| `ShelfView.swift` | 定义 `ShelfModel`（`ObservableObject`，实例由 `RootTabView` 经 `@StateObject` 创建并 `.environmentObject` 注入）与书架根容器 `ShelfView`：挂载文档选择器 `EpubDocumentPicker`、网盘/WebDAV 弹窗（在此注入 `onImport` 闭包调 `enqueueCloud` / `enqueueWebDAV`）、底部 Toast 与延迟撤销提示、失败明细 `ImportReportView`（全局导入进度浮层与完成汇总弹窗挂在 `RootTabView`）。 |
+| `ShelfView.swift` | 定义 `ShelfModel`（`ObservableObject`，实例由 `RootTabView` 经 `@StateObject` 创建并 `.environmentObject` 注入）与书架根容器 `ShelfView`：挂载文档选择器 `EpubDocumentPicker`、网盘/WebDAV/SMB 弹窗（WebDAV 与 SMB 共享统一 `onImport` 闭包调 `enqueueRemote`）、底部 Toast 与延迟撤销提示、失败明细 `ImportReportView`（全局导入进度浮层与完成汇总弹窗挂在 `RootTabView`）。 |
 | `LibraryView.swift` | 书库/漫画双分区主界面（记忆上次退出分区，支持左右滑动与左上角菜单双向切换并保留底栏液态玻璃原生穿透）、封面取色「继续阅读」卡片、右上角导入/多选/更多工具栏、网格/列表布局与底部多选悬浮条（文件夹不参与多选）。 |
 | `FolderBooksView.swift` | 系列详情页：顶部扇形封面轮播（`SeriesCoverFan`）、系列元信息与可展开系列简介卡、原生胶囊主按钮、卷册网格与多选管理，右上角菜单支持 Bangumi 系列刮削与本系列单行本批量刮削。 |
 | `ShelfHeader.swift` | 系列详情页排序菜单 `ShelfSortMenu`、「更多」菜单 `ShelfMoreMenu`（书架主页右上角使用，排序/筛选/布局 + 触觉反馈）与状态行 `ShelfStatusBar`。 |

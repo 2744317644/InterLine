@@ -87,5 +87,6 @@ flowchart TB
 | [**漫画阅读器**](docs/comic-reader.md) | `Packages/Sources/ComicFeature/` | PDF/MOBI/EPUB 图片包解析与裁白边、`UIPageViewController` / `UICollectionView` 双原生引擎、分页模式 Metal 卷页、UIKit 网格目录浮窗转场、0ms 热区与胶片进度条。 |
 | [**全局设置、统计与整库备份**](docs/settings-and-stats.md) | `InterLine/Settings/`、`InterLine/Stats/`、`Packages/Sources/InterLineCore/LibraryBackup.swift` | iOS 系统设置风格规范、新增偏好三处联动清单、存储分析与 `LibraryBackup`、卷页诊断日志、Swift Charts 统计与阅读月历。 |
 | [**网盘直连导入**](docs/cloud-drive.md) | `Packages/Sources/RemoteSources/Cloud/` | 百度网盘 / 阿里云盘开放接口直连、内置与自定义凭证优先级、Keychain 令牌自动刷新、目录浏览与测速下载。 |
-| [**WebDAV 导入与同步**](docs/webdav.md) | `Packages/Sources/RemoteSources/WebDAV/` | 零依赖 RFC 4918 WebDAV 客户端、独立多服务器目录浏览导入、退出阅读自动双向进度/书签同步与按 SHA-256 增量整库备份恢复。 |
+| [**WebDAV 导入与同步**](docs/webdav.md) | `Packages/Sources/RemoteSources/WebDAV/` | 零依赖 RFC 4918 WebDAV 客户端、独立多服务器目录浏览导入（复用 `RemoteBrowserView`）、退出阅读自动双向进度/书签同步与按 SHA-256 增量整库备份恢复。 |
+| [**SMB 局域网共享导入**](docs/smb.md) | `Packages/Sources/RemoteSources/SMB/` | 纯 Swift SMB2/3 客户端（`SMBClient 0.3.1`）、Bonjour `_smb._tcp` 自动发现、Keychain 密码隔离与统一 `RemoteBrowserView` 流式导入。 |
 | [**构建、测试、CI 与发版**](docs/build-ci-release.md) | `project.yml`、`Packages/Package.swift`、`Tests/`、`.github/` | XcodeGen 工程生成、按模块一对一对应的 `Tests/` 测试矩阵、GitHub Actions `Build`/`Release` 流水线与标准发版步骤。 |

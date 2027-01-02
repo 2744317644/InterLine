@@ -21,7 +21,7 @@
 | `Packages/Sources/RemoteSources/WebDAV/WebDAVXMLParser.swift` | RFC 4918 `PROPFIND` 多状态 XML 解析器：屏蔽 `D:`/`d:`/`lp1:`/无前缀差异，仅采纳 HTTP 200 `propstat`，支持双重百分号解码、自身目录去重与目录优先排序。 |
 | `Packages/Sources/RemoteSources/WebDAV/WebDAVClient.swift` | `WebDAVHTTPTransport` 协议（支持单测 Mock）、`URLSessionWebDAVTransport`（Basic/Digest 鉴权、跨 Host 重定向剥离 `Authorization`、可选单服自签名证书、流式上传/下载）与 `WebDAVClient`（429 限流退避重试、递归 `MKCOL`）。 |
 | `Packages/Sources/RemoteSources/WebDAV/WebDAVStore.swift` | `@MainActor ObservableObject`：管理服务器元数据（`UserDefaults`）与密码（Keychain `com.interline.webdav`），驱动退出阅读自动静默同步、手动同步及复用 `LibraryBackup` 的增量整库备份/恢复。 |
-| `Packages/Sources/RemoteSources/WebDAV/WebDAVBrowserView.swift` | 独立的「从 WebDAV 导入」浏览器（多服务器分段切换、递归目录浏览、按分区过滤格式）：不直接依赖 `ShelfModel`，多选后通过注入的 `onImport` 闭包抛给壳层，由 `ShelfView` 调 `ShelfModel.enqueueWebDAV` 进入 `ShelfModel` 统一队列测速流式下载。 |
+| `Packages/Sources/RemoteSources/WebDAV/WebDAVBrowserView.swift` | 独立的「从 WebDAV 导入」浏览器（多服务器分段切换）：底层复用统一 `RemoteFolderBrowserContent` 与 `RemoteSelectionBar`（`Core/RemoteBrowserView.swift`），多选后通过注入的 `onImport` 闭包交给 `ShelfModel.enqueueRemote` 统一测速流式下载。 |
 | `Packages/Sources/RemoteSources/WebDAV/WebDAVSettingsView.swift` | 原生 `Form` 设置页与服务器编辑弹窗（带 `PROPFIND Depth: 0` 实时连通测试）。 |
 
 ---
