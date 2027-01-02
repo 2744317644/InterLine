@@ -308,12 +308,14 @@ enum SettingsSearchIndex {
             var score = 0
             for term in terms {
                 if title.contains(term) {
-                    score += 3
+                    score += 5
                 } else if path.contains(term) {
+                    score += 4
+                } else if keywords.contains(term) {
+                    score += 3
+                } else if keywords.contains(where: { $0.contains(term) }) {
                     score += 2
-                } else if keywords.contains(where: { keyword in
-                    keyword.contains(term) || (keyword.count >= 2 && term.contains(keyword))
-                }) {
+                } else if keywords.contains(where: { $0.count >= 2 && term.contains($0) }) {
                     score += 1
                 } else {
                     return nil
