@@ -13,7 +13,7 @@
 | 文件 | 职责说明 |
 | --- | --- |
 | `SettingsView.swift` | 设置首页（`.large` 导航标题 + 常驻 `.searchable` 检索 + 3 组紧凑 `.listSectionSpacing(.compact)` 列表，保持干净 `图标 + 标题` 一级行），以及「外观（含全局 ProMotion 刷新率锁）」「书架」「手势与操作」「阅读目标」「关于行间（含卷页诊断日志开关与导出）」各二级页。 |
-| `Packages/Sources/InterLineCore/AppConfigStore.swift` | 类型安全的 `UserDefaults` 配置键注册表（`AppConfigKey<Value>` / `AppConfigKeys`）与集中读写仓库 `AppConfigStore`（`@Observable`，`binding(_:)` / `reloadFromDefaults()`）；根视图经 `.environment(dependencies.configStore)` 注入，视图层用 `@Environment(AppConfigStore.self)` 直接读写 `config[AppConfigKeys.x]` / `config.binding(AppConfigKeys.x)`（取代 `@AppStorage`），支持测试隔离注入。 |
+| `Packages/Sources/InterLineCore/AppConfigStore.swift` | 类型安全的 `UserDefaults` 配置键注册表（`AppConfigKey<Value>` / `AppConfigKeys`）与集中读写仓库 `AppConfigStore`（`@Observable`，按 key 独立 `KeyObserverSlot` 细粒度观察避免广播重绘，支持 `beginDraft`/`commitDraft`/`discardDraft` 草稿事务、`binding(_:)` 与 `reloadFromDefaults()`）；根视图经 `.environment(dependencies.configStore)` 注入，视图层用 `@Environment(AppConfigStore.self)` 直接读写 `config[AppConfigKeys.x]` / `config.binding(AppConfigKeys.x)`（取代 `@AppStorage`），支持测试隔离注入。 |
 | `SettingsComponents.swift` | 系统设置通用视觉原语：设置行对齐辅助、全局检索索引 `SettingsSearchIndex` 与异步磁盘体积测算；图标徽章 `SettingsIconBadge` / `SettingsBadgeStyle` 已下沉 `Packages/Sources/InterLineCore/SettingsIconBadge.swift` 供远端模块复用。 |
 | `GlobalReadingSettings.swift` | 全局「电子书」（`GlobalEbookSettingsView` + 高级排版三级页 `EbookAdvancedTypographyView`）与全局「漫画」（`GlobalComicSettingsView`）纯多级 `Form` 设置页。 |
 | `StorageSettings.swift` & `BookExportSheet.swift` | 「数据与存储」页：彩色分段存储空间条 `StorageUsageCard`、一键清理漫画缓存、整库 Bangumi 批量刮削（跳过已刮削书籍）、带元数据 EPUB 导出（`EPUBMetadataExporter`，支持全部/按系列/自选导出，写入系列卷号与标签分类等全部 OPF 元数据）、整库备份与恢复。 |

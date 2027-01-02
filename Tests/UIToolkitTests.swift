@@ -276,6 +276,58 @@ final class UIToolkitTests: XCTestCase {
         XCTAssertTrue(reloaded[AppConfigKeys.appHaptics])
     }
 
+    @MainActor
+    func testAppConfigStorePerKeyObservationDoesNotBroadcastToUnrelatedKeys() {
+        let suiteName = "com.interline.tests.configstore.isolation.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = AppConfigStore(defaults: defaults)
+
+        // 1. 修改/重置无关高频键（亮度、排序）不应触发 appTheme 观察者失效。
+        let unrelatedThemeExp = expectation(description: "unrelated writes do not invalidate appTheme")
+        unrelatedThemeExp.isInverted = true
+        withObservationTracking {
+            _ = store[AppConfigKeys.appTheme]
+        } onChange: {
+            unrelatedThemeExp.fulfill()
+        }
+        store[AppConfigKeys.readingBrightness] = 0.68
+        store[AppConfigKeys.shelfSort] = .recent
+        store.reset(AppConfigKeys.readingBrightness)
+        wait(for: [unrelatedThemeExp], timeout: 0.05)
+
+        // 2. 真正修改 appTheme 时必须精确触发其观察者。
+        let themeChangedExp = expectation(description: "appTheme write invalidates appTheme")
+        withObservationTracking {
+            _ = store[AppConfigKeys.appTheme]
+        } onChange: {
+            themeChangedExp.fulfill()
+        }
+        store[AppConfigKeys.appTheme] = "dark"
+        wait(for: [themeChangedExp], timeout: 0.2)
+
+        // 3. 丢弃草稿时仅通知草稿内被改动过的键（appTint），不惊动未改动键（comicFit）。
+        store.beginDraft()
+        store[AppConfigKeys.appTint] = "蓝"
+        let fitUntouchedExp = expectation(description: "discardDraft does not invalidate untouched comicFit")
+        fitUntouchedExp.isInverted = true
+        let tintRevertedExp = expectation(description: "discardDraft invalidates dirty appTint")
+        withObservationTracking {
+            _ = store[AppConfigKeys.comicFit]
+        } onChange: {
+            fitUntouchedExp.fulfill()
+        }
+        withObservationTracking {
+            _ = store[AppConfigKeys.appTint]
+        } onChange: {
+            tintRevertedExp.fulfill()
+        }
+        store.discardDraft()
+        wait(for: [fitUntouchedExp, tintRevertedExp], timeout: 0.1)
+        XCTAssertEqual(store[AppConfigKeys.appTint], "默认")
+    }
+
     // MARK: - 配置键与整库备份快照的键名一致性
 
     /// `AppConfigKeys` 的 rawKey 必须互不重复，避免复制粘贴造成键名漂移。

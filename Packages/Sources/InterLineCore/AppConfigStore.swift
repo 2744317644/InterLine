@@ -166,17 +166,25 @@ public enum AppConfigKeys {
     ]
 }
 
+@MainActor
+@Observable
+private final class KeyObserverSlot {
+    var generation = 0
+}
+
 /// 统一类型安全配置仓库：集中读写 `UserDefaults` 偏好，支持单测隔离注入自定义 `UserDefaults(suiteName:)`。
 ///
-/// 以 `@Observable` 发布：视图通过 `@Environment(AppConfigStore.self)` 读取时自动建立观察依赖，
-/// 写入 / 重置或外部写回后调用 `reloadFromDefaults()` 即可驱动 SwiftUI 刷新（替代 `@AppStorage` 的自动刷新）。
+/// 以 `@Observable` 配合按 key 独立的观察槽位（`KeyObserverSlot`）发布：
+/// 视图通过 `@Environment(AppConfigStore.self)` 读取某个键时只订阅该键的变更，
+/// 修改亮度、排序等高频偏好不会广播重绘无关视图；写入 / 重置或外部写回后调用 `reloadFromDefaults()` 即可驱动刷新。
 @MainActor
 @Observable
 public final class AppConfigStore {
     @ObservationIgnored public let defaults: UserDefaults
 
-    /// 单调递增的变更令牌：任何写入、重置或外部写回后的刷新都会递增，驱动观察者重建。
-    private var revision = 0
+    /// 按 rawKey 隔离的观察槽位：仅在对应键发生变化或外部重载时递增。
+    @ObservationIgnored private var slots: [String: KeyObserverSlot] = [:]
+    @ObservationIgnored private let draftStateSlot = KeyObserverSlot()
 
     private struct DraftEntry {
         let value: Any
@@ -187,21 +195,31 @@ public final class AppConfigStore {
     /// 设置面板草稿：非 nil 时读写在草稿层进行，不落盘；`commitDraft()` 一次性写回。
     @ObservationIgnored private var draftValues: [String: DraftEntry]?
 
+    private func slot(for rawKey: String) -> KeyObserverSlot {
+        if let existing = slots[rawKey] {
+            return existing
+        }
+        let created = KeyObserverSlot()
+        slots[rawKey] = created
+        return created
+    }
+
     public var isDrafting: Bool {
-        _ = revision
+        _ = draftStateSlot.generation
         return draftValues != nil
     }
 
     public func beginDraft() {
         if draftValues == nil {
             draftValues = [:]
-            revision &+= 1
+            draftStateSlot.generation &+= 1
         }
     }
 
     public func commitDraft() {
         guard let draft = draftValues else { return }
         draftValues = nil
+        draftStateSlot.generation &+= 1
         guard !draft.isEmpty else { return }
         for (rawKey, entry) in draft {
             if entry.removesKey {
@@ -210,13 +228,16 @@ public final class AppConfigStore {
                 entry.commit(defaults)
             }
         }
-        revision &+= 1
     }
 
     public func discardDraft() {
-        guard draftValues != nil else { return }
+        guard let draft = draftValues else { return }
+        let dirtyKeys = Array(draft.keys)
         draftValues = nil
-        revision &+= 1
+        draftStateSlot.generation &+= 1
+        for rawKey in dirtyKeys {
+            slots[rawKey]?.generation &+= 1
+        }
     }
 
     public init(defaults: UserDefaults = .standard) {
@@ -225,7 +246,7 @@ public final class AppConfigStore {
 
     public subscript<Value: AppConfigStorable>(_ key: AppConfigKey<Value>) -> Value {
         get {
-            _ = revision
+            _ = slot(for: key.rawKey).generation
             if let entry = draftValues?[key.rawKey], let value = entry.value as? Value {
                 return value
             }
@@ -240,18 +261,18 @@ public final class AppConfigStore {
                     removesKey: false,
                     commit: { newValue.write(to: $0, forKey: key.rawKey) }
                 )
-                revision &+= 1
+                slot(for: key.rawKey).generation &+= 1
                 return
             }
             let current = Value.read(from: defaults, forKey: key.rawKey) ?? key.defaultValue
             guard current != newValue else { return }
             newValue.write(to: defaults, forKey: key.rawKey)
-            revision &+= 1
+            slot(for: key.rawKey).generation &+= 1
         }
     }
 
     public func contains<Value: AppConfigStorable>(_ key: AppConfigKey<Value>) -> Bool {
-        _ = revision
+        _ = slot(for: key.rawKey).generation
         if let entry = draftValues?[key.rawKey] {
             return !entry.removesKey
         }
@@ -268,17 +289,19 @@ public final class AppConfigStore {
                 removesKey: true,
                 commit: { _ in }
             )
-            revision &+= 1
+            slot(for: key.rawKey).generation &+= 1
             return
         }
         guard defaults.object(forKey: key.rawKey) != nil else { return }
         defaults.removeObject(forKey: key.rawKey)
-        revision &+= 1
+        slot(for: key.rawKey).generation &+= 1
     }
 
     /// 外部（整库恢复 / WebDAV 同步）直接改写 `UserDefaults` 后调用，驱动观察者刷新。
     public func reloadFromDefaults() {
-        revision &+= 1
+        for slot in slots.values {
+            slot.generation &+= 1
+        }
     }
 
     /// SwiftUI 双向绑定（对应 `$name` 的投影）。

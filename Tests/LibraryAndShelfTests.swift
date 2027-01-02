@@ -1006,9 +1006,9 @@ final class LibraryAndShelfTests: XCTestCase {
         }
     }
 
-    /// 兼容性回归：用旧版无 VersionedSchema 容器落盘写入 Book / BookFolder / ReadingRecord，
-    /// 再用固化后的 `InterLineModelContainer`（InterLineSchemaV1 + InterLineMigrationPlan）打开同一 SQLite 文件，
-    /// 确保现网老用户覆盖安装 100% 无损识别为 V1、零报错且字段完整。
+    /// 兼容性回归：用冻结的 V1 模型以无 VersionedSchema 容器落盘写入 Book / BookFolder / ReadingRecord（不含 V2 新增 7 列），
+    /// 再用 `InterLineModelContainer`（InterLineSchemaV2 + InterLineMigrationPlan）打开同一 SQLite 文件，
+    /// 确保旧版无版本数据库 100% 无损迁移至 V2、零报错且字段完整。
     func testSwiftDataV1SchemaOpensLegacyUnversionedStoreLosslessly() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("interline-schema-v1-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -1022,12 +1022,12 @@ final class LibraryAndShelfTests: XCTestCase {
         do {
             let legacyConfig = ModelConfiguration(url: storeURL)
             let legacyContainer = try ModelContainer(
-                for: Book.self, ReadingRecord.self, BookFolder.self,
+                for: InterLineSchemaV1.Book.self, InterLineSchemaV1.ReadingRecord.self, InterLineSchemaV1.BookFolder.self,
                 configurations: legacyConfig
             )
             let ctx = ModelContext(legacyContainer)
-            let folder = BookFolder(id: folderID, name: "约会大作战", contentKind: "book")
-            let textBook = Book(
+            let folder = InterLineSchemaV1.BookFolder(id: folderID, name: "约会大作战", contentKind: "book")
+            let textBook = InterLineSchemaV1.Book(
                 id: bookID,
                 fileHash: "legacy-hash-book",
                 title: "安可短篇集 1",
@@ -1039,7 +1039,7 @@ final class LibraryAndShelfTests: XCTestCase {
                 series: "DATE A LIVE",
                 bangumiSubjectID: 12345
             )
-            let comicBook = Book(
+            let comicBook = InterLineSchemaV1.Book(
                 id: comicID,
                 fileHash: "legacy-hash-comic",
                 title: "漫画卷 1",
@@ -1048,7 +1048,7 @@ final class LibraryAndShelfTests: XCTestCase {
                 currentPageIndex: 12,
                 pageCount: 165
             )
-            let record = ReadingRecord(bookID: bookID, bookTitle: textBook.title, day: .now, duration: 360)
+            let record = InterLineSchemaV1.ReadingRecord(bookID: bookID, bookTitle: textBook.title, day: .now, duration: 360)
             ctx.insert(folder)
             ctx.insert(textBook)
             ctx.insert(comicBook)
@@ -1073,6 +1073,12 @@ final class LibraryAndShelfTests: XCTestCase {
         XCTAssertEqual(loadedText.resolvedFileFormat, .epub)
         XCTAssertEqual(loadedText.totalProgression, 0.42, accuracy: 1e-4)
         XCTAssertEqual(loadedText.bangumiSubjectID, 12345)
+        XCTAssertNil(loadedText.progressUpdatedAt)
+        XCTAssertNil(loadedText.bookmarkTombstones)
+        XCTAssertNil(loadedText.currentPageOffsetFraction)
+        XCTAssertNil(loadedText.bangumiMatchConfirmed)
+        XCTAssertNil(loadedText.bangumiMatchSource)
+        XCTAssertTrue(loadedText.isBangumiConfirmed)
 
         let loadedComic = try XCTUnwrap(books.first { $0.id == comicID })
         XCTAssertEqual(loadedComic.resolvedContentKind, .comic)
@@ -1083,6 +1089,114 @@ final class LibraryAndShelfTests: XCTestCase {
         // 同时验证内存测试工厂容器工作正常。
         let inMemory = try InterLineModelContainer.make(inMemory: true)
         XCTAssertEqual(try ModelContext(inMemory).fetch(FetchDescriptor<Book>()).count, 0)
+    }
+
+    /// 跨版本迁移回归：模拟现网 v1.6.0–v1.7.1 携带 `InterLineSchemaV1` 版本哈希落盘的 SQLite 数据库，
+    /// 再由 `InterLineModelContainer.make(url:)` 执行 V1 → V2 轻量迁移并验证新旧字段完整读写。
+    func testSwiftDataVersionedV1StoreMigratesLightweightToV2Losslessly() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("interline-schema-v1-to-v2-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let v1StoreURL = dir.appendingPathComponent("v1.store")
+
+        let folderID = UUID()
+        let bookID = UUID()
+        let comicID = UUID()
+
+        do {
+            let v1Schema = Schema(versionedSchema: InterLineSchemaV1.self)
+            let v1Container = try ModelContainer(
+                for: v1Schema,
+                configurations: [ModelConfiguration(schema: v1Schema, url: v1StoreURL)]
+            )
+            let ctx = ModelContext(v1Container)
+            let folder = InterLineSchemaV1.BookFolder(
+                id: folderID,
+                name: "冻结 V1 书夹",
+                contentKind: "book",
+                bangumiSubjectID: 9988
+            )
+            let textBook = InterLineSchemaV1.Book(
+                id: bookID,
+                fileHash: "v1-hash-book",
+                title: "旧版文字书",
+                author: "作者甲",
+                totalProgression: 0.55,
+                folderID: folderID,
+                fileFormat: "epub",
+                contentKind: "book",
+                wordCount: 42000,
+                bangumiSubjectID: 1001
+            )
+            let comicBook = InterLineSchemaV1.Book(
+                id: comicID,
+                fileHash: "v1-hash-comic",
+                title: "旧版漫画",
+                fileFormat: "pdf",
+                contentKind: "comic",
+                currentPageIndex: 18,
+                pageCount: 120
+            )
+            let record = InterLineSchemaV1.ReadingRecord(bookID: bookID, bookTitle: textBook.title, day: .now, duration: 900)
+            ctx.insert(folder)
+            ctx.insert(textBook)
+            ctx.insert(comicBook)
+            ctx.insert(record)
+            try ctx.save()
+        }
+
+        do {
+            let migratedContainer = try InterLineModelContainer.make(url: v1StoreURL)
+            let readCtx = ModelContext(migratedContainer)
+            let books = try readCtx.fetch(FetchDescriptor<Book>())
+            let folders = try readCtx.fetch(FetchDescriptor<BookFolder>())
+            let records = try readCtx.fetch(FetchDescriptor<ReadingRecord>())
+
+            XCTAssertEqual(books.count, 2)
+            XCTAssertEqual(folders.count, 1)
+            XCTAssertEqual(records.count, 1)
+            XCTAssertEqual(records.first?.duration, 900)
+
+            let loadedFolder = try XCTUnwrap(folders.first { $0.id == folderID })
+            XCTAssertEqual(loadedFolder.name, "冻结 V1 书夹")
+            XCTAssertEqual(loadedFolder.bangumiSubjectID, 9988)
+            XCTAssertNil(loadedFolder.bangumiMatchConfirmed)
+            XCTAssertNil(loadedFolder.bangumiMatchSource)
+            XCTAssertTrue(loadedFolder.isBangumiConfirmed)
+
+            let loadedBook = try XCTUnwrap(books.first { $0.id == bookID })
+            XCTAssertEqual(loadedBook.title, "旧版文字书")
+            XCTAssertEqual(loadedBook.wordCount, 42000)
+            XCTAssertEqual(loadedBook.totalProgression, 0.55, accuracy: 1e-4)
+            XCTAssertNil(loadedBook.progressUpdatedAt)
+            XCTAssertNil(loadedBook.bookmarkTombstones)
+            XCTAssertNil(loadedBook.currentPageOffsetFraction)
+            XCTAssertNil(loadedBook.bangumiMatchConfirmed)
+            XCTAssertNil(loadedBook.bangumiMatchSource)
+            XCTAssertTrue(loadedBook.isBangumiConfirmed)
+
+            let loadedComic = try XCTUnwrap(books.first { $0.id == comicID })
+            XCTAssertEqual(loadedComic.currentPageIndex, 18)
+            XCTAssertEqual(loadedComic.pageCount, 120)
+
+            // 验证迁移后的 V2 新增列可正常写入并持久化。
+            loadedBook.currentPageOffsetFraction = 0.64
+            loadedBook.bangumiMatchConfirmed = false
+            loadedBook.bangumiMatchSource = "auto"
+            loadedFolder.bangumiMatchConfirmed = false
+            try readCtx.save()
+        }
+
+        let reopenedContainer = try InterLineModelContainer.make(url: v1StoreURL)
+        let verifyCtx = ModelContext(reopenedContainer)
+        let verifiedBook = try XCTUnwrap(verifyCtx.fetch(FetchDescriptor<Book>()).first { $0.id == bookID })
+        let verifiedFolder = try XCTUnwrap(verifyCtx.fetch(FetchDescriptor<BookFolder>()).first { $0.id == folderID })
+        XCTAssertEqual(verifiedBook.currentPageOffsetFraction ?? -1, 0.64, accuracy: 1e-4)
+        XCTAssertEqual(verifiedBook.bangumiMatchConfirmed, false)
+        XCTAssertEqual(verifiedBook.bangumiMatchSource, "auto")
+        XCTAssertFalse(verifiedBook.isBangumiConfirmed)
+        XCTAssertEqual(verifiedFolder.bangumiMatchConfirmed, false)
+        XCTAssertFalse(verifiedFolder.isBangumiConfirmed)
     }
 
     // MARK: - CR-351 同一文件内容按书籍 ID 隔离封面

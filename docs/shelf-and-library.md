@@ -9,7 +9,7 @@
 ## 1. 数据模型与持久化约定（`Packages/Sources/InterLineCore/`）
 
 ### 1.1 SwiftData 核心模型
-- **`InterLineSchema.swift`**：`InterLineSchemaV1`（`1.0.0`）版本化模型契约、`InterLineMigrationPlan` 与统一容器工厂 `InterLineModelContainer.make(inMemory:/url:)`，兼容旧版无版本 SQLite 无损自动迁移。注意：当前 V1 的 `models` 直接引用 `Book`/`ReadingRecord`/`BookFolder` 等 live 模型，并非固化副本；修改模型字段时须同步评估迁移计划与旧库兼容性（如需真正冻结 V1，应先复制模型定义再迁移）。
+- **`InterLineSchema.swift`**：冻结 `InterLineSchemaV1`（`1.0.0`，匹配 `v1.6.0`–`v1.7.1` 已发布模型的嵌套 `@Model` 副本，严禁再原地改动），新增 `InterLineSchemaV2`（`2.0.0`，指向当前 live 模型 `Book`/`ReadingRecord`/`BookFolder`，新增 7 个可选列）与 `InterLineMigrationPlan` 的 `.lightweight` V1→V2 迁移阶段；由 `InterLineModelContainer.make(inMemory:/url:)` 统一创建容器。后续若再做结构变更，须新增 V3 并在 `stages` 中追加迁移步骤。
 - **`Book.swift`**：纯 Foundation + SwiftData 书籍主模型（零 Readium 依赖，Readium `Locator` 桥接独立收敛于 `EpubFeature` 模块的 `Packages/Sources/EpubFeature/Reader/Engine/Book+Readium.swift`），记录 `id`、`fileHash`（SHA-256）、`contentKind`（强类型包装 `resolvedContentKind`）、`fileFormat`（强类型包装 `resolvedFileFormat`）、元数据（`title`、`author`、`summary`、`publisher`、`publishDate`、`isbn`、`series`）、阅读状态（`locatorJSON`、`totalProgression`、`currentPageIndex`、`currentPageOffsetFraction`、`pageCount`、`wordCount`、`lastOpenedAt`、`readingStatus`）、`folderID`、书签与单书阅读偏好（`bookmarkData`、`readingPreferences`）。持久化仍以字符串 `contentKind`/`fileFormat` 为准（便于 SwiftData `#Predicate` 与旧库兼容），`resolvedContentKind`/`resolvedFileFormat` 是强类型读写视图：未知取值读取时回退为 `.book` / `.epub`，写入时落为规范小写字符串。
 - **`BookFolder.swift`**：系列/文件夹模型，按 `contentKind` 区分书库与漫画分区；删除系列时仅清空成员书的 `folderID`，不删除原书。
 - **`ReadingRecord.swift` & `ReadingSession.swift`**：按「书籍 + 自然日」累计阅读时长并落盘，进度达 99% 记为已读完。
