@@ -321,8 +321,10 @@ public final class ComicPagerHostController: UIViewController,
         if curlModeChanged {
             syncCurlPager()
         } else if let pager = curlCoordinator.pager {
+            let resolvedBG = newConfig.background.uiColor.resolvedColor(with: traitCollection)
             pager.isRTL = newConfig.rtl
-            pager.canvasColor = newConfig.background.uiColor.resolvedColor(with: traitCollection)
+            pager.themePaperColor = resolvedBG
+            pager.canvasColor = resolvedBG
         }
 
         if structuralChanged {

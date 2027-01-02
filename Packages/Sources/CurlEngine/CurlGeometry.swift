@@ -551,7 +551,7 @@ public enum CurlGeometry {
             return color;
         }
 
-        // 第二层：纸张背面（统一方向光哑光漫反射 + 折痕柔影 + 深色主题低透字与微光轮廓）
+        // 第二层：纸张背面（统一方向光哑光漫反射 + 折痕柔影；深色主题保持与正常页面底色一致，收敛透墨并保留轻微纸脊微光）
         if (in.normal.z < 0.0) {
             float3 lightDir = normalize(float3(-0.18, -0.22, 1.0));
             float3 backN = normalize(-in.normal);
@@ -563,8 +563,8 @@ public enum CurlGeometry {
             float3 paper = u.paper.rgb;
             float paperLum = dot(paper, float3(0.299, 0.587, 0.114));
             float darkFactor = smoothstep(0.16, 0.0, paperLum);
-            // 纯黑 / 极暗主题下把纸背底色微微抬至炭灰，并收敛透墨避免脏污鬼影
-            float3 backPaper = mix(paper, max(paper, float3(0.085, 0.085, 0.095)), darkFactor);
+            // 背面底色直接与当前页面纸底色一致（纯黑深色模式保持 #000000，不再强行抬成炭灰）
+            float3 backPaper = paper;
             float bleed = clamp(u.backBleed, 0.0, 0.35) * mix(1.0, 0.35, darkFactor);
             float3 base;
             if (bleed > 0.001) {
@@ -574,15 +574,14 @@ public enum CurlGeometry {
                 // 快速连续翻页时呈洁净纯纸背，无镜像重影干扰
                 base = backPaper * backTone;
             }
-            // 丝滑纸脊高光与夜间折痕边缘微光（Rim Light），纯黑 OLED 下 3D 弧顶轮廓清晰可辨
-            float crestSpec = 0.038 * exp(-pow((in.phi - 2.05) / 0.55, 2.0)) * (1.0 + 1.15 * darkFactor);
-            float darkRim = pow(1.0 - clamp(abs(backN.z), 0.0, 1.0), 2.8) * 0.065 * darkFactor;
-            base += float3(crestSpec + darkRim);
+            // 丝滑纸脊高光（深色模式下收敛强度，仅保留克制折痕质感，平铺背面保持纯黑）
+            float crestSpec = 0.038 * exp(-pow((in.phi - 2.05) / 0.55, 2.0)) * mix(1.0, 0.55, darkFactor);
+            base += float3(crestSpec);
             // 纸张外缘与纸角 2px 极淡厚度反光
             float edgeX = min(in.uv.x, 1.0 - in.uv.x) * u.viewport.x;
             float edgeY = min(in.uv.y, 1.0 - in.uv.y) * u.viewport.y;
             float edgeDist = min(edgeX, edgeY);
-            float rim = smoothstep(2.5, 0.0, edgeDist) * (0.03 + 0.06 * darkFactor);
+            float rim = smoothstep(2.5, 0.0, edgeDist) * 0.03 * mix(1.0, 0.5, darkFactor);
             base += float3(rim);
             return float4(clamp(base, 0.0, 1.0), 1.0);
         }
@@ -620,7 +619,9 @@ public enum CurlGeometry {
             float ndotl = max(dot(frontN, lightDir), 0.0);
             float diffuse = 0.87 + 0.13 * pow(ndotl, 0.85);
             float creaseAO = mix(0.92, 1.0, clamp(abs(frontN.z), 0.0, 1.0));
-            float frontSpec = 0.032 * exp(-pow((in.phi - 1.32) / 0.45, 2.0));
+            float paperLum = dot(u.paper.rgb, float3(0.299, 0.587, 0.114));
+            float darkFactor = smoothstep(0.16, 0.0, paperLum);
+            float frontSpec = 0.032 * exp(-pow((in.phi - 1.32) / 0.45, 2.0)) * mix(1.0, 0.5, darkFactor);
             color.rgb *= diffuse * creaseAO;
             color.rgb += float3(frontSpec);
         }

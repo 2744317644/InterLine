@@ -1559,6 +1559,59 @@ final class CurlEngineTests: XCTestCase {
         XCTAssertNotNil(darkFrame.cgImage)
     }
 
+    func testDarkModeCurlBacksideMatchesBlackPageColor() throws {
+        let pager = try XCTUnwrap(MetalCurlPager.make())
+        // 先用红/蓝探针帧验证模拟器 Metal 确实产出几何
+        pager.canvasColor = .white
+        pager.setCurrent(view: solidView(.red))
+        pager.setNext(solidView(.blue))
+        let probeFrame = try XCTUnwrap(pager.debugRenderFrame(progress: 0.45, forward: true, anchorYRatio: 0.5, tilt: 0, dragConeFactor: 0))
+        let probe = colorRatios(probeFrame)
+        if probe.red + probe.blue + probe.paper == 0 || probe.paper > 0.99 {
+            throw XCTSkip("模拟器 Metal 未产出几何，跳过深色背面像素断言")
+        }
+
+        pager.canvasColor = .black
+        pager.themePaperColor = .black
+        pager.setCurrent(view: solidView(.black))
+        pager.setNext(solidView(.black))
+        let darkFrame = try XCTUnwrap(pager.debugRenderFrame(progress: 0.45, forward: true, anchorYRatio: 0.5, tilt: 0, dragConeFactor: 0))
+        let cgImage = try XCTUnwrap(darkFrame.cgImage)
+        let width = cgImage.width
+        let height = cgImage.height
+        let bytesPerRow = width * 4
+        var data = [UInt8](repeating: 0, count: bytesPerRow * height)
+        let ctx = try XCTUnwrap(CGContext(
+            data: &data,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: bytesPerRow,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        ))
+        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+
+        var maxChannel = 0
+        for i in stride(from: 0, to: data.count, by: 4) {
+            maxChannel = max(maxChannel, Int(data[i]), Int(data[i + 1]), Int(data[i + 2]))
+        }
+        XCTAssertLessThanOrEqual(maxChannel, 12, "深色纯黑主题翻页不得抬出 20-30 炭灰背面或过亮折痕微光")
+
+        let midY = height / 2
+        let startX = Int(Double(width) * 0.35)
+        let endX = Int(Double(width) * 0.52)
+        var sumMaxChannel = 0
+        var sampleCount = 0
+        for x in startX...endX {
+            let offset = midY * bytesPerRow + x * 4
+            sumMaxChannel += max(Int(data[offset]), Int(data[offset + 1]), Int(data[offset + 2]))
+            sampleCount += 1
+        }
+        let averageMaxChannel = Double(sumMaxChannel) / Double(max(sampleCount, 1))
+        XCTAssertLessThanOrEqual(averageMaxChannel, 2.0, "纯黑模式下卷页平铺背面应与正常页面底色一致（纯黑）")
+    }
+
     func testCurlSyncCoordinatorStateMachineTokenAndMaskInvariants() {
         let sync = CurlSyncCoordinator()
         XCTAssertFalse(sync.isSuppressingLocationCallbacks)
