@@ -53,6 +53,9 @@ targets:
         LSSupportsOpeningDocumentsInPlace: true
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
+        NSLocalNetworkUsageDescription: 用于发现并连接局域网内的 SMB 共享与 NAS 服务器以浏览和导入书籍。
+        NSBonjourServices:
+          - _smb._tcp
         UTImportedTypeDeclarations:
           - UTTypeIdentifier: com.interline.mobi
             UTTypeDescription: MOBI Comic

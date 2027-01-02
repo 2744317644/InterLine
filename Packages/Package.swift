@@ -19,6 +19,7 @@ let package = Package(
     dependencies: [
         // 注意：Readium 版本必须与仓库根 `project.yml` 中 `packages.Readium.exactVersion` 保持完全一致（CI 缓存键已同时纳入本文件）。
         .package(url: "https://github.com/readium/swift-toolkit", exact: "3.11.1"),
+        .package(url: "https://github.com/kishikawakatsumi/SMBClient", exact: "0.3.1"),
     ],
     targets: [
         .target(name: "InterLineCore", swiftSettings: strictConcurrency),
@@ -36,7 +37,14 @@ let package = Package(
             swiftSettings: strictConcurrency
         ),
         .target(name: "ComicFeature", dependencies: ["InterLineCore", "CurlEngine"], swiftSettings: strictConcurrency),
-        .target(name: "RemoteSources", dependencies: ["InterLineCore"], swiftSettings: strictConcurrency),
+        .target(
+            name: "RemoteSources",
+            dependencies: [
+                "InterLineCore",
+                .product(name: "SMBClient", package: "SMBClient"),
+            ],
+            swiftSettings: strictConcurrency
+        ),
     ],
     swiftLanguageModes: [.v5]
 )
