@@ -45,6 +45,9 @@ struct SettingsView: View {
                         NavigationLink(value: SettingsDestination.webdav) {
                             SettingsRow(title: "WebDAV", destination: .webdav)
                         }
+                        NavigationLink(value: SettingsDestination.smb) {
+                            SettingsRow(title: "SMB 共享", destination: .smb)
+                        }
                         NavigationLink(value: SettingsDestination.storage) {
                             SettingsRow(title: "数据与存储", destination: .storage)
                         }
@@ -127,6 +130,8 @@ struct SettingsView: View {
             CloudAccountsView()
         case .webdav:
             WebDAVSettingsView()
+        case .smb:
+            SMBSettingsView()
         case .storage:
             StorageSettings()
         case .about:

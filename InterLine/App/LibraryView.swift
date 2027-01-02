@@ -556,6 +556,12 @@ struct LibraryView: View {
                     Label("从 WebDAV 导入", systemImage: "server.rack")
                 }
                 .buttonStyle(.bordered)
+                Button {
+                    shelf.smbBrowser = SMBBrowserRequest(section: section)
+                } label: {
+                    Label("从 SMB 共享导入", systemImage: "externaldrive.connected.to.line.below")
+                }
+                .buttonStyle(.bordered)
                 Menu {
                     ForEach(CloudProvider.allCases) { provider in
                         Button {

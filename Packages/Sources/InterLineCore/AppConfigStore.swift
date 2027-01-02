@@ -133,6 +133,7 @@ public enum AppConfigKeys {
     // 书架排序与筛选（视图状态，不进入整库备份）
     public static let shelfSort = AppConfigKey<ShelfSort>("shelf.sort", default: .title)
     public static let shelfFilter = AppConfigKey<ShelfReadingFilter>("shelf.filter", default: .all)
+    public static let shelfLastSection = AppConfigKey<String>("shelf.lastSection", default: "book")
 
     // 阅读统计
     public static let dailyGoalMinutes = AppConfigKey<Int>("stats.dailyGoalMinutes", default: 0)
@@ -152,7 +153,7 @@ public enum AppConfigKeys {
         hudShowProgress.rawKey, hudShowBattery.rawKey, hudShowTime.rawKey,
         comicAutoDouble.rawKey, comicDoubleTapZoom.rawKey, comicZoom.rawKey, comicFit.rawKey,
         hudBatteryStyle.rawKey, hudProgressStyle.rawKey, readerStatusBarMode.rawKey,
-        shelfSort.rawKey, shelfFilter.rawKey, dailyGoalMinutes.rawKey,
+        shelfSort.rawKey, shelfFilter.rawKey, shelfLastSection.rawKey, dailyGoalMinutes.rawKey,
         readerSettingsV2.rawKey, comicSettingsV1.rawKey, curlLogEnabled.rawKey,
     ]
 
@@ -162,6 +163,7 @@ public enum AppConfigKeys {
         libraryDetailOnOpen.rawKey,  // 点开书籍的默认去向：设备视图偏好
         shelfSort.rawKey,            // 书架排序：视图状态
         shelfFilter.rawKey,          // 书架筛选：视图状态
+        shelfLastSection.rawKey,     // 上次退出书架分区：视图状态
         curlLogEnabled.rawKey,       // 卷页日志开关：诊断用，不跨设备同步
     ]
 }

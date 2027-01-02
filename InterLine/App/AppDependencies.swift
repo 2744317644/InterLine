@@ -17,6 +17,7 @@ final class AppDependencies {
     let highRefresh: HighRefreshManager
     let interaction: ReaderInteractionStore
     let webdav: WebDAVStore
+    let smb: SMBStore
     let cloud: CloudDriveStore
 
     init(
@@ -27,6 +28,7 @@ final class AppDependencies {
         highRefresh: HighRefreshManager? = nil,
         interaction: ReaderInteractionStore? = nil,
         webdav: WebDAVStore? = nil,
+        smb: SMBStore? = nil,
         cloud: CloudDriveStore? = nil
     ) {
         let settings = settingsStore ?? ReaderSettingsStore()
@@ -49,6 +51,7 @@ final class AppDependencies {
         self.highRefresh = highRefreshStore
         self.interaction = interactionStore
         self.webdav = webdavStore
+        self.smb = smb ?? SMBStore()
         self.cloud = cloud ?? CloudDriveStore()
         // CR-416：清理异常退出的陈年备份/导出临时目录。
         LibraryBackup.cleanupStaleExports()

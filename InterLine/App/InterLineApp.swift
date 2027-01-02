@@ -20,6 +20,7 @@ struct InterLineApp: App {
                 .environmentObject(dependencies.highRefresh)
                 .environmentObject(dependencies.interaction)
                 .environmentObject(dependencies.webdav)
+                .environmentObject(dependencies.smb)
                 .environmentObject(dependencies.cloud)
                 .environment(dependencies.configStore)
         }

@@ -20,7 +20,7 @@ private final class CloudClientCache {
 /// 文档选择器、外部打开和网盘下载共用一个队列。每个文件入队时固定目标，切换视图不会改投。
 @MainActor
 final class ShelfModel: ObservableObject {
-    static let lastSectionKey = "shelf.lastSection"
+    static let lastSectionKey = AppConfigKeys.shelfLastSection.rawKey
 
     @Published var section: ShelfSection {
         didSet {
@@ -31,6 +31,7 @@ final class ShelfModel: ObservableObject {
     @Published var picker: EpubDocumentPicker.Request?
     @Published var cloudBrowser: CloudBrowserRequest?
     @Published var webdavBrowser: WebDAVBrowserRequest?
+    @Published var smbBrowser: SMBBrowserRequest?
     private let defaults: UserDefaults
 
     init(defaults: UserDefaults = .standard) {
@@ -137,7 +138,7 @@ final class ShelfModel: ObservableObject {
         enum Source {
             case local(URL)
             case cloud(CloudDownloadItem)
-            case webdav(WebDAVDownloadItem, WebDAVStore)
+            case remote(item: RemoteFileItem, source: any RemoteBookSource)
         }
         let source: Source
         let section: ShelfSection
@@ -161,9 +162,14 @@ final class ShelfModel: ObservableObject {
         start(downloads.map { QueuedItem(source: .cloud($0), section: section) }, context: context)
     }
 
-    func enqueueWebDAV(_ downloads: [WebDAVDownloadItem], store: WebDAVStore, in section: ShelfSection, context: ModelContext) {
-        guard !downloads.isEmpty else { return }
-        start(downloads.map { QueuedItem(source: .webdav($0, store), section: section) }, context: context)
+    func enqueueRemote(
+        _ items: [RemoteFileItem],
+        source: any RemoteBookSource,
+        in section: ShelfSection,
+        context: ModelContext
+    ) {
+        guard !items.isEmpty else { return }
+        start(items.map { QueuedItem(source: .remote(item: $0, source: source), section: section) }, context: context)
     }
 
     func presentReport() {
@@ -202,7 +208,7 @@ final class ShelfModel: ObservableObject {
         switch item.source {
         case .local(let url): return url.lastPathComponent
         case .cloud(let download): return download.entry.name
-        case .webdav(let download, _): return download.entry.name
+        case .remote(let item, _): return item.name
         }
     }
 
@@ -271,10 +277,10 @@ final class ShelfModel: ObservableObject {
                             clients: clients
                         )
                         cleanup = local.deletingLastPathComponent()
-                    case .webdav(let download, let webdavStore):
-                        local = try await downloadWebDAVFile(
-                            download,
-                            store: webdavStore,
+                    case .remote(let remoteItem, let remoteSource):
+                        local = try await downloadRemoteFile(
+                            remoteItem,
+                            source: remoteSource,
                             section: item.section,
                             name: name
                         )
@@ -415,27 +421,27 @@ final class ShelfModel: ObservableObject {
         return destination
     }
 
-    /// 通过 WebDAV 客户端流式下载到临时目录后返回本地文件 URL；调用方负责清理所在临时目录。
-    private func downloadWebDAVFile(
-        _ download: WebDAVDownloadItem,
-        store: WebDAVStore,
+    /// 通过统一 `RemoteBookSource`（WebDAV / SMB）流式下载到临时目录后返回本地文件 URL；调用方负责清理临时目录。
+    private func downloadRemoteFile(
+        _ item: RemoteFileItem,
+        source: any RemoteBookSource,
         section: ShelfSection,
         name: String
     ) async throws -> URL {
-        guard section.supportsCloudFile(named: download.entry.name) else {
-            throw CloudDriveError.unsupportedFormat("「\(download.entry.name)」不能导入到\(section.rawValue)。\(section.cloudImportFormatHint)。")
+        guard section.supportsCloudFile(named: item.name) else {
+            throw CloudDriveError.unsupportedFormat("「\(item.name)」不能导入到\(section.rawValue)。\(section.cloudImportFormatHint)。")
         }
-        let client = try store.makeClient(serverID: download.serverID)
-        progress?.detail = "正在从 WebDAV 下载"
+        let detailText = "正在从 \(source.displayName) 下载"
+        progress?.detail = detailText
         progress?.speedText = nil
         let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("InterLineWebDAV-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("InterLineRemote-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let destination = directory.appendingPathComponent(CloudFileNaming.safeFilename(download.entry.name))
+        let destination = directory.appendingPathComponent(CloudFileNaming.safeFilename(item.name))
         downloadSpeedTracker = DownloadSpeedTracker()
-        let expectedHint = download.entry.size > 0 ? download.entry.size : nil
+        let expectedHint = item.size > 0 ? item.size : nil
         do {
-            try await client.downloadFile(at: download.entry.path, to: destination) { [weak self] written, total in
+            try await source.download(item: item, to: destination) { [weak self] written, total in
                 let timestamp = CFAbsoluteTimeGetCurrent()
                 let resolvedTotal = total ?? expectedHint
                 let fraction: Double? = (resolvedTotal ?? 0) > 0
@@ -443,7 +449,7 @@ final class ShelfModel: ObservableObject {
                     : nil
                 Task { @MainActor [weak self] in
                     guard let self, self.progress?.filename == name else { return }
-                    self.progress?.detail = "正在从 WebDAV 下载"
+                    self.progress?.detail = detailText
                     if let fraction {
                         self.progress?.itemFraction = fraction
                     }
@@ -484,8 +490,13 @@ struct ShelfView: View {
                 }
             }
             .sheet(item: $shelf.webdavBrowser) { request in
-                WebDAVBrowserView(section: request.section) { items, store, section, context in
-                    shelf.enqueueWebDAV(items, store: store, in: section, context: context)
+                WebDAVBrowserView(section: request.section) { items, source, section, context in
+                    shelf.enqueueRemote(items, source: source, in: section, context: context)
+                }
+            }
+            .sheet(item: $shelf.smbBrowser) { request in
+                SMBBrowserView(section: request.section) { items, source, section, context in
+                    shelf.enqueueRemote(items, source: source, in: section, context: context)
                 }
             }
             .overlay(alignment: .bottom) {
@@ -538,6 +549,9 @@ struct ShelfImportButton: View {
             }
             Button("从 WebDAV 导入", systemImage: "server.rack") {
                 shelf.webdavBrowser = WebDAVBrowserRequest(section: shelf.section)
+            }
+            Button("从 SMB 共享导入", systemImage: "externaldrive.connected.to.line.below") {
+                shelf.smbBrowser = SMBBrowserRequest(section: shelf.section)
             }
             Section("从网盘导入") {
                 ForEach(CloudProvider.allCases) { provider in
@@ -612,9 +626,8 @@ private struct ImportReportView: View {
                                 .buttonStyle(.borderless)
                             } else if case .cloud(let source) = failure.item.source {
                                 Text(source.provider.displayName).font(.caption)
-                            } else if case .webdav(let source, let store) = failure.item.source {
-                                Text("WebDAV · \(store.server(for: source.serverID)?.displayName ?? "未知服务器")")
-                                    .font(.caption)
+                            } else if case .remote(_, let source) = failure.item.source {
+                                Text(source.displayName).font(.caption)
                             }
                         }
                         .padding(.vertical, 4)

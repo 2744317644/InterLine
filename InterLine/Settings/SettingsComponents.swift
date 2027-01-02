@@ -13,6 +13,7 @@ enum SettingsDestination: Hashable {
     case goal
     case cloud
     case webdav
+    case smb
     case storage
     case about
 
@@ -20,6 +21,7 @@ enum SettingsDestination: Hashable {
         switch self {
         case .cloud: return "icloud.fill"
         case .webdav: return "server.rack"
+        case .smb: return "externaldrive.connected.to.line.below"
         case .storage: return "internaldrive.fill"
         case .display: return "circle.lefthalf.filled"
         case .shelf: return "books.vertical.fill"
@@ -40,6 +42,11 @@ enum SettingsDestination: Hashable {
             return .filled(
                 top: Color(red: 0.20, green: 0.67, blue: 0.86),
                 bottom: Color(red: 0.08, green: 0.46, blue: 0.78)
+            )
+        case .smb:
+            return .filled(
+                top: Color(red: 0.25, green: 0.52, blue: 0.96),
+                bottom: Color(red: 0.14, green: 0.34, blue: 0.82)
             )
         case .storage:
             return .filled(
@@ -267,6 +274,8 @@ enum SettingsSearchIndex {
               keywords: ["webdav", "坚果云", "群晖", "nas", "alist", "openlist", "nextcloud", "服务器", "导入"], destination: .webdav),
         .init(id: "webdav.sync", title: "WebDAV 跨设备进度同步", path: "WebDAV · 同步与备份", icon: "arrow.triangle.2.circlepath",
               keywords: ["webdav", "同步", "跨设备", "进度同步", "自动同步", "书签同步", "云端备份", "增量备份"], destination: .webdav),
+        .init(id: "smb.servers", title: "SMB 局域网共享与导入", path: "SMB 共享", icon: "externaldrive.connected.to.line.below",
+              keywords: ["smb", "samba", "cifs", "局域网", "共享", "共享文件夹", "nas", "群晖", "极空间", "绿联", "windows", "mac", "bonjour"], destination: .smb),
 
         // 数据与存储
         .init(id: "storage.usage", title: "存储空间与缓存清理", path: "数据与存储", icon: "internaldrive.fill",
