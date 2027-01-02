@@ -1610,6 +1610,42 @@ final class CurlEngineTests: XCTestCase {
         }
         let averageMaxChannel = Double(sumMaxChannel) / Double(max(sampleCount, 1))
         XCTAssertLessThanOrEqual(averageMaxChannel, 2.0, "纯黑模式下卷页平铺背面应与正常页面底色一致（纯黑）")
+
+        // 深色模式白字透墨强度：对齐 Apple Books 实测亮度（~46-53 / 255），不再压成过浅的 ~14
+        pager.setCurrent(view: solidView(.white))
+        let bleedFrame = try XCTUnwrap(pager.debugRenderFrame(
+            progress: 0.45,
+            forward: true,
+            anchorYRatio: 0.5,
+            tilt: 0,
+            dragConeFactor: 0,
+            backBleed: CurlGeometry.standardBackBleed
+        ))
+        let bleedCG = try XCTUnwrap(bleedFrame.cgImage)
+        var bleedData = [UInt8](repeating: 0, count: bleedCG.width * 4 * bleedCG.height)
+        let bleedCtx = try XCTUnwrap(CGContext(
+            data: &bleedData,
+            width: bleedCG.width,
+            height: bleedCG.height,
+            bitsPerComponent: 8,
+            bytesPerRow: bleedCG.width * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        ))
+        bleedCtx.draw(bleedCG, in: CGRect(x: 0, y: 0, width: bleedCG.width, height: bleedCG.height))
+        let bMidY = bleedCG.height / 2
+        let bStartX = Int(Double(bleedCG.width) * 0.35)
+        let bEndX = Int(Double(bleedCG.width) * 0.52)
+        var bleedSum = 0
+        var bleedCount = 0
+        for x in bStartX...bEndX {
+            let offset = bMidY * bleedCG.width * 4 + x * 4
+            bleedSum += max(Int(bleedData[offset]), Int(bleedData[offset + 1]), Int(bleedData[offset + 2]))
+            bleedCount += 1
+        }
+        let averageBleed = Double(bleedSum) / Double(max(bleedCount, 1))
+        XCTAssertGreaterThanOrEqual(averageBleed, 38.0, "深色模式背透文字过浅，应接近 Apple Books 的 ~46-53/255 亮度")
+        XCTAssertLessThanOrEqual(averageBleed, 68.0, "深色模式背透文字过亮，应控制在克制范围内")
     }
 
     func testCurlSyncCoordinatorStateMachineTokenAndMaskInvariants() {

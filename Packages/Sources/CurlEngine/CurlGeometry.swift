@@ -21,8 +21,8 @@ public struct CurlUniforms {
     public var apex: SIMD2<Float> = .zero
     /// 3D 圆锥半顶角正弦 sin(theta)（0 = 退化为纯圆柱，0.01...0.16 = 真实可展圆锥面）。
     public var sinTheta: Float = 0
-    /// 纸背镜像透墨强度：单页慢拖与常规点击翻页为 ~0.16，快速甩页/连续翻页/退场叠页自动归 0 呈洁净纯纸背。
-    public var backBleed: Float = 0.16
+    /// 纸背镜像透墨强度：单页慢拖与常规点击翻页为 ~0.23，快速甩页/连续翻页/退场叠页自动归 0 呈洁净纯纸背。
+    public var backBleed: Float = 0.23
 
     public init(
         viewport: SIMD2<Float>,
@@ -37,7 +37,7 @@ public struct CurlUniforms {
         mode: Float = 0,
         apex: SIMD2<Float> = .zero,
         sinTheta: Float = 0,
-        backBleed: Float = 0.16
+        backBleed: Float = 0.23
     ) {
         self.viewport = viewport
         self.progress = progress
@@ -282,8 +282,8 @@ public enum CurlGeometry {
         return (apex, sinTheta)
     }
 
-    /// 纸背镜像透墨默认强度（常规单页翻页与手拖）。
-    public static let standardBackBleed: Float = 0.16
+    /// 纸背镜像透墨默认强度（常规单页翻页与手拖，对齐 Apple Books 实测对比度）。
+    public static let standardBackBleed: Float = 0.23
 
     /// 实体书脊映射：
     /// - 前翻（forward=true）：卷起当前页从自由边（LTR 右侧 / RTL 左侧）掀走，露出底层下一页，`meshProgress = progress`；
@@ -565,7 +565,7 @@ public enum CurlGeometry {
             float darkFactor = smoothstep(0.16, 0.0, paperLum);
             // 背面底色直接与当前页面纸底色一致（纯黑深色模式保持 #000000，不再强行抬成炭灰）
             float3 backPaper = paper;
-            float bleed = clamp(u.backBleed, 0.0, 0.35) * mix(1.0, 0.35, darkFactor);
+            float bleed = clamp(u.backBleed, 0.0, 0.35) * mix(1.0, 0.92, darkFactor);
             float3 base;
             if (bleed > 0.001) {
                 float3 through = frontTex.sample(s, in.uv).rgb;
